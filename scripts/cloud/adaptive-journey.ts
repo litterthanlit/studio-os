@@ -6,6 +6,7 @@ import { api } from "../../convex/_generated/api";
 import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import { CloudError } from "../../lib/cloud/edits";
 import { suggestDrawing } from "../../lib/cloud/adaptive/suggest";
+import type { PlayResponse } from "../../lib/cloud/live";
 import { preparePlan } from "../../lib/cloud/runner/plan";
 import type { CloudAction, CloudResponse, RenderInput } from "../../lib/cloud/types";
 import { testStore } from "./test-store";
@@ -175,6 +176,7 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     page.setDefaultTimeout(45000);
     const html = await viewerHtml(projectId, sessionId);
+    const mappedPlays: string[] = [];
     const writes: string[] = [],
       errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -192,7 +194,9 @@ async function main() {
       const body = r.request().postDataJSON();
       try {
         if (!["status", "resume", "capture_image"].includes(body.action)) writes.push(body.action);
-        const result = (await cloudSession(services, body)) as CloudResponse;
+        const result = (await cloudSession(services, body)) as PlayResponse;
+        if (result.live?.kind === "adaptive" && result.live.hitMap)
+          mappedPlays.push(JSON.stringify(result.live.hitMap));
         if (body.action === "status" && body.revision === result.session.revision)
           return r.fulfill({ status: 204 });
         return r.fulfill({ json: result });
@@ -220,9 +224,44 @@ async function main() {
     assert.equal(opened.capture, selected.capture);
     assert(!("live" in opened));
     assert(!opened.session.options[0].adaptive);
+    assert.equal(mappedPlays.length, 1);
+    assert.doesNotMatch(JSON.stringify(opened), /"hitMap":/);
     const control = opened.session.options[0].controls.find((c) => c.label === "Spread")!;
     const slider = screen("cloud-control-" + control.id);
     await proveAdaptiveRuntime(page);
+    // The left disc's edge is local to Radius. A first drag should take it
+    // directly, without a trip through the axes menu or a preliminary click.
+    const pad = screen("live-surface-drag");
+    const spot = (await pad.boundingBox())!;
+    const px = spot.x + spot.width * 350 / 1280, py = spot.y + spot.height * 380 / 800;
+    await page.mouse.move(px, py);
+    await page.mouse.down();
+    await page.mouse.move(px + 95, py, { steps: 5 });
+    await page.mouse.up();
+    const radius = opened.session.options[0].controls.find(c => c.label === "Radius")!;
+    const knob = screen("cloud-control-" + radius.id);
+    assert(Number(await knob.inputValue()) > 0);
+    assert.match(await screen("play-target").innerText(), /Radius/);
+    await shot("00-focused");
+    await page.getByRole("button", { name: "Undo adjustment" }).click();
+    for (const cancel of ["escape", "visibility"]) {
+      await page.mouse.move(px, py);
+      await page.mouse.down();
+      await page.mouse.move(px + 95, py, { steps: 5 });
+      if (cancel === "escape") await page.keyboard.press("Escape");
+      else await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await page.mouse.up();
+      assert.match(await screen("play-target").innerText(), /Radius/);
+      assert.equal(await knob.inputValue(), "0");
+      assert(await page.getByRole("button", { name: "Undo adjustment" }).isDisabled());
+    }
+    await page.getByRole("button", { name: "Clear point" }).click();
+    await pad.press("ArrowLeft");
+    await pad.press("Enter");
+    await screen("play-target").waitFor();
+    await page.keyboard.press("Escape");
+    await page.mouse.move(0, 0);
+    assert.deepEqual(writes, ["discover_controls"]);
     // Measure what the designer sees through both opaque frames. The test
     // must not depend on access to the private drawing's DOM or canvas.
     const pixels = async () => {
@@ -321,6 +360,10 @@ async function main() {
     await pause();
     const framing = await transform();
     assert.notEqual(framing, fit);
+    await mode("Tune").click();
+    await page.mouse.click(spot.x + spot.width * .5, spot.y + spot.height * .5);
+    await screen("play-target").waitFor();
+    await mode("Pan").click();
     await page.getByLabel("Moment name").fill("Wider");
     await screen("live-capture").click();
     await screen("live-recall").waitFor();
@@ -335,11 +378,16 @@ async function main() {
     assert.notEqual(stills[1], stills[0]);
     const receipt = (await host.call("inspect_cloud_session", { sessionId })).data;
     assert.equal(receipt.captures[0].name, "Wider");
-    assert.doesNotMatch(JSON.stringify(receipt), /base64|<html|"cells":|"spans":/);
+    assert.doesNotMatch(JSON.stringify(receipt), /base64|<html|"cells":|"spans":|"hitMap":/);
     const saved = await send({ action: "resume" });
     assert.notEqual(saved.capture, selected.capture);
     assert(saved.session.playView && saved.session.playView.x > 0 && saved.session.playView.scale > 1);
     assert.deepEqual(saved.captures?.[0].view, saved.session.playView);
+    assert.deepEqual(saved.captures?.[0].focus, saved.session.playFocus);
+    const savedPoint = saved.session.playFocus!.point!;
+    assert(Math.abs(savedPoint[0] - 512) < 3 && Math.abs(savedPoint[1] - 360) < 3,
+      "Save the original artboard coordinates under pan and zoom");
+    assert.doesNotMatch(JSON.stringify(receipt), /playFocus|"focus":/);
     await page.reload();
     await stable();
     await screen("cloud-play").click();
@@ -348,8 +396,19 @@ async function main() {
     assert.equal(await slider.inputValue(), "1");
     assert.equal(await transform(), framing);
     assert.equal(builds, 2);
+    assert.equal(mappedPlays.length, 2);
+    assert.equal(mappedPlays[1], mappedPlays[0]);
+    await screen("play-target").waitFor();
     await shot("04-resume");
-    await page.close();
+    await mode("Add note for agent").click();
+    await page.getByLabel("Request for your agent").fill("Let this area breathe");
+    assert.deepEqual(writes, ["discover_controls", "capture", "play"]);
+    await mode("Save & share").click();
+    await page.getByText(/Note saved/).waitFor();
+    const marked = (await host.call("inspect_cloud_session", { sessionId })).data;
+    assert.deepEqual(marked.annotations[0].points, [savedPoint]);
+    assert.equal(marked.annotations[0].text, "Let this area breathe");
+    assert.equal(stills.length, 2, "Unchanged edits reuse their checked frame");
     assert.deepEqual(errors, []);
     assert.equal(receipt.options[0].adaptive, true);
     const variation = {
@@ -407,6 +466,34 @@ async function main() {
     assert.equal(varied.capture, saved.capture);
     assert.deepEqual(varied.captures, saved.captures);
     assert.equal(stills.length, 2);
+    // Keep working while another host proposes an idea. Capture during a
+    // drag must save the sample under the hand, not the later release.
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.locator('[data-testid="live-player"][data-revision="' + varied.session.revision + '"]').waitFor();
+    await page.getByText("1 new idea · Back to compare").waitFor();
+    await page.getByLabel("Moment name").fill("In between");
+    const position = (await pad.boundingBox())!;
+    const settings = () => page.locator(".ce-knobs input[type=range]")
+      .evaluateAll(sliders => sliders.map(el => (el as HTMLInputElement).valueAsNumber));
+    const start = await settings();
+    const cx = position.x + position.width * .75, cy = position.y + position.height * .65;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx - 90, cy + 40, { steps: 4 });
+    const mid = await settings();
+    assert.notDeepEqual(mid, start);
+    await page.keyboard.press("c");
+    await page.mouse.move(cx - 180, cy + 70, { steps: 3 });
+    await page.mouse.up();
+    await page.getByText(/Saved In between in Studio/).waitFor();
+    const end = await settings();
+    assert.notDeepEqual(mid, end);
+    const captured = (await send({ action: "resume" })).captures?.find(c => c.name === "In between");
+    assert.deepEqual(captured?.values.map(c => c.value), mid);
+    assert.deepEqual(errors, []);
+    await page.close();
+    const restored = await send({ action: "undo" });
+    assert.equal(restored.capture, varied.capture);
     const draft = await send({ action: "keep" });
     const approve = { action: "approve", digest: draft.session.draft!.digest } as const;
     await assert.rejects(send(approve, agent), (e: CloudError) => e.status === 403);

@@ -8,3 +8,57 @@
     max-width: min(22vw, 220px);
   }
 }
+
+.surface {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  cursor: crosshair;
+  outline-offset: -3px;
+}
+
+.surface:active { cursor: move; }
+
+.marker {
+  position: absolute;
+  pointer-events: none;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 2px solid white;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px #0005, 0 1px 5px #0005;
+}
+.tooltip {
+  position: absolute;
+  top: 18px;
+  left: 12px;
+  max-width: min(220px, 36vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 5px 9px;
+  border-radius: var(--ed-radius-control);
+  background: var(--ed-ink);
+  color: var(--ed-ink-text);
+  font-size: 12px;
+}
+.tooltip[data-left="true"] { right: 12px; left: auto; }
+.tooltip[data-up="true"] { bottom: 18px; top: auto; }
+.tag {
+  position: absolute;
+  width: min(288px, 100% - 16px);
+  padding: 4px 4px 4px 12px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.tag > span { flex: 1; }
+.tag button { flex-shrink: 0; }
+.axes[data-compact="true"] { display: flex; padding: 3px; flex-wrap: nowrap; }
+.axes[data-compact="true"] > span:only-of-type { margin: 0; border: 0; padding-inline: 8px; }
+.axes[data-compact="true"] label { flex: 1; }
+.axes[data-compact="true"] label select[aria-label] { max-width: 135px; }
+@media (max-height: 570px) and (max-width: 900px) {
+  .axes[data-compact="true"] { margin-block: 0; }
+}

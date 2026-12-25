@@ -1,11 +1,13 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import { policy } from "./extract.mjs";
 import type { LayoutLive } from "./validate";
 
 type Value = { id: string; value: number };
-type Props = { layout: LayoutLive; values: Value[]; onReady?: (ready: boolean) => void };
+export type LayoutRegion = { id: string; x: number; y: number; width: number; height: number };
+type Props = { layout: LayoutLive; values: Value[]; onReady?: (ready: boolean) => void;
+  regions?: RefObject<LayoutRegion[]> };
 
 // Only this fixed controller and Studio's constant allowlist go into srcdoc.
 // Untrusted data arrives once over the private port and is never parsed as HTML.
@@ -44,7 +46,18 @@ addEventListener("message", function boot(event) {
     }
   }
 
+  // Only measure the inert, approved bindings. The gesture stays in Studio.
+  // Wait for input to settle so a drag never forces synchronous layout.
+  let measured = false, measuring;
+  function boxes() {
+    port.postMessage({ regions: targets.flatMap(({ binding, nodes }) =>
+      nodes.map(node => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return { id: binding.id, x, y, width, height };
+      })) });
+  }
   function update(values) {
+    let changed = false;
     for (const { id, value } of values) {
       for (const { style, binding } of targets) {
         if (binding.id !== id) continue;
@@ -52,13 +65,18 @@ addEventListener("message", function boot(event) {
         const text = binding.prefix + value + binding.suffix;
         if (style.getPropertyValue(binding.name).trim() !== text) {
           style.setProperty(binding.name, text, style.getPropertyPriority(binding.name));
+          changed = true;
           if (style.getPropertyValue(binding.name).trim() !== text) throw Error();
         }
       }
     }
+    if (changed && measured) {
+      clearTimeout(measuring);
+      measuring = setTimeout(boxes, 80);
+    }
   }
 
-  port.onmessage = ({ data: { layout, values } }) => {
+  port.onmessage = ({ data: { layout, values, measure } }) => {
     try {
       if (targets) return update(values);
       const sheets = layout.styles.map(text => {
@@ -104,13 +122,15 @@ addEventListener("message", function boot(event) {
         const style = (path.length ? rule : elements[i]).style;
         const expected = binding.prefix + binding.value + binding.suffix;
         if (style.getPropertyValue(binding.name).trim() !== expected) throw Error();
-        check(style, binding, path.length ? [...document.querySelectorAll(binding.selector)].slice(0, 32) : [elements[i]]);
-        return { style, binding };
+        const nodes = path.length ? [...document.querySelectorAll(binding.selector)].slice(0, 32) : [elements[i]];
+        check(style, binding, nodes);
+        return { style, binding, nodes };
       });
       update(values);
       Promise.all(pixels).then(() => requestAnimationFrame(() => {
         scrollTo({ top: layout.scrollY, behavior: "instant" });
         if (Math.round(scrollY) !== layout.scrollY) return fail();
+        if (measure) { measured = true; boxes(); }
         port.postMessage(true);
       }), fail);
     } catch { fail(); }
@@ -129,7 +149,7 @@ function shell() {
 <meta name="referrer" content="no-referrer"><body><script nonce="${nonce}">const policy=${JSON.stringify(policy)};${controller}</script>`;
 }
 
-export function LiveLayout({ layout, values, onReady }: Props) {
+export function LiveLayout({ layout, values, onReady, regions }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const state = useRef({ onReady, values });
   const send = useRef<MessagePort | null>(null);
@@ -153,6 +173,7 @@ export function LiveLayout({ layout, values, onReady }: Props) {
     const { port1, port2 } = new MessageChannel();
     const timeout = setTimeout(fail, 7000);
     function stop() {
+      if (regions) regions.current = [];
       clearTimeout(timeout);
       observer.disconnect();
       port1.close();
@@ -165,6 +186,11 @@ export function LiveLayout({ layout, values, onReady }: Props) {
       state.current.onReady?.(false);
     }
     port1.onmessage = ({ data }) => {
+      if (regions && Array.isArray(data?.regions)) {
+        regions.current = data.regions.slice(0, 1024).filter((box: LayoutRegion) => box && layout.ids.includes(box.id) &&
+          [box.x, box.y, box.width, box.height].every(Number.isFinite) && box.width > 0 && box.height > 0);
+        return;
+      }
       if (data !== true) return fail();
       clearTimeout(timeout);
       frame.style.opacity = "1";
@@ -176,13 +202,13 @@ export function LiveLayout({ layout, values, onReady }: Props) {
       if (!frame.isConnected || !frame.contentWindow) return;
       frame.contentWindow.postMessage(null, "*", [port2]);
       send.current = port1;
-      port1.postMessage({ layout, values: state.current.values });
+      port1.postMessage({ layout, values: state.current.values, measure: !!regions });
     }, { once: true });
     frame.srcdoc = shell();
     host.appendChild(frame);
     resize();
     return stop;
-  }, [layout]);
+  }, [layout, regions]);
   useLayoutEffect(() => {
     state.current = { onReady, values };
     send.current?.postMessage({ values });

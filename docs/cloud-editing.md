@@ -8,7 +8,11 @@ Use a supported personal GitHub project on a deployment with cloud editing enabl
 
 ## Play with the app
 
-Already seeing the live app and sliders? Start dragging. You don't need to choose another file.
+Already seeing the live app and sliders? Drag a detail in **Tune**. Where Studio has evidence of a match, the first drag selects nearby controls. Tap to see the selection before changing anything. Use the arrow keys and Enter on the preview to pick a point with the keyboard. Escape cancels a drag.
+
+On supported layouts Studio measures the elements attached to controls. On drawings it estimates which controls changed nearby pixels in the starting frame. These hints can miss moving objects. Check the axis labels, choose your own or clear the point to start again. On a seekable artwork, pause to pin an instant. After rotating a camera, use **Restart view** before pointing again.
+
+Choose **Ask** at a point and write what you want to explore. **Save & share** saves your edits and shares the note, location and relevant settings with your connected agent. Ask it to “try another version at my pin” in chat. You can keep tuning while it works.
 
 - **Play** can appear on the first preview of a supported drawing. For some Vite apps Studio follows local imports from the home page to suggest a drawing file. Review it or select **Choose another file**. A suggestion alone shares nothing with your agent.
 - **Play or redesign** opens the file picker when Studio needs help. Look for the code that draws what you see, or the stylesheet that controls it. Choose **Discover controls**. Leave the brief blank if you like.
@@ -18,14 +22,14 @@ In a live app, check the mode above the preview before dragging. Available modes
 
 | Mode | Drag to… | Try this |
 | --- | --- | --- |
-| **Tune** | Change the two selected controls. | Pick a different axis, or move one slider. Hold **Original** to compare. |
+| **Tune** | Adjust one or two controls. | Pick a different axis or move one slider. Hold **Original** to compare where available. |
 | **Pan** | Move the preview without editing it. | Scroll or pinch to zoom. **Fit** recenters the preview. |
 | **Orbit** | Rotate a scene that supports camera gestures. | Scroll or pinch to move closer. **Restart view** restarts the preview with your current settings. |
 
 ### Save a version
 
-- **Capture** (C) saves your settings as a moment while you keep playing. Wait for confirmation before refreshing. Camera and pan positions are temporary, and motion may restart.
-- **Apply & exit** brings your settings back to the cloud idea. Your GitHub files stay untouched.
+- **Capture** (C) saves your settings, point and axes as a moment while you keep playing. Wait for confirmation before refreshing. Supported previews remember pan and zoom. Orbit is temporary and motion may restart.
+- **Save & exit** brings your adjustments back to the cloud idea. Your GitHub files stay untouched.
 - Under **Captures**, choose **Restore** to return to a moment or **Make a copy** to explore separately.
 
 ## Redesign a screen

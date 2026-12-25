@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Camera, Check, LoaderCircle, Pause, Play, Redo2, RotateCcw, Undo2 } from "lucide-react";
-import { LiveLayout } from "@/lib/cloud/layout-live/LiveLayout";
+import { LiveLayout, type LayoutRegion } from "@/lib/cloud/layout-live/LiveLayout";
 import type { InstrumentProgram } from "@/lib/cloud/instrument/types";
 import type { LiveSurface } from "@/lib/cloud/live";
 import { isPreviewView, type PreviewView } from "@/lib/cloud/preview-view";
-import type { CloudCapture, CloudOption, CloudResponse, CloudSession, CloudValue } from "@/lib/cloud/types";
+import type { CloudCapture, CloudOption, CloudResponse, CloudSession, CloudValue, PlayAnnotation, PlayFocus } from "@/lib/cloud/types";
 import { MomentStrip, quickName } from "./Captures";
 import { ModePicker, NavigationBar, NavigationSurface, useNavigation } from "./PreviewNavigation";
-import { AdaptiveActions, AdaptiveViewport, DragSurface } from "./AdaptivePlay";
+import { AdaptiveActions, AdaptiveViewport, DragSurface, type Spot } from "./AdaptivePlay";
+import { axesFor, nearby, PlayPoint, sourcePoint } from "./PlayPoint";
 import { startInstrument, type LiveTick } from "./instrument-host";
 import { Slider, type Change } from "./Preview";
 import type { Send } from "./useCloudSession";
@@ -25,9 +26,9 @@ type Props = {
 
 // Only recalling a capture moves the view with undo. Ordinary navigation
 // and adjustments stay independent, including while a capture is saving.
-type Step = LiveTick & { framing?: { before: PreviewView; after?: PreviewView } };
+type Step = LiveTick & { framing?: { before: PreviewView; after?: PreviewView; prior?: PlayFocus; next?: PlayFocus } };
 type Adjustments = { index: number; items: Step[] };
-type Comparison = { id: string; previous: Adjustments; view?: PreviewView; dirty: boolean };
+type Comparison = { id: string; previous: Adjustments; view?: PreviewView; focus?: PlayFocus; dirty: boolean };
 
 function append(history: Adjustments, tick: Step) {
   const items = [...history.items.slice(0, history.index + 1), tick].slice(-60);
@@ -129,7 +130,8 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
   const [gesture, setGesture] = useState<Change>();
   const [shaping, shape] = useState<CloudValue[]>();
   const [showOriginal, compare] = useState(false);
-  const [axes, setAxes] = useState(() => supported.length > 1 ? [0, 1] : [0]);
+  const [focus, setFocus] = useState(initial.playFocus);
+  const layoutRegions = useRef<LayoutRegion[]>([]);
   // Keep the viewport pinned even if a different device switches the option.
   const [size] = useState(() => ({ width: data.frame?.width ?? 1280, height: data.frame?.height ?? 800 }));
   const [playing, setPlaying] = useState(() => !!program && !initial.reducedMotion && !initial.runtime &&
@@ -140,7 +142,8 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
   const [name, setName] = useState("");
   const [last, setLast] = useState<string>();
   const [savingTime, setSavingTime] = useState<number>();
-  const [saving, setSaving] = useState<"apply" | "capture" | "branch">();
+  const [saving, setSaving] = useState<"apply" | "capture" | "branch" | "pin">();
+  const [pinned, setPinned] = useState(false);
   const [leavingWithDraft, setLeavingWithDraft] = useState(false);
   const discard = useRef<HTMLDialogElement>(null);
   const readout = useRef<HTMLOutputElement>(null);
@@ -159,6 +162,37 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
   const full = (data.captures?.length ?? 0) >= 12;
   const freeze = saving === "apply" || saving === "branch";
   const knobs = source.controls.filter(c => supported.includes(c.id));
+  const axes = axesFor(knobs, focus);
+  const target = focus?.point;
+  const canPoint = (!program || (seekable && !playing)) && !nav.rotated;
+  const view = nav.snapshot();
+  const newIdeas = session.options.filter(o => o.id !== activeId && !initial.options.some(i => i.id === o.id)).length;
+  function localControls(p: Spot) {
+    const xy = sourcePoint(p, view, size);
+    if (!xy) return;
+    const ids = nearby(live, xy, size, layoutRegions.current).filter(id => knobs.some(c => c.id === id));
+    return { point: xy, axes: ids.slice(0, 2) };
+  }
+  function pick(p: Spot) {
+    const choice = localControls(p);
+    setPinned(false);
+    if (!choice) return setFocus(undefined);
+    setFocus(choice.axes.length ? choice : { point: choice.point, axes: axes.map(i => knobs[i].id) });
+  }
+  function hint(p: Spot) {
+    const id = localControls(p)?.axes[0];
+    return knobs.find(c => c.id === id)?.label;
+  }
+  // On the first drag use the controls under the pointer. A deliberate
+  // selection then stays put, so repeated drags can start anywhere.
+  function at(p: Spot) {
+    const choice = localControls(p);
+    if (!choice?.axes.length) return;
+    setFocus(choice);
+    return choice.axes.map(id => knobs.find(c => c.id === id)!);
+  }
+  const nearbyIds = target && canPoint && !shaping ? nearby(live, target, size, layoutRegions.current) : [];
+  const labels = axes.map(i => knobs[i]).filter(c => nearbyIds.includes(c.id));
   const canRecall = readyToPlay && !freeze && !shaping && !showOriginal && !gesture;
   const moments = conflict ? [] : data.captures?.filter(item => item.optionId === activeId &&
     item.baseSha === initial.baseSha && item.route === initial.route && item.theme === initial.theme &&
@@ -206,9 +240,15 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
     setTime(undefined);
     setComparison(undefined);
     const framing = history.items[Math.max(index, history.index)].framing;
-    if (framing) nav.restore(index < history.index ? framing.before : framing.after);
+    if (framing) {
+      if (adaptive) nav.restore(index < history.index ? framing.before : framing.after);
+      setFocus(index < history.index ? framing.prior : framing.next);
+    }
     setHistory({ ...history, index });
-    if (seekable) setPlaying(false);
+    if (seekable) {
+      if (!framing && history.items[index].timeMs !== clock) clearTimedPoint();
+      setPlaying(false);
+    }
   }
   function recall(c?: CloudCapture) {
     if (!canRecall || (c && (conflict || !moments.includes(c)))) return;
@@ -217,6 +257,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
     if (!c) {
       if (!comparison) return;
       if (adaptive) nav.restore(comparison.view);
+      setFocus(comparison.focus);
       setHistory(comparison.previous);
       setComparison(undefined);
       return;
@@ -230,11 +271,13 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
       previous = { ...history, items };
     }
     const view = comparison?.view ?? (adaptive ? nav.snapshot() : undefined);
-    setComparison({ id: c.id, previous, view, dirty: comparison?.dirty ?? changed });
+    const prior = comparison ? comparison.focus : focus;
+    setComparison({ id: c.id, previous, focus: prior, view, dirty: comparison?.dirty ?? changed });
+    setFocus(c.focus);
     if (adaptive) nav.restore(c.view);
     setHistory(append(previous, {
       values: c.values, timeMs: c.runtime?.timeMs ?? program?.timeMs ?? 0,
-      framing: view && { before: view, after: c.view },
+      framing: { before: view ?? nav.snapshot(), after: c.view, prior, next: c.focus },
     }));
   }
   async function branch() {
@@ -249,13 +292,17 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
       }
     } finally { setSaving(undefined); }
   }
+  function clearTimedPoint() {
+    setFocus(current => current?.point ? { axes: current.axes } : current);
+  }
   function toggle() {
-    if (!program || !readyToPlay || freeze) return;
+    if (!program || !readyToPlay || freeze || shaping) return;
     if (playing && seekable) record({ values, timeMs: shown.current.timeMs });
+    if (!playing && seekable) clearTimedPoint();
     setPlaying(!playing);
   }
   function back(saveDraft = false) {
-    if (busy) return;
+    if (busy || shaping) return;
     if (saveDraft && changed && !comparison?.dirty) return void save(false);
     if (unsaved) {
       setLeavingWithDraft(saveDraft && changed);
@@ -263,9 +310,9 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
     }
     else close();
   }
-  async function save(capture: boolean) {
-    if (blocked || (capture && full)) return;
-    if (!capture && !changed) { close(); return; }
+  async function save(capture: boolean, annotation?: PlayAnnotation) {
+    if (blocked || (capture ? full : shaping || gesture)) return false;
+    if (!capture && !changed && !annotation) { close(); return true; }
     // Latch the controls and a paused seek at the click. A slow GPU can
     // still be acknowledging the preceding values. Only a running clock
     // comes from the last displayed frame. Later gestures stay local.
@@ -275,24 +322,29 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
       values: snapshot.values,
       ...(seekable ? { runtime: { timeMs } } : {}),
       ...(adaptive ? { view: nav.snapshot() } : {}),
+      focus: focus && (nav.rotated || playing) ? { axes: focus.axes } : focus ?? null,
     };
     const title = name.trim() || quickName(data);
     setLast(undefined);
     setSavingTime(capture && seekable ? timeMs : undefined);
-    setSaving(capture ? "capture" : "apply");
+    setSaving(capture ? "capture" : annotation ? "pin" : "apply");
+    setPinned(false);
     try {
       const ok = await send(capture ? { action: "capture", name: title, ...input }
-        : { action: "tune_many", ...input }, session.revision);
+        : { action: "tune_many", annotation, ...input }, session.revision);
       if (ok) {
         markSaved({ values: snapshot.values, timeMs });
-        if (!capture) close();
+        if (annotation) setPinned(true);
+        else if (!capture) close();
         else { setLast(seekable ? title + " · " + seconds(timeMs) : title); setName(""); }
       }
+      return ok;
     } finally { setSaving(undefined); }
   }
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || discard.current?.open || e.repeat || e.altKey || e.target instanceof HTMLSelectElement ||
+      if (e.defaultPrevented || discard.current?.open || e.repeat || e.altKey || (e.target instanceof Element && e.target.closest("dialog")) ||
+          e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement ||
           (e.target instanceof HTMLInputElement && e.target.type !== "range")) return;
       if (e.metaKey || e.ctrlKey) {
         if (e.key.toLowerCase() !== "z") return;
@@ -303,7 +355,9 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
       } else if (e.code === "Space" && program && !(e.target instanceof HTMLButtonElement)) {
         e.preventDefault(); toggle();
       } else if (e.key === "Escape" && !(e.target instanceof HTMLInputElement)) {
-        if (comparison) recall();
+        if (shaping) return;
+        if (target) setFocus(undefined);
+        else if (comparison) recall();
         else back();
       }
     };
@@ -312,14 +366,14 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
   });
 
   const gestures = { values, preview: shape, shaping: !!shaping, disabled: !readyToPlay || freeze || !!gesture,
-    commit: (next: CloudValue[]) => record({ values: next, timeMs: clock }) };
+    commit: (next: CloudValue[]) => record({ values: next, timeMs: seekable && playing ? shown.current.timeMs : clock }) };
   return <main className={"ce-root ce-player editor-shell" + (adaptive ? " ce-adaptive" : "")}
     data-testid="live-player" data-state={status} data-revision={session.revision}
     data-editor-theme={session.theme}>
     <header className="ce-header">
       <div className="ce-panel ce-row ce-player-title">
-        <button aria-label="Back to ideas" title="Back to ideas" disabled={busy} onClick={() => back()}><ArrowLeft size={16} /></button>
-        <span className="ce-cut">Draft · {option?.title ?? source.title}</span>
+        <button aria-label="Back to ideas" title="Back to ideas" disabled={busy || !!shaping} onClick={() => back()}><ArrowLeft size={16} /></button>
+        <span className="ce-cut" role="status">{newIdeas ? newIdeas + (newIdeas === 1 ? " new idea" : " new ideas") + " · Back to compare" : option?.title ?? source.title}</span>
       </div>
       <div className="ce-panel ce-actions">
         <button title="Undo adjustment" aria-label="Undo adjustment" disabled={freeze || !!shaping || showOriginal || history.index === 0}
@@ -339,6 +393,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
           <span>Live view stopped. Your adjustments are still here.</span>
           <button type="button" className="ce-text-button" disabled={busy} onClick={() => {
             ready("opening");
+            nav.resetCamera();
             restart(n => n + 1);
           }}>Retry live view</button>
         </> : error}
@@ -347,7 +402,8 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
       <section className="ce-workspace" aria-label="Play">
         <div className="ce-caption ce-row">
           <span className="ce-row ce-cut"><span className="ce-status-light" data-on={readyToPlay} />
-            {readyToPlay ? (adaptive ? showOriginal ? "Original" : "Live app" : program ? "Live artwork" : "Live layout") :
+            {readyToPlay ? (showOriginal ? "Original" : program ? (canPoint ? "Tap to pin · Drag to tune" : "Drag to tune") : nav.mode !== "Tune" ? "Live app" :
+              nav.rotated ? "Drag to tune" : target ? "Drag to tune" : "Tap a detail · Drag to tune") :
               status === "error" ? "Preview stopped" : "Starting…"}
           </span>
           {adaptive && <ModePicker nav={nav} orbit={orbit} disabled={blocked || !!shaping || !!gesture} />}
@@ -359,28 +415,36 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
             {live.kind === "adaptive" ?
               <AdaptiveViewport key={attempt} cameraRef={nav.camera} tuneRef={tuneRef} transform={nav.transform} live={live} showOriginal={showOriginal} values={values} {...size}
                 ready={() => ready("ready")} failed={stopped} />
-              : live.kind === "layout" ? <LiveLayout key={attempt} layout={live.layout} values={values} onReady={ok => ready(ok ? "ready" : "error")} />
+              : live.kind === "layout" ? <LiveLayout key={attempt} regions={layoutRegions} layout={live.layout} values={values} onReady={ok => ready(ok ? "ready" : "error")} />
               : <Instrument key={attempt} program={live.program} tick={{ values, timeMs: clock }} playing={playing}
                   draw={draw} failed={stopped} />}
-            {adaptive && readyToPlay && !showOriginal && (nav.mode === "Tune"
-              ? <DragSurface {...gestures} tuneRef={tuneRef} x={knobs[axes[0]]} y={knobs[axes[1]]} />
+            {readyToPlay && !showOriginal && !!knobs.length && (nav.mode === "Tune"
+              ? <DragSurface {...gestures} tuneRef={tuneRef} x={knobs[axes[0]]} y={knobs[axes[1]]}
+                  pick={canPoint ? pick : undefined}
+                  at={canPoint && !focus && !program ? at : undefined}
+                  hint={canPoint && !focus && !program ? hint : undefined} />
               : !freeze && <NavigationSurface key={nav.mode} nav={nav} />)}
+            {target && canPoint && readyToPlay && nav.mode === "Tune" && !showOriginal && !shaping &&
+              <PlayPoint key={target.join()} point={target} view={view} size={size} labels={labels} blocked={!!blocked || !!comparison || !!gesture}
+                instant={seekable ? seconds(clock) : undefined}
+                clear={() => setFocus(undefined)} pin={a => save(false, a)} error={error} />}
             {!readyToPlay && sameSurface && data.frame?.image.startsWith("data:image/png;base64,") &&
               // eslint-disable-next-line @next/next/no-img-element -- Last sealed runner still until live pixels are ready.
               <img alt="Last saved preview" src={data.frame.image} />}
           </div>
         </div>
-        {adaptive && (nav.mode === "Tune"
-          ? <AdaptiveActions {...gestures} controls={knobs} axes={axes} setAxes={setAxes} compare={compare} />
+        {!!knobs.length && (nav.mode === "Tune"
+          ? <AdaptiveActions {...gestures} controls={knobs} axes={axes}
+              setAxes={next => setFocus({ point: target, axes: next.map(i => knobs[i].id) })} compare={adaptive ? compare : undefined} />
           : <NavigationBar nav={nav} disabled={!readyToPlay || freeze}
-              restart={() => { ready("opening"); restart(n => n + 1); }} />)}
+              restart={() => { nav.resetCamera(); ready("opening"); restart(n => n + 1); }} />)}
         {program && <div className="ce-transport ce-panel ce-row">
           <button onClick={toggle} disabled={!readyToPlay || freeze} aria-label={playing ? "Pause artwork" : "Play artwork"}>
             {playing ? <Pause size={15} /> : <Play size={15} />}
           </button>
           {seekable && <input ref={playhead} type="range" min="0" max={Math.max(30000, first.timeMs + 15000)}
             disabled={!readyToPlay || freeze} defaultValue={first.timeMs} step="1" aria-label="Playhead in milliseconds"
-            onChange={e => { setPlaying(false); setTime(e.currentTarget.valueAsNumber); }}
+            onChange={e => { setPlaying(false); clearTimedPoint(); setTime(e.currentTarget.valueAsNumber); }}
             onPointerUp={e => record({ values, timeMs: e.currentTarget.valueAsNumber })}
             onKeyUp={e => { if (/^(Arrow|Page|Home|End)/.test(e.key)) record({ values, timeMs: e.currentTarget.valueAsNumber }); }}
             onBlur={e => { if (time !== undefined) record({ values, timeMs: e.currentTarget.valueAsNumber }); }} />}
@@ -419,6 +483,8 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
           <p role="status" className="ce-row">
             {saving === "capture" ? (savingTime === undefined ? "Saving in the cloud. Keep playing."
               : <>Saving {seconds(savingTime)}. Keep playing.</>)
+              : saving === "pin" ? "Saving your note…"
+              : pinned && target && !changed ? "Note saved. Ask your agent to explore this point."
               : saving === "branch" ? "Checking the saved image before making a copy…"
               : selected && session.options.length >= 24 ? "All 24 ideas are in use. You can still compare moments."
               : selected ? "Branch to edit a copy. The original stays in Ideas."

@@ -252,6 +252,28 @@ async function journey() {
     const settings = () => Promise.all(controls.map(async ({ id }) => ({ id, value: Number(await knob(id).inputValue()) })));
     const a = knob(checkout ? "layer1-distortion" : "turbulence");
     const b = knob(checkout ? "layer1-speed" : "gravity");
+    const pad = (await ui("live-surface-drag").boundingBox())!;
+    const prior = await settings();
+    await page.mouse.click(pad.x + pad.width * .4, pad.y + pad.height * .6);
+    await ui("play-target").waitFor();
+    assert.match(await ui("play-target").innerText(), /1\.000 s/);
+    await button("Add note for agent").click();
+    await page.getByLabel("Request for your agent").fill("Keep this motion");
+    await shot("02-note");
+    await page.keyboard.press("Escape");
+    await button("Clear point").click();
+    await page.mouse.move(pad.x + pad.width * .4, pad.y + pad.height * .6);
+    await page.mouse.down();
+    await page.mouse.move(pad.x + pad.width * .75, pad.y + pad.height * .3, { steps: 10 });
+    await page.mouse.up();
+    const dragged = await settings();
+    assert.notDeepEqual(dragged.slice(0, 2), prior.slice(0, 2));
+    assert.deepEqual(dragged.slice(2), prior.slice(2));
+    await shot("02-drag");
+    await button("Undo adjustment").click();
+    assert.deepEqual(await settings(), prior);
+    assert.deepEqual(writes, [...expected, "play"]);
+    assert.equal(renders, start);
     for (let i = 0; i < 4; i++) {
       await a.press("Home"); await a.press("End");
       await b.press("End"); await b.press("Home");

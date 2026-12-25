@@ -32,7 +32,9 @@ export async function proveAdaptiveRuntime(page: Page) {
     return () => { observer.disconnect(); return readings; };
   });
   const area = (await page.getByTestId("live-surface-drag").boundingBox())!;
-  const x = area.x + area.width / 2, y = area.y + area.height / 2;
+  // The discs can move into the center, so it now selects Spread. Start
+  // at the checked empty patch (640, 600) to exercise both default axes.
+  const x = area.x + area.width / 2, y = area.y + area.height * .75;
   await page.mouse.move(x, y);
   await page.mouse.down();
   assert(await wander.isDisabled());

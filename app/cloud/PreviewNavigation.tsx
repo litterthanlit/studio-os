@@ -10,7 +10,7 @@ const clamp = (n: number, max: number) => Math.max(-max, Math.min(max, n));
 const home = { x: 0, y: 0, scale: 1 };
 
 const hints = {
-  Tune: "Drag to change the selected controls",
+  Tune: "Tap a detail to find controls. Drag to tune.",
   Pan: "Move and zoom the preview. Captures save this view.",
   Orbit: "Rotate the app’s camera. Orbit is temporary.",
 };
@@ -23,6 +23,7 @@ export function useNavigation(initial?: PreviewView) {
   const latest = useRef(view);
   const frame = useRef<number | null>(null);
   const camera = useRef<((move: CameraMove) => void) | null>(null);
+  const [rotated, setRotated] = useState(false);
   const orbit = mode === "Orbit";
   useLayoutEffect(() => () => {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -45,13 +46,13 @@ export function useNavigation(initial?: PreviewView) {
   }
   function move(dx: number, dy: number) {
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
-    if (orbit) return camera.current?.({ kind: "drag", x: dx, y: dy });
+    if (orbit) { setRotated(true); return camera.current?.({ kind: "drag", x: dx, y: dy }); }
     const v = latest.current;
     pan(v.x + dx, v.y + dy, v.scale);
   }
   function zoom(delta: number, x = 0, y = 0) {
     if (!Number.isFinite(delta) || !Number.isFinite(x) || !Number.isFinite(y)) return;
-    if (orbit) return camera.current?.({ kind: "zoom", delta });
+    if (orbit) { setRotated(true); return camera.current?.({ kind: "zoom", delta }); }
     const v = latest.current;
     const scale = Math.max(minPreviewScale, Math.min(maxPreviewScale, v.scale * Math.exp(-delta / 450)));
     if (scale === v.scale) return;
@@ -59,7 +60,7 @@ export function useNavigation(initial?: PreviewView) {
     pan(x + (v.x - x) * ratio, y + (v.y - y) * ratio, scale);
   }
   const transform = `translate(${view.x * 100}%,${view.y * 100}%) scale(${view.scale})`;
-  return { mode, change, move, zoom, transform, camera, scale: view.scale,
+  return { mode, change, move, zoom, transform, camera, rotated, resetCamera: () => setRotated(false), scale: view.scale,
     fit: () => restore(), snapshot: () => ({ ...latest.current }), restore };
 }
 type Navigation = ReturnType<typeof useNavigation>;

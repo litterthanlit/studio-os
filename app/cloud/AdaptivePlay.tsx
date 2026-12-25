@@ -76,14 +76,27 @@ export function AdaptiveViewport({ live, values, showOriginal, width, height, re
 type Sample = Pick<PointerEvent, "clientX" | "clientY" | "timeStamp">;
 type Drag = {
   pointer: number; start: CloudValue[]; x: number; y: number; distance: number;
-  frame?: number; pending?: Sample;
+  horizontal: CloudControl; vertical?: CloudControl;
+  frame?: number; pending?: Sample; moved?: boolean;
 };
 
-export function DragSurface({ disabled, shaping, values, preview, commit, x, y, tuneRef }: Tune & {
+export type Spot = { x: number; y: number };
+function position(e: PointerEvent<HTMLDivElement>): Spot {
+  const rect = e.currentTarget.getBoundingClientRect();
+  return { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height };
+}
+export function DragSurface({ disabled, shaping, values, preview, commit, x, y, tuneRef, pick, hint, at }: Tune & {
   x: CloudControl; y?: CloudControl; tuneRef: TuneRef;
+  pick?: (p: Spot) => void; hint?: (p: Spot) => string | undefined;
+  at?: (p: Spot) => CloudControl[] | undefined;
 }) {
   const drag = useRef<Drag | null>(null);
+  const [cursor, setCursor] = useState<Spot>();
+  const [hover, setHover] = useState<Spot>();
+  const spot = cursor ?? hover;
+  const caption = spot && hint?.(spot);
   function tune(d: Drag, sample: Sample) {
+    const { horizontal: x, vertical: y } = d;
     return d.start.map(c => {
       const axis = c.id === x.id ? x : c.id === y?.id ? y : undefined;
       if (!axis) return c;
@@ -97,10 +110,16 @@ export function DragSurface({ disabled, shaping, values, preview, commit, x, y, 
     tuneRef.current?.(final);
     preview();
   }, [preview, tuneRef]);
-  function finish(e: PointerEvent, save: boolean) {
+  function finish(e: PointerEvent<HTMLDivElement>, save: boolean) {
     const d = drag.current;
     if (!d || d.pointer !== e.pointerId) return;
     if (!save || disabled) return end(d, d.start);
+    if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) {
+      drag.current = null;
+      preview();
+      pick?.(position(e));
+      return;
+    }
     const next = tune(d, e);
     end(d, next);
     commit(next);
@@ -108,23 +127,64 @@ export function DragSurface({ disabled, shaping, values, preview, commit, x, y, 
   useLayoutEffect(() => {
     if (disabled) return;
     const cancel = () => { if (drag.current) end(drag.current, drag.current.start); };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !drag.current) return;
+      e.preventDefault();
+      cancel();
+    };
+    window.addEventListener("keydown", escape, true);
     window.addEventListener("blur", cancel);
-    return () => { window.removeEventListener("blur", cancel); cancel(); };
+    document.addEventListener("visibilitychange", cancel);
+    return () => {
+      window.removeEventListener("blur", cancel);
+      window.removeEventListener("keydown", escape, true);
+      document.removeEventListener("visibilitychange", cancel);
+      cancel();
+    };
   }, [disabled, end]);
-  return <div className="ce-gesture" data-testid="live-surface-drag" aria-hidden
+  return <div className={"ce-gesture " + styles.surface} data-testid="live-surface-drag"
+    tabIndex={pick && !disabled ? 0 : undefined} role="group"
+    aria-label={pick ? "Point with arrow keys. Press Enter to select nearby controls." : "Drag to tune"}
+    onBlur={() => setCursor(undefined)}
+    onKeyDown={e => {
+      if (!pick || disabled || shaping || e.metaKey || e.ctrlKey || e.altKey) return;
+      const step = e.shiftKey ? .01 : .05;
+      const { x, y } = cursor ?? { x: .5, y: .5 };
+      if (e.key === "Enter" || e.key === " ") {
+        pick({ x, y });
+        setCursor(undefined);
+      } else if (e.key === "ArrowLeft") setCursor({ x: Math.max(0, x - step), y });
+      else if (e.key === "ArrowRight") setCursor({ x: Math.min(1, x + step), y });
+      else if (e.key === "ArrowUp") setCursor({ x, y: Math.max(0, y - step) });
+      else if (e.key === "ArrowDown") setCursor({ x, y: Math.min(1, y + step) });
+      else return;
+      e.preventDefault();
+    }}
     onPointerDown={(e) => {
       if (disabled || shaping || e.button !== 0 || drag.current) return;
       const rect = e.currentTarget.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
+      setHover(undefined);
+      setCursor(undefined);
       e.currentTarget.setPointerCapture(e.pointerId);
-      drag.current = { pointer: e.pointerId, start: values,
+      const local = at?.(position(e));
+      const horizontal = local?.[0] ?? x;
+      const vertical = local ? local[1] : y;
+      drag.current = { pointer: e.pointerId, start: values, horizontal, vertical,
         x: e.clientX, y: e.clientY, distance: Math.min(340, rect.width / 2, rect.height / 1.5) };
       // Claim the axes before a second finger can switch them or start Wander.
       preview(values);
     }}
+    onPointerLeave={() => setHover(undefined)}
     onPointerMove={(e) => {
       const d = drag.current;
+      if (!d && hint && !disabled && !shaping && e.pointerType === "mouse" && !e.buttons) {
+        setHover(position(e));
+        return;
+      }
       if (!d || d.pointer !== e.pointerId || disabled) return;
+      if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) return;
+      d.moved = true;
       d.pending = { clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp };
       if (d.frame !== undefined) return;
       // Respond to the first move immediately. Until the next paint only
@@ -143,7 +203,12 @@ export function DragSurface({ disabled, shaping, values, preview, commit, x, y, 
     }}
     onPointerUp={e => finish(e, true)}
     onPointerCancel={e => finish(e, false)}
-    onLostPointerCapture={e => finish(e, false)} />;
+    onLostPointerCapture={e => finish(e, false)}>
+    {spot && !disabled && !shaping && (cursor || caption) && <div className={styles.marker}
+      style={{ left: spot.x * 100 + "%", top: spot.y * 100 + "%" }}>
+      {caption && <span className={styles.tooltip} data-left={spot.x > .5} data-up={spot.y > .7}>{caption}</span>}
+    </div>}
+  </div>;
 }
 
 // Mouse, touch and keyboard use the same momentary controls. Losing the
@@ -197,7 +262,7 @@ function Hold({ kind, disabled, begin, end }: {
 }
 
 export function AdaptiveActions({ controls, axes, setAxes, disabled, shaping, values, preview, commit, compare }: Tune & {
-  controls: CloudControl[]; axes: number[]; setAxes: (next: number[]) => void; compare: (on: boolean) => void;
+  controls: CloudControl[]; axes: number[]; setAxes: (next: number[]) => void; compare?: (on: boolean) => void;
 }) {
   const drift = useRef<CloudValue[] | undefined>(undefined);
   const animation = useRef(0);
@@ -233,12 +298,12 @@ export function AdaptiveActions({ controls, axes, setAxes, disabled, shaping, va
     if (drift.current && !disabled) commit(drift.current);
     drift.current = undefined;
   }
-  return <div className={"ce-axes ce-row ce-panel " + styles.axes}>
+  return <div className={"ce-axes ce-row ce-panel " + styles.axes} data-compact={!compare}>
     <span>Drag</span>
     {axes.map((index, i) => <label key={i} className="ce-row">
       {i ? <ArrowUpDown size={14} /> : <ArrowLeftRight size={14} />}
       <select aria-label={(i ? "Vertical" : "Horizontal") + " drag control"} value={index} title={controls[index].label}
-        disabled={disabled || shaping || !!holding || axes.length === 1}
+        disabled={disabled || shaping || !!holding || controls.length === 1}
         onChange={e => {
           const choice = Number(e.target.value);
           setAxes(axes.map((a, n) => n === i ? choice : a === choice ? index : a));
@@ -246,9 +311,9 @@ export function AdaptiveActions({ controls, axes, setAxes, disabled, shaping, va
         {controls.map((c, n) => <option key={c.id} value={n}>{c.label}</option>)}
       </select>
     </label>)}
-    <span>Hold</span>
+    {compare && <><span>Hold</span>
     <Hold kind="original" disabled={disabled || dragging || holding === "wander"}
       begin={() => { hold("original"); compare(true); }} end={() => { hold(undefined); compare(false); }} />
-    <Hold kind="wander" disabled={disabled || dragging || holding === "original"} begin={wander} end={finish} />
+    <Hold kind="wander" disabled={disabled || dragging || holding === "original"} begin={wander} end={finish} /></>}
   </div>;
 }

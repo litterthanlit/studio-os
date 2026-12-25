@@ -186,6 +186,26 @@ async function run() {
     assert.equal(renders, 3);
     const size = screen("cloud-control-size");
     const gap = screen("cloud-control-gap");
+    const pad = (await screen("live-surface-drag").boundingBox())!;
+    const location = await mirror.locator(heading).evaluate(h => {
+      const rect = h.getBoundingClientRect();
+      return [(rect.x + rect.width * .3) / innerWidth, (rect.y + rect.height / 2) / innerHeight];
+    });
+    const px = pad.x + pad.width * location[0], py = pad.y + pad.height * location[1];
+    await page.mouse.click(px, py);
+    await screen("play-target").waitFor();
+    assert.match(await screen("play-target").innerText(), /Headline size/);
+    assert.equal(await size.inputValue(), "64");
+    await page.mouse.down();
+    await page.mouse.move(px + 95, py, { steps: 6 });
+    await page.mouse.up();
+    await mirror.waitForFunction(sel => parseFloat(getComputedStyle(document.querySelector(sel)!).fontSize) > 64, heading);
+    assert.equal(await gap.inputValue(), "18");
+    await shot("01-point");
+    await page.getByRole("button", { name: "Clear point" }).click();
+    await page.getByRole("button", { name: "Undo adjustment" }).click();
+    assert.equal(await size.inputValue(), "64");
+    assert.deepEqual(writes, ["play"]);
     // Adjust both controls repeatedly with no renderer call between gestures.
     for (let i = 0; i < 4; i++) {
       await size.press("Home"); await size.press("End");

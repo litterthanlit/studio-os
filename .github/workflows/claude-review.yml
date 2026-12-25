@@ -139,7 +139,7 @@ jobs:
             issues. Explain limitations in the summary. If you could not inspect
             enough of the change, use Incomplete. Return plain text fields without links or mentions.
           claude_args: >-
-            --model opus --max-turns 32 --permission-mode dontAsk --setting-sources user
+            --model opus --max-turns 64 --permission-mode dontAsk --setting-sources user
             --strict-mcp-config --tools "Read,Glob,Grep" --allowedTools "Read,Glob,Grep"
             --json-schema '{"type":"object","additionalProperties":false,"required":["verdict","summary","findings"],"properties":{"verdict":{"type":"string","enum":["Looks good to merge","Merge after fixes","Needs rework","Incomplete"]},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["path","anchor","priority","detail"],"properties":{"path":{"type":"string"},"anchor":{"type":"string"},"priority":{"type":"string","enum":["Must fix","Should fix"]},"detail":{"type":"string"}}}}}}'
 

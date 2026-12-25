@@ -179,6 +179,19 @@ jobs:
               if not isinstance(value, str) or not value.strip(): raise SystemExit("Empty review field")
               return re.sub(r"([\\`*_{}\[\]()<>#!|])", r"\\\1", " ".join(value.split())).replace("@", "＠")
 
+          def shorten(text, limit):
+              if len(text) <= limit: return text
+              prefix = text[:limit - 1]
+              # Keep escaped Markdown characters intact at the cut.
+              if (len(prefix) - len(prefix.rstrip("\\"))) % 2:
+                  prefix = prefix[:-1]
+              return prefix + "…"
+
+          def note(path, detail, line=None):
+              label = shorten(plain(path), 350) if path and path.strip() else "General"
+              if line is not None: label += f" L{line}"
+              return f"- {label} — {shorten(detail, 1400)}"
+
           result = json.loads(env["RESULT"])
           verdict = result["verdict"]
           if verdict not in ("Looks good to merge", "Merge after fixes", "Needs rework", "Incomplete"):
@@ -191,7 +204,7 @@ jobs:
               if not match or int(match[1]) > len(ranges): return None
               path, start, end = ranges[int(match[1]) - 1]
               line = int(match[2])
-              return line if path == f["path"] and start <= line <= end else None
+              return line if path == f.get("path") and start <= line <= end else None
 
           comments, notes = [], []
           for f in findings:
@@ -200,12 +213,12 @@ jobs:
               if verdict == "Looks good to merge" and f["priority"] == "Must fix":
                   raise SystemExit("Contradictory verdict")
               line = location(f)
-              detail = f"**{f['priority']}** — {plain(f['detail'])[:1400]}"
+              detail = f"**{f['priority']}** — {plain(f['detail'])}"
               if line is None:
-                  notes.append(f"- {plain(f['path'])[:350]} — {detail}")
+                  notes.append(note(f.get("path"), detail))
               else:
-                  comments.append(dict(path=f["path"], line=line, side="RIGHT", body=detail))
-          body = f"## Claude review · `{head}`\n**{verdict}**\n\n{plain(result['summary'])[:4000]}\n\nStatic review only. Tests were not run by Claude."
+                  comments.append(dict(path=f["path"], line=line, side="RIGHT", body=shorten(detail, 65536)))
+          body = f"## Claude review · `{head}`\n**{verdict}**\n\n{shorten(plain(result['summary']), 4000)}\n\nStatic review only. Tests were not run by Claude."
           if notes: body += "\n\n" + "\n".join(notes)
           def post(text, inline):
               pr = json.loads(subprocess.check_output(["gh", "api", endpoint]))
@@ -218,7 +231,7 @@ jobs:
           sent = post(body, comments)
           if sent.returncode and comments and "HTTP 422" in sent.stderr:
               # GitHub may omit parts of the diff. Retain the verified locations in the summary.
-              lines = [f"- {plain(c['path'])[:350]} L{c['line']} — {c['body']}" for c in comments]
+              lines = [note(c["path"], c["body"], c["line"]) for c in comments]
               sent = post(body + "\n\n" + "\n".join(lines), [])
           if sent.returncode: raise SystemExit("Could not post review. Check PR permissions and revision.")
           if verdict == "Incomplete": raise SystemExit("Incomplete review. See the PR for limitations.")

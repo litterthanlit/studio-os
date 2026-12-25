@@ -1,6 +1,7 @@
 import { parse } from "@babel/parser";
 import { posix } from "node:path";
 import type { CloudSession, RenderInput } from "../types";
+import { readDrawing, type Drawing } from "./drawing";
 import { inlineParts } from "./inline";
 import { staticEntry } from "../runner/static";
 
@@ -49,19 +50,18 @@ export function suggestDrawing(files: RenderInput["files"],
         styles.add(path);
       continue;
     }
+    let drawing: Drawing;
     try {
       const ast = parse(source, { sourceType: "module", plugins: ["typescript", "jsx"] });
       for (const item of ast.program.body) {
-        if (item.type !== "ImportDeclaration" && item.type !== "ExportAllDeclaration" && item.type !== "ExportNamedDeclaration") continue;
-        const spec = item.source?.value;
+        const spec = loads(item);
         if (spec && (spec.startsWith(".") || spec.startsWith("/"))) follow(path.slice(prefix.length), spec);
       }
+      drawing = readDrawing(ast.program);
     } catch { continue; }
     // Prefer actual drawing and shader math over a renderer's mount point.
-    const shader = /\b(?:gl_FragColor|gl_Position|ShaderMaterial|fragmentShader|vertexShader)\b/.test(source);
-    const paint = /\.(?:arc|fillRect|drawImage|lineTo|bezierCurveTo|drawArrays|drawElements)\s*\(/.test(source);
+    const { shader, paint, parameters } = drawing;
     if (!shader && !paint) continue;
-    const parameters = new Set(source.match(/\b(?:radius|spread|amplitude|density|scale|speed|angle|depth|gravity|drift|glow|strength|hue)\b/gi));
     if (session.route !== "/") {
       // On routed apps the home page's canvas may be unrelated to the
       // current screen. Require a matching, reachable page module.
@@ -76,4 +76,16 @@ export function suggestDrawing(files: RenderInput["files"],
   // Never break a drawing tie by offering a less relevant stylesheet.
   if (!top && session.route === "/" && styles.size === 1) return [...styles][0];
   return best;
+}
+
+type Statement = ReturnType<typeof parse>["program"]["body"][number];
+
+/** The module this statement loads when it runs. The build drops `import type` and braces that name only types. */
+function loads(item: Statement) {
+  if (item.type !== "ImportDeclaration" && item.type !== "ExportAllDeclaration" && item.type !== "ExportNamedDeclaration") return;
+  if ((item.type === "ImportDeclaration" ? item.importKind : item.exportKind) === "type") return;
+  const parts = item.type === "ExportAllDeclaration" ? [] : item.specifiers;
+  if (parts.length && parts.every(part => (part.type === "ImportSpecifier" && part.importKind === "type") ||
+      (part.type === "ExportSpecifier" && part.exportKind === "type"))) return;
+  return item.source?.value;
 }

@@ -12,6 +12,8 @@ export type Checkpoint = Pick<CloudSession, "activeId" | "draft" | "layout"> & {
   other?: { optionId: string; values: number[] };
 };
 export type CloudRecord = {
+  /** Receipt for the last owner Play save, committed atomically with its values. */
+  lastPlaySaveId?: string;
   // Signed, short-lived locator. Only the server can reopen the sandbox.
   previewTicket?: string;
   session: CloudSession;

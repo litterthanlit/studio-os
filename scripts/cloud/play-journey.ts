@@ -137,6 +137,8 @@ async function run() {
     const writes: string[] = [];
     const traffic: string[] = [];
     let offline = false;
+    let denied = 0;
+    let dropCapture = false;
     page.on("pageerror", e => errors.push(e.message));
     await page.route("**/*", async r => {
       const url = new URL(r.request().url());
@@ -144,12 +146,17 @@ async function run() {
       if (url.pathname === "/cloud") return r.fulfill({ contentType: "text/html", body: html });
       if (url.pathname !== "/api/cloud") { traffic.push(url.pathname); return r.abort(); }
       const body = r.request().postDataJSON();
+      if (denied && body.action === "status") return r.fulfill({ status: denied, json: { error: "Access interrupted" } });
       if (offline && body.action === "status") {
         return r.fulfill({ status: 503, json: { error: "Connection lost during Play" } });
       }
       try {
         if (!["status", "resume", "capture_image"].includes(body.action)) writes.push(body.action);
         const result = await cloudSession(services, body) as CloudResponse;
+        if (dropCapture && body.action === "capture") {
+          dropCapture = false;
+          return r.abort("connectionreset");
+        }
         if (body.action === "status" && body.revision === result.session.revision) return r.fulfill({status: 204});
         return r.fulfill({ json: body.action === "play" ? { ...result, live } : result });
       } catch (e) {
@@ -222,6 +229,12 @@ async function run() {
     await page.setViewportSize({ width: 390, height: 844 });
     await shot("03-phone");
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const reset = page.getByRole("button", { name: "Reset to opening values" });
+    assert(await reset.isVisible());
+    await reset.click();
+    assert.equal(await gap.inputValue(), "18");
+    await page.getByRole("button", { name: "Undo adjustment" }).click();
+    assert.equal(await gap.inputValue(), "48");
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByLabel("Moment name").fill("Room to breathe");
     await screen("live-capture").click();
@@ -317,6 +330,72 @@ async function run() {
     assert.equal(edited.session.options.at(-1)?.controls[1].value, 8);
     assert.equal(edited.session.approval, undefined);
     assert.equal(edited.session.draft, undefined);
+    if (!checkout) {
+      const wake = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      // While the pointer stays down, a new option arrives from a real MCP
+      // submission. The active option is unchanged. Release writes once.
+      const box = (await gap.boundingBox())!;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(box.x + box.width * .3, y);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * .75, y, { steps: 4 });
+      const held = await gap.inputValue();
+      assert.notEqual(held, "8");
+      const late = structuredClone(altered);
+      late.controls[0].value = 40;
+      late.controls[1].value = 42;
+      const submission = (await host.call("submit_cloud_options", { sessionId, revision: edited.session.revision,
+        options: [{ ...late, id: "late", title: "Late" }] })).data;
+      await wake();
+      await page.locator('[data-testid="cloud-editor"][data-revision="' + submission.revision + '"]').waitFor();
+      assert.equal(await gap.inputValue(), held);
+      await page.mouse.move(box.x + box.width * .85, y, { steps: 2 });
+      const released = await gap.inputValue();
+      assert.notEqual(released, held);
+      const requestCount = writes.length;
+      await page.mouse.up();
+      await stable();
+      const resumed = await owner({ action: "resume" });
+      assert.deepEqual(writes.slice(requestCount), ["tune"]);
+      assert.equal(resumed.session.options.find(o => o.id === edited.session.activeId)!.controls[1].value, Number(released));
+      assert(resumed.session.options.some(o => o.id === "late"));
+      await screen("cloud-play").click();
+      await screen("cloud-start-live").click();
+      await page.locator('[data-testid="live-player"][data-state="ready"]').waitFor();
+      await gap.press("End");
+      denied = 401;
+      await wake();
+      await page.getByRole("status").filter({ hasText: "Reconnecting to Studio." }).waitFor();
+      assert(!await gap.isVisible());
+      denied = 0;
+      await page.getByRole("button", { name: "Try again" }).click();
+      await gap.waitFor();
+      assert.equal(await gap.inputValue(), "48");
+      const beforeSave = writes.length;
+      dropCapture = true;
+      await page.getByLabel("Moment name").fill("Lost receipt");
+      await screen("live-capture").click();
+      await gap.press("ArrowLeft");
+      await page.getByText(/Saved Lost receipt in Studio/).waitFor();
+      assert.equal(await gap.inputValue(), "46");
+      assert(await screen("live-apply").isEnabled());
+      assert.deepEqual(writes.slice(beforeSave), ["capture"]);
+      const recovered = await owner({ action: "resume" });
+      assert.equal(recovered.captures?.filter(c => c.name === "Lost receipt").length, 1);
+      assert.equal(recovered.captures?.[0].values[1].value, 48);
+      assert(recovered.lastPlaySaveId);
+      assert(!JSON.stringify((await host.call("inspect_cloud_session", { sessionId })).data).includes(recovered.lastPlaySaveId));
+      await owner({ action: "tune", controlId: "gap", value: 8 });
+      await wake();
+      const download = page.getByRole("link", { name: "Download settings" });
+      await download.waitFor();
+      assert.equal(JSON.parse(decodeURIComponent((await download.getAttribute("href"))!.split(",")[1])).values[1].value, 46);
+      assert(await screen("live-apply").isDisabled());
+      denied = 403;
+      await wake();
+      await page.getByText("Access interrupted").waitFor();
+      assert.equal(await screen("live-player").count(), 0);
+    }
     assert.deepEqual(traffic, []);
     assert.deepEqual(errors, []);
     const stats = {

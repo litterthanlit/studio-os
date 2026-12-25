@@ -428,13 +428,11 @@
 .ce-axes label svg { color: var(--ed-text-muted); flex: none; }
 .ce-axes label select { margin: 0; padding-block: 2px; max-width: 128px; text-overflow: ellipsis; }
 .ce-axes button { touch-action: none; user-select: none; -webkit-touch-callout: none; }
-.ce-axes button[aria-pressed=true] { background: var(--ed-accent-tint); color: var(--accent); }
+.ce-axes button[aria-pressed=true] { background: var(--ed-accent-tint); color: var(--ed-text); }
 .ce-adaptive .ce-inspector {
-  display: grid; align-self: center; grid-template-columns: auto minmax(0, 1fr) clamp(248px, 24vw, 309px);
+  display: grid; align-self: center; grid-template-columns: minmax(0, 1fr) clamp(248px, 24vw, 309px);
   width: min(100%, 1350px); align-items: center; gap: 12px; padding: 10px; max-height: 34dvh;
 }
-.ce-adaptive .ce-heading { margin: 0; padding: 0; }
-.ce-adaptive .ce-heading h1 { display: none; }
 .ce-adaptive .ce-knobs { grid-template-columns: repeat(auto-fit, minmax(141px, 1fr)); gap: 5px; }
 .ce-adaptive .ce-slider { min-height: max(42px, var(--ce-hit)); padding-inline: 10px; }
 .ce-adaptive .ce-slider::after { content: ""; position: absolute; bottom: 0; left: 50%; width: 1px; height: 6px; background: var(--ed-text-muted); }
@@ -444,7 +442,6 @@
 @media (max-width: 900px) {
   .ce-adaptive .ce-inspector { display: flex; padding: 8px; align-items: stretch; gap: 8px; max-height: 36dvh; }
   .ce-adaptive .ce-player-save { order: -1; }
-  .ce-adaptive .ce-heading { display: none; }
   .ce-axes > span { display: none; }
   .ce-axes label select { width: 100%; }
   .ce-axes button { flex-shrink: 0; }
@@ -461,7 +458,7 @@
   .ce-adaptive .ce-axes { display: flex; flex-wrap: nowrap; width: auto; }
   .ce-adaptive .ce-axes label select { max-width: 108px; }
   .ce-adaptive .ce-axes button { padding-inline: 6px; }
-  .ce-adaptive .ce-axes button svg { display: none; }
+  .ce-adaptive .ce-axes:not(.ce-navigation) button svg { display: none; }
   .ce-adaptive .ce-knobs { display: flex; overflow-x: auto; min-height: var(--ce-hit); flex-shrink: 0; }
   .ce-adaptive .ce-slider { flex: 1 0 142px; }
   .ce-adaptive .ce-player-save { flex-shrink: 0; }
@@ -482,7 +479,6 @@
   .ce-adaptive .ce-caption { display: flex; flex-wrap: nowrap; }
   .ce-adaptive .ce-source-caption, .ce-adaptive .ce-navigation p span { display: none; }
   .ce-adaptive .ce-modes button { padding-inline: 8px; }
-  .ce-adaptive .ce-navigation button svg { display: block; }
 }
 @media (max-width: 420px) {
   .ce-adaptive .ce-modes button svg, .ce-adaptive .ce-navigation button:last-child svg { display: none; }

@@ -280,6 +280,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   }
   const result = (frame = snapshot.frame): CloudResponse => ({
     session: agent ? withSharedPins(s) : withoutRecipes(s),
+    ...(!agent && record.lastPlaySaveId ? { lastPlaySaveId: record.lastPlaySaveId } : {}),
     ...(record.job?.kind === "publish" && record.job.expiresAt > Date.now() ? { publishing: true } : {}),
     ...(!agent || sharesSelection(s) ? {
       ...(s.options.some(o => o.adaptive) ? { adaptiveOptions: s.options.filter(o => o.adaptive).map(o => o.id) } : {}),
@@ -775,6 +776,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       s.playFocus = candidate.playFocus;
       if (pin) annotate({ ...pin, play: true });
       if (req.action === "capture") await saveMoment(record, snapshot.frame!, req.name, s.revision + 1);
+      if (req.saveId) record.lastPlaySaveId = req.saveId;
       return save();
     }
     next.undo = [...record.undo, checkpoint(s)].slice(-20);
@@ -1057,6 +1059,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     if (restoredDigest && next.frameDigest !== restoredDigest)
       stale("The render no longer matches. Your capture and last preview are still saved.");
     if (req.action === "capture") await saveMoment(next, frame, req.name, s.revision + 1);
+    if ((req.action === "capture" || req.action === "tune_many") && req.saveId) next.lastPlaySaveId = req.saveId;
     await rememberFrame(next, frame);
     candidate.status = candidate.draft ? "kept" : "ready";
     if (req.action === "tune_many" && req.annotation) {

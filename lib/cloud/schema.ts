@@ -134,9 +134,9 @@ const schema = z.discriminatedUnion("action", [
   z.strictObject({ ...base, action: z.literal("mix"), optionId: id, section }),
   z.strictObject({ ...base, action: z.literal("switch"), optionId: id.nullable() }),
   z.strictObject({ ...base, action: z.literal("tune"), controlId: id, value: z.number() }),
-  z.strictObject({ ...base, action: z.literal("tune_many"), values, runtime, view, focus, annotation: annotation.optional() }),
+  z.strictObject({ ...base, action: z.literal("tune_many"), saveId: z.uuid().optional(), values, runtime, view, focus, annotation: annotation.optional() }),
   z.strictObject({
-    ...base, action: z.literal("capture"), name: z.string().trim().min(1).max(64).optional(),
+    ...base, action: z.literal("capture"), saveId: z.uuid().optional(), name: z.string().trim().min(1).max(64).optional(),
     values: values.optional(), runtime, view, focus,
   }),
   z.strictObject({ ...base, action: z.literal("restore_capture"), id, fork: z.boolean().optional() }),

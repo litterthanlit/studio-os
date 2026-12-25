@@ -338,6 +338,11 @@ async function main() {
     await page.setViewportSize({ width: 390, height: 844 });
     assert(await noClipping(), "mode labels must fit on a phone");
     await shot("02-orbit-phone");
+    for (const viewport of [{ width: 900, height: 720 }, { width: 1000, height: 560 }]) {
+      await page.setViewportSize(viewport);
+      assert(await mode("Reset to opening values").isVisible());
+      for (const label of ["Zoom in", "Zoom out"]) assert(await mode(label).locator("svg").isVisible());
+    }
     await page.setViewportSize({ width: 1440, height: 900 });
     assert.equal(await slider.inputValue(), "1");
     assert.deepEqual(writes, ["discover_controls"]);

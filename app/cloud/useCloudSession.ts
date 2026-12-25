@@ -80,7 +80,11 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
   const [pending, setPending] = useState<CloudAction["action"] | undefined>("open");
   const [error, setError] = useState("");
   const [pollError, setPollError] = useState("");
+  // Keep the draft in this mount only. A refreshed credential must pass a
+  // server-side owner check for this exact session before the UI can resume.
+  const [verified, setVerified] = useState<{ token?: string }>();
   const task = useRef("");
+  const pendingSave = useRef<string | undefined>(undefined);
   const latest = useRef<CloudResponse | undefined>(undefined);
   const foreground = useRef<AbortController | null>(null);
   const generation = useRef(0);
@@ -106,9 +110,12 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
     const current = () => turn === generation.current;
     try {
       if (!id) task.current ||= crypto.randomUUID();
-      const firstAction = action ?? (id ? { action: "resume" } : {
+      const firstAction = action ?? (before ? { action: "status" } : id ? { action: "resume" } : {
         action: "open", taskId: task.current, explicit: true, intent: opening.intent, route: opening.route,
       });
+      const saveId = firstAction.action === "capture" || firstAction.action === "tune_many"
+        ? firstAction.saveId : undefined;
+      if (saveId) pendingSave.current = saveId;
       const read = (command: CloudAction, key?: string, version?: number) =>
         request({ ...command, sessionId: key, projectId, revision: version }, token, controller.signal, poll ? cached : undefined);
       let result: PlayResponse;
@@ -129,11 +136,15 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
       } catch (e) {
         // A failed render may have rolled the session forward by two revisions.
         // Refresh its head once, never replay a capture or edit automatically.
-        if (!id || !current() || !(e instanceof RequestError) || poll || (e.status !== 409 &&
-            !(["capture", "play", "discover_controls", "restore_capture", "tune_many"].includes(firstAction.action) &&
-              [422, 503].includes(e.status)))) throw e;
+        const render = ["capture", "play", "discover_controls", "restore_capture", "tune_many"].includes(firstAction.action);
+        const checkStatus = e instanceof RequestError
+          ? e.status === 409 || (render && [422, 503].includes(e.status)) || (saveId && e.status >= 500)
+          : !!saveId;
+        if (!id || !current() || poll || !checkStatus) throw e;
         result = await read({ action: "status" }, id);
-        conflict = e.message;
+        if (!saveId || result.lastPlaySaveId !== saveId) {
+          conflict = e instanceof RequestError ? e.message : "Save unconfirmed. Your adjustments are still here.";
+        }
       }
       if (!current()) return false;
       if (!action && !conflict && !result.session.plan && result.session.status === "new") {
@@ -147,6 +158,11 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
       }
       // A 204 also confirms the connection is back. Do not clear an explicit
       // save error until the owner acts, even when the background read succeeds.
+      if (pendingSave.current && result.lastPlaySaveId === pendingSave.current) {
+        pendingSave.current = undefined;
+        setError("");
+      }
+      setVerified(previous => previous && previous.token === token ? previous : { token });
       if (poll) setPollError("");
       if (poll && result === cached) return true;
       // Runtime bytes are ephemeral. Even owner canvas callbacks only see
@@ -184,8 +200,12 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
       return !conflict;
     } catch (e) {
       if (!current()) return false;
-      const lostSession = e instanceof RequestError && ([401, 403, 404].includes(e.status) ||
-        (poll && [409, 422].includes(e.status)));
+      if (cached && e instanceof RequestError && (e.status === 401 || (poll && [409, 422].includes(e.status)))) {
+        setVerified(undefined);
+        setPollError(e.status === 401 ? "Reconnecting to Studio. Your edits are still here." : e.message);
+        return false;
+      }
+      const lostSession = e instanceof RequestError && [403, 404].includes(e.status);
       if (lostSession) {
         setPlayer(undefined);
         latest.current = undefined;
@@ -240,11 +260,11 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
       clearTimeout(timer);
       polling = true;
       const before = latest.current;
-      if (before) await update({ action: "status", ...(before.session.error ? { observedError: true } : {}) }, undefined, true);
+      const ok = before && await update({ action: "status", ...(before.session.error ? { observedError: true } : {}) }, undefined, true);
       polling = false;
       const after = latest.current;
       // Check promptly while waiting for the agent, back off on idle canvases.
-      delay = after !== before || after?.session.status === "rendering"
+      delay = !ok || after !== before || after?.session.status === "rendering"
         ? 1500 : Math.min(delay * 1.5, after?.session.options.length ? 12000 : 3500);
       if (!closed && !document.hidden) timer = setTimeout(poll, delay);
     }
@@ -265,5 +285,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
     };
   }, [update, invalidate]);
 
-  return { data, player, closePlayer: () => setPlayer(undefined), pending, busy: !!pending, error: error || pollError, buildPreviews, send: update, refresh: () => update(data ? { action: "status" } : undefined) };
+  const reconnecting = !!data && (!verified || verified.token !== token);
+  return { data, player, closePlayer: () => setPlayer(undefined), pending, busy: !!pending, reconnecting,
+    error: error || pollError, buildPreviews, send: update, refresh: () => update(data ? { action: "status" } : undefined) };
 }

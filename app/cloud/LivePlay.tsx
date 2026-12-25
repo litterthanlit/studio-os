@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Camera, Check, LoaderCircle, Pause, Play, Redo2, RotateCcw, Undo2 } from "lucide-react";
 import { LiveLayout, type LayoutRegion } from "@/lib/cloud/layout-live/LiveLayout";
 import type { InstrumentProgram } from "@/lib/cloud/instrument/types";
@@ -124,6 +124,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
     values: controls(source), timeMs: initial.runtime?.timeMs ?? program?.timeMs ?? 0,
   }));
   const [committed, markSaved] = useState(first);
+  const [unconfirmed, setUnconfirmed] = useState<{ id: string; tick: LiveTick; title?: string; pin: boolean }>();
   const [history, setHistory] = useState<Adjustments>({ index: 0, items: [first] });
   const [comparison, setComparison] = useState<Comparison>();
   const point = history.items[history.index];
@@ -156,6 +157,14 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
   const unsaved = changed || !!comparison?.dirty;
   const sameSurface = useMemo(() => !!option && session.activeId === activeId && !session.draft && !session.approval &&
     surfaceKey(initial) === surfaceKey(session), [initial, session, activeId, option]);
+  // A poll can be the first receipt after a lost response or token renewal.
+  // Advance only the saved baseline. The hand may already have moved again.
+  if (sameSurface && unconfirmed && data.lastPlaySaveId === unconfirmed.id) {
+    markSaved(unconfirmed.tick);
+    setLast(unconfirmed.title);
+    setPinned(unconfirmed.pin);
+    setUnconfirmed(undefined);
+  }
   const conflict = !sameSurface || (!saving && option && (!equal(controls(option), committed.values) ||
     (session.runtime?.timeMs ?? program?.timeMs ?? 0) !== committed.timeMs));
   const blocked = busy || !!saving || !!conflict || !readyToPlay || showOriginal || session.status === "rendering";
@@ -319,6 +328,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
     const snapshot = { values, timeMs: playing ? shown.current.timeMs : clock };
     const timeMs = seekable ? snapshot.timeMs : first.timeMs;
     const input = {
+      saveId: crypto.randomUUID(),
       values: snapshot.values,
       ...(seekable ? { runtime: { timeMs } } : {}),
       ...(adaptive ? { view: nav.snapshot() } : {}),
@@ -332,7 +342,11 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
     try {
       const ok = await send(capture ? { action: "capture", name: title, ...input }
         : { action: "tune_many", annotation, ...input }, session.revision);
-      if (ok) {
+      if (!ok) {
+        setUnconfirmed({ id: input.saveId, tick: { values: snapshot.values, timeMs },
+          title: capture ? title : undefined, pin: !!annotation });
+      } else {
+        setUnconfirmed(undefined);
         markSaved({ values: snapshot.values, timeMs });
         if (annotation) setPinned(true);
         else if (!capture) close();
@@ -341,8 +355,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
       return ok;
     } finally { setSaving(undefined); }
   }
-  useEffect(() => {
-    const keys = (e: KeyboardEvent) => {
+  const handleKey = useEffectEvent((e: KeyboardEvent) => {
       if (e.defaultPrevented || discard.current?.open || e.repeat || e.altKey || (e.target instanceof Element && e.target.closest("dialog")) ||
           e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement ||
           (e.target instanceof HTMLInputElement && e.target.type !== "range")) return;
@@ -360,10 +373,12 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
         else if (comparison) recall();
         else back();
       }
-    };
+  });
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => handleKey(e);
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  });
+  }, []);
 
   const gestures = { values, preview: shape, shaping: !!shaping, disabled: !readyToPlay || freeze || !!gesture,
     commit: (next: CloudValue[]) => record({ values: next, timeMs: seekable && playing ? shown.current.timeMs : clock }) };
@@ -376,6 +391,9 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
         <span className="ce-cut" role="status">{newIdeas ? newIdeas + (newIdeas === 1 ? " new idea" : " new ideas") + " · Back to compare" : option?.title ?? source.title}</span>
       </div>
       <div className="ce-panel ce-actions">
+        <button title="Reset to opening values" aria-label="Reset to opening values"
+          onClick={() => { record(first); if (seekable) setPlaying(false); }}
+          disabled={!readyToPlay || freeze || !!shaping || showOriginal}><RotateCcw size={15} /></button>
         <button title="Undo adjustment" aria-label="Undo adjustment" disabled={freeze || !!shaping || showOriginal || history.index === 0}
           onClick={() => change(history.index - 1)}><Undo2 size={16} /></button>
         <button title="Redo adjustment" aria-label="Redo adjustment" disabled={freeze || !!shaping || showOriginal || history.index === history.items.length - 1}
@@ -388,7 +406,13 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
       </div>
     </header>
     {(error || conflict || status === "error") && <div role="alert" className="ce-alert ce-panel ce-row">
-      {conflict ? "This idea changed in another session. Your live adjustments are still here. Return to ideas to check the saved version."
+      {conflict ? <>
+        <span>This idea changed in another session. Download your adjustments before returning to ideas.</span>
+        <a download="play-settings.json" href={"data:application/json;charset=utf-8," +
+          encodeURIComponent(JSON.stringify({ optionId: activeId, baseSha: initial.baseSha, values, timeMs: clock, view, focus }, null, 2))}>
+          Download settings
+        </a>
+      </>
         : status === "error" ? <>
           <span>Live view stopped. Your adjustments are still here.</span>
           <button type="button" className="ce-text-button" disabled={busy} onClick={() => {
@@ -457,12 +481,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
         </div>}
       </section>
       <aside className="ce-inspector ce-panel ce-stack" aria-label="Live controls">
-        <div className="ce-heading ce-row">
-          <h1>Tune</h1>
-          <button title="Reset to opening values" aria-label="Reset to opening values"
-            onClick={() => { record(first); if (seekable) setPlaying(false); }}
-            disabled={!readyToPlay || freeze || !!shaping || showOriginal}><RotateCcw size={15} /></button>
-        </div>
+        {!adaptive && <h1 className="ce-heading">Tune</h1>}
         <div className="ce-knobs">
           {knobs.map(control => <Slider key={control.id}
             control={{ ...control, value: showOriginal ? 0 : (shaping ?? point.values).find(c => c.id === control.id)!.value }}

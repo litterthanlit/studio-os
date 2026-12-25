@@ -9,19 +9,21 @@ export function displayValue(control: CloudControl, value: number) {
   return Number((scale ? value * 100 : value).toFixed(4)) + suffix;
 }
 
-export type Change = { id: string; value: number; revision: number };
+type Origin = { revision: number; targetKey?: string };
+export type Change = Origin & { id: string; value: number };
 export type Shaping = {
   revision: number;
+  targetKey?: string;
   disabled: boolean;
   change?: Change;
   preview: (change?: Change) => void;
   commit: (change: Change) => void;
 };
 
-export function Slider({ control, revision, disabled, change, preview, commit }: Shaping & { control: CloudControl }) {
+export function Slider({ control, revision, targetKey, disabled, change, preview, commit }: Shaping & { control: CloudControl }) {
   const editing = change?.id === control.id;
   const value = editing ? change.value : control.value;
-  const origin = useRef<number | null>(null);
+  const origin = useRef<Origin | null>(null);
   function finish() {
     origin.current = null;
     if (editing && !disabled) commit(change);
@@ -34,8 +36,8 @@ export function Slider({ control, revision, disabled, change, preview, commit }:
       type="range" min={control.min} max={control.max} step={control.step}
       aria-label={control.label} aria-valuetext={displayValue(control, value)}
       value={value} disabled={disabled} data-testid={"cloud-control-" + control.id}
-      onPointerDown={(e) => { origin.current = revision; e.currentTarget.setPointerCapture(e.pointerId); }}
-      onChange={(e) => preview({ id: control.id, value: e.currentTarget.valueAsNumber, revision: origin.current ?? change?.revision ?? revision })}
+      onPointerDown={(e) => { origin.current = { revision, targetKey }; e.currentTarget.setPointerCapture(e.pointerId); }}
+      onChange={(e) => preview({ ...(origin.current ?? { revision, targetKey }), id: control.id, value: e.currentTarget.valueAsNumber })}
       onPointerCancel={() => { origin.current = null; preview(); }}
       onPointerUp={finish} onBlur={finish}
       onKeyUp={(e) => {
@@ -99,9 +101,9 @@ type PreviewProps = Shaping & {
   onPoint: (target: CloudTarget) => void;
 };
 
-export function Preview({ frame, selection, depth, zoom, actualSize, onPoint, marks, option, revision, disabled, change, preview, commit }: PreviewProps) {
+export function Preview({ frame, selection, depth, zoom, actualSize, onPoint, marks, option, revision, targetKey, disabled, change, preview, commit }: PreviewProps) {
   const [pressed, setPressed] = useState(false);
-  const drag = useRef<{ x: number; revision: number; value: number } | null>(null);
+  const drag = useRef<Origin & { x: number; value: number } | null>(null);
   const editing = change && depth && change.id === depth.id;
   const scale = editing ? change.value : frame.pressedScale ?? depth?.value;
   const view: Box = { ...frame, x: 0, y: 0 };
@@ -142,7 +144,7 @@ export function Preview({ frame, selection, depth, zoom, actualSize, onPoint, ma
         onPointerDown={(event) => {
           if (!shape || !event.isPrimary || event.button !== 0) return;
           event.currentTarget.setPointerCapture(event.pointerId);
-          drag.current = { x: event.clientX, revision, value: depth.value };
+          drag.current = { x: event.clientX, revision, targetKey, value: depth.value };
           setPressed(true);
         }}
         onPointerMove={(event) => {
@@ -152,7 +154,8 @@ export function Preview({ frame, selection, depth, zoom, actualSize, onPoint, ma
           if (Math.abs(movement) < 3 && !editing) return;
           const raw = start.value + movement * (depth.max - depth.min) / 200;
           const snapped = depth.min + Math.round((raw - depth.min) / depth.step) * depth.step;
-          preview({ id: depth.id, value: Number(Math.min(depth.max, Math.max(depth.min, snapped)).toFixed(6)), revision: start.revision });
+          preview({ id: depth.id, value: Number(Math.min(depth.max, Math.max(depth.min, snapped)).toFixed(6)),
+            revision: start.revision, targetKey: start.targetKey });
         }}
         onPointerUp={(e) => {
           if (!e.isPrimary || !drag.current) return;

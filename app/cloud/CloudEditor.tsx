@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Activity, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, Columns2, Component, Focus, Frame, LoaderCircle, Moon, MousePointer2, PanelsTopLeft, Redo2, RefreshCw, Sun, Undo2, X } from "lucide-react";
 import { MessageSquarePlus } from "lucide-react";
 import type { CloudMark, CloudResponse, CloudTarget } from "@/lib/cloud/types";
@@ -28,11 +28,37 @@ export function Notice({ children, onExit }: { children: ReactNode; onExit?: () 
 }
 
 export function CloudEditor(props: EditorProps) {
-  const { data, player, closePlayer, pending, busy, error, send, refresh, buildPreviews } = useCloudSession(props);
+  return <Session key={JSON.stringify([props.projectId, props.sessionId])} {...props} />;
+}
+
+function Session(props: EditorProps) {
+  const state = useCloudSession(props);
+  const { data, busy, reconnecting, error, refresh } = state;
+  if (!data) return <Notice onExit={props.onExit}>{error || "Opening your project…"}
+    {error && <button className="ce-primary" disabled={busy} onClick={refresh}>Try again</button>}</Notice>;
+  return <>
+    {reconnecting && <Notice>{error || "Reconnecting to Studio…"}
+      <button className="ce-primary" disabled={busy} onClick={refresh}>Try again</button></Notice>}
+    <Activity mode={reconnecting ? "hidden" : "visible"}>
+      <Editor props={props} data={data} state={state} />
+    </Activity>
+  </>;
+}
+
+function Editor({ props, data, state }: { props: EditorProps; data: CloudResponse; state: ReturnType<typeof useCloudSession> }) {
+  const { player, closePlayer, pending, busy, error, send, refresh, buildPreviews } = state;
   const [picked, setPicked] = useState<{ target: CloudTarget; screen: boolean; revision: number; mark?: CloudMark }>();
   const [markMode, setMarkMode] = useState<CloudMark["kind"]>();
   const [focusedPin, focusPin] = useState<{ id: string }>();
   const [change, setChange] = useState<Change>();
+  // An agent can append ideas during a gesture. A newer revision is safe
+  // only when the original target, bindings, values and pixels still match.
+  const targetKey = useMemo(() => {
+    const s = data.session;
+    return JSON.stringify([s.projectId, s.sessionId, s.repoKey, s.baseSha, s.installationId, s.rootPath,
+      s.plan?.digest, s.route, s.scrollY, s.selection, s.scope, s.paths, s.theme, s.reducedMotion,
+      s.runtime, s.consented, s.activeId, s.options.find(o => o.id === s.activeId), data.capture]);
+  }, [data]);
   const [review, setReview] = useState<CloudResponse>();
   const [zoom, setZoom] = useState(false);
   const [comparing, setComparing] = useState(props.initialCompare);
@@ -50,8 +76,6 @@ export function CloudEditor(props: EditorProps) {
       active.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [data?.session.activeId, data?.session.options.length, comparing]);
 
-  if (!data) return <Notice onExit={props.onExit}>{error || "Opening your project…"}
-    {error && <button className="ce-primary" disabled={busy} onClick={refresh}>Try again</button>}</Notice>;
   const { session, frame } = data;
   if (session.dismissed) return <Notice onExit={props.onExit}>Studio is paused for this task.
     <button className="ce-primary" disabled={busy} onClick={() => send({ action: "resume" })}>Reopen</button>{error}</Notice>;
@@ -70,13 +94,15 @@ export function CloudEditor(props: EditorProps) {
   const canCancel = pending ? ["consent", "render", "switch", "tune", "mix", "view", "undo", "redo", "restore_capture", "play", "discover_controls"].includes(pending) : waiting;
   const locked = busy || waiting;
   const blocked = locked || !!session.draft || !!session.approval || !!picked;
-  const adjusting = change?.revision === session.revision && (!locked || pending === "tune") ? change : undefined;
+  const staleChange = change && change.revision !== session.revision && (change.targetKey !== targetKey || blocked);
+  const adjusting = change && !staleChange && (!locked || pending === "tune")
+    ? { ...change, revision: session.revision } : undefined;
   const marking = !blocked && !route && !adjusting && markMode;
   const hasOptions = session.options.length > 0;
   const compare = (comparing ?? !active) && screen && hasOptions && !session.draft && !picked;
   const panel = { session, send, busy: locked };
   const shaping = {
-    revision: session.revision, change: adjusting,
+    revision: session.revision, targetKey, change: adjusting,
     disabled: blocked, preview: setChange,
     commit: async (c: Change) => {
       const current = active?.controls.find(control => control.id === c.id);
@@ -149,6 +175,10 @@ export function CloudEditor(props: EditorProps) {
             onClick={() => send({ action: "keep" })}>Keep</button>}
       </div>}
     </header>
+    {staleChange && !locked && <div className="ce-alert ce-panel ce-row" role="alert">
+      <span>The idea changed during your adjustment. Your value for {change.id} was {change.value}. The saved idea is unchanged.</span>
+      <button onClick={() => setChange(undefined)}>Dismiss</button>
+    </div>}
     {failure && <div className="ce-alert ce-panel ce-row" role="alert">
       <span>{failure}</span>{failure.includes("Startup plan changed")
         ? <button disabled={busy} onClick={() => send({ action: "plan" })}>Review startup</button>

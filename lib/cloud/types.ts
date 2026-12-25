@@ -192,6 +192,7 @@ export type CloudSession = {
   error?: string;
 };
 export type CloudResponse = {
+  lastPlaySaveId?: string;
   publishing?: boolean;
   adaptiveOptions?: string[];
   /** Only on a separate owner read. Never replaces the current frame. */
@@ -238,9 +239,9 @@ export type CloudAction =
   | { action: "switch"; optionId: string | null }
   | { action: "tune"; controlId: string; value: number }
   | { action: "tune_many"; values: CloudValue[]; runtime?: CloudRuntime | null; view?: CloudCapture["view"];
-      focus?: PlayFocus | null; annotation?: PlayAnnotation }
+      focus?: PlayFocus | null; annotation?: PlayAnnotation; saveId?: string }
   | { action: "capture"; name?: string; values?: CloudValue[]; runtime?: CloudRuntime | null; view?: CloudCapture["view"];
-      focus?: PlayFocus | null }
+      focus?: PlayFocus | null; saveId?: string }
   | { action: "restore_capture"; id: string; fork?: boolean }
   | { action: "capture_image"; id: string }
   | { action: "remove_capture"; id: string }

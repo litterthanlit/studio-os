@@ -8,7 +8,7 @@ import type { EditorProps } from "./useCloudSession";
 export function Account(props: Omit<EditorProps, "token">) {
   const { isLoading } = useConvexAuth();
   const token = useAuthToken();
-  if (isLoading) return <Notice onExit={props.onExit}>Connecting to Studio…</Notice>;
+  if (isLoading && !token) return <Notice onExit={props.onExit}>Connecting to Studio…</Notice>;
   if (!token) {
     const params = new URLSearchParams({ projectId: props.projectId });
     if (props.sessionId) params.set("sessionId", props.sessionId);

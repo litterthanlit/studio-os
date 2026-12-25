@@ -71,7 +71,7 @@ export async function localAdaptive(input: RenderInput, paths: string[], recipe?
 }
 
 export async function paintedPoster() {
-  const file = "poster.html";
+  const file = "painted poster.html";
   const poster = `<!doctype html><canvas width="840" height="480"></canvas><script>
 function draw(ctx) {
   const core = {radius: 60};

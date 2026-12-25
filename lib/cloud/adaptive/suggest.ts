@@ -1,16 +1,17 @@
 import { parse } from "@babel/parser";
 import { posix } from "node:path";
 import type { CloudSession, RenderInput } from "../types";
-import { inlineDrawing } from "./inline";
+import { inlineParts } from "./inline";
 import { staticEntry } from "../runner/static";
 
 // Suggest one source for this page. Follow static local imports only, never
 // run project code or return its text. A hint cannot grant read or play access.
-export function suggestDrawing(files: RenderInput["files"], session: CloudSession) {
+export function suggestDrawing(files: RenderInput["files"],
+  session: Pick<CloudSession, "rootPath" | "route" | "scrollY" | "availablePaths" | "plan">) {
   const entry = staticEntry(session.rootPath, session.route);
   if (entry) {
     if (!session.scrollY && session.availablePaths.includes(entry) && files[entry]?.length <= 2_000_000 &&
-        inlineDrawing(Buffer.from(files[entry]).toString())) return entry;
+        inlineParts(Buffer.from(files[entry]).toString(), entry).length) return entry;
     return;
   }
   if (session.scrollY || !/(?:^|\n)node node_modules\/vite\/bin\/vite\.js /.test(session.plan?.command ?? "")) return;

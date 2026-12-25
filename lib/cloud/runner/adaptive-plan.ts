@@ -7,12 +7,13 @@ import type { Control } from "../../../packages/instrument/src/types";
 import { candidates } from "./adaptive-controls";
 import { readAppFromFiles } from "../adaptive/source";
 import { inlineParts } from "../adaptive/inline";
+import { hitGrid, hitPattern } from "../adaptive/point";
 import { staticEntry } from "./static";
 import { isBlockedSecretPath } from "../../repo/repo-file-filter";
 import { CloudError } from "../edits";
 import type { RenderInput } from "../types";
 
-/** The VM supplies the self-contained page, never paths, control ranges, edits, or source metadata. */
+/** The VM supplies the page and visual checks, never paths, ranges, edits or source metadata. */
 import type { AdaptiveBuild } from "../adaptive/types";
 export type { AdaptiveBuild } from "../adaptive/types";
 export type AdaptiveRequest = {
@@ -86,17 +87,23 @@ export function prepareAdaptive(input: RenderInput, request: AdaptiveRequest) {
   });
   return {
     modules,
-    probe: { setup, protocol: PROTOCOL, tests, assets },
+    probe: { setup, protocol: PROTOCOL, tests, assets, hitGrid },
     accept(raw: unknown) {
       const result = z.strictObject({
         html: z.string().min(1).max(5_500_000),
         ids: z.array(z.string().max(96)).max(8),
+        grids: z.array(z.string().regex(hitPattern)).max(8).optional(),
       }).parse(raw);
       const controls = request.recipe ? sheet.controls : sheet.controls.filter(c => result.ids.includes(c.id));
       if (!controls.length) throw unsupported();
       const cells = cellsFor(controls);
       const bindings = Object.fromEntries(cells.map(c => [c.id, sheet.bindings[c.id]]));
-      const live = { key, html: result.html, cells, sheet: { ...sheet, controls, bindings } };
+      const live: AdaptiveBuild = { key, html: result.html, cells, sheet: { ...sheet, controls, bindings } };
+      // Pair by the VM's verified order, then retain only server-known IDs.
+      // On resume only the original recipe can supply the location hints.
+      const { ids, grids } = result;
+      if (!request.recipe && grids && grids.length === ids.length && new Set(ids).size === ids.length)
+        live.hitMap = Object.fromEntries(controls.map(c => [c.id, grids[ids.indexOf(c.id)]]));
       if (Buffer.byteLength(JSON.stringify(live)) > 6_000_000)
         throw new CloudError("The app is too large for interactive playback.", 422);
       request.receive(live);

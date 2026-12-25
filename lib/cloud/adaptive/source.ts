@@ -26,7 +26,7 @@ export function readAppFromFiles(files: RenderInput["files"], rootPath: string, 
       throw new CloudError("Expected UTF-8 source.", 422);
     if (standalone) {
       const parts = inlineParts(source, file);
-      if (!parts.length) throw new CloudError("Choose a standalone page with one inline drawing.", 422);
+      if (!parts.length) throw new CloudError("Choose a standalone page with one inline drawing or stylesheet.", 422);
       for (const part of parts) {
         sources.set(part.file, part.source);
         embedded.set(part.file, { file, start: part.start });

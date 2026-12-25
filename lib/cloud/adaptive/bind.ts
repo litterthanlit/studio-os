@@ -7,6 +7,7 @@ import { applyEdits, CloudError, exactEdits } from "../edits";
 import { cloudOptionSchema } from "../schema";
 import type { CloudOption, RenderInput } from "../types";
 import type { AdaptiveRecipe } from "./types";
+import { hitPattern } from "./point";
 import { readAppFromFiles } from "./source";
 
 const cellId = z.string().min(1).max(768);
@@ -52,6 +53,7 @@ type Discovery = {
   sheet: unknown;
   cells: Cell[];
   title?: string;
+  hits?: AdaptiveRecipe["hits"];
 };
 
 // No positions, values, names or source code from a preview are authoritative.
@@ -175,6 +177,15 @@ export function createAdaptiveOption(input: Discovery): CloudOption {
   if (!base.success) invalid();
   const adaptive: AdaptiveRecipe = { sheet, cells, spans: regions };
   const option = { ...base.data, adaptive };
+  if (input.hits) {
+    const { context, hitMap } = input.hits;
+    const grids = sheet.controls.map(({ id }) => [id, hitMap[id]] as const);
+    if (grids.every(([, grid]) => typeof grid === "string" && hitPattern.test(grid))) {
+      adaptive.hits = { context, hitMap: Object.fromEntries(grids) };
+      // Location hints should never push an otherwise usable recipe over budget.
+      if (Buffer.byteLength(JSON.stringify(option)) > 56_000) delete adaptive.hits;
+    }
+  }
   if (Buffer.byteLength(JSON.stringify(option)) > 56_000) throw new CloudError("This instrument is too large to save.", 413);
   const initial = exactEdits(option);
   if (initial.some(edit => edit.find !== edit.replace)) invalid();

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import type { Sandbox } from "@vercel/sandbox";
 import { createAdaptiveOption, readAppFromFiles } from "../../../lib/cloud/adaptive";
+import { controlsAt, hitGrid } from "../../../lib/cloud/adaptive/point";
+import { suggestDrawing } from "../../../lib/cloud/adaptive/suggest";
 import { applyEdits, exactEdits } from "../../../lib/cloud/edits";
 import { candidates } from "../../../lib/cloud/runner/adaptive-controls";
 import { prepareAdaptive, type AdaptiveBuild } from "../../../lib/cloud/runner/adaptive-plan";
@@ -91,6 +93,57 @@ const fragmentShader = \`void main() {
   option.controls.find(c => c.id === padding.id)!.value = 1;
   const edited = applyEdits(files, { rootPath: "", paths }, exactEdits(option));
   assert.equal(Buffer.from(edited["layout.css"]).toString(), files["layout.css"].toString().replace("8px 12px", "11.6px 17.4px"));
+
+  const styles = 'input, textarea {width: 100px; height: 48px; border: 1px solid #999} button {padding-left: 1rem; width: 120px}' +
+    '[role="tab"] {color: #ac1515} [role="tabpanel"] {padding: 20px} [data-name="private"] {height: 20px}';
+  const file = "form page.html";
+  const page = { rootPath: "", route: "/_studio/static/" + file, availablePaths: [file] };
+  const html = `<head><style>${styles}</style></head><body><input><button>Send</button></body>`;
+  const formFiles = { [file]: Buffer.from(html) };
+  assert.equal(suggestDrawing(formFiles, page), file);
+  assert.equal(suggestDrawing(formFiles, { ...page, availablePaths: [] }), undefined);
+  assert.equal(suggestDrawing(formFiles, { ...page, scrollY: 10 }), undefined);
+  assert.equal(suggestDrawing({ [file]: Buffer.from(html + "<style>body{padding:10px}</style>") }, page), undefined);
+  const form = readAppFromFiles(formFiles, "", [file]);
+  const fields = candidates(form, () => html).controls.map(c => c.label);
+  for (const label of ["Field width", "Field border lightness", "Button left padding", "Tab text hue", "Tab panel padding"])
+    assert(fields.includes(label), label);
+  assert(!fields.join(" ").includes("private"));
+  assert(fields.indexOf("Button width") >= 0 && fields.indexOf("Button width") < fields.indexOf("Field height"));
+}
+
+function pointChecks(live: AdaptiveBuild) {
+  const { columns, rows } = hitGrid;
+  const ids = live.sheet.controls.map(c => c.id);
+  assert.deepEqual(Object.keys(live.hitMap!), ids);
+  assert(JSON.stringify(live.hitMap).length < 5120);
+  const labels = (x: number, y: number) => controlsAt(live, x / 1280, y / 800)
+    .map(id => live.sheet.controls.find(c => c.id === id)!.label);
+  // Only the left disc has a tunable radius. Both share fill and position.
+  assert.equal(labels(350, 380)[0], "Radius");
+  assert(labels(420, 380).includes("Radius"));
+  assert(!labels(860, 380).includes("Radius"));
+  for (const x of [420, 860]) {
+    assert(labels(x, 380).includes("Paint hue"));
+    assert(labels(x, 380).includes("Spread"));
+  }
+  assert.deepEqual(labels(640, 600), []);
+
+  // No invented target in gaps, for a global change, or on an old recipe.
+  const length = columns * rows;
+  const global = "f".repeat(length);
+  const corners = "f" + "0".repeat(length - 2) + "f";
+  const sheet = live.sheet;
+  const sample = { sheet, hitMap: {
+    [ids[0]]: global, [ids[1]]: corners, [ids[2]]: "f" + "2".repeat(length - 1),
+    [ids[3]]: "malformed", unknown: corners,
+  } };
+  assert.deepEqual(controlsAt(sample, 0, 0), [ids[1], ids[2]]);
+  assert.deepEqual(controlsAt(sample, 1, 1), [ids[1]]);
+  assert.deepEqual(controlsAt(sample, .5, .5), []);
+  assert.deepEqual(controlsAt(sample, -.001, 0), []);
+  assert.deepEqual(controlsAt(sample, NaN, 0), []);
+  assert.deepEqual(controlsAt({ sheet }, 0, 0), []);
 }
 
 async function main() {
@@ -100,17 +153,21 @@ async function main() {
   const plan = prepareAdaptive(input, { paths, receive: fail });
   assert.throws(() => plan.accept({ ids: ["unconfirmed"], html: "<canvas>" }), /visual check/);
   assert.throws(() => plan.accept({ ids: ["c0"], html: "<canvas>", controls: [] }));
+  assert.throws(() => plan.accept({ ids: [plan.probe.tests[0].id], html: "<canvas>", grids: ["private source"] }), /invalid_format/);
   assert.throws(() => prepareAdaptive(input, { paths: ["../x.js"], receive: fail }), /confirmed files/);
   assert.deepEqual(plan.probe.assets.map(([path]) => path).sort(), ["/data/field.json", "/data/radii.bin"]);
   await transport(input, [plan.probe.tests[0].id], false);
   await transport(input, [plan.probe.tests[0].id], true);
 
   const live = await localAdaptive(input, paths);
+  pointChecks(live);
   assert(live.sheet.controls.some(c => c.label === "Spread"));
   assert(live.cells.some(c => c.lang === "css"));
   assert(live.cells.every(c => c.code === ""));
-  const option = createAdaptiveOption({ ...input, paths, id: "field", cells: live.cells, sheet: live.sheet });
+  const hits = { context: "test", hitMap: live.hitMap! };
+  const option = createAdaptiveOption({ ...input, paths, id: "field", cells: live.cells, sheet: live.sheet, hits });
   assert(option.adaptive);
+  assert.deepEqual(option.adaptive.hits, hits);
   const resumed = prepareAdaptive(input, { paths, recipe: option.adaptive, receive: fail });
   assert.deepEqual(resumed.probe.tests, []);
   assert.notEqual(resumed.probe.setup.key, live.key);
@@ -120,6 +177,8 @@ async function main() {
   const poster = await paintedPoster();
   const drawing = poster.live;
   assert.deepEqual(drawing.sheet.controls.map(c => c.label), ["Core radius", "Fill hue", "Halo radius"]);
+  assert.deepEqual(controlsAt(drawing, 428 / 1280, 248 / 800), [drawing.sheet.controls[0].id]);
+  assert.deepEqual(controlsAt(drawing, 620 / 1280, 248 / 800), [drawing.sheet.controls[2].id]);
   assert(drawing.cells.every(c => drawing.sheet.bindings[c.id].how === "replay" && !c.name.startsWith("hidden")));
   const saved = createAdaptiveOption({
     ...poster.input, paths: [poster.file], id: "poster", cells: drawing.cells, sheet: drawing.sheet,
@@ -128,9 +187,11 @@ async function main() {
   const changed = applyEdits(poster.input.files, { rootPath: "", paths: [poster.file] }, exactEdits(saved));
   assert.equal(Buffer.from(changed[poster.file]).toString(), poster.input.files[poster.file].toString().replace("140", "203"));
   const replay = prepareAdaptive(poster.input, { paths: [poster.file], recipe: saved.adaptive, receive: fail });
+  assert.equal(saved.adaptive?.hits, undefined);
   assert.deepEqual(replay.probe.tests, []);
   assert.equal(replay.probe.setup.replays.length, drawing.cells.length);
   console.log("Contextual shader gain, grouped CSS, verified canvas replay and exact inline edits passed.");
+  console.log("Verified localized control hits, shared effects, global and empty fallbacks, and saved hints passed.");
   console.log("Adaptive Vite build, real Chromium checks, pinned resume and simulated private transport passed.");
 }
 

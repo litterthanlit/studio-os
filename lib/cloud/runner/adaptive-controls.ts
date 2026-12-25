@@ -19,13 +19,20 @@ function words(name: string) {
 
 function subject(cell: Cell, source: string) {
   if (cell.lang === "css") {
-    // Don't carry selector syntax, attribute values or state tests into a label.
+    // Only recognize known roles. Never copy arbitrary attribute values or
+    // state tests into a label.
     if (/^h[1-6](?:,\s*h[1-6])+$/i.test(cell.inside)) return "heading";
+    if (/^(?:input|select|textarea)(?:,\s*(?:input|select|textarea))+$/i.test(cell.inside)) return "field";
     if (cell.inside.includes(",")) return "";
+    const role = /\[role\s*=\s*["']?(tab|tablist|tabpanel|menu|toolbar|button|dialog|listbox)["']?\](?:\[[^\]]*\])*$/i
+      .exec(cell.inside)?.[1].toLowerCase();
+    if (role) return role === "tablist" ? "tab bar" : role === "tabpanel" ? "tab panel" : role;
     const element = cell.inside.replace(/\[[^\]]*\]/g, "").split(/[\s>+~]+/).at(-1)?.split(":")[0] ?? "";
     if (/^h[1-6]$/i.test(element)) return element === "h1" ? "headline" : "subheading";
+    if (/^textarea$/i.test(element)) return "text area";
+    if (/^(?:body|html)$/i.test(element)) return element === "html" && cell.name === "font-size" ? "base" : "page";
     if (/^(a|p|ol|ul)$/i.test(element)) return element === "a" ? "link" : element === "p" ? "paragraph" : "list";
-    return words(element.split(/[.#]/).at(-1)!).replace(/^(?:body|html)$/, "");
+    return words(element.split(/[.#]/).at(-1)!);
   }
   if (cell.lang === "glsl" && /^(?:vertex|fragment)Shader$/.test(cell.inside)) {
     // Inside a shader literal the lifter knows the property, but a material
@@ -69,6 +76,7 @@ function describe(cell: Cell, source: string) {
   }
   if (cell.kind === "color") {
     effect = effect.replace(/\b(color|colour|style|hex)$/, "").trim();
+    if (cell.lang === "css" && cell.name === "color") effect = "text";
     if (!effect) effect = names.pop() ?? "";
   } else if (!effect || /\b(count|length|rows|columns|steps|resolution|segments|iterations|index|capacity|seed)$/.test(effect)) {
     return;
@@ -88,6 +96,11 @@ function describe(cell: Cell, source: string) {
   const owner = names.at(-1) ?? subject(cell, source);
   if (effect === "line width" || effect === "shadow blur") score++;
   if (cell.lang === "css" && /^(font size|gap|border radius|padding)$/.test(effect)) score++;
+  if (cell.lang === "css") {
+    if (/^(html|body)$/i.test(cell.inside)) score--;
+    effect = effect.replace(/^(padding|margin) (left|right|top|bottom)$/, "$2 $1")
+      .replace(/^box shadow$/, "shadow").replace(/^min /, "minimum ").replace(/^max /, "maximum ");
+  }
   effect = effect.replace(/^gl point size$/, "point size").replace(/^border radius$/, "corner radius")
     .replace(/\bgap$/, "spacing").replace(/\balpha$/, "opacity").replace(/\bbg$/, "background");
   if (owner && effect === "font size") effect = "text size";
@@ -183,14 +196,14 @@ export function candidates(app: App, sourceOf: (file: string) => string): Sheet 
     previous = cell;
   }
 
-  // Give each module and each kind of effect a turn. Within a tie prefer
-  // the more descriptive site, falling back to stable source order.
+  // Give each effect and each styled target a turn before probing another
+  // dimension of the same element. Within a tie keep stable source order.
   const labels = new Set<string>();
   const rounds = new Map<string, number>();
   const ordered = choices.sort((a, b) => b.score - a.score).flatMap(({ cell, control, family }) => {
     if (labels.has(control.label)) return [];
     labels.add(control.label);
-    const key = (replay.get(cell.inside) ?? cell.file) + ":" + family;
+    const key = (replay.get(cell.inside) ?? cell.file) + ":" + family + (cell.lang === "css" ? ":" + cell.inside : "");
     const round = rounds.get(key) ?? (replay.size && !replay.has(cell.inside) ? 3 : 0);
     rounds.set(key, round + 1);
     return [{ control, round }];

@@ -86,7 +86,7 @@ Open tabs check a small, access-controlled revision record before fetching the s
 
 ## Reproduce locally
 
-After `npm ci`, use Node 22.19 or newer, Chromium and the following commands. Set `PUPPETEER_EXECUTABLE_PATH` when needed. Optionally set `STUDIO_HOST_EVIDENCE` to an output folder for a synthetic card screenshot.
+After `npm ci`, use Node 22.23 or newer, Chromium and the following commands. Set `PUPPETEER_EXECUTABLE_PATH` when needed. Optionally set `STUDIO_HOST_EVIDENCE` to an output folder for a synthetic card screenshot.
 
 ```sh
 npm run build:mcp-app

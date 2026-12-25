@@ -60,6 +60,23 @@ export const gitIn = (root: string, ...args: string[]): Buffer =>
   // Set by whatever started Studio, these would name another repo.
   execFileSync("git", ["-c", "core.fsmonitor=false", ...args], { cwd: root, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined, GIT_NO_LAZY_FETCH: "1" }, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
 
+const STYLES = /^[ \t]*import\s+(?:[\w$*\s{},]+?\sfrom\s+)?["'](\.{1,2}\/[^"'\n]+\.(?:css|scss|sass|less))["']/gm;
+
+/** The stylesheets that these files of the repo import by a relative path, and that an idea could change. Three at most. */
+export function stylesOf(root: string, files: string[]): string[] {
+  const usable = (file: string) => {
+    try {
+      const found = statSync(placeOf(root, file));
+      return found.isFile() && found.size <= MAX_FILE;
+    } catch {
+      return false;
+    }
+  };
+  const named = files.filter(usable).flatMap((file) => [...readFileSync(path.join(root, file), "utf8").matchAll(STYLES)]
+    .map(([, to]) => path.posix.join(path.posix.dirname(file), to!)));
+  return [...new Set(named)].filter(usable).slice(0, 3);
+}
+
 const read = (at: string): Buffer | null => {
   try {
     return readFileSync(at);

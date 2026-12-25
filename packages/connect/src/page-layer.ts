@@ -17,7 +17,8 @@ export type View =
     step: "ideas"; id: string; cards: Card[]; showing: string;
     /** The idea whose code is in the page now. */
     placed?: string;
-    agent: "here" | "away"; asked?: string; said?: string;
+    /** Why nothing is coming, when the agent isn’t at work. */
+    stuck?: string; asked?: string; said?: string;
   }
   | { step: "kept"; title: string; files: string[]; choices: string[] }
   /** The builder changed these files while an idea was in them. */
@@ -127,7 +128,7 @@ export function pageLayer() {
   .two [aria-checked=true]{background:var(--panel);color:var(--text);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.08)}
   .strip{padding:12px;display:grid;gap:10px} .cards{display:flex;gap:8px;overflow-x:auto;padding:4px;margin:-4px}
   .card{height:auto;padding:0;width:200px;scroll-margin:0 36px;flex:none;text-align:left;border-radius:10px;display:grid;gap:6px;white-space:normal} .card:hover{background:none} .card[aria-disabled=true]{cursor:default}
-  .pic{height:84px;border-radius:10px;background:var(--group);box-shadow:inset 0 0 0 1px var(--line);display:grid;place-items:center;overflow:hidden;position:relative} .pic canvas{position:absolute;inset:0;width:100%;height:100%}
+  .pic{height:var(--pic,84px);border-radius:10px;background:var(--group);box-shadow:inset 0 0 0 1px var(--line);display:grid;place-items:center;overflow:hidden;position:relative} .pic canvas{position:absolute;inset:0;width:100%;height:100%}
   .pic:after{content:"";position:absolute;inset:0;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line)} .card:not([aria-disabled=true]):hover .pic:after{box-shadow:inset 0 0 0 1px var(--muted)} .card[aria-checked=true] .pic{outline:2px solid var(--accent)} .card:focus-visible{outline:none} .card:focus-visible .pic{outline-offset:2px}
   .name{padding:0 2px;font-weight:400;color:var(--second)} .card[aria-checked=true] .name{font-weight:500;color:var(--text)}
   .wait{animation:wait 1.4s ease-in-out infinite alternate} @keyframes wait{from{opacity:.55}to{opacity:1}}
@@ -138,7 +139,7 @@ export function pageLayer() {
   .small .card:not([aria-checked=true]) .rest,.small:not(.news) .say{position:absolute;width:1px;min-width:0;height:1px;flex:none;overflow:hidden;clip-path:inset(50%)} .small .slides{min-height:0;width:300px} .small .slide{height:32px;min-width:120px}
   .foot .say{width:0;flex:1;min-width:180px;color:var(--second)} .foot input{width:210px;flex:none} .kept input{width:220px;flex:none}
   .air{padding:6px 12px;border-radius:10px;display:flex;gap:14px;white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums} .air span{font-weight:500;color:var(--muted)} .air .on{color:var(--text)}
-  @media (max-width:760px){.small{flex-wrap:wrap}.small .card{min-width:44px;height:44px;justify-content:center}.small .slides{flex:1 1 100%;order:1}.strip,.kept{width:calc(100vw - 24px);max-width:none}.dock{bottom:12px;max-width:calc(100vw - 24px)}.card{width:min(132px,(100vw - 48px)/2.4)}.pic{height:63px}.slides,.foot,.kept{flex-wrap:wrap}.slide{flex-basis:calc(50% - 8px)}.foot .say,.told{flex:1 1 100%;width:auto}.foot input,.kept input{flex:1 1 140px;width:0}}
+  @media (max-width:760px){.small{flex-wrap:wrap}.small .card{min-width:44px;height:44px;justify-content:center}.small .slides{flex:1 1 100%;order:1}.strip,.kept{width:calc(100vw - 24px);max-width:none}.dock{bottom:12px;max-width:calc(100vw - 24px)}.card{width:min(132px,(100vw - 48px)/2.4)}.pic{height:var(--pic,63px)}.slides,.foot,.kept{flex-wrap:wrap}.slide{flex-basis:calc(50% - 8px)}.foot .say,.told{flex:1 1 100%;width:auto}.foot input,.kept input{flex:1 1 140px;width:0}}
   @media (prefers-reduced-motion:reduce){.wait{animation:none}.dock{transition:none}}
   @media (forced-colors:active){.panel,.pic,.slide,button,input,textarea{border:1px solid}.two [aria-checked=true]{outline:2px solid Highlight}.card[aria-checked=true] .pic{outline-color:Highlight}.slide:before{background:Highlight!important;forced-color-adjust:none}}`);
 
@@ -483,6 +484,7 @@ export function pageLayer() {
     context.fillStyle = `rgb(${red} ${green} ${blue})`;
     context.fillRect(0, 0, canvas.width, canvas.height);
     // Small things show at their own size. Larger ones fit the card.
+    context.imageSmoothingQuality = "high";
     const scale = Math.min(1, canvas.width / picture.width, canvas.height / picture.height);
     context.drawImage(picture, (canvas.width - picture.width * scale) / 2, (canvas.height - picture.height * scale) / 2, picture.width * scale, picture.height * scale);
   };
@@ -499,6 +501,10 @@ export function pageLayer() {
     slides.hidden = true;
     let sliders: Array<ReturnType<typeof slider>> = [];
     let slidersOf = "";
+    // A part that is tall for its width can't be made out in a low picture. The row gets one height, for how the part fits a card.
+    const box = theThing()?.getBoundingClientRect();
+    const tall = box ? Math.round(Math.min((box.height + 24) * Math.min(1, 200 / (box.width + 24)), 150, innerHeight * 0.22)) : 0;
+    if (tall > 84) cards.style.setProperty("--pic", px(tall));
     const say = h("div", { class: "say", role: "status" });
     const words = h("input", { maxlength: 300, placeholder: "Or say what to change", "aria-label": "Say what to change about this one", onkeydown: enter(() => {
       if (words.value.trim()) { tell({ type: "say", words: words.value.trim() }); fill(words, ""); }
@@ -526,7 +532,7 @@ export function pageLayer() {
       if (step) { event.preventDefault(); go(step); }
     });
     const update = () => {
-      const { showing, agent, asked, said, cards: list } = view as typeof first;
+      const { showing, stuck, asked, said, cards: list } = view as typeof first;
       const current = card()!;
       for (const each of list) {
         let mine = drawn.get(each.id);
@@ -573,7 +579,7 @@ export function pageLayer() {
       const [down, side] = current.controls;
       safely.hidden = !current.state;
       const calm = matchMedia("(prefers-reduced-motion: reduce)").matches && current.state ? " Your computer asks for less motion, so you may see less of it." : "";
-      const text = (waiting || asked) && agent === "away" ? "Your agent isn’t listening. Go to it and say “keep going”."
+      const text = (waiting || asked) && stuck ? stuck
         : asked ? `You said “${asked.length > 60 ? `${asked.slice(0, 60).trim()}…` : asked}”. ${waiting ? "Your agent gets to it after the other ideas." : "Your agent is on it."}`
           : said ?? (showing === "now" && waiting ? (waiting === 3 ? "Your agent is making three ideas. Each one shows up here." : `${3 - waiting} of 3 ready. Pick one to see it on your page.`)
             : showing === "now" && !down ? "Pick one to see it on your page. Then try it."
@@ -585,7 +591,7 @@ export function pageLayer() {
       const small = folded === "small";
       strip.classList.toggle("small", small);
       // What the agent says or needs still shows.
-      strip.classList.toggle("news", Boolean((waiting && agent === "away") || asked || said));
+      strip.classList.toggle("news", Boolean((waiting && stuck) || asked || said));
       const label = small ? "Show the pictures" : "Show less";
       if (fold.title !== label) {
         fold.title = label;
@@ -686,6 +692,8 @@ export function pageLayer() {
     return matchMedia("(prefers-color-scheme: dark)").matches && getComputedStyle(document.documentElement).colorScheme.includes("dark");
   };
 
+  const shade = () => all.classList.toggle("dark", dark());
+
   const render = (next: View) => {
     const before = view;
     view = next;
@@ -699,7 +707,7 @@ export function pageLayer() {
         shaped = true;
       }
     }
-    all.classList.toggle("dark", dark());
+    shade();
     attach();
     let moved = false;
     if (panel?.key !== keyOf(next)) {
@@ -728,7 +736,8 @@ export function pageLayer() {
 
   // Counted from when the page opened. An endless wait would not survive the way to the helper.
   let [touched, changed] = [0, performance.now()];
-  setInterval(dodge, 1000);
+  // Looked at again, because the computer or the app can change theme while the page stays open.
+  setInterval(() => { dodge(); if (panel) shade(); }, 1000);
   /** What was held in the press that just ended, if that was for shaping. Until the next press starts. */
   let ours: Element | null = null;
   let claimed = -1;

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { BrowserContext, CDPSession, Page, Request } from "playwright-core";
-import { clearFolder, Edited, gitIn, holdsWork, openFolder, projectIn, readIdea, rememberFiles, same, settle, tidy, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
+import type { CDPSession } from "playwright-core";
+import { clearFolder, Edited, gitIn, holdsWork, openFolder, projectIn, readIdea, rememberFiles, same, settle, stylesOf, tidy, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
 import { answerFacts, codeFinder, type Alike, type PageFacts, type Place } from "./page-facts";
 import { pageLayer, type Card, type Layer, type Told, type View } from "./page-layer";
 import { Problem } from "./problem";
@@ -17,6 +17,48 @@ const line = (text: string, limit = 80) => text.replace(/[\s\p{Cc}]+/gu, " ").tr
 /** Text of the page, which can't end its own quotes. */
 const quoted = (text: string, limit?: number) => `“${line(text.replace(/[\p{Cf}"“”]+/gu, " "), limit)}”`;
 const name = (text: string | undefined) => (text && /^[\w$.]{1,60}$/.test(text) ? text : undefined);
+
+/** What trying ideas needs from a window. Playwright's browser context has all of it. */
+export type AppWindow<P extends AppPage = AppPage> = {
+  pages(): P[];
+  on(event: "page", listener: (page: P) => void): unknown;
+  on(event: "close", listener: () => void): unknown;
+  newCDPSession(page: P): Promise<AppSession>;
+  close(): Promise<void>;
+};
+
+/** One page of that window. */
+export type AppPage = {
+  url(): string;
+  bringToFront(): Promise<void>;
+  reload(): Promise<unknown>;
+  /** Runs in the page's own world. */
+  evaluate<R>(work: () => R): Promise<R>;
+  /** Reads a file from the app's server. */
+  request: {
+    get(url: string, options: { ignoreHTTPSErrors: true; timeout: number; maxRedirects: 0 }): Promise<{ ok(): boolean; text(): Promise<string> }>;
+  };
+  on(event: "close", listener: () => void): AppPage;
+  on(event: "request", listener: (request: AppRequest) => void): AppPage;
+  on(event: "requestfinished", listener: (request: AppRequest) => void): AppPage;
+  on(event: "requestfailed", listener: (request: AppRequest) => void): AppPage;
+  on(event: "pageerror", listener: (error: Error) => void): AppPage;
+  off(event: "request", listener: (request: AppRequest) => void): AppPage;
+  off(event: "requestfinished", listener: (request: AppRequest) => void): AppPage;
+  off(event: "requestfailed", listener: (request: AppRequest) => void): AppPage;
+  off(event: "pageerror", listener: (error: Error) => void): AppPage;
+};
+
+/** `resourceType` is in Playwright's words, such as `document` or `fetch`. */
+export type AppRequest = { resourceType(): string };
+
+/** A DevTools session on one page. */
+export type AppSession = {
+  send: CDPSession["send"];
+  on(event: "Runtime.bindingCalled", listener: (called: { name: string; payload: string; executionContextId: number }) => void): unknown;
+};
+
+export const onThisComputer = (hostname: string) => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(hostname) || hostname.endsWith(".localhost");
 
 /** What the person pointed at, as far as Studio can tell. */
 type Thing = {
@@ -39,6 +81,8 @@ type IdeaCard = Card & {
 
 type Round = {
   id: string; folder: string; thing: Thing; words: string; all: boolean;
+  /** The files each idea got a copy of. */
+  starts: string[];
   /** What each file held when the builder asked. */
   start: (file: string) => Buffer | null;
   cards: Map<string, IdeaCard>;
@@ -57,10 +101,10 @@ type Round = {
 /** One browser tab. Studio's part runs in a world of its own, so the page's scripts can neither see it nor speak for the person. */
 class Tab {
   private world?: number;
-  constructor(readonly page: Page, private readonly cdp: CDPSession) {}
+  constructor(readonly page: AppPage, private readonly cdp: AppSession) {}
 
-  static async open(page: Page, heard: (tab: Tab, told: Told) => void) {
-    const cdp = await page.context().newCDPSession(page);
+  static async open<P extends AppPage>(window: AppWindow<P>, page: P, heard: (tab: Tab, told: Told) => void) {
+    const cdp = await window.newCDPSession(page);
     const tab = new Tab(page, cdp);
     cdp.on("Runtime.bindingCalled", ({ name: from, payload, executionContextId }) => {
       if (from !== "__studioTell") return;
@@ -126,19 +170,19 @@ class Tab {
 
 /** Studio's part of every tab. It gets there before the page's own scripts, and shows nothing until somebody asks for ideas. */
 export class Tabs {
-  readonly all = new Map<Page, Tab>();
+  readonly all = new Map<AppPage, Tab>();
   hear: (tab: Tab, told: Told) => Promise<unknown> | undefined = () => undefined;
   left: (tab: Tab) => void = () => undefined;
 
-  static async open(context: BrowserContext) {
+  static async open<P extends AppPage>(window: AppWindow<P>) {
     const tabs = new Tabs();
-    const add = async (page: Page) => {
-      const tab = await Tab.open(page, (from, told) => void tabs.hear(from, told)?.catch(() => undefined));
+    const add = async (page: P) => {
+      const tab = await Tab.open(window, page, (from, told) => void tabs.hear(from, told)?.catch(() => undefined));
       tabs.all.set(page, tab);
       page.on("close", () => { tabs.all.delete(page); tabs.left(tab); });
     };
-    context.on("page", (page) => void add(page).catch(() => undefined));
-    await Promise.all(context.pages().map(add));
+    window.on("page", (page) => void add(page).catch(() => undefined));
+    await Promise.all(window.pages().map(add));
     return tabs;
   }
 }
@@ -161,6 +205,8 @@ export class Ideas {
   private listening = 0;
   /** When the agent last heard about work that is still open. */
   private told = 0;
+  /** The same, but not for news alone, which asks nothing of it. */
+  private heard = 0;
   private asked = 0;
   private things = 0;
   private closed = false;
@@ -169,7 +215,7 @@ export class Ideas {
   private readonly folder: string;
   private readonly timer: NodeJS.Timeout;
 
-  private constructor(private readonly tabs: Tabs, readonly root: string, private readonly project: string, private readonly allowed: (address: string) => boolean) {
+  private constructor(private readonly tabs: Tabs, readonly root: string, private readonly project: string, private readonly allowed: (address: string) => boolean, private readonly stuck: (() => string | null) | undefined) {
     const found = putBack(root);
     if (found) this.notices.push(found.agent);
     this.folder = openFolder(root, project);
@@ -181,8 +227,8 @@ export class Ideas {
     }, 200);
   }
 
-  static async open(tabs: Tabs, { root, project, allowed }: { root: string; project: string; allowed: (address: string) => boolean }) {
-    const ideas = new Ideas(tabs, root, project, allowed);
+  static async open(tabs: Tabs, { root, project, allowed, stuck }: { root: string; project: string; allowed: (address: string) => boolean; stuck?: () => string | null }) {
+    const ideas = new Ideas(tabs, root, project, allowed, stuck);
     tabs.hear = (tab, told) => ideas.hear(tab, told);
     tabs.left = (tab) => { if (ideas.tab === tab) void ideas.left(); };
     await ideas.show(ideas.resting());
@@ -318,14 +364,14 @@ export class Ideas {
     const id = Date.now().toString(36).slice(-5);
     this.lookAgain();
     const round: Round = {
-      id, folder: path.join(this.folder, id), thing, words: line(words, 600), all, start: rememberFiles(this.root), showing: "now", placed: "now", wishes: 0, pictured: false, arrived: new Set(), wrong: new Map(),
+      id, folder: path.join(this.folder, id), thing, words: line(words, 600), all, starts: startsFrom(this.root, thing), start: rememberFiles(this.root), showing: "now", placed: "now", wishes: 0, pictured: false, arrived: new Set(), wrong: new Map(),
       cards: new Map(["now", ...LETTERS].map((letter) => [letter, emptyCard(letter)])),
     };
     openFolder(this.root, this.project);
     // The agent starts from copies made now. The app's own files may hold another idea by the time it reads them.
     for (const [letter, { from }] of round.cards) {
       mkdirSync(path.join(round.folder, letter), { recursive: true });
-      for (const file of startsFrom(thing)) {
+      for (const file of round.starts) {
         from.set(file, readFileSync(path.join(this.root, file)));
         mkdirSync(path.dirname(path.join(round.folder, letter, file)), { recursive: true });
         writeFileSync(path.join(round.folder, letter, file), from.get(file)!);
@@ -333,7 +379,7 @@ export class Ideas {
     }
     this.round = round;
     this.asked = Date.now();
-    this.told = 0;
+    this.told = this.heard = 0;
     await this.inTurn(async () => {
       await this.tab!.ask("hide", { x: 0, y: 0, width: 1e5, height: 1e5 });
       const page = await this.tab!.shoot().catch(() => null);
@@ -353,18 +399,20 @@ export class Ideas {
   private refresh() {
     const { round } = this;
     if (!round) return this.show(this.view);
-    const agent = this.agent();
+    const stuck = this.whyStuck();
     return this.show({
-      step: "ideas", id: round.id, showing: round.showing, placed: round.placed, agent, asked: round.wish?.words, said: round.said,
+      step: "ideas", id: round.id, showing: round.showing, placed: round.placed, stuck, asked: round.wish?.words, said: round.said,
       cards: [...round.cards.values()].map(({ id, title, summary, controls, values, state, picture, problem }) => ({ id, title, summary, controls, values, state, picture, problem })),
     });
   }
 
-  private agent(): "here" | "away" {
-    if (this.listening) return "here";
+  private whyStuck(): string | undefined {
+    if (this.listening) return undefined;
+    if (this.stuck) return this.stuck() ?? undefined;
     // An agent that has the first request only comes back once its three ideas are done.
     const working = this.told > this.asked || (this.told && LETTERS.some((id) => !this.round?.cards.get(id)?.seen));
-    return (working ? Date.now() - this.told > QUIET.working : Date.now() - this.asked > QUIET.asked) ? "away" : "here";
+    const away = working ? Date.now() - this.told > QUIET.working : Date.now() - this.asked > QUIET.asked;
+    return away ? "Your agent isn’t listening. Go to it and say “keep going”." : undefined;
   }
 
   // ---- The app ---------------------------------------------------------------------------------------------------------------------
@@ -453,10 +501,10 @@ export class Ideas {
     // The tab may have closed since this was planned. Nothing may go into the app after everything was put back.
     if (!this.round) return null;
     const page = this.tab!.page;
-    const loading = new Set<Request>();
+    const loading = new Set<AppRequest>();
     let [sign, thrown] = [0, ""];
-    const start = (request: Request) => { if (["document", "script", "stylesheet", "fetch"].includes(request.resourceType())) { loading.add(request); sign = Date.now(); } };
-    const end = (request: Request) => { if (loading.delete(request)) sign = Date.now(); };
+    const start = (request: AppRequest) => { if (["document", "script", "stylesheet", "fetch"].includes(request.resourceType())) { loading.add(request); sign = Date.now(); } };
+    const end = (request: AppRequest) => { if (loading.delete(request)) sign = Date.now(); };
     const failed = (error: Error) => { thrown ||= line(error.message, 300); };
     page.on("request", start).on("requestfinished", end).on("requestfailed", end).on("pageerror", failed);
     const began = Date.now();
@@ -564,8 +612,7 @@ export class Ideas {
     }
     void this.tryNext(round);
     this.hearAnswer(round);
-    const agent = this.agent();
-    if (this.view.step === "ideas" && this.view.agent !== agent) void this.refresh();
+    if (this.view.step === "ideas" && this.view.stuck !== this.whyStuck()) void this.refresh();
   }
 
   private nextLetter(round: Round) { return String.fromCharCode(96 + round.cards.size); }
@@ -632,7 +679,7 @@ export class Ideas {
       problem = error.message;
     }
     if (round !== this.round) return;
-    this.told = Date.now();
+    this.told = this.heard = Date.now();
     await this.place(round, round.showing);
     if (problem && round === this.round) round.wrong.set(id, problem);
   }
@@ -647,6 +694,20 @@ export class Ideas {
     if (behind.length) {
       throw new Problem(`The builder saved work in ${behind.join(", ")} after they asked, and this idea would take it out. Copy the app’s file again, or the one under .studio-os/ideas/original/ if there is one, and make the change in that. Leave the lines they just changed as they are.`);
     }
+  }
+
+  /** Whether an agent is waiting on the command right now. */
+  get waitedOn() { return this.listening > 0; }
+
+  /** Whether the person waits for the agent, and whether it knows. */
+  owed(): "nothing" | "asked" | "working" {
+    const { round } = this;
+    if (!round) return "nothing";
+    const missing = LETTERS.some((id) => !round.cards.get(id)!.seen);
+    if (!missing && !round.wish && !round.wrong.size) return "nothing";
+    if (!round.pictured) return "asked";
+    // As in whyStuck(), one that has the first request is not heard from again until its ideas are done.
+    return this.listening || this.heard > this.asked || (this.heard && missing) ? "working" : "asked";
   }
 
   /** What the agent has to do now. Asking again gives the same answer until it is done, so nothing gets lost. */
@@ -674,7 +735,7 @@ export class Ideas {
       const from = on === "now" ? "the app as it is today" : `idea ${on} “${card.title}”`;
       return `The builder is trying ${from} and said:\n  ${words}\n\n` +
         (amounts.length ? `Its controls: ${amounts.join("; ")}.\nIf new numbers for these do what the builder said, or part of it, answer with the numbers and change no code.\n` : "") +
-        `If it needs other code, make it a new idea in ${folder}/${next}/, starting from ${on === "now" ? "the app’s own files" : `the files in ${folder}/${on}/`}, ${amounts.length ? "keep the builder’s numbers as the new start, " : ""}and save its idea.json last. The builder sees it as ${next.toUpperCase()}. The earlier ideas stay as they are.\n` +
+        `If it needs other code, make it a new idea in ${folder}/${next}/, starting from ${on === "now" ? "the app’s own files" : `the files in ${folder}/${on}/`}, ${amounts.length ? "keep the builder’s numbers as the new start, except where their words ask to change one, " : ""}and save its idea.json last. The builder sees it as ${next.toUpperCase()}. The earlier ideas stay as they are.\n` +
         `When that is done, write ${folder}/answer.json: {"to": ${n}, "say": "What you did, and what you left out, in up to 10 plain words for the builder"${card.controls[0] ? `, "values": {"${card.controls[0].id}": ${card.values[card.controls[0].id] ?? card.controls[0].start}}` : ""}}\n` +
         `Keep "to" as it is.${card.controls[0] ? " Put only the numbers you change in values, and leave it out for a new idea." : ""}\nThen run this again without the address.`;
     }
@@ -682,11 +743,10 @@ export class Ideas {
   }
 
   private brief(round: Round, folder: string, missing: string[]): string {
-    const { thing, words, all } = round;
+    const { thing, words, all, starts } = round;
     const { component, written, drawn, facts, count } = thing;
     const many = count > 1 ? ` It shows ${count} times on this page.` : "";
     const at = ({ file, line: number }: Place) => `${file}${number ? `:${number}` : ""}`;
-    const starts = startsFrom(thing);
     const where = component
       ? `It is ${component.name}, in ${component.file}.${many} ${all ? `Change every ${component.name}.` : "Change only this one, and leave the others as they are."}`
       : written ? `It is a <${facts.tag}> in ${thing.inside ?? "the page"}.${many}` : `It is a <${facts.tag}>${facts.classes ? ` with the classes ${quoted(facts.classes, 200)}` : ""}. Studio couldn’t tell which file it comes from, so find it first.${many}`;
@@ -700,7 +760,7 @@ export class Ideas {
       `Look at it first: ${folder}/now.png up close, and ${folder}/page.png for the whole page.`,
       "",
       missing.length < LETTERS.length ? `Still to make: ${missing.join(", ")}.` : "Make three ideas that take different approaches. Three amounts of the same idea are one idea. The builder sees each one as soon as it is ready, so finish one before you start the next.",
-      `- Each has its own folder: ${missing.map((id) => `${folder}/${id}/`).join(", ")}.${starts.length ? ` ${starts.join(" and ")} ${starts.length > 1 ? "are" : "is"} already copied there.` : ""} Add a full copy of any other file it changes, at the same path as in the repo.`,
+      `- Each has its own folder: ${missing.map((id) => `${folder}/${id}/`).join(", ")}.${starts.length ? ` ${listed(starts)} ${starts.length > 1 ? "are" : "is"} already copied there.` : ""} Add a full copy of any other file it changes, at the same path as in the repo.`,
       "- Edit only those copies. Studio puts them in the app and takes them out again while the builder looks. Leave the app’s own files alone, even when Git shows them as changed. If a file is under .studio-os/ideas/original/, copy that one. Add no packages.",
       `- Save idea.json in the folder last. It tells Studio the idea is ready: {"title": "Softer corners", "summary": "One plain sentence on what is different.", "controls": []}`,
       `- title has up to 24 characters. Add "state": "pressed" or "state": "hover" when that is where the difference shows. Studio takes its picture like that.`,
@@ -727,8 +787,9 @@ export class Ideas {
     this.listening++;
     try {
       while (!gone()) {
+        const news = this.notices.length > 0;
         const work = this.work();
-        if (work) { this.told = Date.now(); return work; }
+        if (work) { this.told = Date.now(); if (!news) this.heard = this.told; return work; }
         if (this.closed || Date.now() >= until) return null;
         await sleep(150);
       }
@@ -897,8 +958,13 @@ export function putBack(root: string): { agent: string; builder: string } | null
   };
 }
 
-/** The files an idea most likely changes. */
-const startsFrom = ({ component, written, drawn }: Thing) => [component?.file ?? written?.file, drawn?.file].flatMap((file) => file ?? []);
+/** The files an idea most likely changes: the code, and the stylesheets it imports. */
+function startsFrom(root: string, { component, written, drawn }: Thing) {
+  const code = [component?.file ?? written?.file, drawn?.file].flatMap((file) => file ?? []);
+  return [...new Set([...code, ...stylesOf(root, code)])];
+}
+
+const listed = (all: string[]) => (all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all.join());
 
 const breaks = (id: string, why: string) => `Idea ${id} breaks the app. It says ${quoted(why, 400)}`;
 

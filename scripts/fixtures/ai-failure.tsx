@@ -9,6 +9,7 @@ import type { CanvasItem, ReferenceItem } from "../../lib/canvas/unified-canvas-
 let items: CanvasItem[] = [];
 let setItems: (next: CanvasItem[]) => void = () => {};
 let root: Root | null = null;
+let onDrawn: (() => void) | null = null;
 
 function reference(id: string, imageUrl: string, extracted?: ReferenceItem["extracted"]): ReferenceItem {
   return { kind: "reference", id, imageUrl, contentHash: id, extracted, x: 0, y: 0, width: 100, height: 100, locked: false, zIndex: 1 };
@@ -28,6 +29,11 @@ function Canvas({ initial }: { initial: CanvasItem[] }) {
     setItems = (next) => dispatch({ type: "SET", items: next });
   }, [state]);
   const { isAnalyzing, failure, retry } = useReferenceExtractor(state, dispatch);
+  useLayoutEffect(() => {
+    const run = onDrawn;
+    onDrawn = null;
+    run?.();
+  });
   return (
     <>
       <ReferenceAnalysisNotice message={failure} onRetry={retry} />
@@ -51,6 +57,30 @@ export function add(id: string, imageUrl: string) {
 
 export function legacy(imageUrl: string): CanvasItem[] {
   return [reference("legacy", imageUrl, { colors: [], fonts: [], tags: [] })];
+}
+
+/**
+ * b's answer lands once a's failure is on the page, and before the effect that sends requests has run for it.
+ * Returns every image that was sent, in order.
+ */
+export async function answersCloseTogether(imageUrl: string, answered: boolean) {
+  const real = window.fetch;
+  const asked: string[] = [];
+  const answer: Record<string, (ok: boolean) => void> = {};
+  window.fetch = (_url, init) => new Promise((resolve) => {
+    const id: string = JSON.parse(init!.body as string).referenceId;
+    asked.push(id);
+    answer[id] = (ok) => resolve({ ok, status: ok ? 200 : 502, headers: new Headers(), json: async () => ok ? { tags: ["poster"] } : { code: "AI_UNREADABLE" } } as unknown as Response);
+  });
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  open(imageUrl, ["a", "b"]);
+  while (asked.length < 2) await wait(10);
+  onDrawn = () => answer.b(answered);
+  answer.a(false);
+  await wait(500);
+  open(imageUrl, []);
+  window.fetch = real;
+  return asked;
 }
 
 /** Every request, by image. */

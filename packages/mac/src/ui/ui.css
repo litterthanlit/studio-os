@@ -1,0 +1,122 @@
+@import "tailwindcss" source(none);
+@import "@xterm/xterm/css/xterm.css";
+@source "./*.tsx";
+
+@font-face { font-family: "Geist"; src: url("./fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "Geist Mono"; src: url("./fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-field: var(--field);
+  --color-hover: var(--hover);
+  --color-ink: var(--ink);
+  --color-second: var(--second);
+  --color-line: var(--line);
+  --color-edge: var(--edge);
+  --color-grip: var(--grip);
+  --color-raised: var(--raised);
+  --color-accent: var(--accent);
+  --color-tint: var(--tint);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-error: var(--error);
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+  --radius-small: var(--corner-small);
+  --radius-panel: var(--corner);
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body { margin: 0; overflow: hidden; background: var(--page); color: var(--ink); font: 400 14px/1.5 var(--font-sans); -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
+  button { cursor: pointer; white-space: nowrap; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+
+@utility drag { -webkit-app-region: drag; app-region: drag; }
+@utility no-drag { -webkit-app-region: no-drag; app-region: no-drag; }
+@utility shadow-row { box-shadow: var(--shadow); }
+
+@keyframes arrive { from { opacity: 0; transform: translateY(4px); } }
+@keyframes pulse { from { opacity: 0.35; transform: scale(0.75); } }
+@keyframes travel { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+@utility arrive { animation: arrive 160ms ease-out; }
+@utility pulse { animation: pulse 1.2s ease-in-out infinite alternate; }
+@utility travel { animation: travel 1.6s ease-in-out infinite; }
+
+/* The first run. */
+@keyframes scene-in { from { opacity: 0; transform: translateY(var(--rise)); } }
+@keyframes scene-out { to { opacity: 0; transform: translateY(calc(var(--rise) * -1)); } }
+@keyframes hello { from { opacity: 0; filter: blur(8px); transform: translateY(4px); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes dawn { from { opacity: 0; transform: translateY(16%); } }
+@keyframes drift { to { transform: translateX(46%); } }
+
+@layer components {
+  .scene { container-type: size; --rise: 8px; }
+  .scene-back { --rise: -8px; }
+  /* Where titles sit. It doesn't depend on what is under them, so they stay put from step to step. */
+  .scene-top { flex: 0 1 max(8px, calc((100cqh - 360px) * 0.44)); }
+  /* The parts of a form come in one by one like everything else, so the form itself stays still. */
+  .scene-enters > .column > :not(form), .scene-enters > .column > form > * { animation: scene-in 340ms cubic-bezier(.2, .8, .2, 1) backwards; }
+  .scene-enters > .column > :nth-child(1) { animation-delay: 100ms; }
+  .scene-enters > .column > :nth-child(2) { animation-delay: 125ms; }
+  .scene-enters > .column > :nth-child(3) { animation-delay: 155ms; }
+  .scene-enters > .column > :nth-child(4) { animation-delay: 185ms; }
+  .scene-enters > .column > :nth-child(n + 5) { animation-delay: 215ms; }
+  .scene-enters > .column > form > :nth-child(1) { animation-delay: 155ms; }
+  .scene-enters > .column > form > :nth-child(2) { animation-delay: 185ms; }
+  .scene-enters > .column > form > :nth-child(n + 3) { animation-delay: 215ms; }
+  .scene-leaves { animation: scene-out 160ms ease-out forwards; pointer-events: none; }
+  .greeting { margin-bottom: 10px; font-size: 64px; line-height: 68px; letter-spacing: -0.045em; }
+  /* The greeting comes first and the question right behind it. Enter works all along. */
+  .scene-greets > .column > h1 { animation: none; }
+  .scene-greets .greeting { animation: hello 800ms cubic-bezier(.2, .7, .2, 1) backwards; }
+  .scene-greets .greeting + span { animation: scene-in 420ms cubic-bezier(.2, .8, .2, 1) 240ms backwards; }
+  .scene-greets > .column > :not(h1, form), .scene-greets > .column > form > * { animation-duration: 420ms; animation-delay: 320ms; }
+  .fades-in { animation: fade 260ms ease-out backwards; }
+  .came { animation: fade 280ms ease-out; }
+  .leaves-for-good { animation: fade-out 400ms ease-in-out forwards; }
+  .soft-edges { mask-image: linear-gradient(transparent, #000 var(--above), #000 calc(100% - var(--below)), transparent); }
+
+  /* First light, low in the window and away from the words. It fades step by step as the person gets closer to their app. */
+  .glow { position: absolute; inset: 0; overflow: hidden; container-type: size; pointer-events: none; transition: opacity 900ms ease; --peak: 21%; }
+  .glow::before, .glow::after { content: ""; position: absolute; will-change: transform; }
+  .glow::before { inset: 63% -30% -57%; animation: dawn 2200ms cubic-bezier(.2, .7, .2, 1) backwards; --strong: var(--peak); }
+  .glow::after { inset: 72% 34% -46% -26%; animation: drift 26s ease-in-out infinite alternate; --strong: calc(var(--peak) * 0.6); }
+  .glow::before, .glow::after {
+    background: radial-gradient(closest-side,
+      color-mix(in srgb, var(--accent) var(--strong), transparent),
+      color-mix(in srgb, var(--accent) calc(var(--strong) * 0.62), transparent) 28%,
+      color-mix(in srgb, var(--accent) calc(var(--strong) * 0.28), transparent) 55%,
+      color-mix(in srgb, var(--accent) calc(var(--strong) * 0.08), transparent) 77%,
+      color-mix(in srgb, var(--accent) calc(var(--strong) * 0.015), transparent) 91%,
+      transparent);
+  }
+  /* The button under a long list is in sight in the smallest window, and above the light in a tall one. */
+  .list { max-height: 214px; }
+  @container (max-height: 560px) { .greeting { margin-bottom: 4px; font-size: 40px; line-height: 44px; } }
+  /* With less room, the words come down to where it is. */
+  @container (max-height: 640px) { .glow::before, .glow::after { opacity: 0.3; } }
+}
+@media (prefers-color-scheme: dark) {
+  .glow { --peak: 44%; }
+}
+
+.term-view .xterm { height: 100%; }
+/* xterm paints its own scrollbar and viewport from the theme, except the viewport's default black. */
+.term-view .xterm .xterm-viewport { background: transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .scene-leaves { display: none !important; }
+}
+@media (forced-colors: active) {
+  button, input, pre { border: 1px solid; }
+  [aria-pressed="true"], [aria-selected="true"], [data-chosen="true"] { outline: 2px solid Highlight; }
+  .glow { display: none; }
+}

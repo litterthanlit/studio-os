@@ -94,8 +94,10 @@ export function useReferenceExtractor(
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const [answers, setAnswers] = useState<ReadonlyMap<string, Extracted>>(() => new Map());
   const [visit, setVisit] = useState<Visit>(NO_FAILURES);
-  // The same value as `visit`, readable by answers that arrive between renders.
+  // The same values as `visit` and `answers`, current even when an answer arrives
+  // between a render and its effects.
   const latest = useRef(NO_FAILURES);
+  const answered = useRef(answers);
 
   const save = useCallback((next: Visit) => {
     latest.current = next;
@@ -120,7 +122,8 @@ export function useReferenceExtractor(
     const { images, service } = latest.current;
     const waiting = service?.hold === "wait";
     if ("extracted" in outcome) {
-      setAnswers((prev) => new Map(prev).set(key, outcome.extracted));
+      answered.current = new Map(answered.current).set(key, outcome.extracted);
+      setAnswers(answered.current);
       // An answer proves the service is back, but does not cut a requested wait short.
       if (service) save({ images, service: waiting ? { ...service, strikes: 0 } : null });
       return;
@@ -183,9 +186,10 @@ export function useReferenceExtractor(
   useEffect(() => {
     if (!enabled) return;
     const active = requests.current;
+    const { images, service } = latest.current;
     const wanted = new Map<string, ReferenceItem>();
     for (const ref of items) {
-      if (needsAnalysis(ref) && !answers.has(imageKey(ref))) wanted.set(imageKey(ref), ref);
+      if (needsAnalysis(ref) && !answered.current.has(imageKey(ref))) wanted.set(imageKey(ref), ref);
     }
     for (const [key, controller] of active) {
       if (wanted.has(key)) continue;
@@ -193,10 +197,10 @@ export function useReferenceExtractor(
       active.delete(key);
     }
 
-    if (visit.service && visit.service.hold !== "none") return;
+    if (service && service.hold !== "none") return;
     for (const [key, ref] of wanted) {
       if (active.size >= CONCURRENT) break;
-      const failure = visit.images.get(key);
+      const failure = images.get(key);
       if (active.has(key) || failure?.waiting || (failure && failure.tries >= MAX_TRIES)) continue;
       const controller = new AbortController();
       active.set(key, controller);

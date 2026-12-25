@@ -1,0 +1,25 @@
+html,body{height:100%}
+body{margin:0;display:grid;grid-template-rows:minmax(0,1fr) auto;justify-items:center;gap:14px;padding:28px 28px 16px;box-sizing:border-box;overflow:hidden;
+  --deskink:#2b3040;background:radial-gradient(90vmax 60vmax at 82% 108%,#f6cdb4,transparent 70%),radial-gradient(80vmax 60vmax at 6% 100%,#e9d3dd,transparent 70%),linear-gradient(#a9bfdc,#d6dfe9 60%,#efe3dc)}
+#mac{position:relative;width:min(100%,1240px);height:100%;max-height:800px;align-self:center;border-radius:12px;overflow:hidden;background:var(--page);box-shadow:0 0 0 .5px rgba(0,0,0,.22),0 24px 70px rgba(20,28,50,.34);transition:opacity .3s ease,transform .3s cubic-bezier(.2,.8,.2,1)}
+#mac.shut{opacity:0;transform:scale(.97)}
+#root{height:100%}
+#lights{position:absolute;z-index:3;left:14px;top:14px;display:flex;gap:8px}
+#lights i{width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.18)}
+#middle{position:absolute;z-index:2;inset:40px 0 0;background:#fff;animation:came .45s ease-out}
+#middle[hidden]{display:none}
+@keyframes came{from{opacity:0}}
+#shop{display:block;width:100%;height:100%;border:0}
+#shop[hidden]{display:none}
+#canvas{height:100%;display:grid;place-items:center;padding:24px;text-align:center;background:var(--page);color:var(--second);font-size:13px}
+#canvas[hidden]{display:none}
+footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 16px;color:var(--deskink);font-size:13px;line-height:20px}
+footer p{margin:0}
+footer #says{flex-basis:100%;min-height:20px;text-align:center}
+footer button{height:32px;padding:0 12px;border:0;border-radius:8px;background:rgba(255,255,255,.55);color:inherit;font:inherit;font-weight:500;cursor:pointer}
+footer button:hover{background:rgba(255,255,255,.8)}
+footer button:focus-visible{outline:2px solid var(--deskink);outline-offset:2px}
+@media (prefers-color-scheme:dark){body{--deskink:#e6e8f0;background:radial-gradient(90vmax 60vmax at 82% 108%,#5a3a35,transparent 70%),radial-gradient(80vmax 60vmax at 6% 100%,#3d2f45,transparent 70%),linear-gradient(#141b2b,#232c40 60%,#3a3238)}
+  footer button{background:rgba(255,255,255,.12)}footer button:hover{background:rgba(255,255,255,.2)}#mac{box-shadow:0 0 0 .5px rgba(255,255,255,.2),0 24px 70px rgba(0,0,0,.6)}}
+@media (max-width:760px){body{padding:8px 8px 10px;gap:8px}footer p{flex-basis:100%;text-align:center}footer button{height:44px}#mac{max-height:none}}
+@media (prefers-reduced-motion:reduce){#mac,#middle{transition:none;animation:none}}

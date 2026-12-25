@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -9,13 +9,15 @@ import { appAddress } from "./args";
 import { openWindow } from "./browser";
 import { validSize } from "./capture";
 import { gitIn, projectIn } from "./idea-files";
-import { Ideas, putBack, Tabs } from "./ideas";
+import { Ideas, onThisComputer, putBack, Tabs, type AppPage, type AppWindow } from "./ideas";
 import { Problem } from "./problem";
 import { helperPort, type PictureRequest } from "./protocol";
 import type { CaptureManifest, ConnectEnv, IdeasOptions, LookOptions } from "./types";
 import { normalizeApiUrl } from "./verify-server";
 
 const NO_WINDOW = "Studio couldn’t open a browser window here. Run this on the computer where you use Studio, with Google Chrome installed.";
+const MAC_HAS_IT = "Your app is open in Studio’s Mac app. Close it there, then run this again.";
+const NO_PICTURE = "Studio’s Mac app can’t take this picture yet. Close your app there, then copy the command from Studio and run it.";
 const FROM_CLI = "x-studio-helper";
 const MAX_PNG = 8 * 1024 * 1024;
 
@@ -210,30 +212,63 @@ else document.querySelector("p").textContent = "Studio uses this page to take pi
 </script></html>`;
 }
 
-/** `stop` puts the app's files back at once, for a program that is being closed. */
-export type Helper = { open: (url: string) => Promise<void>; closed: Promise<void>; stop: () => void };
+export type Helper = {
+  open: (url: string) => Promise<void>;
+  closed: Promise<void>;
+  /** Puts the app's files back at once, for a program that is being closed. */
+  stop: () => void;
+  /** Says which address is the app's own, for a window that opens addresses itself. Call it before the address loads. */
+  appAt: (url: string) => void;
+  /** Settles on nothing once ideas can be tried here, or on the sentence that says why they can't. */
+  ideas: Promise<string | null>;
+  agent: () => "nothing" | "asked" | "working";
+  /** Whether an agent is waiting on the command right now. */
+  listening: () => boolean;
+};
 
 type ServeOptions = Omit<LookOptions, "url"> & {
   /** Only a program that can read this may ask for work that changes files. */
   key?: string;
   /** Keeps the last thing the agent still has to hear. */
   farewell?: (text: string) => void;
+  /** The app's repo. With it, Studio's button is on the page before any agent runs. */
+  root?: string;
+  /** Why nothing is coming, from a window that can see the agent itself. */
+  stuck?: () => string | null;
+};
+
+/** What only a browser can do for Studio. */
+type Browsing<W> = {
+  show: (window: W, url: string) => Promise<void>;
+  photograph: (window: W, request: PictureRequest) => ReturnType<typeof photograph>;
 };
 
 const isKey = (given: unknown, key: string) => typeof given === "string" && given.length === key.length && timingSafeEqual(Buffer.from(given), Buffer.from(key));
 
 /** Runs until the app's window closes. Listens on this computer only. */
-export async function serve(options: ServeOptions, launch: () => Promise<BrowserContext>): Promise<Helper> {
+export const serve = (options: ServeOptions, launch: () => Promise<BrowserContext>): Promise<Helper> => listen<Page, BrowserContext>(options, async () => {
+  const context = await launch();
+  // Without a listener, alert() and confirm() are answered before the person sees them.
+  context.on("dialog", () => undefined);
+  return context;
+}, { show, photograph: (context, request) => photograph(onlyPage(context), request) });
+
+/** The same for a window that somebody else opened and loads, such as the Mac app's. */
+export const serveWindow = (options: ServeOptions, window: AppWindow): Promise<Helper> => listen(options, async () => window);
+
+async function listen<P extends AppPage, W extends AppWindow<P>>(options: ServeOptions, launch: () => Promise<W>, browsing?: Browsing<W>): Promise<Helper> {
   const { project } = options;
   const apps = new Set<string>();
-  const open = (url: string) => {
-    apps.add(new URL(url).hostname);
-    return inTurn((context) => show(context, url));
+  const appAt = (url: string) => { apps.add(new URL(url).hostname); };
+  const open = async (url: string) => {
+    if (!browsing) throw new Problem(MAC_HAS_IT);
+    appAt(url);
+    await inTurn((window) => browsing.show(window, url));
   };
   /** Someone signing in leaves the app for a moment. Studio adds nothing to other websites. */
   const isApp = (address: string) => {
     const { protocol, hostname } = URL.canParse(address) ? new URL(address) : { protocol: "", hostname: "" };
-    return /^https?:$/.test(protocol) && (apps.has(hostname) || (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(hostname) || hostname.endsWith(".localhost")));
+    return /^https?:$/.test(protocol) && (apps.has(hostname) || onThisComputer(hostname));
   };
   let tabs: Tabs | undefined;
   let ideas: Promise<Ideas> | undefined;
@@ -243,13 +278,13 @@ export async function serve(options: ServeOptions, launch: () => Promise<Browser
   let studio = options.studio;
   let windowClosed = false;
   let queue: Promise<unknown> = Promise.resolve();
-  let opened!: (context: BrowserContext) => void;
+  let opened!: (window: W) => void;
   let failed!: (error: unknown) => void;
-  const ready = new Promise<BrowserContext>((resolve, reject) => { opened = resolve; failed = reject; });
+  const ready = new Promise<W>((resolve, reject) => { opened = resolve; failed = reject; });
   ready.catch(() => undefined);
   // One thing at a time in the window. A failure does not stop the next one.
-  const inTurn = <T>(work: (context: BrowserContext) => Promise<T>): Promise<T> => {
-    const next = queue.then(() => ready).then((context) => within(40_000, work(context)));
+  const inTurn = <T>(work: (window: W) => Promise<T>): Promise<T> => {
+    const next = queue.then(() => ready).then((window) => within(40_000, work(window)));
     queue = next.catch(() => undefined);
     return next;
   };
@@ -260,7 +295,7 @@ export async function serve(options: ServeOptions, launch: () => Promise<Browser
       if (windowClosed) throw new Problem(CLOSED);
       const other = await triedBy(root, fetch);
       if (other && other !== project) throw new Problem("Another Studio window is trying ideas in this folder. Close that window, then open your app here again.");
-      return Ideas.open(tabs!, { root, project, allowed: isApp });
+      return Ideas.open(tabs!, { root, project, allowed: isApp, stuck: options.stuck });
     }));
     return ideas.then((open) => (session = open), (error) => { ideas = undefined; throw error; });
   };
@@ -300,8 +335,9 @@ export async function serve(options: ServeOptions, launch: () => Promise<Browser
       if (request.project !== project) {
         throw new Problem("Another project’s app is open. Copy this project’s command from Studio and run it.");
       }
+      if (!browsing) throw new Problem(NO_PICTURE);
       if (session?.open) throw new Problem("Your app is showing ideas. Keep one or put everything back there, then try again.");
-      const { png, metadata } = await inTurn((context) => photograph(onlyPage(context), request));
+      const { png, metadata } = await inTurn((window) => browsing.photograph(window, request));
       res.setHeader("Content-Type", "image/png");
       res.setHeader("X-Picture", JSON.stringify(metadata));
       return res.end(png);
@@ -323,8 +359,8 @@ export async function serve(options: ServeOptions, launch: () => Promise<Browser
     server.listen(port, "127.0.0.1", resolve);
   });
   try {
-    const context = await launch();
-    const closed = new Promise<void>((resolve) => context.on("close", () => void (async () => {
+    const window = await launch();
+    const closed = new Promise<void>((resolve) => window.on("close", () => void (async () => {
       windowClosed = true;
       // It may still be opening.
       const last = await (session ?? await ideas?.catch(() => undefined))?.close();
@@ -333,18 +369,27 @@ export async function serve(options: ServeOptions, launch: () => Promise<Browser
       server.closeAllConnections();
     })()));
     // Closing the last window on a Mac leaves the browser running.
-    const watch = (page: Page) => page.on("close", () => {
-      if (context.pages().length) return;
+    const watch = (page: P) => page.on("close", () => {
+      if (window.pages().length) return;
       windowClosed = true;
-      void context.close();
+      void window.close();
     });
-    context.pages().forEach(watch);
-    // Without a listener, alert() and confirm() are answered before the person sees them.
-    context.on("dialog", () => undefined);
-    context.on("page", watch);
-    if (options.key) tabs = await Tabs.open(context);
-    opened(context);
-    return { open, closed, stop: () => { const last = session?.stop(); if (last) options.farewell?.(last); } };
+    window.pages().forEach(watch);
+    window.on("page", watch);
+    if (options.key || options.root) tabs = await Tabs.open(window);
+    opened(window);
+    const { root } = options;
+    // Git names a folder by where it really is, and so does the command the agent runs.
+    const early = root
+      ? Promise.resolve().then(() => openIdeas(realpathSync(root))).then(() => null, (error) =>
+        (error instanceof Problem ? error.message : "Studio couldn’t set up ideas in your app’s folder. Check that you can save files there."))
+      : Promise.resolve(null);
+    return {
+      open, closed, appAt, ideas: early,
+      stop: () => { const last = session?.stop(); if (last) options.farewell?.(last); },
+      agent: () => session?.owed() ?? "nothing",
+      listening: () => session?.waitedOn ?? false,
+    };
   } catch (error) {
     failed(error);
     server.close();
@@ -365,7 +410,12 @@ async function isRunning(project: string, fetcher: typeof fetch): Promise<boolea
   try {
     status = await fetcher(`${addressOf(project)}/status`, { headers: { [FROM_CLI]: "1" }, signal: AbortSignal.timeout(3000) });
   } catch (error) {
-    if ((error as { cause?: { code?: string } }).cause?.code === "ECONNREFUSED") return false;
+    const code = (error as { cause?: { code?: string } }).cause?.code;
+    if (code === "ECONNREFUSED") return false;
+    // A sandbox that keeps commands off the network refuses the connection itself.
+    if (code === "EPERM" || code === "EACCES") {
+      throw new Problem("This command isn’t allowed to reach Studio’s window on this computer. Ask the builder to let it use the network, then run it again.");
+    }
     throw new Problem("Another program is using the connection Studio needs. Close it, then run this again.");
   }
   const running = await status.json().catch(() => null) as { project?: string } | null;
@@ -454,6 +504,22 @@ const browserFolder = (home: string) => path.join(home, ".studio-os", "browser")
 const keyFile = (home: string, project: string) => path.join(browserFolder(home), `${project}.key`);
 const lastFile = (home: string, project: string) => path.join(browserFolder(home), `${project}.last`);
 
+/** What whoever serves a window leaves for the agent's command: the private key, and the last words. */
+export function agentFiles(home: string, project: string) {
+  const key = randomBytes(24).toString("hex");
+  const write = (file: string, text: string) => {
+    mkdirSync(browserFolder(home), { recursive: true, mode: 0o700 });
+    rmSync(file, { force: true });
+    writeFileSync(file, text, { mode: 0o600 });
+  };
+  return {
+    key,
+    /** Only once the server is up, so a second one never replaces the first one's key. */
+    save: () => write(keyFile(home, project), key),
+    farewell: (text: string) => write(lastFile(home, project), text),
+  };
+}
+
 function repoAt(env: Pick<ConnectEnv, "home" | "cwd">): string {
   let root = "";
   try {
@@ -538,12 +604,11 @@ function startInBackground(): Promise<void> {
 async function runInBackground(home: string, { url, ...options }: LookOptions) {
   const report = (problem?: string) => { if (process.connected) process.send!({ problem }); };
   const profile = path.join(browserFolder(home), options.project);
-  const key = randomBytes(24).toString("hex");
-  const save = (file: string, text: string) => { rmSync(file, { force: true }); writeFileSync(file, text, { mode: 0o600 }); };
+  const { key, save, farewell } = agentFiles(home, options.project);
   try {
     await mkdir(profile, { recursive: true, mode: 0o700 });
-    const helper = await serve({ ...options, key, farewell: (text) => save(lastFile(home, options.project), text) }, () => openWindow(profile));
-    save(keyFile(home, options.project), key);
+    const helper = await serve({ ...options, key, farewell }, () => openWindow(profile));
+    save();
     process.on("exit", helper.stop);
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => process.exit(1));
     await helper.open(url).then(() => report(), (error) => report(error instanceof Problem ? error.message : NO_WINDOW));

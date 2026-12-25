@@ -32,11 +32,15 @@ const MAX_WAIT_MS = 60_000;
 /** `code` is null for a request the service will never accept. */
 type ImageFailure = { code: TagFailureCode | null; tries: number; waiting: boolean };
 type ServiceFailure = { code: "AI_UNAVAILABLE" | "AI_BUSY"; strikes: number; hold: "none" | "wait" | "stop" };
-type Visit = { images: ReadonlyMap<string, ImageFailure>; service: ServiceFailure | null };
+type Visit = {
+  answers: ReadonlyMap<string, Extracted>;
+  images: ReadonlyMap<string, ImageFailure>;
+  service: ServiceFailure | null;
+};
 /** `isFinal` marks a service that will not answer until someone fixes it. */
 type Outcome = { extracted: Extracted } | { code: TagFailureCode | null; retryAfterMs: number; isFinal?: boolean };
 
-const NO_FAILURES: Visit = { images: new Map(), service: null };
+const NEW_VISIT: Visit = { answers: new Map(), images: new Map(), service: null };
 
 /**
  * False for tagged items and for images the tagger cannot fetch or will reject.
@@ -92,10 +96,11 @@ export function useReferenceExtractor(
   const enabled = !!token || process.env.NODE_ENV !== "production";
   const requests = useRef(new Map<string, AbortController>());
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
-  const [answers, setAnswers] = useState<ReadonlyMap<string, Extracted>>(() => new Map());
-  const [visit, setVisit] = useState<Visit>(NO_FAILURES);
-  // The same value as `visit`, readable by answers that arrive between renders.
-  const latest = useRef(NO_FAILURES);
+  const [visit, setVisit] = useState(NEW_VISIT);
+  const { answers } = visit;
+  // `visit` with the answers that arrived since the last render. Decide what to
+  // send from this: `requests` has already let go of those images.
+  const latest = useRef(NEW_VISIT);
 
   const save = useCallback((next: Visit) => {
     latest.current = next;
@@ -105,7 +110,7 @@ export function useReferenceExtractor(
   const startOver = useCallback(() => {
     for (const timer of timers.current) clearTimeout(timer);
     timers.current.clear();
-    save(NO_FAILURES);
+    save({ ...NEW_VISIT, answers: latest.current.answers });
   }, [save]);
 
   const later = useCallback((ms: number, run: () => void) => {
@@ -117,12 +122,11 @@ export function useReferenceExtractor(
   }, []);
 
   const record = useCallback((key: string, outcome: Outcome) => {
-    const { images, service } = latest.current;
+    const { answers, images, service } = latest.current;
     const waiting = service?.hold === "wait";
     if ("extracted" in outcome) {
-      setAnswers((prev) => new Map(prev).set(key, outcome.extracted));
       // An answer proves the service is back, but does not cut a requested wait short.
-      if (service) save({ images, service: waiting ? { ...service, strikes: 0 } : null });
+      save({ answers: new Map(answers).set(key, outcome.extracted), images, service: waiting ? { ...service, strikes: 0 } : null });
       return;
     }
     const { code, retryAfterMs, isFinal } = outcome;
@@ -136,22 +140,22 @@ export function useReferenceExtractor(
       });
     }
     if (code !== "AI_BUSY" && code !== "AI_UNAVAILABLE") {
-      save({ images: next, service: waiting || service?.hold === "stop" ? service : null });
+      save({ answers, images: next, service: waiting || service?.hold === "stop" ? service : null });
       return;
     }
     if (isFinal) {
-      save({ images: next, service: { code, strikes: MAX_TRIES, hold: "stop" } });
+      save({ answers, images: next, service: { code, strikes: MAX_TRIES, hold: "stop" } });
       return;
     }
     // Requests that were already out when the first one failed count once.
     if (service && service.hold !== "none") {
-      save({ images: next, service });
+      save({ answers, images: next, service });
       return;
     }
     const strikes = (service?.strikes ?? 0) + 1;
     const wait = Math.max(retryAfterMs, BACKOFF_MS[strikes - 1] ?? 0);
     const stop = strikes >= MAX_TRIES || wait > MAX_WAIT_MS;
-    save({ images: next, service: { code, strikes, hold: stop ? "stop" : "wait" } });
+    save({ answers, images: next, service: { code, strikes, hold: stop ? "stop" : "wait" } });
     if (!stop) {
       later(wait, () => {
         const current = latest.current.service;
@@ -182,6 +186,7 @@ export function useReferenceExtractor(
 
   useEffect(() => {
     if (!enabled) return;
+    const { answers, images, service } = latest.current;
     const active = requests.current;
     const wanted = new Map<string, ReferenceItem>();
     for (const ref of items) {
@@ -193,10 +198,10 @@ export function useReferenceExtractor(
       active.delete(key);
     }
 
-    if (visit.service && visit.service.hold !== "none") return;
+    if (service && service.hold !== "none") return;
     for (const [key, ref] of wanted) {
       if (active.size >= CONCURRENT) break;
-      const failure = visit.images.get(key);
+      const failure = images.get(key);
       if (active.has(key) || failure?.waiting || (failure && failure.tries >= MAX_TRIES)) continue;
       const controller = new AbortController();
       active.set(key, controller);
@@ -206,7 +211,7 @@ export function useReferenceExtractor(
         record(key, outcome);
       });
     }
-  }, [items, answers, visit, enabled, token, record]);
+  }, [items, visit, enabled, token, record]);
 
   const stopped = visit.service?.hold === "stop" ? visit.service.code : null;
   const gaveUp = (ref: ReferenceItem) => {

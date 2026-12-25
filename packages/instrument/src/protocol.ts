@@ -5,8 +5,9 @@ export const PROTOCOL = 1;
 export type Change = [slot: number, value: number | string];
 
 export type ToPage =
-  /** `seq` comes back in `frame` once a frame with these values has been drawn. */
-  | { type: "set"; seq: number; changes: Change[] }
+  /** `seq` comes back in `frame` once a frame with these values has been drawn.
+   * During a gesture only, an overloaded live shader may use fewer backing pixels. */
+  | { type: "set"; seq: number; changes: Change[]; interactive?: boolean }
   | { type: "picture"; seq: number; width: number }
   /** The code says this now, and the page goes on without loading it again. */
   | { type: "kept"; code: Change[] }

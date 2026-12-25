@@ -158,6 +158,8 @@ export function start(setup: Setup) {
   const sent = new WeakMap<ArrayBufferView, { gl: WebGL2RenderingContext; buffer: WebGLBuffer }>();
   const use = new WeakMap<object, (program: WebGLProgram | null) => void>();
   const made = { count: 0 };
+  const pixelDependent = new WeakSet<WebGL2RenderingContext>();
+  const lastUse = new WeakMap<WebGL2RenderingContext, number>();
 
   function upload(it: Program, only?: Set<number>) {
     if (!it.places) return;
@@ -185,6 +187,7 @@ export function start(setup: Setup) {
     const gl = kind.prototype as WebGL2RenderingContext;
     const real = { shaderSource: gl.shaderSource, attachShader: gl.attachShader, linkProgram: gl.linkProgram, useProgram: gl.useProgram, deleteProgram: gl.deleteProgram, getUniformLocation: gl.getUniformLocation, uniform1f: gl.uniform1f, bufferData: gl.bufferData };
     gl.shaderSource = function (shader, source) {
+      if (usesPixelCoordinates(source)) pixelDependent.add(this);
       const slots = new Set([...source.matchAll(/\bstudio_s(\d+)\b/g)].map((m) => Number(m[1])));
       if (slots.size === 0) return real.shaderSource.call(this, shader, source);
       inShader.set(shader, slots);
@@ -211,6 +214,7 @@ export function start(setup: Setup) {
       real.useProgram.call(this, program);
       current.set(this, program);
       const it = program && inProgram.get(program);
+      if (it) lastUse.set(this, frames);
       if (!it || it.places) return;
       it.places = new Map();
       for (const slot of it.slots) {
@@ -278,6 +282,51 @@ export function start(setup: Setup) {
   let heldDate = 0;
   const after: (() => void)[] = [];
 
+  // Only a live, continuously redrawing shader may borrow a smaller backing
+  // buffer. Preserve the CSS viewport, camera, shader values and aspect.
+  // Never resize a replay, a fixed image, a probe or an offscreen target.
+  let interactive = false, settleAt = 0, lastFrame = 0, slowUntil = 0;
+  const sized = /^(?:\d+(?:\.\d+)?)(?:px|%|vw|vh)$/;
+  let reduced: { gl: WebGL2RenderingContext; canvas: HTMLCanvasElement; width: number; height: number } | undefined;
+  function resolution(now: number) {
+    if (lastFrame && now - lastFrame > 34) slowUntil = now + 500;
+    lastFrame = now;
+    // Start the idle grace period on draw, not receipt. An overloaded
+    // renderer can take longer than the grace period to reach this frame.
+    if (acknowledge) settleAt = interactive ? now + 250 : 0;
+    const moving = settleAt > now && !document.hidden;
+    if (reduced) {
+      const { gl, canvas, width, height } = reduced;
+      if (canvas.width * 2 !== width || canvas.height * 2 !== height) {
+        reduced = undefined; // The app took ownership of its buffer again.
+      } else if (!moving || pixelDependent.has(gl) || gl.isContextLost()) {
+        reduced = undefined;
+        canvas.width = width;
+        canvas.height = height;
+        if (!gl.isContextLost()) gl.viewport(0, 0, width, height);
+      }
+      return;
+    }
+    if (!moving || now > slowUntil || !queue.length || frames < 4 || !programs.size) return;
+    const [{ gl }] = programs;
+    const canvas = gl.canvas;
+    if (lastUse.get(gl) !== frames - 1 || pixelDependent.has(gl) || gl.isContextLost() ||
+      !(canvas instanceof HTMLCanvasElement) || !canvas.isConnected ||
+      !sized.test(canvas.style.width) || !sized.test(canvas.style.height) ||
+      document.querySelectorAll("canvas").length !== 1) return;
+    const { width, height } = canvas;
+    if (width * height < 400000 || width % 2 || height % 2 ||
+      gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height ||
+      gl.getContextAttributes()?.preserveDrawingBuffer !== false || gl.getParameter(gl.FRAMEBUFFER_BINDING) ||
+      gl.isEnabled(gl.SCISSOR_TEST)) return;
+    const viewport = gl.getParameter(gl.VIEWPORT);
+    if (!viewport || viewport[0] || viewport[1] || viewport[2] !== width || viewport[3] !== height) return;
+    reduced = { gl, canvas, width, height };
+    canvas.width = width / 2;
+    canvas.height = height / 2;
+    gl.viewport(0, 0, width / 2, height / 2);
+  }
+
   performance.now = () => held ?? realNow();
   Date.now = () => (held === undefined ? realDate() : heldDate);
   const book = () => {
@@ -307,6 +356,7 @@ export function start(setup: Setup) {
     booked = false;
     frames += 1;
     if (setup.discover) read.clear();
+    resolution(realNow());
     attempt(flush);
     runQueue(now);
     if (acknowledge) say({ type: "frame", seq: acknowledge, at: performance.timeOrigin + realNow() }), (acknowledge = 0);
@@ -355,6 +405,7 @@ export function start(setup: Setup) {
 
   function hear(message: ToPage) {
     if (message.type === "set") {
+      interactive = message.interactive === true && !setup.discover && !setup.workshop;
       for (const [slot, value] of message.changes) if (known.has(slot) && typeof value === typeof asked.get(slot) && (typeof value === "string" || Number.isFinite(value))) waiting.set(slot, value);
       acknowledge = message.seq;
       book();
@@ -465,6 +516,17 @@ const watched = (numbers: Float64Array, read: Set<number>) =>
       return target[slot];
     },
   });
+
+// Depth is independent of the canvas size. Shader libraries also include
+// unused helpers for effects like dithering. Ignore only simple, definitely
+// inactive blocks, keeping nested conditionals and implementation defines.
+function usesPixelCoordinates(source: string) {
+  const pixels = /\bgl_(?:FragCoord\b(?!\.[zw]\b)|PointSize\b)/;
+  if (!pixels.test(source)) return false;
+  const names = new Set([...source.matchAll(/#\s*define\s+(\w+)/g)].map(m => m[1]));
+  return pixels.test(source.replace(/#\s*ifdef\s+([A-Z]\w*)\s*\n[^#]*#\s*endif\b/g,
+    (block, name: string) => name.startsWith("GL_") || names.has(name) ? block : ""));
+}
 
 /** Past the lines that have to come first in a shader, and past the condition they may stand in. */
 function afterHead(source: string) {

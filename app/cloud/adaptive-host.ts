@@ -18,7 +18,8 @@ addEventListener("message", function boot(event) {
   const frame = document.querySelector("iframe");
   const child = new MessageChannel();
   const app = child.port1;
-  let connected = false, started = false, latest = 0;
+  let connected = false, started = false;
+  const pending = [];
   function fail() {
     host.postMessage(false);
     host.close();
@@ -30,7 +31,7 @@ addEventListener("message", function boot(event) {
       frame.contentWindow.postMessage({ studioCamera: data.studioCamera }, "*");
       return;
     }
-    latest = data.seq;
+    pending.push(data.seq);
     app.postMessage(data);
   };
   app.onmessage = ({ data }) => {
@@ -38,9 +39,14 @@ addEventListener("message", function boot(event) {
       started = true;
       host.postMessage(0);
     } else if (data?.type === "problem") fail();
-    else if (started && latest && data?.type === "frame" && data.seq === latest) {
-      host.postMessage(latest);
-      latest = 0;
+    else if (started && data?.type === "frame") {
+      // The page can fold two sets into one draw. Echo only sequence
+      // numbers that came from the host, never a payload from the page.
+      const index = pending.indexOf(data.seq);
+      if (index >= 0) {
+        host.postMessage(pending[index]);
+        pending.splice(0, index + 1);
+      }
     }
   };
   addEventListener("message", e => {
@@ -125,16 +131,30 @@ export function startAdaptive(frame: HTMLIFrameElement, live: Adaptive, initial:
   let values = initial;
   const sent = new Map<string, number>();
   const slots = new Map<number, string | number>();
-  let queuedAt: number | undefined, pendingAt: number | undefined;
-  let queued = false;
-  let running = false, closed = false, first = true, seq = 0, pending = 0;
+  const shader = live.cells.some(c => c.lang === "glsl") &&
+    !Object.values(live.sheet.bindings).some(b => b.how === "replay");
+  const pending = new Map<number, number | undefined>();
+  let queuedAt: number | undefined;
+  let queued = false, interactive = false;
+  let running = false, closed = false, first = true, seq = 0;
   let cameraFrame: number | null = null;
   let dx = 0, dy = 0, zoom = 0;
-  let timer = window.setTimeout(fail, 15000);
+  let timer: number;
+
+  // Browsers suspend animation frames in hidden tabs. A pending reset or
+  // release must get a chance to draw when the designer comes back.
+  function watch() {
+    window.clearTimeout(timer);
+    if (closed || document.hidden) return;
+    if (!running) timer = window.setTimeout(fail, 15000);
+    else if (pending.size) timer = window.setTimeout(fail, 8000);
+  }
 
   function stop() {
     closed = true;
     window.clearTimeout(timer);
+    document.removeEventListener("visibilitychange", watch);
+    pending.clear();
     if (cameraFrame !== null) cancelAnimationFrame(cameraFrame);
     host.close();
     frame.removeEventListener("load", start);
@@ -152,11 +172,22 @@ export function startAdaptive(frame: HTMLIFrameElement, live: Adaptive, initial:
     }, "*", [channel.port2]);
   }
   function update(next: CloudValue[], inputTime?: number) {
+    if (closed) return;
     values = next;
-    if (!running || closed) return;
-    // At most one frame in flight. Slower GPUs can skip superseded values
-    // without starving the acknowledgement timeout during a continuous drag.
-    if (pending) { queued = true; queuedAt = inputTime; return; }
+    queuedAt = inputTime;
+    if (!running || queued) return;
+    queued = true;
+    queueMicrotask(flush);
+  }
+  function flush() {
+    if (closed || !queued) return;
+    // A continuous shader can accept a newer uniform while the previous
+    // frame draws. Replaying a whole drawing is expensive, so wait for it
+    // to finish. Under pressure retain just one latest, unsent snapshot.
+    if (pending.size >= (shader && !first ? 2 : 1)) return;
+    queued = false;
+    const next = values;
+    const at = queuedAt;
     const changes: Change[] = [];
     // Validated controls own disjoint cells. Avoid recomputing colors and
     // replaying setup when a different axis changed or a drag hit its limit.
@@ -173,12 +204,14 @@ export function startAdaptive(frame: HTMLIFrameElement, live: Adaptive, initial:
         changes.push([cell.slot, value]);
       }
     }
-    if (!first && !changes.length) return;
-    window.clearTimeout(timer);
-    timer = window.setTimeout(fail, 8000);
-    pending = ++seq;
-    pendingAt = inputTime;
-    host.postMessage({ type: "set", seq, changes });
+    const moving = shader && at !== undefined;
+    // A release can carry exactly the same numbers as the last movement.
+    // Always settle a shader at full resolution, even in that case.
+    if (!first && !changes.length && !(interactive && !moving)) return;
+    interactive = moving;
+    pending.set(++seq, at);
+    if (pending.size === 1) watch();
+    host.postMessage({ type: "set", seq, changes, interactive });
   }
   host.onmessage = ({ data }) => {
     if (closed) return;
@@ -186,9 +219,10 @@ export function startAdaptive(frame: HTMLIFrameElement, live: Adaptive, initial:
     if (!running && data === 0) {
       running = true;
       update(values);
-    } else if (pending && data === pending) {
-      pending = 0;
-      window.clearTimeout(timer);
+    } else if (pending.has(data)) {
+      const pendingAt = pending.get(data);
+      for (const id of pending.keys()) if (id <= data) pending.delete(id);
+      watch();
       // Local User Timing only. The acknowledgement follows the app's draw
       // callbacks. It can't tell us when the compositor presented the pixels.
       if (pendingAt !== undefined && pendingAt >= 0 && pendingAt <= performance.now()) {
@@ -196,10 +230,12 @@ export function startAdaptive(frame: HTMLIFrameElement, live: Adaptive, initial:
         performance.measure("studio:adaptive-drag-frame", { start: pendingAt });
       }
       if (first) { first = false; ready(); }
-      if (queued) { queued = false; update(values, queuedAt); }
+      flush();
     }
   };
   host.onmessageerror = fail;
+  document.addEventListener("visibilitychange", watch);
+  watch();
   frame.setAttribute("sandbox", "allow-scripts");
   frame.setAttribute("credentialless", "");
   frame.inert = true;

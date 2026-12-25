@@ -72,6 +72,14 @@ esac
             if "uses" in step:
                 self.assertRegex(step["uses"], "@[0-9a-f]{40}$")
 
+    def test_skipped_events_cannot_cancel_active_reviews(self):
+        group = " ".join(workflow["concurrency"]["group"].split())
+        eligibility = " ".join(plan["if"].split())
+        self.assertIn("github.ref == 'refs/heads/main'", eligibility)
+        self.assertEqual(group, "${{ (" + eligibility + ") "
+                         "&& format('claude-review-{0}', inputs.pr_number || github.event.pull_request.number) "
+                         "|| format('claude-skipped-{0}', github.run_id) }}")
+
     def test_auth_and_missing_output(self):
         for oauth in ("true", "false"):
             for key in ("true", "false"):

@@ -13,9 +13,17 @@ on:
 
 permissions: {}
 
-# Cancel the entire old matrix only for review events. Skipped pushes get their own group.
+# Only eligible reviews can supersede each other. A skipped run must never
+# cancel an active matrix, including when dispatched from the wrong branch.
 concurrency:
-  group: claude-review-${{ github.event.action == 'synchronize' && vars.CLAUDE_REVIEW_ON_PUSH != 'true' && github.run_id || inputs.pr_number || github.event.pull_request.number }}
+  group: >-
+    ${{ ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.actor != 'dependabot[bot]' &&
+       (github.event.action != 'synchronize' || vars.CLAUDE_REVIEW_ON_PUSH == 'true')))
+      && format('claude-review-{0}', inputs.pr_number || github.event.pull_request.number)
+      || format('claude-skipped-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:

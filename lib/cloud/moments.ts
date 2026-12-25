@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { CloudError, digest, exactEdits } from "./edits";
 import { isPreviewView } from "./preview-view";
+import { validPlayFocus } from "./mark";
 import { thumbnail } from "./screen";
 import type { CloudRecord } from "./store";
 import type { CloudCapture, CloudFrame, CloudOption, CloudRuntime, CloudSession, CloudValue } from "./types";
@@ -15,6 +16,8 @@ export function capturedMoments(record: CloudRecord, agent: boolean) {
     const summary = { ...item };
     delete summary.image;
     delete summary.fullSize;
+    delete summary.focus;
+    delete summary.view;
     return summary;
   });
 }
@@ -92,6 +95,7 @@ export async function saveMoment(
     scrollY: frame.scrollY ?? s.scrollY ?? 0,
     ...(s.runtime ? { runtime: { ...s.runtime } } : {}),
     ...(option.adaptive && isPreviewView(s.playView) ? { view: { ...s.playView } } : {}),
+    ...(s.playFocus ? { focus: structuredClone(s.playFocus) } : {}),
     sourceDigest: sourceDigest(s, option),
     capture: record.frameDigest,
     fullSize: true,
@@ -112,6 +116,7 @@ export function restoreMoment(record: CloudRecord, id: string, fork = false) {
     item.baseSha !== s.baseSha ||
     item.route !== s.route ||
     (item.view !== undefined && (!option.adaptive || !isPreviewView(item.view))) ||
+    (item.focus !== undefined && !validPlayFocus(item.focus, option, s.selection)) ||
     item.values.length !== option.controls.length
   )
     throw new CloudError("That capture is unavailable in this session.", 409);
@@ -130,6 +135,7 @@ export function restoreMoment(record: CloudRecord, id: string, fork = false) {
   s.reducedMotion = item.reducedMotion;
   s.scrollY = item.scrollY;
   s.playView = item.view;
+  s.playFocus = item.focus;
   setRuntime(s, item.runtime ?? null);
   return item;
 }

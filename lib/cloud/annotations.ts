@@ -1,16 +1,53 @@
 import { randomUUID } from "node:crypto";
+import { cellsOf } from "../../packages/instrument/src/control";
 import { CloudError, digest } from "./edits";
-import { markBounds, markTarget, visiblePin } from "./mark";
-import type { CloudFrame, CloudMark, CloudOption, CloudSession, ResolvePin } from "./types";
+import { markBounds, markTarget, validPlayControls, visiblePin } from "./mark";
+import type { CloudFrame, CloudOption, CloudSession, PlayAnnotation, ResolvePin } from "./types";
 
 function context(session: CloudSession) {
   return digest([session.route, session.scope, session.selection?.selector, session.paths]);
 }
 
+export function sharesSelection(session: CloudSession) {
+  return session.consented && !!session.selection && session.paths.length > 0 &&
+    !session.dismissed && session.status !== "cancelled";
+}
+
 export function agentPins(session: CloudSession) {
-  if (!session.consented || !session.selection || session.dismissed || session.status === "cancelled") return [];
+  if (!sharesSelection(session)) return [];
   const key = context(session);
   return session.annotations?.filter(pin => pin.context === key) ?? [];
+}
+
+export function currentRequests(session: CloudSession, capture?: string) {
+  if (!capture || session.draft || session.approval ||
+      !["ready", "waiting_for_agent"].includes(session.status)) return [];
+  return agentPins(session).filter(pin => !pin.resolved && visiblePin(pin, session, capture));
+}
+
+/** Match only the play controls the owner shared, on an authorized file read.
+ * Offsets use the same UTF-16 indices as the source window. Keep source
+ * locations out of pin search and status responses. */
+export function pointedBindings(session: CloudSession, capture: string | undefined, path: string, source: string) {
+  const active = session.options.find(o => o.id === session.activeId);
+  if (!active) return [];
+  const shared = new Set(currentRequests(session, capture).flatMap(p => p.controlIds ?? []));
+  if (!shared.size) return [];
+  const recipe = active.adaptive;
+  if (!recipe) return active.edits.filter(edit => edit.path === path).flatMap(({ find, replace }) => {
+    const start = source.indexOf(find);
+    if (start < 0 || source.lastIndexOf(find) !== start) return [];
+    return [...shared].filter(id => replace.includes("{{" + id + "}}"))
+      .map(controlId => ({ controlId, start, end: start + find.length }));
+  });
+  const cells = new Map(recipe.cells.map(c => [c.id, c]));
+  return recipe.sheet.controls.filter(c => shared.has(c.id)).flatMap(c =>
+    c.parts.flatMap(cellsOf).flatMap(id => {
+      const cell = cells.get(id);
+      if (!cell || (session.rootPath ? session.rootPath + "/" + cell.file : cell.file) !== path ||
+          source.slice(cell.start, cell.end) !== cell.text) return [];
+      return [{ controlId: c.id, start: cell.start, end: cell.end }];
+    }));
 }
 
 /** Source binding tables belong to the runner. Only Play gets its validated
@@ -28,12 +65,31 @@ export function withoutRecipes(session: CloudSession): CloudSession {
 export function withSharedPins(session: CloudSession) {
   const shared = { ...session };
   delete shared.suggestedDrawing;
+  delete shared.playPath;
+  delete shared.playFocus;
+  delete shared.playView;
+  shared.availablePaths = [];
   if (session.annotations) shared.annotations = agentPins(session);
+  if (!sharesSelection(session)) {
+    delete shared.selection;
+    delete shared.draft;
+    delete shared.runtime;
+    delete shared.layout;
+    shared.options = [];
+    shared.paths = [];
+    shared.notes = [];
+    shared.activeId = null;
+  } else if (session.selection?.path && !session.paths.includes(session.selection.path)) {
+    shared.selection = { ...session.selection };
+    delete shared.selection.path;
+  }
   return withoutRecipes(shared);
 }
 
-export function addPin(
-  session: CloudSession, frame: CloudFrame, capture: string, mark: CloudMark, text: string, section?: string,
+type PinInput = PlayAnnotation & { section?: string; play?: true };
+
+export function validatePin(
+  session: CloudSession, frame: CloudFrame, { mark, text, section, controlIds }: PinInput,
 ) {
   const { kind, points } = mark;
   const bounds = markBounds(mark);
@@ -48,15 +104,28 @@ export function addPin(
   const option = session.options.find(o => o.id === session.activeId);
   if (section && !option?.edits.some(edit => edit.section === section))
     throw new CloudError("Choose a section of the current idea.", 409);
+  if (controlIds && !validPlayControls(option, controlIds))
+    throw new CloudError("Choose controls from the current Play idea.", 409);
+  if ((session.annotations?.length ?? 0) >= 24) throw new CloudError("Remove a pin before adding another.", 413);
+  return { option, bounds };
+}
+
+export function addPin(session: CloudSession, frame: CloudFrame, capture: string, input: PinInput) {
+  const { option, bounds } = validatePin(session, frame, input);
+  const { mark, text, section, controlIds } = input;
+  const { width, height } = frame;
   const measured = markTarget(frame, mark);
-  const target = measured && (session.scope === "screen" || measured.selector === session.selection.selector)
+  const target = measured && (session.scope === "screen" || measured.selector === session.selection?.selector)
     ? { ...measured } : undefined;
   if (target?.path && !session.paths.includes(target.path)) delete target.path;
   const pins = session.annotations ??= [];
-  if (pins.length >= 24) throw new CloudError("Remove a pin before adding another.", 413);
   pins.push({
     id: randomUUID(), number: (pins.at(-1)?.number ?? 0) + 1,
-    kind, points, bounds, text: text.trim(), section, target,
+    ...mark, bounds, text: text.trim(), section, target,
+    ...((input.play || controlIds) && option ? {
+      controlIds, values: option.controls.map(({ id, value }) => ({ id, value })),
+      ...(session.runtime ? { runtime: { ...session.runtime } } : {}),
+    } : {}),
     route: session.route, theme: session.theme, reducedMotion: session.reducedMotion,
     viewport: { width, height, scrollY: frame.scrollY ?? 0 },
     optionId: session.activeId, revision: session.revision, capture, context: context(session),
@@ -67,7 +136,7 @@ export function addPin(
 // An agent can address an open pin only by proposing a new option in this same
 // transaction. This is a link to a proposal, never a choice or an approval.
 export function resolveSubmittedPins(
-  session: CloudSession, resolutions: ResolvePin[] | undefined, submitted: CloudOption[],
+  session: CloudSession, resolutions: ResolvePin[] | undefined, submitted: CloudOption[], capture?: string,
 ) {
   if (!resolutions?.length) return;
   const pins = agentPins(session);
@@ -75,6 +144,8 @@ export function resolveSubmittedPins(
     const pin = pins.find(item => item.id === id);
     if (!pin || pin.resolved || !submitted.some(o => o.id === optionId))
       throw new CloudError("Use an open pin and an idea in this submission.", 409);
+    if (pin.values && !visiblePin(pin, session, capture))
+      throw new CloudError("The owner changed this Play idea. Inspect the latest controls.", 409);
     pin.resolved = { by: "agent", optionId };
   }
 }

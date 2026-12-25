@@ -1,8 +1,11 @@
 /** Exercise the real Streamable HTTP -> OAuth -> dispatch -> cloud route with a local Convex boundary. */
 import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ConvexHttpClient } from "convex/browser";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { AGENT_OAUTH_ACCESS_PREFIX, hashAgentAccessToken } from "../../../lib/agent/agent-token";
+import { addPin } from "../../../lib/cloud/annotations";
 import type { CloudLink, CloudRecord } from "../../../lib/cloud/store";
 import type { CloudFrame } from "../../../lib/cloud/types";
 
@@ -15,7 +18,7 @@ export async function verifyHttp(link: CloudLink, confirmed: { record: CloudReco
   process.env.NEXT_PUBLIC_CONVEX_URL = "https://fake.convex.cloud";
   process.env.CONVEX_INTERNAL_API_SECRET = signingSecret;
   process.env.STUDIO_OS_DEV_AUTH_BYPASS = "false";
-  const { POST } = await import("../../../app/api/mcp/route");
+  const { GET, POST } = await import("../../../app/api/mcp/route");
   const { query, mutation } = ConvexHttpClient.prototype;
   const calls: string[] = [];
   const { sessionId, revision } = confirmed.record.session;
@@ -104,6 +107,44 @@ export async function verifyHttp(link: CloudLink, confirmed: { record: CloudReco
     assert.equal((await inspect(screenRead)).status, 401);
     assert.equal((await inspect(resume)).status, 401);
     assert.equal(calls.filter(n => n === "cloudSessions:recent").length, 1);
+    // Use the SDK's actual initialize, notification and tool-call transport.
+    // Only the HTTP fetch boundary, the credential and DB are synthetic.
+    expired = false;
+    const client = new Client({ name: "fixture-remote", version: "test" });
+    const transport = new StreamableHTTPClientTransport(new URL(origin + "/api/mcp"), {
+      requestInit: { headers: { Authorization: "Bearer " + credential } },
+      fetch: async (input, init) => {
+        const request = new Request(input, init);
+        assert.equal(request.url, origin + "/api/mcp");
+        return request.method === "GET" ? GET() : POST(request);
+      },
+    });
+    try {
+      await client.connect(transport);
+      assert.match(client.getInstructions()!, /pointed/);
+      const call = async (name: string, args: Record<string, unknown>) => {
+        const raw = await client.callTool({ name, arguments: args });
+        assert.ok(!raw.isError && Array.isArray(raw.content));
+        assert.ok(!JSON.stringify(raw).includes(credential) && !JSON.stringify(raw).includes(signingSecret));
+        return JSON.parse(raw.content[0].text);
+      };
+      const intent = "Let's tune this screen";
+      const discover = await call("inspect_cloud_session", { trigger: "visual", intent, route: "/catalog" });
+      assert.deepEqual(discover.openArgs, { trigger: "visual", intent, route: "/catalog",
+        projectId: "shop", taskId: discover.taskId });
+      addPin(confirmed.record.session, confirmed.frame, confirmed.record.frameDigest!, {
+        mark: { kind: "pin", points: [[2, 3]] }, text: "Change this detail",
+      });
+      const found = await call("inspect_cloud_session", { trigger: "visual", pointed: true });
+      assert.equal(found.resumeArgs.sessionId, sessionId);
+      assert.doesNotMatch(JSON.stringify(found), /base64|detail|feed.css/);
+      const resumed = await call("open_cloud_session", found.resumeArgs);
+      assert.deepEqual(resumed.annotations[0].points, [[2, 3]]);
+      assert.equal(resumed.annotations[0].current, true);
+      expired = true;
+      await assert.rejects(call("open_cloud_session", found.resumeArgs),
+        error => error instanceof StreamableHTTPError && error.code === 401);
+    } finally { await client.close(); }
     assert.ok(!calls.includes("cloudSessions:commit"));
   } finally {
     Object.assign(ConvexHttpClient.prototype, { query, mutation });

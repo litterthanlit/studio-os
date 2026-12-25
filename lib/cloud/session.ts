@@ -3,7 +3,11 @@ import { maxCloudFrameBytes } from "./frame-parts";
 import { composeOption, guideVariation } from "./composition";
 import { changeLayout } from "./layout";
 import { visibleSiblings } from "./scope";
-import { addPin, markedScreen, pinNotes, resolveSubmittedPins, withSharedPins, withoutRecipes } from "./annotations";
+import {
+  addPin, currentRequests, markedScreen, pinNotes, pointedBindings, resolveSubmittedPins, sharesSelection, validatePin,
+  withSharedPins, withoutRecipes,
+} from "./annotations";
+import { validPlayFocus } from "./mark";
 import { suggestDrawing } from "./adaptive/suggest";
 import { staticEntry } from "./runner/static";
 import { createAdaptiveOption } from "./adaptive";
@@ -20,7 +24,7 @@ import {
   type CloudStore,
   type Write,
 } from "./store";
-import type { CloudFrame, CloudOption, CloudResponse, CloudRunner, CloudSession, RenderInput } from "./types";
+import type { CloudFrame, CloudOption, CloudResponse, CloudRunner, CloudSession, PlayAnnotation, RenderInput } from "./types";
 import { pastChoices, type ApprovedChoice } from "../verify/choice";
 
 type Files = RenderInput["files"];
@@ -60,11 +64,11 @@ function prepareWrite(record: CloudRecord, revision: number) {
 }
 
 function checkpoint(s: CloudSession, otherId?: string | null): Checkpoint {
-  const { activeId, draft, theme, reducedMotion, scrollY, runtime, playView } = s;
+  const { activeId, draft, theme, reducedMotion, scrollY, runtime, playView, playFocus } = s;
   const other = otherId && otherId !== activeId && s.options.find(o => o.id === otherId);
   return {
     activeId, draft, values: active(s)?.controls.map(c => c.value),
-    view: { theme, reducedMotion, scrollY, runtime, playView },
+    view: { theme, reducedMotion, scrollY, runtime, playView, playFocus },
     ...(other ? { other: { optionId: other.id, values: other.controls.map(c => c.value) } } : {}),
   };
 }
@@ -111,12 +115,13 @@ function untouched(record: CloudRecord) {
 }
 function validateOptions(session: CloudSession, options: CloudOption[], files: Files, refining = false) {
   const ids = new Set(session.options.map((o) => o.id));
-  // A refinement can add a slider or change its range without changing the
-  // current pixels. A renamed copy of the same controls still counts as a duplicate.
+  // A refinement can add a slider, narrow its range or name a discovered
+  // control without changing pixels. A new option title alone isn't enough.
   const identity = (option: CloudOption) => {
     const source = fingerprint(exactEdits(option));
     if (!refining) return source;
-    return digest([source, option.controls.map(c => [c.min, c.max, c.step, c.unit]).sort()]);
+    return digest([source, option.controls.map(c => [c.min, c.max, c.step, c.unit,
+      ...(option.adaptive ? [c.id, c.label.toLowerCase()] : [])]).sort()]);
   };
   const content = new Set(session.options.map(identity));
   if (options.length + ids.size > 24) throw new CloudError("Start a new direction for more alternatives.");
@@ -177,6 +182,26 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   const saved = snapshot.record;
   if (saved && (!sameLink(saved.link, link) || saved.session.projectId !== req.projectId))
     stale("The connected repo changed. Compare with the new revision before continuing.");
+  if (req.action === "discover" && req.pointed) {
+    // A reference to a mark can cross hosts. Search this owner's small recent
+    // list only on that signal. Never fetch pixels or return notes in search.
+    if (preference === "manual" || saved?.session.dismissed) return { preference, points: [] };
+    const { route, pinNumber } = req.pointed;
+    const recent = await store.recent?.() ?? [];
+    const matches = await Promise.all(recent.map(async ({ sessionId }) => {
+      const latest = await store.read(sessionId);
+      const entry = latest.record;
+      if (!entry || latest.preference === "manual" || !sameLink(latest.link, link) ||
+          !sameLink(entry.link, link) || entry.session.projectId !== req.projectId ||
+          entry.session.sessionId !== sessionId || (route && entry.session.route !== route)) return [];
+      const { session, frameDigest } = entry;
+      return currentRequests(session, frameDigest)
+        .filter(p => !pinNumber || p.number === pinNumber)
+        .map(p => ({ sessionId, revision: session.revision, intent: session.intent, route: session.route,
+          pinNumber: p.number, pinId: p.id }));
+    }));
+    return { preference, points: matches.flat() };
+  }
   if (req.action === "discover")
     return {
       preference,
@@ -255,9 +280,11 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   }
   const result = (frame = snapshot.frame): CloudResponse => ({
     session: agent ? withSharedPins(s) : withoutRecipes(s),
-    ...(s.options.some(o => o.adaptive) ? { adaptiveOptions: s.options.filter(o => o.adaptive).map(o => o.id) } : {}),
-    capture: record.frameDigest,
-    ...(record.captures?.length ? { captures: capturedMoments(record, agent) } : {}),
+    ...(!agent || sharesSelection(s) ? {
+      ...(s.options.some(o => o.adaptive) ? { adaptiveOptions: s.options.filter(o => o.adaptive).map(o => o.id) } : {}),
+      capture: record.frameDigest,
+      ...(record.captures?.length ? { captures: capturedMoments(record, agent) } : {}),
+    } : {}),
     ...(!agent && untouched(record) ? { untouchedInstrument: true } : {}),
     sessionUrl: sessionUrl.href,
     ...(snapshot.choices !== undefined ? {pastChoices: snapshot.choices ?? undefined}
@@ -276,7 +303,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   if (req.action === "open") {
     const requested = req.route;
     function checkRoute(existing: string) {
-      if (requested && requested !== existing && [requested, existing].some(r => r.startsWith("/_studio/")))
+      if (requested && requested !== existing && (agent || [requested, existing].some(r => r.startsWith("/_studio/"))))
         stale("This task already opened a different preview. Inspect a new task before opening this route.");
     }
     if (!saved) {
@@ -284,13 +311,18 @@ export async function cloudSession(services: CloudServices, body: unknown) {
         return await save();
       } catch (error) {
         // A duplicate invocation that raced this one must reuse the winner.
-        const winner = (await store.read(key, true)).record;
-        if (!winner || !sameLink(winner.link, link)) throw error;
+        const latest = await store.read(key, true);
+        const winner = latest.record;
+        if (!winner || winner.session.projectId !== req.projectId || !sameLink(latest.link, link) ||
+            !sameLink(winner.link, link)) throw error;
+        if (agent && !req.explicit && (winner.session.dismissed || latest.preference === "manual" ||
+            (!req.visual && latest.preference !== "always")))
+          return { skipped: true, reason: winner.session.dismissed ? "dismissed" : "preference" };
         checkRoute(winner.session.route);
         return {
           ...result(),
           session: agent ? withSharedPins(winner.session) : withoutRecipes(winner.session),
-          capture: winner.frameDigest,
+          ...(!agent || sharesSelection(winner.session) ? { capture: winner.frameDigest } : {}),
           sessionUrl: new URL(
             "/cloud?" +
               new URLSearchParams({ projectId: req.projectId, sessionId: winner.session.sessionId }),
@@ -307,6 +339,12 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     return result();
   }
   if (readOnly.has(req.action)) {
+    if (req.action === "resume" && req.pinId) {
+      if (preference === "manual" || s.dismissed)
+        return { skipped: true, reason: s.dismissed ? "dismissed" : "preference" };
+      if (req.revision !== s.revision || !currentRequests(s, record.frameDigest).some(p => p.id === req.pinId))
+        return { skipped: true, reason: "point_changed" };
+    }
     if (req.action === "resume" && !agent && s.dismissed) {
       s.dismissed = false;
       return save();
@@ -320,25 +358,23 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   if (req.action === "approve" && s.approval?.digest === req.digest && s.approval.verified) return result();
   if (req.revision !== s.revision) stale();
   if (req.action === "source" || req.action === "screen") {
-    if (
-      !agent ||
-      !s.consented ||
-      !s.selection ||
-      !s.paths.length ||
-      s.status === "cancelled" ||
-      s.dismissed ||
-      record.job ||
-      s.approval
-    )
+    if (!agent || !sharesSelection(s) || record.job || s.approval)
       throw new CloudError("A confirmed active selection is required.", 403);
+    async function recheckAccess() {
+      const latest = await store.read(s.sessionId);
+      if (!sameLink(link, latest.link) || latest.record?.session.revision !== s.revision ||
+          !sharesSelection(latest.record.session)) stale();
+    }
     const pin = { revision: s.revision, baseSha: s.baseSha };
     if (req.action === "screen") {
       const frame = snapshot.frame;
       if (s.scope !== "screen" || !frame || captureDigest(frame) !== record.frameDigest)
         throw new CloudError("Confirm the entire screen before sharing its preview.", 403);
+      const image = req.markup ? await markedScreen(s, frame, record.frameDigest!) : frame.image;
+      if (req.markup) await recheckAccess();
       return {
         ...pin,
-        image: req.markup ? await markedScreen(s, frame, record.frameDigest!) : frame.image,
+        image,
         markup: !!req.markup,
         width: frame.width,
         height: frame.height,
@@ -350,8 +386,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     if (!s.paths.includes(req.path) || !editable(req.path, s.rootPath))
       throw new CloudError("Only confirmed files are available.", 403);
     const files = await services.source(link, s.route);
-    const latest = await store.read(s.sessionId);
-    if (!sameLink(link, latest.link) || latest.record?.session.revision !== s.revision) stale();
+    await recheckAccess();
     if (!Object.hasOwn(files, req.path)) stale("Missing confirmed file.");
     const bytes = files[req.path];
     const source = Buffer.from(bytes).toString("utf8");
@@ -361,10 +396,12 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     if (offset > source.length) throw new CloudError("Invalid source offset.");
     let end = offset + 12000;
     if (end < source.length && /[\uD800-\uDBFF]/.test(source[end - 1])) end--;
+    const bindings = pointedBindings(s, record.frameDigest, req.path, source);
     return {
       ...pin,
       path: req.path,
       content: source.slice(offset, end),
+      ...(bindings.length ? { bindings } : {}),
       ...(end < source.length ? { nextOffset: end } : {}),
     };
   }
@@ -467,17 +504,17 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     if (!snapshot.frame || !record.frameDigest || captureDigest(snapshot.frame) !== record.frameDigest)
       stale("Refresh the screen before continuing.");
   }
-  function annotate(mark: import("./types").CloudMark, text: string, section?: string) {
+  function annotate(input: PlayAnnotation & { section?: string; play?: true }) {
     if (!snapshot.frame || !record.frameDigest || captureDigest(snapshot.frame) !== record.frameDigest)
       stale("Refresh the screen before marking it.");
-    addPin(s, snapshot.frame, record.frameDigest, mark, text, section);
+    addPin(s, snapshot.frame, record.frameDigest, input);
     // A prior Keep checkpoint binds its exact pins. Never redo a stale draft
     // after the owner edits a note or an agent links a new answer.
     record.redo = record.redo.filter(item => !item.draft);
     delete record.worker;
   }
   if (req.action === "annotate") {
-    annotate(req.mark, req.text, req.section);
+    annotate(req);
     return save();
   }
   if (req.action === "pin_status") {
@@ -526,7 +563,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     s.selection = target;
     s.paths = req.paths;
     s.scope = req.scope;
-    if (req.mark) annotate(req.mark, req.intent ?? "");
+    if (req.mark) annotate({ mark: req.mark, text: req.intent ?? "" });
     if (req.intent && !s.options.length) s.intent = req.intent;
     if (!s.options.length && snapshot.frame) {
       delete record.previews;
@@ -552,14 +589,15 @@ export async function cloudSession(services: CloudServices, body: unknown) {
         stale("Choose a capture of this option.");
       const base = copy.session.options.find(o => o.id === spec.baseId);
       if (!base?.adaptive) throw new CloudError("Choose an option with discovered controls.");
-      if (!setValues(base, values)) throw new CloudError("Change a control for the variation.");
+      if (!setValues(base, values) && !spec.variation.guides)
+        throw new CloudError("Change a control or suggest a guide for the variation.");
       guideVariation(base, spec.variation.guides);
       return { ...base, id: spec.id, title: spec.title, summary: spec.summary };
     };
     const options = req.action === "compose" ? [compose(req.composition)] : req.options;
     const files = await services.source(link, s.route);
     validateOptions(s, options, files, req.action === "compose");
-    resolveSubmittedPins(s, req.resolvePins, options);
+    resolveSubmittedPins(s, req.resolvePins, options, record.frameDigest);
     if (req.resolvePins?.length) record.redo = record.redo.filter(item => !item.draft);
     delete record.worker;
     s.options.push(...options);
@@ -670,13 +708,25 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     if (!option) stale("Choose an idea before changing its controls.");
     if (req.view && !option.adaptive) stale("This idea cannot restore a Play view.");
     if (req.view) candidate.playView = req.view;
+    if (req.focus !== undefined) {
+      if (req.focus && (candidate.scope !== "screen" || !validPlayFocus(req.focus, option, snapshot.frame)))
+        stale("Choose a point and axes from this Play idea.");
+      candidate.playFocus = req.focus ?? undefined;
+    }
+    const pin = req.action === "tune_many" ? req.annotation : undefined;
+    // Reject invalid marks before leasing a runner. A changed idea is
+    // annotated only after its new pixels and edit have both been validated.
+    if (pin) validatePin(candidate, snapshot.frame!, pin);
     const changed = setValues(option, req.values ?? []);
     const moved = setRuntime(candidate, req.runtime);
     if (!changed && !moved) {
       // Framing alone never needs a render or an adjustment checkpoint.
       // A capture with the same controls can reuse the exact saved pixels.
-      if (req.action === "tune_many" && (!req.view || digest(req.view) === digest(s.playView ?? null))) return result();
+      if (req.action === "tune_many" && !pin &&
+          digest([candidate.playView, candidate.playFocus]) === digest([s.playView, s.playFocus])) return result();
       s.playView = candidate.playView;
+      s.playFocus = candidate.playFocus;
+      if (pin) annotate({ ...pin, play: true });
       if (req.action === "capture") await saveMoment(record, snapshot.frame!, req.name, s.revision + 1);
       return save();
     }
@@ -702,12 +752,14 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       candidate.activeId = mixed.id;
       delete candidate.runtime;
       delete candidate.playView;
+      delete candidate.playFocus;
     } else if (req.action === "switch") {
       candidate.activeId = req.optionId;
       if (req.optionId !== null && !active(candidate)) stale("Unknown option.");
       if (req.optionId !== s.activeId) {
         delete candidate.runtime;
         delete candidate.playView;
+        delete candidate.playFocus;
       }
     } else {
       const control = active(candidate)?.controls.find((c) => c.id === req.controlId);
@@ -732,6 +784,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       candidate.reducedMotion = prev.view.reducedMotion;
       candidate.scrollY = prev.view.scrollY;
       candidate.playView = prev.view.playView;
+      candidate.playFocus = prev.view.playFocus;
       setRuntime(candidate, prev.view.runtime ?? null);
     }
     candidate.draft = prev.draft;
@@ -867,9 +920,11 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       const build = await services.runner.adaptive({ ...base, files: before }, candidate.paths, option?.adaptive);
       await checkLease();
       const id = option?.id ?? randomUUID();
+      const context = digest([input.route, input.theme, input.reducedMotion]);
       const starter = createAdaptiveOption({
         id, files: before, rootPath: candidate.rootPath, paths: candidate.paths,
         sheet: build.sheet, cells: build.cells,
+        hits: discovering && build.hitMap ? { context, hitMap: build.hitMap } : option?.adaptive?.hits,
       });
       if (!starter.adaptive || exactEdits(starter).some(change => change.find !== change.replace))
         stale("These controls would change the starting artwork.");
@@ -886,6 +941,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       const live: LiveSurface = {
         kind: "adaptive", html: build.html, key: build.key,
         sheet: starter.adaptive.sheet, cells: starter.adaptive.cells,
+        ...(starter.adaptive.hits?.context === context ? { hitMap: starter.adaptive.hits.hitMap } : {}),
       };
       candidate.status = "ready";
       delete candidate.error;
@@ -955,6 +1011,10 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     if (req.action === "capture") await saveMoment(next, frame, req.name, s.revision + 1);
     await rememberFrame(next, frame);
     candidate.status = candidate.draft ? "kept" : "ready";
+    if (req.action === "tune_many" && req.annotation) {
+      addPin(candidate, frame, next.frameDigest, { ...req.annotation, play: true });
+      delete next.worker;
+    }
     delete candidate.error;
     if (candidate.draft) {
       if (next.frameDigest !== candidate.draft.capture)

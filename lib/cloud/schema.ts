@@ -27,10 +27,13 @@ const route = z.union([
 ]).optional();
 const section = z.string().trim().min(1).max(60);
 const markPixel = z.number().int().min(0).max(40_000);
+const point = z.tuple([markPixel, markPixel]);
 const mark = z.strictObject({
   kind: z.enum(["pin", "box", "lasso"]),
-  points: z.array(z.tuple([markPixel, markPixel])).min(1).max(64),
+  points: z.array(point).min(1).max(64),
 });
+const annotation = z.strictObject({ mark, text: text.max(500), controlIds: z.array(id).min(1).max(8).optional() });
+const focus = z.strictObject({ point: point.optional(), axes: z.array(id).min(1).max(2) }).nullish();
 export const resolvePinsSchema = z.array(z.strictObject({ id, optionId: id })).min(1).max(24).optional();
 const edit = z.strictObject({
   section: section.optional(),
@@ -49,7 +52,9 @@ export const compositionSchema = option.partial({ edits: true, controls: true })
   baseId: id,
   variation: z.strictObject({
     captureId: id.optional(),
-    values: z.array(z.strictObject({ id, value: z.number().finite() })).min(1).max(8),
+    values: z.array(z.strictObject({ id, value: z.number().finite() })).max(8).describe(
+      "Only the values to change. Use [] with guides to keep the owner's exact settings.",
+    ),
     guides: z.array(z.strictObject({
       id,
       label: z.string().trim().min(1).max(40).regex(/^[\p{L}\p{N}][\p{L}\p{N}\p{M} '&·+./()-]*$/u),
@@ -79,16 +84,17 @@ const schema = z.discriminatedUnion("action", [
     explicit: z.boolean().optional(),
     visual: z.boolean().optional(),
   }),
-  z.strictObject({ ...base, action: z.literal("discover"), taskId: id, resume: z.boolean().optional() }),
-  z.strictObject({ ...base, action: z.literal("status"), observedError: z.boolean().optional() }),
   z.strictObject({
-    ...base,
-    action: z.enum(["resume", "plan", "render", "keep", "undo", "redo", "dismiss", "cancel"]),
+    ...base, action: z.literal("discover"), taskId: id, resume: z.boolean().optional(),
+    pointed: z.strictObject({ route, pinNumber: z.number().int().positive().optional() }).optional(),
   }),
+  z.strictObject({ ...base, action: z.literal("status"), observedError: z.boolean().optional() }),
+  z.strictObject({ ...base, action: z.literal("resume"), pinId: id.optional() }),
+  z.strictObject({ ...base, action: z.enum(["plan", "render", "keep", "undo", "redo", "dismiss", "cancel"]) }),
   z.strictObject({ ...base, action: z.literal("play"), confirmPath: path.optional() }),
   z.strictObject({ ...base, action: z.literal("discover_controls") }),
   z.strictObject({ ...base, action: z.literal("note"), text }),
-  z.strictObject({ ...base, action: z.literal("annotate"), mark, text: text.max(500), section: section.optional() }),
+  z.strictObject({ ...base, action: z.literal("annotate"), ...annotation.shape, section: section.optional() }),
   z.strictObject({ ...base, action: z.literal("pin_status"), id, state: z.enum(["open", "resolved", "remove"]) }),
   z.strictObject({ ...base, action: z.literal("consent"), digest: hex }),
   z.strictObject({
@@ -128,10 +134,10 @@ const schema = z.discriminatedUnion("action", [
   z.strictObject({ ...base, action: z.literal("mix"), optionId: id, section }),
   z.strictObject({ ...base, action: z.literal("switch"), optionId: id.nullable() }),
   z.strictObject({ ...base, action: z.literal("tune"), controlId: id, value: z.number() }),
-  z.strictObject({ ...base, action: z.literal("tune_many"), values, runtime, view }),
+  z.strictObject({ ...base, action: z.literal("tune_many"), values, runtime, view, focus, annotation: annotation.optional() }),
   z.strictObject({
     ...base, action: z.literal("capture"), name: z.string().trim().min(1).max(64).optional(),
-    values: values.optional(), runtime, view,
+    values: values.optional(), runtime, view, focus,
   }),
   z.strictObject({ ...base, action: z.literal("restore_capture"), id, fork: z.boolean().optional() }),
   z.strictObject({ ...base, action: z.literal("capture_image"), id }),

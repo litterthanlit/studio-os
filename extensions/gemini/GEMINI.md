@@ -18,7 +18,9 @@ When cloud tools are available, use the local workflow only if the builder expli
 
 If `inspect_cloud_session` is available, start there when the user asks for a visual change such as “Make checkout calmer.” Use trigger `visual`, or `project` on authorized project activation. Reserve `explicit` for direct requests to open Studio. Pass the exact repo and app root when known. Let the user resolve ambiguity. Reuse the returned taskId on this task's retries only.
 
-When `shouldOpen` is true, call `open_cloud_session` with that project, taskId, trigger, a short intent and the requested `route` if known. Share the returned `sessionUrl` once if needed. Respect dismissal and reuse an open view. To continue work started on the canvas or in another chat, call `inspect_cloud_session` with `resume: true` and trigger `explicit`. Resolve ambiguity before reopening the chosen sessionId.
+Include a short `intent` and any requested `route` for a new task. When someone refers to a mark from another chat, use `pointed: true` with trigger `visual` and the `pinNumber` if named. For other explicit requests to continue, use `resume: true` with trigger `explicit`. When `shouldOpen` is true, pass the returned `openArgs` or `resumeArgs` to `open_cloud_session`. Resolve ambiguity first. Respect dismissal, reuse an open view and share `sessionUrl` once if needed. Never replace missing work with a new session.
+
+For a current Play pin, inspect its `optionId`, `controlIds` and saved values. Confirmed file reads include the corresponding source offsets. For an adaptive option, use `compose_cloud_option` with that base and a fresh ID. Change only requested `variation.values`. Suggest contextual labels and narrower ranges with `variation.guides`, using `values: []` for guides alone. Link the answer through `resolvePins`.
 
 Read `get_workspace_context` with `appScreen: true` for the same project. Use `get_references` and `get_render` for relevant inspiration and markup. Use `get_repo_index` to suggest files. The owner confirms launch, scope and files in Studio.
 

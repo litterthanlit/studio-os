@@ -92,11 +92,18 @@ export type CloudPreference = "visual" | "always" | "manual";
 /** Coordinates are in the original PNG, with (0,0) at its top left. */
 export type MarkPoint = [number, number];
 export type CloudMark = { kind: "pin" | "box" | "lasso"; points: MarkPoint[] };
+/** Private to the owner. Axes are control IDs in horizontal, vertical order. */
+export type PlayFocus = { point?: MarkPoint; axes: string[] };
+export type PlayAnnotation = { mark: CloudMark; text: string; controlIds?: string[] };
 export type CloudAnnotation = CloudMark & {
   id: string;
   number: number;
   text: string;
   section?: string;
+  /** Shared only by an explicit pin. Values identify the exact saved idea. */
+  controlIds?: string[];
+  values?: CloudValue[];
+  runtime?: CloudRuntime;
   target?: CloudTarget;
   bounds: Pick<CloudTarget, "x" | "y" | "width" | "height">;
   revision: number;
@@ -126,6 +133,7 @@ export type CloudCapture = {
   runtime?: CloudRuntime;
   /** Framing in Play only. The runner always captures the full viewport. */
   view?: import("./preview-view").PreviewView;
+  focus?: PlayFocus;
   sourceDigest: string;
   capture: string;
   image?: string;
@@ -150,6 +158,7 @@ export type CloudSession = {
   runtime?: CloudRuntime;
   /** Pan and zoom of the active adaptive idea. Never a render input. */
   playView?: import("./preview-view").PreviewView;
+  playFocus?: PlayFocus;
   selection?: CloudTarget;
   scope: "instance" | "component" | "screen";
   paths: string[];
@@ -199,12 +208,13 @@ export type CloudResponse = {
 };
 export type CloudAction =
   | { action: "open"; taskId: string; intent: string; route?: string; visual?: boolean; explicit?: boolean }
-  | { action: "discover"; taskId: string; resume?: boolean }
+  | { action: "discover"; taskId: string; resume?: boolean; pointed?: { route?: string; pinNumber?: number } }
   | { action: "note"; text: string }
-  | { action: "annotate"; mark: CloudMark; text: string; section?: string }
+  | ({ action: "annotate"; section?: string } & PlayAnnotation)
   | { action: "pin_status"; id: string; state: "open" | "resolved" | "remove" }
   | { action: "status"; observedError?: boolean }
-  | { action: "resume" | "plan" | "render" | "cancel" | "keep" | "undo" | "redo" | "dismiss" }
+  | { action: "resume"; pinId?: string }
+  | { action: "plan" | "render" | "cancel" | "keep" | "undo" | "redo" | "dismiss" }
   | { action: "play"; confirmPath?: string }
   | { action: "discover_controls" }
   | { action: "consent"; digest: string }
@@ -226,8 +236,10 @@ export type CloudAction =
   | { action: "source"; path: string; offset?: number }
   | { action: "switch"; optionId: string | null }
   | { action: "tune"; controlId: string; value: number }
-  | { action: "tune_many"; values: CloudValue[]; runtime?: CloudRuntime | null; view?: CloudCapture["view"] }
-  | { action: "capture"; name?: string; values?: CloudValue[]; runtime?: CloudRuntime | null; view?: CloudCapture["view"] }
+  | { action: "tune_many"; values: CloudValue[]; runtime?: CloudRuntime | null; view?: CloudCapture["view"];
+      focus?: PlayFocus | null; annotation?: PlayAnnotation }
+  | { action: "capture"; name?: string; values?: CloudValue[]; runtime?: CloudRuntime | null; view?: CloudCapture["view"];
+      focus?: PlayFocus | null }
   | { action: "restore_capture"; id: string; fork?: boolean }
   | { action: "capture_image"; id: string }
   | { action: "remove_capture"; id: string }

@@ -121,7 +121,21 @@ export async function verifyScreen(link: CloudLink) {
     await host.call(inspect, { ...before, sourcePath: style }, true);
     await owner({ action: "switch", optionId: "Gallery" });
     await owner({ action: "tune", controlId: "gap", value: 28 });
+    const beforePin = renders;
+    await assert.rejects(owner({ action: "capture", focus: { axes: ["missing"] } }), /point and axes/);
+    await owner({ action: "tune_many", values: [], focus: { point: [3, 5], axes: ["gap"] }, annotation: {
+      mark: { kind: "pin", points: [[3, 5]] }, text: "Keep the row spacing", controlIds: ["gap"],
+    } });
+    assert.deepEqual(current().playFocus, { point: [3, 5], axes: ["gap"] });
+    const pinnedState = (await host.call(inspect, { sessionId })).data;
+    assert.deepEqual(pinnedState.annotations[0].controlIds, ["gap"]);
+    assert.deepEqual(pinnedState.annotations[0].values, [{ id: "gap", value: 28 }]);
+    assert.equal(pinnedState.playFocus, undefined);
+    const layoutFile = (await host.call(inspect, { ...pin(), sourcePath: style })).data;
+    assert.deepEqual(layoutFile.bindings, [{ controlId: "gap", start: 0, end: feed.length }]);
+    assert.equal(renders, beforePin);
     await owner({ action: "mix", optionId: "Index", section: "Hero" });
+    assert.equal((await host.call(inspect, { ...pin(), sourcePath: style })).data.bindings, undefined);
     await owner({ action: "capture", name: "Quiet catalog" });
     await owner({ action: "note", text: "Keep my spacing and try a quieter title." });
     // Two newer sessions, one on the same route. Recency cannot break either tie.

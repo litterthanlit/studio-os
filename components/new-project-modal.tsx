@@ -23,7 +23,7 @@ import {
   mapRemoteRepoMatches,
   matchProjectsByRepoKey,
 } from "@/components/new-project/ExistingRepoView";
-import { RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
+import { appTitle, RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
 import { useDialogFocus } from "@/components/new-project/useDialogFocus";
 import { CAPTURE_WAIT_MS, useRepoSetup } from "@/components/new-project/useRepoSetup";
 import { BlankProjectFields } from "@/components/new-project/BlankProjectFields";
@@ -396,10 +396,9 @@ function NewProjectModalInner({
   const githubConfigured = target?.kind === "installed" || (target?.kind === "public" && target.githubConfigured);
   const setupLabel =
     target?.kind === "installed" ? target.repo.fullName : target?.kind === "public" ? target.fullName : target?.payload.folderName ?? "";
-  const branch = target?.kind === "installed" ? target.repo.defaultBranch : setup.analysis?.linkedRepo.defaultBranch;
+  const selectedRoot = setup.rootPath ?? setup.analysis?.linkedRepo.rootPath ?? (target?.kind === "folder" ? target.rootPath : undefined);
   const setupError = setup.error;
 
-  const wide = view === "setup" && setup.phase !== "choose";
   // A click on the page behind the card closes the dialog; a click inside it never does.
   const closeOnBackdrop = (e: React.MouseEvent) => {
     if (e.target === e.currentTarget) close();
@@ -434,20 +433,15 @@ function NewProjectModalInner({
         </button>
       </header>
 
-      <div className={cn("flex flex-1 flex-col items-center justify-center gap-6 px-4 pt-2", wide ? "pb-6 md:pb-28" : "pb-10 sm:pb-16")} onClick={closeOnBackdrop}>
-        <div
-          className={cn(
-            "w-full rounded-sheet bg-shell-surface shadow-shell-panel",
-            wide ? "max-w-[1080px] overflow-hidden" : "max-w-[520px] p-6 sm:p-10",
-          )}
-        >
+      <div className="flex flex-1 flex-col items-center justify-center gap-6 px-4 pt-2 pb-10 sm:pb-16" onClick={closeOnBackdrop}>
+        <div className="w-full max-w-[520px] rounded-sheet bg-shell-surface p-6 shadow-shell-panel sm:p-10">
           {view === "pick" ? (
             <div className="flex flex-col gap-6">
               <div className="flex flex-col gap-1.5">
                 <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
                   Start a project
                 </h2>
-                <p className="text-[14px] text-shell-secondary">Pick a repo and we’ll read its design for you.</p>
+                <p className="text-[14px] text-shell-secondary">Choose a repository to explore in Studio.</p>
               </div>
               <RepoPicker
                 hintRepoKey={hintRepoKey}
@@ -487,11 +481,11 @@ function NewProjectModalInner({
             <RepoSetupProgress
               heading={
                 <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
-                  {setupError ? "That didn’t work." : setup.phase === "choose" ? "Which app?" : `Reading ${setupLabel.split("/").pop()}`}
+                  {setupError ? "Couldn’t open this project" : setup.phase === "choose" ? "Which app?" : appTitle(selectedRoot || setupLabel)}
                 </h2>
               }
               repoLabel={setupLabel}
-              repoHost={target?.kind === "folder" ? null : "github.com/"}
+              rootPath={selectedRoot}
               onCancel={backToRepos}
               phase={setup.phase}
               state={setup.state}

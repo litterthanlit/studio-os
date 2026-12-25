@@ -85,6 +85,10 @@ function testEntryDocsMatchCode() {
   ] as const;
   for (const docPath of toolDocFiles) {
     const docText = readRepoFile(docPath);
+    assert.ok(docText.includes("If `inspect_cloud_session` is unavailable, skip this section."), docPath);
+    assert.match(docText, /Ideas in the running app.*tryIdeasCommand/, docPath);
+    assert.ok(docText.includes("`compose_cloud_option`"), docPath);
+    assert.ok(docText.includes("`resolvePins`"), docPath);
     for (const tool of tools) {
       assert.ok(docText.includes(`\`${tool}\``), `${docPath} does not list the registered tool ${tool}`);
     }

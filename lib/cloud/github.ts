@@ -1,0 +1,258 @@
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
+import { extract } from "tar-stream";
+import { mintReadOnlyInstallationToken, validateGithubFullName } from "../repo/github-app";
+import { CloudError } from "./edits";
+import type { CloudLink } from "./store";
+import type { CloudServices } from "./session";
+import type { RenderInput } from "./types";
+import { sharedModules, sharedStyles, validPath } from "./runner/plan";
+import { staticEntry, staticSource } from "./runner/static";
+import { sharedCandidate } from "./runner/shared";
+
+function limit(max: number) {
+  let bytes = 0;
+  return new Transform({
+    transform(chunk, _, done) {
+      bytes += chunk.length;
+      if (bytes > max) return done(new CloudError("App source exceeds the preview limit.", 413));
+      done(null, chunk);
+    },
+  });
+}
+
+// No checkout, scripts or writes on the Studio server. Skip secrets and reject
+// links, collisions and non-regular entries before crossing into a sandbox.
+export async function unpack(body: Readable, root: string) {
+  const files: RenderInput["files"] = Object.create(null);
+  const archive = extract();
+  let count = 0;
+  archive.on("entry", (header, stream, next) => {
+    stream.on("error", (error) => archive.destroy(error));
+    const parts = header.name.split("/");
+    const path = parts.slice(1).join("/");
+    if (
+      ++count > 15000 ||
+      !validPath(parts[0]) ||
+      (header.size ?? 0) > 12_000_000 ||
+      !["file", "directory"].includes(header.type ?? "") ||
+      (path && !validPath(path.replace(/\/$/, "")))
+    ) {
+      archive.destroy(new CloudError("Unsupported repository entry."));
+      return;
+    }
+    const include =
+      header.type === "file" &&
+      (!root || path.startsWith(root + "/") || /^[\w/-]+\.css$/.test(path) || sharedCandidate(path)) &&
+      !/(^|\/)(?:\.env[^/]*|\.git(?:hub)?|\.npmrc|\.netrc|\.ssh|\.next|node_modules|\.vercel|[^/]*\.(?:pem|key|p12))(?:\/|$)/i.test(
+        path,
+      );
+    if (include && (!path || Object.hasOwn(files, path))) {
+      archive.destroy(new CloudError("Invalid archive path."));
+      return;
+    }
+    const chunks: Buffer[] = [];
+    stream.on("data", (chunk) => {
+      if (include) chunks.push(chunk);
+    });
+    stream.on("end", () => {
+      if (include) files[path] = Buffer.concat(chunks);
+      next();
+    });
+    stream.resume();
+  });
+  await pipeline(body, limit(40_000_000), createGunzip(), limit(96_000_000), archive);
+  if (root) {
+    // References can appear later in the archive. Keep only the selected app,
+    // configured styles and reachable shared modules from this same commit.
+    const shared = new Set([...sharedStyles(files, root), ...sharedModules(files, root)]);
+    for (const path of Object.keys(files)) {
+      if (!path.startsWith(root + "/") && !shared.has(path)) delete files[path];
+    }
+  }
+  return files;
+}
+
+function repository(link: CloudLink) {
+  validateGithubFullName(link.repoKey);
+  if (!/^[a-f0-9]{40}$/.test(link.baseSha)) throw new CloudError("Sync a pinned commit first.");
+  return "https://api.github.com/repos/" + link.repoKey;
+}
+async function request(link: CloudLink, path: string, token: string, post?: object) {
+  return fetch(repository(link) + path, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+      "User-Agent": "StudioOS-Cloud",
+    },
+    cache: "no-store",
+    redirect: "manual",
+    signal: AbortSignal.timeout(25000),
+    ...(post ? { method: "POST", body: JSON.stringify(post) } : {}),
+  });
+}
+
+async function branch(link: CloudLink, token: string) {
+  const response = await request(link, "/commits/" + encodeURIComponent(link.branch), token);
+  if (!response.ok) throw new CloudError("Cannot check the current branch.", 409);
+  return (await response.json()).sha as string;
+}
+export async function head(link: CloudLink) {
+  return branch(link, (await mintReadOnlyInstallationToken(link.installationId)).token);
+}
+// This per-process cache never holds credentials. Recheck installation access
+// and repository identity on every hit. Files are immutable at the pinned SHA.
+type PinnedFiles = RenderInput["files"];
+const cache = new Map<string, { bytes: number; expires: number; files: PinnedFiles }>();
+const maxBytes = 40_000_000;
+async function cachedSource(key: string, fetchFiles: () => Promise<PinnedFiles>) {
+  const now = Date.now();
+  for (const [k, item] of cache) if (item.expires <= now) cache.delete(k);
+  const old = cache.get(key);
+  if (old) return structuredClone(old.files);
+  const files = await fetchFiles();
+  const bytes = Object.values(files).reduce((sum, content) => sum + content.byteLength, 0);
+  if (bytes <= maxBytes) {
+    let used = [...cache.values()].reduce((sum, item) => sum + item.bytes, bytes);
+    for (const [k, item] of cache) {
+      if (used <= maxBytes && cache.size < 8) break;
+      cache.delete(k);
+      used -= item.bytes;
+    }
+    cache.set(key, { bytes, expires: now + 180_000, files: structuredClone(files) });
+  }
+  return files;
+}
+export async function source(link: CloudLink, route = "/") {
+  const { token } = await mintReadOnlyInstallationToken(link.installationId);
+  const info = await request(link, "", token);
+  if (!info.ok) throw new CloudError("Reconnect this repository.", 403);
+  const meta = await info.json();
+  if (
+    !link.repoId ||
+    meta.id !== link.repoId ||
+    meta.full_name?.toLowerCase() !== link.repoKey ||
+    meta.default_branch !== link.branch
+  )
+    throw new CloudError("Sync this repository before previewing it.", 409);
+  // Same API-only credential boundary as the component builder in PR 187.
+  const entry = staticEntry(link.rootPath, route);
+  const key = JSON.stringify([link.installationId, link.repoId, link.repoKey, link.baseSha, link.rootPath, entry]);
+  return cachedSource(key, () => entry
+    ? staticSource(entry, link.baseSha, path => request(link, path, token))
+    : archiveSource(link, token));
+}
+
+async function archiveSource(link: CloudLink, token: string) {
+  const response = await request(link, "/tarball/" + link.baseSha, token);
+  const location = response.headers.get("location");
+  if (response.status !== 302 || !location) throw new CloudError("Pinned source is unavailable.", 409);
+  const url = new URL(location);
+  const parts = url.pathname.split("/");
+  if (
+    url.origin !== "https://codeload.github.com" ||
+    url.username ||
+    url.password ||
+    parts.slice(1, 3).join("/").toLowerCase() !== link.repoKey ||
+    parts.at(-1) !== link.baseSha
+  )
+    throw new CloudError("Unexpected archive location.");
+  const archive = await fetch(url, {
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!archive.ok || !archive.body) throw new CloudError("Unable to load source.", 503);
+  return unpack(Readable.fromWeb(archive.body as import("node:stream/web").ReadableStream), link.rootPath);
+}
+
+// An operator must explicitly provision a separate single-repository publisher.
+// The normal importer and all preview sandboxes remain read only.
+export function publisher(target: CloudLink): CloudServices["publish"] {
+  const token = process.env.STUDIO_CLOUD_PUBLISHER_TOKEN;
+  if (
+    !token ||
+    process.env.STUDIO_CLOUD_PUBLISH_REPO !== target.repoKey ||
+    process.env.STUDIO_CLOUD_PUBLISH_INSTALLATION !== String(target.installationId) ||
+    process.env.STUDIO_CLOUD_PUBLISH_REPO_ID !== String(target.repoId) ||
+    process.env.STUDIO_CLOUD_PUBLISH_ENABLED !== "1"
+  )
+    return undefined;
+  return async (link, draft, files) => {
+    if (
+      link.repoKey !== target.repoKey ||
+      link.repoId !== target.repoId ||
+      link.installationId !== target.installationId
+    )
+      throw new CloudError("Publisher scope mismatch.", 403);
+    const checked = async (path: string, data?: object) => {
+      const response = await request(link, path, token, data);
+      if (!response.ok)
+        throw new CloudError("Could not confirm GitHub publication. Retry the same draft.", 502);
+      return response.json();
+    };
+    const ensureFresh = async () => {
+      if ((await branch(link, token)) !== link.baseSha)
+        throw new CloudError("Branch has changed. Re-sync before approving.", 409);
+    };
+    await ensureFresh();
+    const ref = "studio/" + draft.digest;
+    const owner = link.repoKey.split("/")[0];
+    const parent = await checked("/git/commits/" + link.baseSha);
+    const entries = [...new Set(draft.edits.map((e) => e.path))].sort().map((path) => ({
+      path,
+      type: "blob",
+      mode: "100644",
+      content: Buffer.from(files[path]).toString("utf8"),
+    }));
+    const tree = await checked("/git/trees", { base_tree: parent.tree.sha, tree: entries });
+    // Verify a previously created branch as well as a fresh one. An ambiguous
+    // timeout can never cause a force-push or a second pull request.
+    const refPath = "/git/ref/heads/" + ref;
+    const existing = await request(link, refPath, token);
+    if (existing.status === 404) {
+      const commit = await checked("/git/commits", {
+        tree: tree.sha,
+        parents: [link.baseSha],
+        message: "Apply reviewed Studio design " + draft.digest,
+      });
+      await ensureFresh();
+      await checked("/git/refs", { ref: "refs/heads/" + ref, sha: commit.sha });
+    } else if (!existing.ok) throw new CloudError("Cannot confirm draft branch.", 502);
+    const current = await checked(refPath);
+    const commit = await checked("/git/commits/" + current.object.sha);
+    if (commit.tree.sha !== tree.sha || commit.parents.length !== 1 || commit.parents[0].sha !== link.baseSha)
+      throw new CloudError("Draft branch differs from the reviewed patch.", 409);
+    const query = new URLSearchParams({ head: owner + ":" + ref, base: link.branch, state: "all" });
+    const prior = await checked("/pulls?" + query);
+    await ensureFresh();
+    if (!Array.isArray(prior) || prior.length > 1) throw new CloudError("Ambiguous draft history.", 409);
+    const pr =
+      prior[0] ??
+      (await checked("/pulls", {
+        title: "Review Studio design",
+        head: ref,
+        base: link.branch,
+        draft: true,
+        body: "Frozen Studio decision " + draft.digest,
+      }));
+    if (
+      !Number.isSafeInteger(pr.number) ||
+      pr.number < 1 ||
+      pr.html_url?.toLowerCase() !==
+        "https://github.com/" + link.repoKey.toLowerCase() + "/pull/" + pr.number ||
+      pr.head?.repo?.id !== link.repoId ||
+      pr.base?.repo?.id !== link.repoId ||
+      pr.head.ref !== ref ||
+      pr.base.ref !== link.branch ||
+      !pr.draft ||
+      pr.head.sha !== commit.sha ||
+      pr.base.sha !== link.baseSha ||
+      pr.state !== "open"
+    )
+      throw new CloudError("Review the existing pull request before continuing.", 409);
+    return pr.html_url as string;
+  };
+}

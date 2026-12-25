@@ -72,6 +72,24 @@ async function currentApproval(
   return row;
 }
 
+// Both the canvas and a verified cloud session enter the same owner-only
+// ledger. Their respective mutations validate the saved selection first.
+export async function recordApproval(
+  ctx: MutationCtx,
+  manifest: Pick<Doc<"approvals">, "version" | "projectId" | "directionId" | "pickedOptionMessageId" |
+    "optionId" | "itemId" | "expectedRevision" | "targetCaptureId" | "metadata" | "beforeCaptureId" |
+    "beforeMetadata" | "annotations" | "reason" | "choice" | "approvedBy" | "approvedAt" | "previousApprovalId">,
+) {
+  const approvalId = await ctx.db.insert("approvals", { ...manifest, current: true, approvalHash: "" });
+  const approvalHash = await sha256Hex(stableSerialize({ ...manifest, approvalId }));
+  await ctx.db.patch(approvalId, { approvalHash });
+  if (manifest.previousApprovalId)
+    await ctx.db.patch(manifest.previousApprovalId, { current: false, targetConnectionId: undefined });
+  await ctx.db.patch(manifest.targetCaptureId, { approvalId, claimed: true });
+  if (manifest.beforeCaptureId) await ctx.db.patch(manifest.beforeCaptureId, { approvalId, claimed: true });
+  return approvalId;
+}
+
 export const approve = mutation({
   args: {
     projectId: v.id("projects"),
@@ -131,14 +149,7 @@ export const approve = mutation({
       approvedAt: now(),
       ...(previous ? { previousApprovalId: previous._id } : {}),
     };
-    // Convex commits the ID allocation, final digest and supersession in one transaction.
-    const approvalId = await ctx.db.insert("approvals", { ...manifest, current: true, approvalHash: "" });
-    const approvalHash = await sha256Hex(stableSerialize({ ...manifest, approvalId }));
-    await ctx.db.patch(approvalId, { approvalHash });
-    if (previous) await ctx.db.patch(previous._id, { current: false, targetConnectionId: undefined });
-    await ctx.db.patch(target._id, { approvalId, claimed: true });
-    if (before) await ctx.db.patch(before._id, { approvalId, claimed: true });
-    return approvalId;
+    return recordApproval(ctx, manifest);
   },
 });
 

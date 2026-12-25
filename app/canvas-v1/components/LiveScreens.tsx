@@ -1,0 +1,583 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
+import { useAuthToken } from "@convex-dev/auth/react";
+import { ProjectWave } from "@/components/new-project/ProjectWave";
+import { Play, GripVertical, PanelsTopLeft, Redo2, Undo2 } from "lucide-react";
+import { useStudioProjects } from "@/hooks/use-studio-projects";
+import { useCanvas } from "@/lib/canvas/canvas-context";
+import { liveRoute, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
+import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
+
+const Editor = dynamic(() => import("@/app/cloud/Account").then((m) => m.Account));
+type Launch = { sessionId?: string; initialRoute?: string; initialIntent?: string; initialCompare?: boolean };
+type Recent = { sessionId: string; intent: string };
+type ArrangeAction = { action: "arrange"; change: LayoutChange } | { action: "undo" | "redo" };
+type Bridge = {
+  name: string;
+  checking: boolean;
+  route?: string;
+  recent: Recent[];
+  latest?: CloudResponse;
+  layoutBusy: boolean;
+  layoutError: string;
+  arrange: (action: ArrangeAction) => Promise<void>;
+  start: (launch: Launch) => void;
+  focus: () => void;
+};
+const Context = createContext<Bridge | undefined>(undefined);
+
+export function LiveScreens({ projectId, children }: { projectId: string; children: ReactNode }) {
+  const { signedIn, projects } = useStudioProjects();
+  const project = projects.find((p) => p.id === projectId || p.convexProjectId === projectId);
+  const token = useAuthToken();
+  if (
+    !signedIn ||
+    !token ||
+    !project?.cloudEligible ||
+    !project.convexProjectId ||
+    project.source !== "convex"
+  )
+    return children;
+  return (
+    <BridgeProvider key={project.convexProjectId} id={project.convexProjectId} name={project.name} token={token}>
+      {children}
+    </BridgeProvider>
+  );
+}
+
+function BridgeProvider({ id, name, token, children }: { id: string; name: string; token: string; children: ReactNode }) {
+  const { state, dispatch, flushLocalDraft, savedCanvasLoaded } = useCanvas();
+  const [launch, setLaunch] = useState<Launch | undefined>(() => {
+    if (typeof window === "undefined") return;
+    const sessionId = new URLSearchParams(location.search).get("live");
+    if (sessionId && /^[a-zA-Z0-9_-]{1,96}$/.test(sessionId)) return { sessionId };
+  });
+  const [checking, setChecking] = useState(true);
+  const [latest, setLatest] = useState<CloudResponse>();
+  const [layoutBusy, setLayoutBusy] = useState(false);
+  const [layoutError, setLayoutError] = useState("");
+  const [recent, setRecent] = useState<Recent[]>([]);
+
+  const [canvasKey, setCanvasKey] = useState(() =>
+    typeof window !== "undefined" ? new URLSearchParams(location.search).get("screenSession") : undefined,
+  );
+  const initialFocus = useRef(Boolean(canvasKey));
+  const selected = state.items.find((item) => item.id === state.selection.activeItemId);
+  const route = screenRoute(selected);
+  const request = useCallback(
+    async (body: object, signal?: AbortSignal) =>
+      fetch("/api/cloud", {
+        method: "POST",
+        cache: "no-store",
+        credentials: "omit",
+        redirect: "error",
+        signal,
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ projectId: id, ...body }),
+      }),
+    [id, token],
+  );
+  useEffect(() => {
+    if (launch) return;
+    const abort = new AbortController();
+    async function read(body: object) {
+      const result = await request(body, abort.signal);
+      if (!result.ok) throw new Error("Session unavailable");
+      return result.json();
+    }
+    async function load() {
+      const { recent = [] } = await read({ action: "discover", taskId: crypto.randomUUID(), resume: true });
+      if (abort.signal.aborted) return;
+      setRecent(recent);
+      const key = canvasKey ?? recent[0]?.sessionId;
+      if (!key) return;
+      const saved = await read({ action: "status", sessionId: key });
+      if (!abort.signal.aborted && saved.session.projectId === id && saved.session.sessionId === key)
+        setLatest((previous) =>
+          previous && previous.session.sessionId === key && previous.session.revision > saved.session.revision
+            ? previous
+            : saved,
+        );
+    }
+    void load().catch(() => {
+      if (!abort.signal.aborted) {
+        setRecent([]);
+        setLatest(undefined);
+      }
+    }).finally(() => {
+      if (!abort.signal.aborted) setChecking(false);
+    });
+    return () => abort.abort();
+  }, [launch, id, request, canvasKey]);
+
+  async function arrange(action: ArrangeAction) {
+    if (!latest || layoutBusy) return;
+    const { sessionId, revision } = latest.session;
+    setLayoutBusy(true);
+    setLayoutError("");
+    try {
+      let result = await request({ ...action, sessionId, revision });
+      if (result.status === 409) {
+        setLayoutError("The design changed. Review it and move again.");
+        result = await request({ action: "status", sessionId });
+      }
+      if ([401, 403, 404].includes(result.status)) {
+        setLatest(undefined);
+        setRecent([]);
+        return;
+      }
+      if (!result.ok) throw new Error();
+      const saved: CloudResponse = await result.json();
+      if (saved.session.projectId !== id || saved.session.sessionId !== sessionId) throw new Error();
+      setLatest((previous) =>
+        previous?.session.sessionId === sessionId && previous.session.revision <= saved.session.revision
+          ? saved
+          : previous,
+      );
+    } catch {
+      setLayoutError("Couldn’t save the layout. Reopen this session to check it.");
+    } finally {
+      setLayoutBusy(false);
+    }
+  }
+
+  const focus = useCallback(() => {
+    const row = latest && screenStrip(latest, state.items);
+    if (!row) return;
+    const zoom = Math.min(1, (window.innerWidth - 64) / row.width, (window.innerHeight - 128) / row.height);
+    dispatch({
+      type: "SET_VIEWPORT",
+      zoom,
+      pan: {
+        x: window.innerWidth / 2 - (row.x + row.width / 2) * zoom,
+        y: window.innerHeight / 2 - (row.y + row.height / 2) * zoom,
+      },
+    });
+  }, [dispatch, latest, state.items]);
+  // The host may link to an older session. Fit that exact row once, after
+  // hydration, without overriding subsequent manual pan and zoom.
+  useEffect(() => {
+    if (
+      !initialFocus.current ||
+      launch ||
+      !savedCanvasLoaded ||
+      !latest ||
+      latest.session.sessionId !== canvasKey
+    )
+      return;
+    const frame = requestAnimationFrame(() => {
+      initialFocus.current = false;
+      focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [launch, savedCanvasLoaded, latest, canvasKey, focus]);
+  const onSession = useCallback(
+    (data: CloudResponse) => {
+      if (data.session.projectId !== id) return;
+      setLatest(data);
+      const url = new URL(location.href);
+      if (url.searchParams.get("live") !== data.session.sessionId) {
+        url.searchParams.delete("screenSession");
+        url.searchParams.set("live", data.session.sessionId);
+        history.replaceState(history.state, "", url);
+      }
+    },
+    [id],
+  );
+  function exit() {
+    const url = new URL(location.href);
+    url.searchParams.delete("live");
+    if (latest) url.searchParams.set("screenSession", latest.session.sessionId);
+    history.replaceState(history.state, "", url);
+    setCanvasKey(latest?.session.sessionId);
+    setLaunch(undefined);
+    focus();
+  }
+  // Keep the project provider alive and remove canvas keyboard handlers during editing.
+  if (launch) return <Editor {...launch} projectId={id} onExit={exit} onSession={onSession} />;
+  return (
+    <Context.Provider
+      value={{
+        name,
+        checking,
+        latest,
+        arrange,
+        layoutBusy,
+        layoutError,
+        route,
+        recent,
+        focus,
+        start(request) {
+          flushLocalDraft?.();
+          setLayoutError("");
+          setLaunch(request);
+        },
+      }}
+    >
+      {children}
+    </Context.Provider>
+  );
+}
+
+/** The existing cloud boundary decides eligibility. An empty local canvas
+ * can still have a saved live screen, which takes precedence over this cue. */
+export function LiveCanvasStart({ children }: { children: ReactNode }) {
+  const live = useContext(Context);
+  if (!live) return children;
+  if (live.checking) return <p role="status" className="text-[13px] text-text-muted">Checking for a saved preview…</p>;
+  if (live.latest && screenStrip(live.latest, [])) return null;
+  const session = live.latest?.session;
+  const resume = session && session.status !== "cancelled" && !session.dismissed;
+  return (
+    <div className="flex w-full flex-col items-center gap-3">
+      <div className="w-44"><ProjectWave identity={live.name} /></div>
+      <h2 className="max-w-full truncate text-[20px] font-medium text-text-primary">{live.name}</h2>
+      <p className="max-w-[280px] text-[13px] leading-relaxed text-text-secondary">
+        {resume ? "Continue where you left off." : "Preview your app in a private workspace. You’ll review the commands before it runs."}
+      </p>
+      <button
+        type="button"
+        data-testid="canvas-open-preview"
+        className="mt-1 flex min-h-11 items-center gap-2 rounded-[8px] bg-[var(--ed-ink)] px-4 text-[13px] font-medium text-[var(--ed-ink-text)] focus-visible:outline-2 focus-visible:outline-accent"
+        onClick={() => live.start(resume ? { sessionId: session.sessionId } : { initialRoute: "/", initialIntent: "Explore this app" })}
+      >
+        <Play size={14} aria-hidden="true" />{resume ? "Resume preview" : "Open live preview"}
+      </button>
+    </div>
+  );
+}
+
+export function RedesignScreen({ route }: { route?: string }) {
+  const live = useContext(Context);
+  if (!live || !route) return null;
+  return (
+    <button
+      type="button"
+      className="flex items-center gap-1.5 rounded-md bg-[var(--ed-group)] px-2 py-1 text-[12px] text-[var(--text-primary)]"
+      data-testid="redesign-selected-screen"
+      onClick={(event) => {
+        event.stopPropagation();
+        live.start({ initialRoute: route, initialIntent: "Redesign " + route });
+      }}
+    >
+      <PanelsTopLeft size={14} />
+      Redesign screen
+    </button>
+  );
+}
+
+const entries = {
+  screen: { name: "App screen", label: "Path in this app", sample: "/shop" },
+  html: { name: "Standalone HTML", label: "File in the app folder", sample: "art/Poster v2.html" },
+  scene: { name: "Shader preset", label: "GradientConfig export name", sample: "halo" },
+};
+
+function OpenPath({ start }: Pick<Bridge, "start">) {
+  const [kind, setKind] = useState<LiveEntry>("screen");
+  const [value, setValue] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const field = "w-full rounded-md bg-[var(--ed-group)] p-2 text-[13px]";
+  return (
+    <details className="p-2 text-[13px]">
+      <summary className="cursor-pointer">Open a screen or artwork</summary>
+      <form
+        className="grid gap-2 pt-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const route = liveRoute(kind, value);
+          if (!route) return setInvalid(true);
+          start({ initialRoute: route, initialIntent: "Explore " + value.trim() });
+        }}
+      >
+        <select
+          className={field}
+          aria-label="Preview type"
+          value={kind}
+          onChange={(event) => {
+            setKind(event.target.value as LiveEntry);
+            setValue("");
+            setInvalid(false);
+          }}
+        >
+          {Object.entries(entries).map(([id, entry]) => (
+            <option key={id} value={id}>
+              {entry.name}
+            </option>
+          ))}
+        </select>
+        <label>
+          {entries[kind].label}
+          <input
+            className={field}
+            value={value}
+            aria-invalid={invalid}
+            placeholder={entries[kind].sample}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => {
+              setValue(event.target.value);
+              setInvalid(false);
+            }}
+          />
+        </label>
+        {invalid && (
+          <span role="alert">
+            Use a project {kind === "scene" ? "preset name" : "path"} like {entries[kind].sample}.
+          </span>
+        )}
+        <button type="submit" className={field}>
+          Review launch
+        </button>
+      </form>
+    </details>
+  );
+}
+
+export function ScreenMenu() {
+  const live = useContext(Context);
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    function close(e: PointerEvent) {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    }
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [open]);
+  if (!live) return null;
+  const button =
+    "block w-full truncate rounded-md px-2 py-2 text-left text-[13px] hover:bg-[var(--ed-group)]";
+  return (
+    <div
+      ref={root}
+      className="relative"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setOpen(false);
+      }}
+    >
+      <button
+        className="editor-chip flex h-8 items-center gap-1 px-2 text-[12px]"
+        data-testid="canvas-live"
+        title="Redesign a screen"
+        aria-label="Redesign a screen"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <PanelsTopLeft size={15} />
+        <span className="hidden lg:inline">Live</span>
+      </button>
+      {open && (
+        <div className="editor-dialog fixed left-3 top-14 z-50 w-64 max-w-[calc(100vw-24px)] max-h-[calc(100dvh-72px)] overflow-y-auto p-1.5 text-[var(--text-primary)]">
+          <button
+            className={button}
+            data-testid="canvas-live-new"
+            onClick={() =>
+              live.start({
+                initialRoute: live.route,
+                initialIntent: live.route ? "Redesign " + live.route : "Redesign this screen",
+              })
+            }
+          >
+            Redesign {live.route || "a screen"}
+          </button>
+          <OpenPath start={live.start} />
+          {live.latest?.previews?.length ? (
+            <button
+              className={button}
+              onClick={() => {
+                live.focus();
+                setOpen(false);
+              }}
+            >
+              Show ideas on canvas
+            </button>
+          ) : null}
+          {live.recent.length > 0 && (
+            <div className="px-2 pt-2 text-[11px] text-[var(--text-muted)]">Resume</div>
+          )}
+          {live.recent.map((item) => (
+            <button
+              key={item.sessionId}
+              className={button}
+              onClick={() => live.start({ sessionId: item.sessionId })}
+            >
+              {item.intent}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function LiveScreenRow() {
+  const live = useContext(Context);
+  const { state } = useCanvas();
+  const [drag, setDrag] = useState<{
+    id: string | null;
+    pointer: number;
+    revision: number;
+    originX: number;
+    originY: number;
+    dx: number;
+    dy: number;
+    zoom: number;
+  }>();
+  const data = live?.latest;
+  const row = data && screenStrip(data, state.items);
+  if (!data || !row || !live) return null;
+  const locked = live.layoutBusy || data.session.status === "rendering";
+  const editable = !data.session.draft && !data.session.approval;
+  const move = (optionId: string | null, x: number, y: number) =>
+    live.arrange({
+      action: "arrange",
+      change: { position: { optionId, x: Math.round(x), y: Math.round(y) } },
+    });
+  return (
+    <section
+      aria-label="Live screen ideas"
+      data-testid="canvas-screen-row"
+      className="pointer-events-none absolute text-[var(--text-primary)]"
+      style={{ left: row.x, top: row.y, width: row.width }}
+      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="pointer-events-auto flex w-fit max-w-full items-center gap-3">
+        <button
+          className="min-w-0 truncate text-left text-[18px] font-medium"
+          disabled={locked}
+          onClick={() => live.start({ sessionId: data.session.sessionId })}
+        >
+          {data.session.route} · {data.session.intent} ↗
+        </button>
+        {editable && data.layoutUndo && (
+          <button
+            type="button"
+            aria-label="Undo live layout"
+            disabled={locked}
+            onClick={() => live.arrange({ action: "undo" })}
+          >
+            <Undo2 size={20} />
+          </button>
+        )}
+        {editable && data.layoutRedo && (
+          <button
+            type="button"
+            aria-label="Redo live layout"
+            disabled={locked}
+            onClick={() => live.arrange({ action: "redo" })}
+          >
+            <Redo2 size={20} />
+          </button>
+        )}
+        {editable && !!data.session.layout?.positions?.length && (
+          <button
+            type="button"
+            className="shrink-0 text-[15px]"
+            disabled={locked}
+            onClick={() => live.arrange({ action: "arrange", change: { reset: true } })}
+          >
+            Tidy up
+          </button>
+        )}
+        {live.layoutError && <span role="alert">{live.layoutError}</span>}
+      </div>
+      {row.cards.map((card) => {
+        const moving = drag?.id === card.id && drag.revision === data.session.revision ? drag : undefined;
+        return (
+          <div
+            key={card.id ? "idea-" + card.id : "original"}
+            className="pointer-events-auto absolute w-[480px]"
+            style={{
+              left: card.x - row.x + (moving?.dx ?? 0),
+              top: card.y - row.y + (moving?.dy ?? 0),
+              zIndex: moving ? 2 : undefined,
+            }}
+          >
+            <button
+              className="w-[480px] shrink-0 text-left"
+              aria-label={"Open live design · " + card.title}
+              disabled={locked}
+              onClick={() =>
+                live.start({
+                  sessionId: data.session.sessionId,
+                  initialCompare: card.id !== data.session.activeId,
+                })
+              }
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element -- Session thumbnails never leave the authenticated view. */}
+              <img
+                className="rounded-panel shadow-sm"
+                width={480}
+                height={300}
+                draggable={false}
+                src={card.image}
+                alt=""
+              />
+              <span className="mt-2 block truncate pl-9 text-[15px]">
+                {card.title}
+                {card.id === data.session.activeId && (data.session.draft ? " · Kept" : " · Current")}
+              </span>
+            </button>
+            {editable && (
+              <button
+                type="button"
+                aria-label={"Move " + card.title + " on canvas"}
+                title="Drag to move, or use the arrow keys"
+                disabled={locked}
+                className="absolute bottom-0 left-0 flex size-8 touch-none cursor-grab items-center justify-center active:cursor-grabbing"
+                onKeyDown={(event) => {
+                  const distance = event.shiftKey ? 64 : 8;
+                  const dx =
+                    event.key === "ArrowLeft" ? -distance : event.key === "ArrowRight" ? distance : 0;
+                  const dy = event.key === "ArrowUp" ? -distance : event.key === "ArrowDown" ? distance : 0;
+                  if (!dx && !dy) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  void move(card.id, card.x + dx, card.y + dy);
+                }}
+                onPointerDown={(event) => {
+                  if (!event.isPrimary || event.button !== 0 || drag) return;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  setDrag({
+                    id: card.id,
+                    revision: data.session.revision,
+                    pointer: event.pointerId,
+                    originX: event.clientX,
+                    originY: event.clientY,
+                    dx: 0,
+                    dy: 0,
+                    zoom: state.viewport.zoom,
+                  });
+                }}
+                onPointerMove={(event) => {
+                  if (moving?.pointer !== event.pointerId) return;
+                  setDrag({
+                    ...moving,
+                    dx: (event.clientX - moving.originX) / moving.zoom,
+                    dy: (event.clientY - moving.originY) / moving.zoom,
+                  });
+                }}
+                onPointerCancel={() => setDrag(undefined)}
+                onPointerUp={(event) => {
+                  if (drag?.pointer !== event.pointerId) return;
+                  if (moving && (moving.dx || moving.dy)) {
+                    void move(card.id, card.x + moving.dx, card.y + moving.dy).finally(() =>
+                      setDrag(undefined),
+                    );
+                  } else setDrag(undefined);
+                }}
+              >
+                <GripVertical size={22} />
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}

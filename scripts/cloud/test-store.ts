@@ -1,0 +1,106 @@
+import { cloudTarget } from "../../lib/cloud/approval-target";
+import { convexTest } from "convex-test";
+import schema from "../../convex/schema";
+import { api } from "../../convex/_generated/api";
+import type { CloudStore } from "../../lib/cloud/store";
+
+// convex-test implements the 24-hour capture expiry with a real Node timer.
+// Let that job remain scheduled without keeping a finished proof alive all day.
+async function saveTestCapture<T>(save: () => Promise<T>) {
+  const nativeTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = new Proxy(nativeTimeout, {
+    apply(timer, receiver, args) {
+      const handle = Reflect.apply(timer, receiver, args);
+      if (args[1] >= 23 * 60 * 60 * 1000) handle.unref();
+      return handle;
+    },
+  });
+  try { return await save(); }
+  finally { globalThis.setTimeout = nativeTimeout; }
+}
+
+export async function testStore(baseSha: string, repo = "test/flora", rootPath = "") {
+  const db = convexTest(schema, {
+    "/convex/_generated/api.ts": () => import("../../convex/_generated/api"),
+    "/convex/captures.ts": () => import("../../convex/captures"),
+    "/convex/approvals.ts": () => import("../../convex/approvals"),
+    "/convex/cloudSessions.ts": () => import("../../convex/cloudSessions"),
+  });
+  const serviceSecret = (process.env.CONVEX_INTERNAL_API_SECRET = crypto.randomUUID());
+
+  const { ownerId, otherId, projectId, installId } = await db.run(async (ctx) => {
+    const ownerId = await ctx.db.insert("users", { status: "active" });
+    const otherId = await ctx.db.insert("users", { status: "active" });
+    const projectId = await ctx.db.insert("projects", {
+      ownerId,
+      name: repo,
+      slug: "flora",
+      color: "#123",
+      visibility: "private",
+      status: "active",
+      createdAt: 1,
+      updatedAt: 1,
+      linkedRepo: {
+        source: "github",
+        installationId: 17,
+        fullName: repo,
+        rootPath,
+        defaultBranch: "main",
+        githubRepoId: 20,
+        lastSyncedRef: baseSha,
+      },
+    });
+    const installId = await ctx.db.insert("githubInstallations", {
+      userId: ownerId,
+      installationId: 17,
+      accountLogin: repo.split("/")[0],
+      accountType: "User",
+      ownAccount: true,
+      permissionsSnapshot: { contents: "read", metadata: "read" },
+      repositorySelection: "selected",
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    return { ownerId, otherId, projectId, installId };
+  });
+  const auth = db.withIdentity({ subject: ownerId });
+  const project = { projectId, serviceSecret };
+  function store(agent: boolean): CloudStore {
+    const client = agent ? db : auth;
+    const creds = agent ? { ...project, actingUserId: ownerId } : project;
+    return {
+      async recent() {
+        return client.query(api.cloudSessions.recent, creds);
+      },
+      async read(key, byTask = false, includeFrame = false, includeChoices = false, captureId) {
+        const { state, frame, choices, ...rest } = await client.query(api.cloudSessions.read, {
+          ...creds,
+          key,
+          byTask, includeChoices, ...(captureId ? { captureId } : {}),
+          includeFrame: !agent || includeFrame,
+        });
+        return {
+          ...rest,
+          ...(choices ? { choices: JSON.parse(choices) } : {}),
+          ...(state ? { record: JSON.parse(state) } : {}),
+          ...(frame ? { frame: JSON.parse(frame) } : {}),
+        };
+      },
+      async write({ record, frame, ...args }) {
+        const targetCaptureId = record.session.approval && frame
+          ? await saveTestCapture(async () => client.action(api.captures.save, {
+              projectId: creds.projectId, ...await cloudTarget(record.session.sessionId, frame),
+            }))
+          : undefined;
+        await client.mutation(api.cloudSessions.commit, {
+          ...(targetCaptureId ? {targetCaptureId} : {}),
+          ...creds,
+          ...args,
+          state: JSON.stringify(record),
+          ...(frame ? { frame: JSON.stringify(frame) } : {}),
+        });
+      },
+    };
+  }
+  return { db, auth, projectId, project, otherId, installId, store };
+}

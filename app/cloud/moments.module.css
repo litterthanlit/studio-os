@@ -1,0 +1,23 @@
+.timeline, .actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.actions {
+  background: var(--ed-panel);
+  border-radius: var(--ed-radius-group);
+  box-shadow: var(--ed-shadow-row);
+  padding: 4px;
+  flex: none;
+}
+
+.timeline button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--ed-focus-ring);
+}
+
+@media (max-width: 520px) {
+  .actions button { padding-inline: 8px; }
+  .actions svg { display: none; }
+}

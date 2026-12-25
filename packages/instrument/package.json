@@ -1,0 +1,10 @@
+{
+  "name": "@studio-os/instrument",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Play a running app like an instrument, and keep what you find in its code.",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=20" },
+  "dependencies": { "@babel/parser": "7.29.14", "esbuild": "^0.28.2" }
+}

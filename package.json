@@ -7,8 +7,9 @@
     "build": "next build",
     "vercel-build": "if [ -n \"$CONVEX_DEPLOY_KEY\" ]; then npx convex deploy --cmd 'npm run build'; else npm run build; fi",
     "start": "next start",
+    "instrument": "tsx packages/instrument/src/cli.ts",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit && tsc -p convex/tsconfig.json --noEmit && tsc -p packages/connect/tsconfig.json --noEmit && tsc -p packages/ide-extension/tsconfig.json --noEmit && tsc -p packages/mcp-app-canvas/tsconfig.json --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p convex/tsconfig.json --noEmit && tsc -p packages/connect/tsconfig.json --noEmit && tsc -p packages/ide-extension/tsconfig.json --noEmit && tsc -p packages/instrument/tsconfig.json --noEmit && tsc -p packages/mcp-app-canvas/tsconfig.json --noEmit",
     "verify": "npm run lint && npm run typecheck && npm run build",
     "security:regression": "npx tsx scripts/security-regression-check.ts",
     "proof:design-node-taste": "npx tsx scripts/design-node-taste-proof.ts",
@@ -119,6 +120,7 @@
     "proof:studio-connect": "npx tsx scripts/studio-connect-proof.ts",
     "proof:helper": "npx tsx scripts/helper-proof.ts",
     "proof:ideas": "npx tsx scripts/ideas-proof.ts",
+    "proof:instrument": "npx tsx scripts/instrument-proof.ts",
     "proof:running-screen": "npx tsx scripts/running-screen-proof.ts && npx tsx scripts/running-screen-import-proof.ts && npx tsx scripts/approval-diff-proof.ts",
     "proof:canvas-interaction-fixes": "npx tsx scripts/canvas-interaction-fixes-proof.ts",
     "proof:canvas-gestures-lifecycle": "npx tsx scripts/canvas-gestures-lifecycle-proof.ts",
@@ -150,6 +152,12 @@
     "proof:brainstorm-loop": "npx tsx scripts/brainstorm-loop-proof.ts",
     "proof:embed-auth": "npx tsx scripts/embed-auth-proof.ts",
     "proof:embed-canvas": "npx tsx scripts/embed-canvas-proof.ts",
+    "test:cloud": "tsx scripts/cloud/worker-proof.ts && tsx scripts/cloud/publisher-proof.ts && tsx scripts/cloud/runner/proof.ts && tsx scripts/cloud/runner/shared.ts && tsx --conditions=import scripts/cloud/spatial-proof.ts && tsx scripts/cloud/runner/static-proof.ts && tsx scripts/cloud/runner/scene-proof.ts && tsx scripts/cloud/hosts/proof.ts && tsx scripts/cloud/viewer/proof.ts && tsx scripts/cloud/canvas-proof.ts && node scripts/cloud/run-journey.mjs && npm run test:cloud:play",
+    "test:cloud:play": "tsx --conditions=import scripts/cloud/moments-proof.ts && tsx --conditions=import scripts/cloud/dense-art-proof.ts && tsx --conditions=import scripts/cloud/approval-size-proof.ts && tsx scripts/cloud/instrument-proof.ts && tsx scripts/cloud/layout-live-proof.ts && tsx scripts/cloud/layout-live-frameworks.ts && tsx scripts/cloud/play-host-proof.ts && tsx --conditions=import scripts/cloud/play-journey.ts && tsx --conditions=import scripts/cloud/play-art-journey.ts && npm run test:cloud:adaptive",
+    "test:cloud:adaptive": "tsx scripts/cloud/adaptive-bindings-proof.ts && tsx scripts/cloud/runner/adaptive-proof.ts && tsx --conditions=import scripts/cloud/adaptive-journey.ts && tsx scripts/cloud/adaptive-drag-proof.ts && tsx --conditions=import scripts/cloud/hosts/pointed-proof.ts",
+    "test:cloud:staging-runtime": "tsx --conditions=import scripts/cloud/staging-runtime.ts",
+    "test:cloud:screen": "node scripts/cloud/run-journey.mjs --screen",
+    "test:cloud:staging": "tsx scripts/cloud/staging.ts",
     "proof:cloud-gallery": "npx tsx scripts/cloud-gallery-proof.ts",
     "proof:mcp-apps-canvas": "npx tsx scripts/mcp-apps-canvas-proof.ts",
     "proof:mcp-roundtrips": "npx tsx scripts/mcp-roundtrips-proof.ts",
@@ -173,7 +181,9 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@react-pdf/renderer": "^4.3.2",
     "@sparticuz/chromium-min": "133.0.0",
+    "@vercel/sandbox": "5.4.1",
     "@vercel/speed-insights": "^1.3.1",
+    "acorn": "8.15.0",
     "clsx": "^2.1.1",
     "convex": "^1.39.1",
     "framer-motion": "^12.34.3",
@@ -192,6 +202,7 @@
     "resend": "^6.9.3",
     "sharp": "^0.35.5",
     "tailwind-merge": "^3.4.1",
+    "tar-stream": "3.2.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -201,6 +212,8 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/tar-stream": "3.1.5",
+    "convex-test": "0.0.41",
     "esbuild": "^0.28.2",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
@@ -208,7 +221,8 @@
     "playwright": "1.63.0",
     "tailwindcss": "^4",
     "tsx": "^4.21.0",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vite": "8.4.5"
   },
   "overrides": {
     "convex": {

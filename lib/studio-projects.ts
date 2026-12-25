@@ -11,6 +11,7 @@ export type RemoteStudioProject = {
   updatedAt?: number;
   linkedRepo?: LinkedRepoInfo;
   linkedRepoKey?: string;
+  cloudEligible?: boolean;
   preview?: ProjectPreviewSummary;
 };
 
@@ -23,6 +24,7 @@ export type StudioProjectListItem = {
   source: "convex" | "local";
   linkedRepo?: LinkedRepoInfo;
   linkedRepoKey?: string;
+  cloudEligible?: boolean;
   preview?: ProjectPreviewSummary;
 };
 
@@ -65,6 +67,7 @@ export function mergeStudioProjects(
       linkedRepo: project.linkedRepo,
       linkedRepoKey: project.linkedRepoKey,
       preview: project.preview,
+      ...(project.cloudEligible ? { cloudEligible: true } : {}),
     });
   }
 

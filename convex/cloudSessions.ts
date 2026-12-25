@@ -206,6 +206,10 @@ export const commit = mutation({
         fail("FORBIDDEN");
     }
     const decision = record.session.approval;
+    const priorDecision = saved?.session.approval;
+    const publishing = record.job?.kind === "publish";
+    if (publishing && (!decision || decision.dryRun || decision.prUrl || args.actingUserId))
+      fail("FORBIDDEN");
     if (decision && !saved?.session.approval) {
       // The submitted decision may supply a reason, never an invented pick.
       // Resolve the option against the persisted, owner-kept revision.
@@ -214,6 +218,8 @@ export const commit = mutation({
       const option = kept?.options.find(o => o.id === kept.activeId);
       if (args.actingUserId || !targetCaptureId || !args.frame || !kept || !draft || !option ||
           saved?.job?.kind !== "approve" || saved.job.expiresAt <= Date.now() ||
+          decision.prUrl !== undefined || record.session.status !== "verified" ||
+          publishing !== !!kept.publicationEnabled || decision.dryRun !== !publishing ||
           !kept.consented || !decision.verified || decision.digest !== draft.digest ||
           draft.capture !== saved.frameDigest || record.frameDigest !== saved.frameDigest ||
           !draft.capture || draft.optionId !== option.id || record.session.activeId !== option.id ||
@@ -252,7 +258,38 @@ export const commit = mutation({
       // choice from future briefs, even when the session is resumed.
       delete record.memory;
       state = JSON.stringify(record);
-    } else if (targetCaptureId || JSON.stringify(saved?.session.approval) !== JSON.stringify(decision) ||
+    } else if (saved && priorDecision && decision && (publishing || (decision.prUrl && !priorDecision.prUrl))) {
+      // Claim a retry, or attach a receipt to the exact approved revision.
+      // Neither operation can mint another target, change the pick or turn
+      // a dry run into a publishable decision.
+      if (args.actingUserId || args.frame !== undefined || targetCaptureId || record.memory ||
+          args.start || args.preference || !priorDecision.verified || priorDecision.dryRun ||
+          priorDecision.prUrl || !saved.session.publicationEnabled || !sameLink(saved.link, pinned) ||
+          saved.session.draft?.digest !== priorDecision.digest ||
+          JSON.stringify(record.session.draft) !== JSON.stringify(saved.session.draft) ||
+          record.renderDigest !== saved.renderDigest || record.frameDigest !== saved.frameDigest)
+        fail("FORBIDDEN");
+      if (publishing) {
+        if (saved.job && saved.job.expiresAt > Date.now()) fail("REVISION_CONFLICT");
+        if (record.session.status !== "verified" || JSON.stringify(decision) !== JSON.stringify(priorDecision))
+          fail("FORBIDDEN");
+        const approval = await ctx.db.query("approvals")
+          .withIndex("by_project_direction_current", q => q.eq("projectId", projectId)
+            .eq("directionId", "cloud:" + sessionId).eq("current", true)).first();
+        if (approval?.pickedOptionMessageId !== priorDecision.digest || approval.approvedBy !== ownerId)
+          fail("APPROVAL_UNAVAILABLE");
+      } else {
+        // A slow GitHub response is still valid after lease expiry if no
+        // other tab has claimed the work (the revision CAS above).
+        const prefix = "https://github.com/" + pinned.repoKey + "/pull/";
+        const prUrl = decision.prUrl!;
+        const number = Number(prUrl.slice(prefix.length));
+        if (saved.job?.kind !== "publish" || record.job || record.session.status !== "published" ||
+            !Number.isSafeInteger(number) || number < 1 || prUrl.toLowerCase() !== prefix + number ||
+            JSON.stringify(decision) !== JSON.stringify({ ...priorDecision, prUrl }))
+          fail("FORBIDDEN");
+      }
+    } else if (targetCaptureId || JSON.stringify(priorDecision) !== JSON.stringify(decision) ||
                JSON.stringify(saved?.memory) !== JSON.stringify(record.memory)) fail("FORBIDDEN");
     if (args.start) {
       const hour = Math.floor(Date.now() / 3600000);

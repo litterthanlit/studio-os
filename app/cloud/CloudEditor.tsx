@@ -142,7 +142,7 @@ export function CloudEditor(props: EditorProps) {
           onClick={() => send({ action: "undo" })}><Undo2 /></button>
         <button title="Redo" aria-label="Redo" data-testid="cloud-redo" disabled={locked || !!picked || !session.canRedo || !!session.approval}
           onClick={() => send({ action: "redo" })}><Redo2 /></button>
-        {session.approval ? <Outcome session={session} /> : session.draft ?
+        {session.approval ? <Outcome session={session} send={send} busy={locked} publishing={data.publishing} /> : session.draft ?
           <button className="ce-primary" data-testid="cloud-review" disabled={locked || !!mismatch || !selected}
             onClick={() => setReview(data)}>Review draft</button> :
           !compare && <button className="ce-primary" data-testid="cloud-keep" disabled={blocked || !active || !!mismatch || !selected || !!data.untouchedInstrument}

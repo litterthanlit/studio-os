@@ -311,10 +311,16 @@ export function Review({ snapshot, current, close, send, busy, error }: {
   </dialog>;
 }
 
-export function Outcome({ session }: { session: CloudSession }) {
+export function Outcome({ session, send, busy, publishing }: PanelProps & { publishing?: boolean }) {
   if (!session.approval) return null;
-  const { dryRun, prUrl, verified } = session.approval;
-  const safe = prUrl?.startsWith("https://github.com/" + session.repoKey + "/pull/") && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(prUrl);
+  const { digest, dryRun, prUrl, verified } = session.approval;
+  const safe = prUrl?.toLowerCase().startsWith("https://github.com/" + session.repoKey + "/pull/") && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(prUrl);
+  if (verified && !dryRun && !prUrl) return <section className="ce-outcome ce-row" role="status">
+    {publishing ? "Approval saved · Opening draft PR…" : <>
+      Approval saved · PR unconfirmed
+      <button disabled={busy} onClick={() => send({ action: "approve", digest }, session.revision)}>Retry draft PR</button>
+    </>}
+  </section>;
   return <section className="ce-outcome ce-row" role="status">
     {verified && <Check size={16} />}
     {verified ? dryRun ? "Checks passed · Dry run" : "Checks passed" : "Check the approval result"}

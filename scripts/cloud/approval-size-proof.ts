@@ -8,7 +8,8 @@ import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import type { CloudAction, CloudOption, CloudResponse } from "../../lib/cloud/types";
 import { testStore } from "./test-store";
 
-async function exercise(oversized: boolean) {
+async function exercise(scenario: "oversized" | "slow" | "expired" | "retry" | "receipt" | "forgotten") {
+  const oversized = scenario === "oversized";
   const sha = "a".repeat(40);
   const { projectId, auth, db, store } = await testStore(sha);
   const path = "art.css";
@@ -18,13 +19,22 @@ async function exercise(oversized: boolean) {
   }).png().toBuffer();
   const image = "data:image/png;base64," + png.toString("base64");
   let published = 0;
+  const seen: { digest: string; approvals: number; source: string }[] = [];
+  const clock = Date.now;
   const owner: CloudServices = {
     role: "owner", projectId, origin: "https://studio.invalid", store: store(false),
     source: async () => files, head: async () => sha,
     plan: () => ({ digest: "b".repeat(64), command: "Fixture", install: "" }),
     runner: { render: async () => ({ width: 1280, height: 800, image, targets: [] }) },
-    publish: async link => {
+    publish: async (link, draft, source) => {
       published++;
+      const decisions = await auth.query(api.approvals.list, { projectId });
+      seen.push({
+        digest: draft.digest, approvals: decisions.filter(d => d.pickedOptionMessageId === draft.digest).length,
+        source: Buffer.from(source[path]).toString(),
+      });
+      if (scenario === "slow") Date.now = () => clock() + 240001;
+      if ((scenario === "retry" || scenario === "forgotten") && published === 1) throw new Error("Lost GitHub response");
       return "https://github.com/" + link.repoKey + "/pull/" + Number.MAX_SAFE_INTEGER;
     },
   };
@@ -47,7 +57,8 @@ async function exercise(oversized: boolean) {
     edits: [{ path, find: "0.1", replace: "0.9" }],
   }];
   const padding = "x".repeat(oversized ? 11200 : 10400);
-  for (let i = 0; i < 20; i++) {
+  const alternatives = oversized || scenario === "slow" ? 20 : 2;
+  for (let i = 0; i < alternatives; i++) {
     options.push({
       id: "alt-" + i, title: "Alternative " + i, summary: "s".repeat(2000), controls: [],
       edits: ["body", "opacity", "0.1"].map(find => ({ path, find, replace: find + "/*" + i + padding + "*/" })),
@@ -73,26 +84,80 @@ async function exercise(oversized: boolean) {
     assert.deepEqual(latest.captures, saved.captures);
     assert.equal((await list()).length, 0);
     assert.equal(await db.run(async ctx => (await ctx.db.query("captures").collect()).length), 0);
-  } else {
-    const reason = "青".repeat(2000);
-    const approved = await send({ action: "approve", digest, reason });
-    assert.equal(approved.session.status, "published");
-    assert.equal(approved.session.revision, kept.session.revision + 2);
-    assert.equal(approved.session.approval?.prUrl, "https://github.com/test/flora/pull/" + Number.MAX_SAFE_INTEGER);
-    assert.deepEqual(approved.captures, saved.captures);
-    await send({ action: "approve", digest });
-    assert.equal(published, 1, "A retry must reuse the approved draft");
-    const decisions = await list();
-    assert.equal(decisions.length, 1);
-    assert.equal(decisions[0].reason, reason);
-    assert.equal(decisions[0].choice?.over.length, 20);
-    assert.equal((await owner.store.read(sessionId)).record?.memory, undefined);
+    return;
   }
+  const reason = "青".repeat(2000);
+  const approve = { action: "approve", digest, reason } as const;
+  const write = owner.store.write;
+  owner.store.write = async args => {
+    if (scenario === "expired" && args.record.memory) Date.now = () => clock() + 240001;
+    if (scenario === "receipt" && args.record.session.approval?.prUrl && published === 1)
+      throw new Error("Connection lost before saving the PR URL");
+    await write(args);
+  };
+  try {
+    if (scenario === "expired") {
+      await assert.rejects(send(approve), /approval/i);
+      assert.equal(published, 0);
+      assert.equal((await list()).length, 0);
+      assert.equal((await send({action: "resume"})).session.status, "kept");
+      return;
+    }
+    if (scenario === "receipt") {
+      await assert.rejects(send(approve), /approval.*saved/i);
+      Date.now = () => clock() + 240001;
+    } else {
+      await send(approve);
+    }
+    assert.deepEqual(seen, [{ digest, approvals: 1, source: "body{opacity:0.9}" }]);
+    if (scenario === "forgotten") {
+      const [decision] = await list();
+      await auth.mutation(api.approvals.remove, { projectId, approvalId: decision.approvalId });
+      await assert.rejects(send(approve), /APPROVAL_UNAVAILABLE/);
+      assert.equal(published, 1, "A removed decision can no longer publish");
+      assert.equal((await list()).length, 0);
+      return;
+    }
+    if (scenario === "retry" || scenario === "receipt") {
+      const pending = await send({ action: "resume" });
+      assert.equal(pending.session.status, "verified");
+      assert.equal(pending.session.approval?.reason, reason);
+      assert.equal(pending.session.approval?.prUrl, undefined);
+      assert.deepEqual(pending.session.draft, kept.session.draft);
+      await assert.rejects(send(approve, agent), /Owner access/);
+      await assert.rejects(send(approve, { ...owner, publish: undefined }), /publishing mode/);
+      await assert.rejects(send(approve, { ...owner, source: async () => ({ [path]: Buffer.from("p{opacity:0.1}") }) }), /code changed/);
+      const pendingRecord = (await owner.store.read(sessionId)).record!;
+      const expected = pendingRecord.session.revision++;
+      pendingRecord.session.approval!.prUrl = "https://github.com/test/other/pull/42";
+      pendingRecord.session.status = "published";
+      delete pendingRecord.job;
+      await assert.rejects(write({ expected, record: pendingRecord }), /FORBIDDEN/);
+      await assert.rejects(agent.store.write({ expected, record: pendingRecord }), /FORBIDDEN/);
+      const retries = await Promise.allSettled([send(approve), send({ ...approve, reason: "Changed" })]);
+      assert.equal(retries.filter(r => r.status === "fulfilled").length, 1);
+      assert.equal(published, 2, "Only one tab can retry the same draft");
+      assert.deepEqual(seen[1], seen[0]);
+    } else {
+      assert.equal(result.session.revision, kept.session.revision + 3);
+    }
+  } finally { Date.now = clock; }
+  assert.equal(result.session.status, "published");
+  assert.equal(result.session.approval?.prUrl, "https://github.com/test/flora/pull/" + Number.MAX_SAFE_INTEGER);
+  assert.deepEqual(result.captures, saved.captures);
+  const count = published;
+  await send({ action: "approve", digest });
+  assert.equal(published, count, "A retry must reuse the approved draft");
+  const decisions = await list();
+  assert.equal(decisions.length, 1);
+  assert.equal(decisions[0].reason, reason);
+  assert.equal(decisions[0].choice?.over.length, alternatives);
+  assert.equal((await owner.store.read(sessionId)).record?.memory, undefined);
+  assert.equal(await db.run(async ctx => (await ctx.db.query("captures").collect()).length), 1);
 }
 
 async function proof() {
-  await exercise(true);
-  await exercise(false);
-  console.log("PASS approval size before simulated publication, saved moments, retry and canonical choice.");
+  for (const scenario of ["oversized", "slow", "expired", "retry", "receipt", "forgotten"] as const) await exercise(scenario);
+  console.log("PASS canonical approval before publication, size, expiry, lost responses and concurrent retries.");
 }
 void proof().catch(error => { console.error(error); process.exitCode = 1; });

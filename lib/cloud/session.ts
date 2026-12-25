@@ -280,6 +280,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   }
   const result = (frame = snapshot.frame): CloudResponse => ({
     session: agent ? withSharedPins(s) : withoutRecipes(s),
+    ...(record.job?.kind === "publish" && record.job.expiresAt > Date.now() ? { publishing: true } : {}),
     ...(!agent || sharesSelection(s) ? {
       ...(s.options.some(o => o.adaptive) ? { adaptiveOptions: s.options.filter(o => o.adaptive).map(o => o.id) } : {}),
       capture: record.frameDigest,
@@ -350,12 +351,58 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       return save();
     }
     if (record.job && record.job.expiresAt <= Date.now()) {
-      s.status = "ready";
-      s.error = "The preview timed out. Retry to rebuild it.";
+      if (record.job.kind === "publish") {
+        s.error = "Approval saved. The draft PR could not be confirmed.";
+      } else {
+        s.status = "ready";
+        s.error = "The preview timed out. Retry to rebuild it.";
+      }
     }
     return result();
   }
-  if (req.action === "approve" && s.approval?.digest === req.digest && s.approval.verified) return result();
+  // Publication has its own recoverable reservation. Only a committed owner
+  // decision can reach GitHub. Losing a receipt must never roll back that pick.
+  function publicationJob() {
+    return { kind: "publish" as const, id: randomUUID(), expiresAt: Date.now() + 240000 };
+  }
+  async function publishApproved(files: Files, frame?: CloudFrame) {
+    const choice = record.memory;
+    delete record.memory; // The decision already lives in approvals.
+    delete record.job;
+    try {
+      services.signal?.throwIfAborted();
+      const url = await services.publish!(link, s.draft!, files);
+      s.approval!.prUrl = url;
+      s.status = "published";
+    } catch (error) {
+      s.error = error instanceof CloudError ? "Approval saved. " + error.message
+        : "Approval saved. GitHub may have received the draft. Retry to confirm it.";
+    }
+    try {
+      await save();
+    } catch {
+      throw new CloudError("Approval saved. Refresh to check the draft PR before retrying.", 409);
+    }
+    return { ...result(frame), ...(choice ? { pastChoices: pastChoices([choice]) } : {}) };
+  }
+  if (req.action === "approve" && s.approval?.digest === req.digest && s.approval.verified) {
+    if (s.approval.dryRun || s.approval.prUrl) return result();
+    if (req.revision !== s.revision || !s.publicationEnabled || !services.publish ||
+        !s.draft || s.draft.digest !== req.digest || !s.plan)
+      stale("Refresh to check the approved draft and publishing mode.");
+    if (record.job && record.job.expiresAt > Date.now()) stale("The draft PR is already being opened.");
+    // Reconstruct only the frozen patch from the pinned revision. The
+    // publisher verifies the branch and reuses an existing matching draft.
+    const files = applyEdits(await services.source(link, s.route), s, s.draft.edits);
+    if (renderDigest({ files, route: s.route, rootPath: s.rootPath, theme: s.theme,
+      reducedMotion: s.reducedMotion, scrollY: s.scrollY, runtime: s.runtime,
+      pressSelector: s.scope === "screen" ? undefined : s.selection?.selector }, link, s.plan.digest) !== record.renderDigest)
+      stale("The code changed. Compare the new version before publishing.");
+    delete s.error;
+    record.job = publicationJob();
+    await save();
+    return publishApproved(files);
+  }
   if (req.revision !== s.revision) stale();
   if (req.action === "source" || req.action === "screen") {
     if (!agent || !sharesSelection(s) || record.job || s.approval)
@@ -430,7 +477,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   if (record.job && record.job.expiresAt > Date.now()) stale("A preview is already running.");
   if (record.job) {
     delete record.job;
-    s.status = s.draft ? "kept" : "ready";
+    if (!s.approval) s.status = s.draft ? "kept" : "ready";
   }
   if (req.action === "dismiss") {
     s.dismissed = true;
@@ -901,6 +948,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       stale("The preview was cancelled or the repository changed.");
     services.signal?.throwIfAborted();
   }
+  let publication: { files: Files; frame: CloudFrame };
   try {
     const input = prepared ?? await prepareRender();
     if (
@@ -1030,15 +1078,14 @@ export async function cloudSession(services: CloudServices, body: unknown) {
         verified: true,
         dryRun: !services.publish,
       };
-      candidate.status = services.publish ? "published" : "verified";
+      candidate.status = "verified";
       next.memory = choice(candidate, picked!, reason);
       if (services.publish) {
         // Check the final write before GitHub can create a branch. The
         // publisher validates this exact URL and a positive safe PR number.
         const prUrl = "https://github.com/" + link.repoKey + "/pull/" + Number.MAX_SAFE_INTEGER;
-        const session = { ...candidate, approval: { ...candidate.approval, prUrl } };
-        prepareWrite({ ...next, session }, s.revision + 1);
-        candidate.approval.prUrl = await services.publish(link, s.draft!, input.files);
+        const session = { ...candidate, status: "published" as const, approval: { ...candidate.approval, prUrl } };
+        prepareWrite({ ...next, session }, s.revision + 2);
       }
     }
     const revision = s.revision;
@@ -1049,16 +1096,22 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     // survive through an optional property on the old object.
     s = record.session;
     s.revision = revision;
-    return await save({ frame });
+    if (!isApproval || !services.publish) return await save({ frame });
+    record.job = publicationJob();
+    // The target, frozen decision and publication reservation commit together.
+    await save({ frame });
+    publication = { files: input.files, frame };
   } catch (error) {
     await release(next.previewTicket ?? ticket);
     const message =
       error instanceof CloudError
         ? error.message
-        : "Could not start this app. Check the runtime, lockfile and test environment.";
+        : isApproval ? "Could not record this approval. Refresh the draft and try again."
+          : "Could not start this app. Check the runtime, lockfile and test environment.";
     rollback.session.error = message;
     rollback.session.revision = saved!.session.revision + 2;
     await store.write({ expected: rollback.session.revision - 1, record: rollback });
     throw error instanceof CloudError ? error : new CloudError(message, 422);
   }
+  return publishApproved(publication.files, publication.frame);
 }

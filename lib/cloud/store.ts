@@ -26,7 +26,7 @@ export type CloudRecord = {
   renderDigest?: string;
   siblings?: { theme: string; reducedMotion: boolean; digest: string };
   worker?: { id: string; token: string; expiresAt: number; baseRevision: number; claimRevision: number };
-  job?: { id: string; expiresAt: number; kind: "render" | "approve" };
+  job?: { id: string; expiresAt: number; kind: "render" | "approve" | "publish" };
   memory?: ApprovedChoice;
 };
 export type Snapshot = {

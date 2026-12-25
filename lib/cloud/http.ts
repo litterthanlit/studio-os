@@ -145,6 +145,8 @@ export async function cloudRoute(req: NextRequest, role: "owner" | "agent") {
       case "LINK_CHANGED":
       case "REVISION_CONFLICT":
         return fail("The repo or design changed. Refresh before continuing.", 409);
+      case "APPROVAL_UNAVAILABLE":
+        return fail("This approval is no longer current. Review a new draft before publishing.", 409);
       case "START_LIMIT":
         return fail("Hourly preview limit reached. Try again next hour.", 429);
       case "SESSION_LIMIT":

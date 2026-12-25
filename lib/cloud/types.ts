@@ -192,6 +192,7 @@ export type CloudSession = {
   error?: string;
 };
 export type CloudResponse = {
+  publishing?: boolean;
   adaptiveOptions?: string[];
   /** Only on a separate owner read. Never replaces the current frame. */
   savedImage?: { id: string; capture: string; image: string; pressImage?: string };

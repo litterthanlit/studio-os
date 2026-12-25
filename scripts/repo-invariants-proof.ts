@@ -646,8 +646,12 @@ function markdownTokens(markdown: string): Token[] {
   return tokens;
 }
 
+/** GitHub leaves HTML tags and image descriptions out of an anchor. */
 function plainText(tokens: Token[]): string {
-  return tokens.map((token) => ("tokens" in token && token.tokens ? plainText(token.tokens) : "text" in token && token.type !== "image" ? token.text : "")).join("");
+  return tokens
+    .filter((token) => token.type !== "html" && token.type !== "image")
+    .map((token) => ("tokens" in token && token.tokens ? plainText(token.tokens) : "text" in token ? token.text : ""))
+    .join("");
 }
 
 function headingAnchors(tokens: Token[]): Set<string> {
@@ -680,7 +684,7 @@ function brokenReferences(rel: string, content: string, scripts: Record<string, 
     }
   }
   // Commands count wherever they appear, code blocks included.
-  for (const [, run, named] of content.matchAll(/\bnpm[ \t]+run(?:[ \t]+-[\w-]+)*[ \t]+([\w:.-]+)|`((?:proof|test|smoke):[\w:.-]+)`/g)) {
+  for (const [, run, named] of content.matchAll(/\bnpm[ \t]+run(?:[ \t]+-[\w-]+(?:=[^\s`]+)?)*[ \t]+([\w:.-]+)|`((?:proof|test|smoke):[\w:.-]+)`/g)) {
     const script = (run ?? named)!.replace(/[.:]+$/, "");
     if (!Object.hasOwn(scripts, script)) broken.push(`script ${script}`);
   }
@@ -727,12 +731,15 @@ function testDocumentationLinks() {
     ["  ## Start here\n\n[ok](#start-here)", []],
     ["Overview\n--------\n\n[ok](#overview)", []],
     ["## Use `npm` and [links](../README.md)\n\n[ok](#use-npm-and-links)", []],
+    ["## Press <kbd>K</kbd>\n\n[ok](#press-k) [gone](#press-kbdkkbd)", ["anchor #press-kbdkkbd"]],
+    ["## ![Logo](../README.md) Play\n\n[ok](#-play) [gone](#logo-play)", ["anchor #logo-play"]],
     ["## Café\n\n[ok](#caf%C3%A9) [gone](#caf%zz)", ["anchor #caf%zz"]],
     ["## Play\n## Play-1\n## Play\n\n[ok](#play-1) [ok](#play-2)", []],
     ["~~~md\n## Ghost\n~~~\n\n[gone](#ghost)", ["anchor #ghost"]],
     ["````md\n```\n## Ghost\n```\n````\n\n[gone](#ghost)", ["anchor #ghost"]],
     ["---\nname: skill\n---\n\n[gone](#name-skill)", ["anchor #name-skill"]],
     ["`npm run verify`, `npm run -s verify`, `npm run --silent verify` and `proof:onboarding`. Then npm run verify.", []],
+    ["`npm run --loglevel=silent verify` and `npm run --loglevel=silent moved`", ["script moved"]],
     ["```sh\nnpm run proof:moved\n```", ["script proof:moved"]],
     ["npm   run moved, npm run verify.moved, `test:moved`", ["script moved", "script verify.moved", "script test:moved"]],
   ];

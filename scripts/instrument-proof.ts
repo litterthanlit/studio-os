@@ -9,7 +9,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { planFor, readApp } from "../packages/instrument/src/app";
 import { deckScript, pageScript, stillScript, workshopScript } from "../packages/instrument/src/bundle";
 import { check, openStill } from "../packages/instrument/src/check";
-import { valuesOf } from "../packages/instrument/src/control";
+import { valuesOf, written } from "../packages/instrument/src/control";
 import { deckPage } from "../packages/instrument/src/deck/page";
 import type { Deck } from "../packages/instrument/src/deck/main";
 import { advance, discover } from "../packages/instrument/src/discover";
@@ -85,7 +85,13 @@ function reading() {
 /** Code that is easy to break by writing into it. It has to run as before, and a kept number has to read back. */
 async function writing() {
   const { transform } = await import("esbuild");
+  const { parse } = await import("@babel/parser");
+  const directive = lift('\uFEFF"use client"; "use strict"\nconst radius = 12.5;', "src/a.js", { slot: () => 0 });
+  assert.deepEqual(parse(directive.code).program.directives.map(d => d.value.value), ["use client", "use strict"]);
+  const css = lift("p { opacity: 0.5; }", "style.css", { slot: () => 0 }).cells[0];
+  assert.equal(written(css, 1e-13), "0.0000000000001");
   for (const code of [
+    "const obj = {}; obj.radius /* x = y */ = 12.5;",
     "const _v = 1.5, _s1 = 2.5, _S = 3.5; export { _v, _s1, _S };",
     "const o = {}; const w = 9; o.size = (w / 12.5);",
     "export function f() { return[1.5, 2.5] }",
@@ -130,6 +136,37 @@ async function writing() {
   assert.throws(() => save(path.join(shader, ".studio-os/instrument.json"), "{}"), /is a link/);
   assert.equal(readFileSync(elsewhere, "utf8"), "my own notes");
   console.log("ok writing · awkward code still runs, and zero, one and negative numbers read back");
+}
+
+/** Keep must preserve every byte outside the mapped GLSL token. */
+async function shaderKeep(browser: Browser) {
+  const folder = small("");
+  const file = path.join(folder, "src/glow.js");
+  const shader = "precision mediump float;\nvoid main(){// Glow\nfloat glow =\n0.5; gl_FragColor=vec4(glow);}";
+  const source = (body: string) => "const shader = " + JSON.stringify(body) + ";";
+  writeFileSync(file, source(shader.replace("=\n", "= ")));
+  const id = "src/glow.js#shader.glow";
+  const original = readApp(folder).cells.get(id)!;
+  assert.equal(original.text, "0.5");
+  writeFileSync(file, source(shader));
+  const app = readApp(folder);
+  assert.equal(app.cells.get(id)?.text, "0.5", "Reflow must retain the complete numeric token");
+  const kept = keep(folder, version(app, { [id]: 0.8 }));
+  assert(kept.ok);
+  const saved = readFileSync(file, "utf8");
+  assert.equal(saved, source(shader.replace("0.5", "0.8")));
+  const page = await browser.newPage();
+  try {
+    const body = JSON.parse(saved.slice("const shader = ".length, -1)) as string;
+    const compiled = await page.evaluate(text => {
+      const gl = document.createElement("canvas").getContext("webgl")!;
+      const frag = gl.createShader(gl.FRAGMENT_SHADER)!;
+      gl.shaderSource(frag, text);
+      gl.compileShader(frag);
+      return { valid: gl.getShaderParameter(frag, gl.COMPILE_STATUS), info: gl.getShaderInfoLog(frag) };
+    }, body);
+    assert(compiled.valid, compiled.info ?? "Saved shader did not compile");
+  } finally { await page.close(); }
 }
 
 /** A word is offered only when the screen shows what the code would. */
@@ -626,6 +663,7 @@ async function main() {
   const executablePath = [process.env.PUPPETEER_EXECUTABLE_PATH, "/usr/bin/chromium", "/usr/bin/google-chrome"].find((file) => file && existsSync(file));
   const browser = await chromium.launch({ executablePath, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
   try {
+    await shaderKeep(browser);
     const sheet = await finding(browser, scripts);
     await honest(browser, scripts);
     await playing(browser, sheet);

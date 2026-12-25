@@ -33,7 +33,7 @@ const COUNTED = /^(?:toFixed|toPrecision|toString|padStart|padEnd|slice|splice|c
 
 export function liftScript(source: string, file: string, plan: Plan): Lifted {
   const atLine = lineReader(source);
-  const tree = parse(source, { sourceType: "module", plugins: syntaxOf(file), errorRecovery: false }) as unknown as { program: Node };
+  const tree = parse(source, { sourceType: "module", plugins: syntaxOf(file), errorRecovery: false }) as unknown as { program: Node; comments: Node[] };
   const cells: Cell[] = [];
   const calls: Call[] = [];
   const swaps: Swap[] = [];
@@ -45,14 +45,14 @@ export function liftScript(source: string, file: string, plan: Plan): Lifted {
   const settled = moduleNames(tree.program);
   const loose = new Set<string>();
 
-  const add = (at: { start: number; end: number }, value: number | string, kind: Cell["kind"], lang: Cell["lang"], name: string, inside: string, clock?: string) => {
+  const add = (at: { start: number; end: number }, value: number | string, kind: Cell["kind"], lang: Cell["lang"], name: string, inside: string, clock?: string, spacing = tight(source, at)) => {
     const key = [inside, name].filter(Boolean).join(".") || "value";
     const nth = (seen.get(key) ?? 0) + 1;
     seen.set(key, nth);
     const id = `${file}#${key}${nth > 1 ? `.${nth}` : ""}`;
     if (plan.cells && !plan.cells.has(id)) return;
     const slot = plan.slot("cell", id);
-    cells.push({ id, slot, file, ...at, ...tight(source, at), text: source.slice(at.start, at.end), value, kind, lang, ...atLine(at.start), name, inside, ...(clock ? { clock } : {}) });
+    cells.push({ id, slot, file, ...at, ...spacing, text: source.slice(at.start, at.end), value, kind, lang, ...atLine(at.start), name, inside, ...(clock ? { clock } : {}) });
     return slot;
   };
 
@@ -63,14 +63,21 @@ export function liftScript(source: string, file: string, plan: Plan): Lifted {
   walk(tree.program, [], (node, path) => {
     const parent = path.at(-1);
     if (node.type === "TemplateLiteral" || (node.type === "StringLiteral" && String(node.value).includes("\n"))) {
-      const text = source.slice(node.start, node.end);
+      // Lex GLSL whitespace, keeping every offset in the original JS literal.
+      // In particular, the n of an escaped newline must never eat the leading
+      // zero of 0.5 or extend a line comment. Skip ambiguous escapes entirely.
+      const raw = source.slice(node.start, node.end);
+      const text = raw.replace(/\\[nrtvf]/g, escape => escape === "\\n" || escape === "\\r" ? " \n" : "  ");
       if (!isShader(text) && !(node.leadingComments as Node[] | undefined)?.some((c) => /glsl/i.test(String(c.value)))) return;
+      if (/\\(?![nrtvf])/.test(raw)) return false;
       const { found, phases } = readShader(text);
       const inside = shaderName(path);
       for (const f of found) {
         const at = { start: node.start + f.start, end: node.start + f.end };
         const clock = phases.find((p) => p.numbers.includes(f.at))?.clock;
-        const slot = add(at, Number.parseFloat(source.slice(at.start, at.end)), "number", "glsl", f.name, [inside, f.inside === "main" ? "" : f.inside].filter(Boolean).join("."), clock);
+        const literal = source.slice(at.start, at.end);
+        if (!/^-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?[fF]?$/.test(literal)) continue;
+        const slot = add(at, Number.parseFloat(literal), "number", "glsl", f.name, [inside, f.inside === "main" ? "" : f.inside].filter(Boolean).join("."), clock, tight(text, f));
         if (slot !== undefined) swaps.push({ ...at, text: `studio_s${slot}` });
       }
       return false;
@@ -142,7 +149,13 @@ export function liftScript(source: string, file: string, plan: Plan): Lifted {
       const left = node.left as Node;
       const key = String((left.property as Node).name);
       const owner = left.object as Node;
-      const equals = source.indexOf("=", left.end);
+      // Only the operator outside comments belongs to the assignment.
+      let equals = source.indexOf("=", left.end);
+      for (const comment of tree.comments) {
+        if (comment.start > equals) break;
+        if (comment.end > equals) equals = source.indexOf("=", comment.end);
+      }
+      if (equals < left.end || equals >= (node.right as Node).start) return;
       swaps.push({ start: node.start, end: owner.start, text: `${S}.put(` }, { start: owner.end, end: equals + 1, text: `, ${JSON.stringify(key)}, ${"\n".repeat(source.slice(owner.end, equals).split("\n").length - 1)}` });
       wraps.push({ start: node.end, end: node.end, before: "", after: `, ${SITES}[${at}], () => ({ ${key}: ${written(node.right as Node)} }))` });
       return;
@@ -174,8 +187,9 @@ export function liftScript(source: string, file: string, plan: Plan): Lifted {
   if (cells.length === 0 && calls.length === 0 && sites.length === 0) return { code: source, cells, calls, constants };
   // Imports run first wherever they are written, so this line comes before anything of the app's own.
   const start = `const ${S} = globalThis.__studio ?? ${ELSEWHERE}, ${V} = ${S}.v, ${C} = ${S}.c, ${SITES} = [${sites.join(",")}]; ${S}.add([${cells.map((c) => `[${c.slot},${JSON.stringify(c.value)}]`).join(",")}]);`;
-  const first = source.startsWith("#!") ? source.indexOf("\n") + 1 : 0;
-  wraps.push({ start: first, end: first, before: start, after: "" });
+  const directive = (tree.program.directives as Node[]).at(-1);
+  const first = directive?.end ?? (source.startsWith("#!") ? source.indexOf("\n") + 1 : Number(source.startsWith("\uFEFF")));
+  wraps.push({ start: first, end: first, before: (directive ? ";" : "") + start, after: "" });
   return { code: apply(source, swaps, wraps), cells, calls, constants };
 }
 

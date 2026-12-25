@@ -92,5 +92,12 @@ export function written(cell: Known, value: number | string) {
 
 function plain(value: number) {
   const text = String(value);
-  return text.includes("e") ? value.toFixed(12).replace(/0+$/, "") : text;
+  if (!text.includes("e")) return text;
+  const [mantissa, exponent] = Math.abs(value).toString().split("e");
+  const digits = mantissa.replace(".", "");
+  const point = 1 + Number(exponent);
+  const sign = value < 0 ? "-" : "";
+  return sign + (point <= 0 ? "0." + "0".repeat(-point) + digits
+    : point >= digits.length ? digits.padEnd(point, "0")
+    : digits.slice(0, point) + "." + digits.slice(point));
 }

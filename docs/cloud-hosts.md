@@ -6,7 +6,7 @@ For a first session, [open the app and try Play](cloud-editing.md). For an agent
 
 In a deployment with `STUDIO_CLOUD_ENABLED=1`, Studio exposes five additional MCP tools. The default profile grows from 29 to 34 tools and the full profile from 42 to 47. Turning the flag off removes them and keeps the existing helper available. The feature needs a separately configured Studio backend and runner.
 
-The host chooses when to call tools. Studio advertises visual tasks in its instructions, tool descriptions and shipped extension skills. A host may require connector selection, confirmation or a click. A remote MCP server cannot read an unrelated conversation, wake an idle agent or force a new window. Project activation requires a host that actually sends a signal. No local helper is needed on the hosted path.
+The host chooses when to call tools. The shipped skills apply when someone asks for Studio or has already chosen it for this project. Within that context, a visual request can continue the session without repeating the product name. A host may require connector selection, confirmation or a click. A remote MCP server cannot read an unrelated conversation, wake an idle agent or force a new window. Project activation requires a host that actually sends a signal. No local helper is needed on the hosted path.
 
 The table tracks evidence for each host. An untested entry means this guide has no recorded end-to-end result. Repeat the checks with a real signed-in host before claiming support.
 

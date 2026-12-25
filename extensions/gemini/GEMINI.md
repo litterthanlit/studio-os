@@ -12,6 +12,8 @@ Studio OS is a live design canvas. The designer sees the canvas in a browser whi
 
 ## Visual work in a connected app
 
+Use this workflow when the builder asks for Studio or has already chosen Studio for this project. A general UI request alone does not start a Studio session.
+
 If `inspect_cloud_session` is unavailable, skip this section. Follow **Ideas in the running app** below for changes to a running app on the builder’s computer. Use the local command only on that computer. Never start it in a remote worker.
 
 When cloud tools are available, use the local workflow only if the builder explicitly requests it. In that case call `get_workspace_context` with `local: true`. Otherwise keep the work in Studio.

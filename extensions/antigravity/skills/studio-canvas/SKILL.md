@@ -1,7 +1,6 @@
 ---
 name: studio-canvas
 description: >-
-  Use for UI, layout, styling, motion and interaction work even if Studio is not named.
   Co-design on a live Studio OS canvas from Antigravity. Use when reading a
   design brief or taste rules, inspecting the current selection, authoring or
   patching screens, checking taste, or pulling canvas edits into code.
@@ -30,6 +29,8 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 `get_canvas` is compact by default (`summary`, no full tree). Pass `includeState: true` only when you need `canvasState`. Prefer `get_node` over loading the whole tree.
 
 ## Visual work in a connected app
+
+Use this workflow when the builder asks for Studio or has already chosen Studio for this project. A general UI request alone does not start a Studio session.
 
 If `inspect_cloud_session` is unavailable, skip this section. Follow **Ideas in the running app** below for changes to a running app on the builder’s computer. Use the local command only on that computer. Never start it in a remote worker.
 

@@ -1,6 +1,6 @@
 ---
 name: studio-canvas
-description: Use for UI, layout, styling, motion and interaction work even if Studio is not named. Edit and co-design on a live Studio OS canvas from Gemini CLI or Antigravity via the remote MCP. Read taste briefs, author IR v7 screens, inspect renders, check taste, patch DesignNodes, and pull canvas changes into code.
+description: Edit and co-design on a live Studio OS canvas from Gemini CLI or Antigravity via the remote MCP. Read taste briefs, author IR v7 screens, inspect renders, check taste, patch DesignNodes, and pull canvas changes into code.
 ---
 
 # Studio canvas
@@ -30,6 +30,8 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 - Pulling designer canvas edits into application code (`get_canvas_changes`, `get_screen_design`).
 
 ## Visual work in a connected app
+
+Use this workflow when the builder asks for Studio or has already chosen Studio for this project. A general UI request alone does not start a Studio session.
 
 If `inspect_cloud_session` is unavailable, skip this section. Follow **Ideas in the running app** below for changes to a running app on the builder’s computer. Use the local command only on that computer. Never start it in a remote worker.
 

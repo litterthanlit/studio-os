@@ -1,6 +1,6 @@
 ---
 name: studio-canvas
-description: Use for UI, layout, styling, motion and interaction work even if Studio is not named. Edit a live Studio OS canvas from Cursor. Use when connecting an agent to Studio OS, listing projects, reading canvas state, or patching DesignNodes via the remote MCP.
+description: Edit a live Studio OS canvas from Cursor. Use when connecting an agent to Studio OS, listing projects, reading canvas state, or patching DesignNodes via the remote MCP.
 ---
 
 # Studio canvas
@@ -26,6 +26,8 @@ Organize every call around these records. Treat extra fields as opaque; do not f
 - Reading or writing DesignNodes on a live project.
 
 ## Visual work in a connected app
+
+Use this workflow when the builder asks for Studio or has already chosen Studio for this project. A general UI request alone does not start a Studio session.
 
 If `inspect_cloud_session` is unavailable, skip this section. Follow **Ideas in the running app** below for changes to a running app on the builder’s computer. Use the local command only on that computer. Never start it in a remote worker.
 

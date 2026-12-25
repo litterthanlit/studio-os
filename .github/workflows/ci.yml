@@ -115,7 +115,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Resolve Chromium
+      - &resolve-chromium
+        name: Resolve Chromium
         run: |
           for bin in /usr/bin/google-chrome /usr/bin/chromium-browser /usr/bin/chromium; do
             if [ -x "$bin" ]; then
@@ -164,6 +165,20 @@ jobs:
           # This one holds real imports to the product's 15-second page-load limit, so nothing else
           # may compete for the machine while it runs.
           npm run proof:all -- --strict proof:html-import
-      # proof:all leaves the cloud suite out. This part holds consent, hand edits, captures and resume in Play.
-      - name: Cloud Play (real Chromium)
-        run: CHROMIUM_PATH="$PUPPETEER_EXECUTABLE_PATH" npm run test:cloud:adaptive
+
+  cloud:
+    needs: verify
+    if: needs.verify.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - *resolve-chromium
+      # Local fixtures only. The suite includes Play, adaptive controls and source consent.
+      - name: Cloud sessions, runner, publisher and Play
+        run: CHROMIUM_PATH="$PUPPETEER_EXECUTABLE_PATH" npm run test:cloud

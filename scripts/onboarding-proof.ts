@@ -2315,6 +2315,10 @@ function proveProgressView() {
   assert.match(viewSrc, /motion-reduce:animate-none/, "the spinner stops under prefers-reduced-motion");
   assert.match(viewSrc, /No deployed site found|stepCount/, "capture row text comes from the reducers");
   assert.match(viewSrc, /Connect agent/, "the setup view offers agent connection without prescribing a host");
+  assert.match(modalSrc, /<RepoSetupProgress\b[\s\S]*?onCancel=\{backToRepos\}\s+onClose=\{close\}/,
+    "returning to the picker and closing the modal must stay separate");
+  assert.match(viewSrc, /onClick=\{!error && readyProjectId \? onClose : onCancel\}/,
+    "Close leaves setup after success. Cancel and error recovery return to the picker.");
   assert.doesNotMatch(viewSrc, /While you wait, connect Claude|Captured from/, "no provider ad or unconfirmed capture");
   assert.match(viewSrc, /aria-expanded=\{expanded\}/);
   assert.match(viewSrc, /hidden=\{!expanded\}/, "the technical breakdown starts collapsed");

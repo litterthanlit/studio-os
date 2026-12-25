@@ -135,7 +135,8 @@ export async function launchRenderBrowser(options?: { signal?: AbortSignal }): P
       "--webrtc-ip-handling-policy=disable_non_proxied_udp",
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
     ];
-    if (executablePath.startsWith("/tmp/")) {
+    const packaged = executablePath.startsWith("/tmp/");
+    if (packaged) {
       const chromium = await import("@sparticuz/chromium-min");
       // Keep the packaged graphics and process setup. Its full defaults also
       // disable web security and site isolation, which public pages must retain.
@@ -148,7 +149,7 @@ export async function launchRenderBrowser(options?: { signal?: AbortSignal }): P
     throwIfAborted();
     const browser = await puppeteer.default.launch({
       executablePath,
-      headless: true,
+      headless: packaged ? "shell" : true,
       // DevTools over stdio, not a localhost WebSocket: proxy settings in the environment cannot intercept it.
       pipe: true,
       args,

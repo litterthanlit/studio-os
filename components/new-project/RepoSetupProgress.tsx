@@ -106,6 +106,7 @@ export function RepoSetupProgress({
   repoLabel,
   rootPath,
   onCancel,
+  onClose,
   phase,
   state,
   analysis,
@@ -128,6 +129,7 @@ export function RepoSetupProgress({
   repoLabel: string;
   rootPath?: string;
   onCancel: () => void;
+  onClose: () => void;
   phase: SetupPhase;
   state: SetupState;
   analysis: RepoAnalysisResult | null;
@@ -259,7 +261,7 @@ export function RepoSetupProgress({
             <Plug size={14} aria-hidden="true" />{connectOpen ? "Hide agent setup" : "Connect agent"}
           </button>
         )}
-        <button type="button" onClick={onCancel} className="shell-focus min-h-11 hover:text-shell-text">
+        <button type="button" onClick={!error && readyProjectId ? onClose : onCancel} className="shell-focus min-h-11 hover:text-shell-text">
           {error ? "Back to repos" : readyProjectId ? "Close" : "Cancel"}
         </button>
       </div>

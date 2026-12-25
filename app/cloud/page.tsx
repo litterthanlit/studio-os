@@ -10,8 +10,8 @@ export default async function CloudPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  if (process.env.STUDIO_CLOUD_ENABLED !== "1" || !isConvexConfigured()) notFound();
   const { projectId, sessionId, project } = await searchParams;
+  if (process.env.STUDIO_CLOUD_ENABLED !== "1" || !isConvexConfigured()) notFound();
   if (project !== undefined) {
     if (projectId !== undefined || sessionId !== undefined || typeof project !== "string" || !/^[a-zA-Z0-9_-]{1,160}$/.test(project)) notFound();
     return <BySlug slug={project} />;

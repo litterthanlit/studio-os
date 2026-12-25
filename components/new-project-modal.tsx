@@ -487,6 +487,7 @@ function NewProjectModalInner({
               repoLabel={setupLabel}
               rootPath={selectedRoot}
               onCancel={backToRepos}
+              onClose={close}
               phase={setup.phase}
               state={setup.state}
               analysis={setup.analysis}

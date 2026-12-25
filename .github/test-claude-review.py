@@ -14,7 +14,9 @@ import yaml
 
 config = Path(__file__).parent / "workflows/claude-review.yml"
 workflow = yaml.load(config.read_text(), Loader=yaml.BaseLoader)
+plan = workflow["jobs"]["plan"]
 review = workflow["jobs"]["review"]
+collect = workflow["jobs"]["collect"]
 publish = workflow["jobs"]["publish"]
 repo = "example/studio"
 report = {"verdict": "Merge after fixes", "summary": "Check the change", "findings": [
@@ -59,20 +61,25 @@ esac
         self.assertEqual(review["permissions"], {"contents": "read", "pull-requests": "read"})
         self.assertEqual(publish["permissions"], {"pull-requests": "write"})
         self.assertEqual(len(publish["steps"]), 1)
+        self.assertEqual(plan["permissions"], review["permissions"])
+        self.assertEqual(collect["permissions"], {})
+        self.assertEqual(review["strategy"]["fail-fast"], "false")
+        self.assertEqual(review["strategy"]["max-parallel"], "3")
         self.assertNotIn("pull_request_target", workflow["on"])
         self.assertIn("workflow_dispatch", workflow["on"])
-        self.assertIn("CLAUDE_REVIEW_ON_PUSH", review["if"])
-        for step in review["steps"]:
+        self.assertIn("CLAUDE_REVIEW_ON_PUSH", plan["if"])
+        for step in plan["steps"] + review["steps"] + collect["steps"]:
             if "uses" in step:
                 self.assertRegex(step["uses"], "@[0-9a-f]{40}$")
 
     def test_auth_and_missing_output(self):
         for oauth in ("true", "false"):
             for key in ("true", "false"):
-                self.step(review["steps"][0], oauth != key, HAS_KEY=key, HAS_OAUTH=oauth)
-        self.step(review["steps"][-1])
+                self.step(plan["steps"][0], oauth != key, HAS_KEY=key, HAS_OAUTH=oauth)
+        report_step = next(s for s in review["steps"] if s.get("id") == "report")
+        self.step(report_step, DIGEST="abc", ID="1")
         for bad in ("", "{}", "null", '{"summary":"  "}'):
-            self.step(review["steps"][-1], False, RESULT=bad)
+            self.step(report_step, False, RESULT=bad, DIGEST="abc", ID="1")
 
     def init_repo(self):
         def git(*args):
@@ -98,11 +105,117 @@ esac
         self.step(snapshot, False, PR="42/other")
         self.step(snapshot, False, EVENT_HEAD="c"*40)
         self.step(snapshot)
+        self.step(next(s for s in review["steps"] if s.get("id") == "context"),
+                  HEAD_SHA=self.state["head"]["sha"])
         self.assertIn("+new code", (self.root / "review.diff").read_text())
         self.assertEqual((self.root / "review-source/screen.js").read_text(), "new code")
         self.assertFalse((self.root / "review-source/link").is_symlink())
         self.assertFalse((self.root / "review-source/.claude").exists())
         self.assertFalse((self.root / "screen.js").exists())
+
+    def run_step(self, job, name, success=True, **env):
+        self.step(next(s for s in job["steps"] if s.get("id") == name), success, **env)
+
+    def output(self, key):
+        data = (self.root / "outputs").read_text()
+        return json.loads(dict(line.split("=", 1) for line in data.splitlines())[key])
+
+    def split(self, diff):
+        (self.root / "review.diff").write_bytes(diff)
+        self.run_step(plan, "split")
+        return self.output("matrix")
+
+    def isolate(self, scope, success=True, **extra):
+        env = dict(SCOPE=json.dumps(scope), EXPECTED_HEAD="b"*40, EXPECTED_BASE="a"*40)
+        self.run_step(review, "isolate", success, **{**env, **extra})
+        return (self.root / "review.diff").read_bytes()
+
+    def test_single_scope_and_changed_input(self):
+        diff = b"diff --git a/a b/a\n+A\n"
+        scopes = self.split(diff)
+        self.assertEqual(len(scopes), 1)
+        self.assertEqual(self.isolate(scopes[0]), diff)
+        self.isolate(scopes[0], False, HEAD_SHA="c"*40)
+        self.isolate(scopes[0], False, BASE_SHA="c"*40)
+        (self.root / "review.diff").write_bytes(diff + b"+unplanned\n")
+        self.isolate(scopes[0], False)
+
+    def test_every_file_once_no_untrusted_matrix_labels(self):
+        # Include a large single topic, deletions, renames, spaces and an unknown area.
+        files = [f"diff --git a/app/cloud/{i} b/app/cloud/{i}\n[A{i+1}R1] +row\n".encode() for i in range(45)]
+        files += [b"diff --git a/unknown @team b/unknown @team\n--- a/unknown @team\n+++ /dev/null\n-old\n",
+                  b"diff --git a/old b/new\nrename from old\nrename to new\n"]
+        scopes = self.split(b"".join(files))
+        self.assertGreaterEqual(len(scopes), 3)
+        self.assertNotIn("@team", json.dumps(scopes))
+        assigned = []
+        for scope in scopes:
+            assigned.extend(scope["files"])
+            (self.root / "review.diff").write_bytes(b"".join(files))
+            self.assertEqual(self.isolate(scope), b"".join(files[i] for i in scope["files"]))
+        self.assertEqual(sorted(assigned), list(range(len(files))))
+
+    def test_generated_bundle_keeps_full_diff_and_adjacent_source(self):
+        path = b"lib/mcp-apps/studio-canvas-app-html.ts"
+        bundle = b"diff --git a/" + path + b" b/" + path + b"\n[A1R1] +" + b"x"*120000 + b"\n"
+        source = b"diff --git a/other b/other\n[A2R42] +new source\n"
+        selected = self.isolate(self.split(bundle + source)[0])
+        self.assertEqual((self.root / "review-bundle.diff").read_bytes(), bundle)
+        self.assertIn(b"review-bundle.diff", selected)
+        self.assertIn(source, selected)
+
+    def save(self, scope, result):
+        i = scope["id"]
+        self.run_step(review, "report", ID=str(i), RESULT=json.dumps(result), DIGEST=scope["digest"])
+        folder = self.root / "reports"
+        folder.mkdir(parents=True, exist_ok=True)
+        (self.root / f"review-{i}.json").replace(folder / f"review-{i}.json")
+
+    def test_single_scope_report(self):
+        self.assertEqual(collect["steps"][0]["with"]["merge-multiple"], "true")
+        scopes = self.split(b"diff --git a/screen.js b/screen.js\n[A1R1] +new\n")
+        self.save(scopes[0], report)
+        self.run_step(collect, "combine", SCOPES=json.dumps(scopes))
+        self.assertEqual(self.output("report"), report)
+        (self.root / "reports/review-2.json").write_text("{}")
+        self.run_step(collect, "combine", False, SCOPES=json.dumps(scopes))
+
+    def test_combined_advisory_fails_closed(self):
+        scopes = self.split(b"diff --git a/app/cloud/a b/app/cloud/a\n" + b"+a\n"*90000
+                            + b"diff --git a/screen.js b/screen.js\n[A1R1] +new\n")
+        self.assertEqual(len(scopes), 2)
+        def combine(success):
+            self.run_step(collect, "combine", success, SCOPES=json.dumps(scopes))
+        self.save(scopes[1], report)
+        combine(False)  # missing scope
+        self.save(scopes[0], {**report, "verdict": "Looks good to merge"})
+        combine(False)  # cannot hide a contradictory verdict in one scope
+        self.save({**scopes[0], "digest": "stale"}, report)
+        combine(False)
+        self.save(scopes[0], {**report, "verdict": "Looks good to merge", "findings": []})
+        combine(True)
+        self.assertEqual(self.output("report")["verdict"], "Merge after fixes")
+        self.save(scopes[0], {**report, "verdict": "Incomplete", "findings": [], "summary": "Partial @team"})
+        combine(True)
+        result = self.output("report")
+        self.assertEqual(result["verdict"], "Incomplete")
+        self.step(publish["steps"][0], False, RESULT=json.dumps(result))
+        payload = json.loads((self.root / "requests").read_text())
+        self.assertIn("Incomplete", payload["body"])
+        self.assertIn("Partial ＠team", payload["body"])
+        self.assertEqual(payload["comments"][0]["line"], 1)
+
+    def test_overflow_is_explicit_and_prioritizes_blockers(self):
+        scopes = self.split(b"diff --git a/lib/cloud/a b/lib/cloud/a\n" + b"+a\n"*90000
+                            + b"diff --git a/screen.js b/screen.js\n[A1R1] +new\n")
+        self.save(scopes[0], {**report, "findings": [{**report["findings"][0], "priority": "Should fix",
+                                                       "detail": str(i)} for i in range(30)]})
+        self.save(scopes[1], report)
+        self.run_step(collect, "combine", SCOPES=json.dumps(scopes))
+        result = self.output("report")
+        self.assertEqual(result["verdict"], "Incomplete")
+        self.assertIn("30 of 31", result["summary"])
+        self.assertEqual(result["findings"][0]["priority"], "Must fix")
 
     def test_refuse_changed_or_ineligible_pr(self):
         snapshot = next(s for s in review["steps"] if s.get("id") == "snapshot")
@@ -121,8 +234,8 @@ esac
         flags = shlex.split(claude["with"]["claude_args"])
         schema = json.loads(flags[flags.index("--json-schema") + 1])
         self.assertIn("anchor", schema["properties"]["findings"]["items"]["required"])
-        self.assertEqual(publish["steps"][0]["env"]["ANCHORS"], "${{ needs.review.outputs.anchors }}")
-        self.assertEqual(review["outputs"]["anchors"], "${{ steps.snapshot.outputs.anchors }}")
+        self.assertEqual(publish["steps"][0]["env"]["ANCHORS"], "${{ needs.plan.outputs.anchors }}")
+        self.assertEqual(plan["outputs"]["anchors"], "${{ steps.snapshot.outputs.anchors }}")
         self.step(publish["steps"][0], RESULT=json.dumps({**report, "summary": "Review @team"}))
         payload = json.loads((self.root / "requests").read_text())
         self.assertEqual(payload["event"], "COMMENT")

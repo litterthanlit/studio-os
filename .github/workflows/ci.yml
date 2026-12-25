@@ -39,6 +39,8 @@ jobs:
             node scripts/ci-scope.mjs </dev/null | tee -a "$GITHUB_OUTPUT"
           fi
       - run: node --test scripts/ci-scope.test.mjs
+      - name: Test the Claude review workflow offline
+        run: /usr/bin/python3 .github/test-claude-review.py
       - run: npm ci
       - name: Dependency advisories
         run: npm audit --omit=dev --audit-level=critical

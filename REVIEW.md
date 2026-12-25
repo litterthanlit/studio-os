@@ -22,4 +22,8 @@ Give a changed file and new-side line, a short reproduction, the user-visible co
 
 The Claude PR Review workflow uses the rules on main. It runs on open, ready for review and reopen for eligible same-repository PRs. For an existing PR, use **Actions → Claude PR Review → Run workflow**, select **main** and enter its number. Check the SHA in the posted review. A skipped job supplies no verdict.
 
+Small changes get one static review. Large changes are divided by area, with up to three Claude sessions running at a time and 16 total. Each session can use up to 64 turns. The generated canvas bundle is checked through its source and the CI rebuild, with the full diff available to the reviewer.
+
+GitHub receives one advisory review for the exact revision. Missing or mismatched reports stop publication. An incomplete scope or more than 30 combined findings marks the review incomplete and fails the check. Individual reports are available as workflow artifacts for one day. A green check means the review ran to completion. Read the verdict and findings before merging.
+
 Configure one Actions secret, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. To opt into additional reviews on pushes, set the Actions variable `CLAUDE_REVIEW_ON_PUSH` to `true`. Each review can consume Claude usage. The offline checks run with `python3 .github/test-claude-review.py` using PyYAML, Git and jq.

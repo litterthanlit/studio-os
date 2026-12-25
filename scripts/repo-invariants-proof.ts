@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { Linter } from "eslint";
+import GithubSlugger from "github-slugger";
+import { marked, type Token } from "marked";
 import ts from "typescript";
 import studioOsPlugin, { TOKEN_RADII_PX } from "./eslint-plugin-studio-os.mjs";
 import { designTokens } from "../lib/design/tokens";
@@ -637,34 +639,49 @@ function testInspectorCssAndTextBlockParity() {
   }
 }
 
-/** GitHub's own heading anchors, with -1, -2 for repeats. */
-function headingAnchors(markdown: string): Set<string> {
-  const seen = new Map<string, number>();
-  const anchors = new Set<string>();
-  for (const [, heading] of markdown.replace(/^```[\s\S]*?^```/gm, "").matchAll(/^#{1,6}\s+(.+?)\s*$/gm)) {
-    const slug = heading!.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
-    const count = seen.get(slug) ?? 0;
-    seen.set(slug, count + 1);
-    anchors.add(count ? `${slug}-${count}` : slug);
+/** Skill settings at the top of a file are not Markdown. A parser would read them as a heading. */
+function markdownTokens(markdown: string): Token[] {
+  const tokens: Token[] = [];
+  marked.walkTokens(marked.lexer(markdown.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "")), (token) => void tokens.push(token));
+  return tokens;
+}
+
+function plainText(tokens: Token[]): string {
+  return tokens.map((token) => ("tokens" in token && token.tokens ? plainText(token.tokens) : "text" in token && token.type !== "image" ? token.text : "")).join("");
+}
+
+function headingAnchors(tokens: Token[]): Set<string> {
+  const slugger = new GithubSlugger();
+  return new Set(tokens.flatMap((token) => (token.type === "heading" ? [slugger.slug(plainText(token.tokens ?? []))] : [])));
+}
+
+function decoded(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
   }
-  return anchors;
 }
 
 /** Local links, heading anchors and npm scripts in a guide that lead nowhere. */
 function brokenReferences(rel: string, content: string, scripts: Record<string, string>): string[] {
   const broken: string[] = [];
-  for (const [, rawHref] of content.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
-    const href = rawHref!.trim();
-    if (!href || /^[a-z][a-z\d+.-]*:/i.test(href)) continue;
-    const [file, anchor] = href.split("#") as [string, string?];
-    const target = path.resolve(ROOT, path.dirname(rel), file.split("?")[0]!);
+  const tokens = markdownTokens(content);
+  for (const token of tokens) {
+    if (token.type !== "link" && token.type !== "image") continue;
+    const href = token.href as string;
+    if (!href || /^(?:https?|mailto):/i.test(href)) continue;
+    const [, file, anchor] = /^([^?#]*)(?:\?[^#]*)?(?:#(.*))?$/.exec(href)!;
+    // GitHub reads a leading slash as the top of the repo.
+    const target = file!.startsWith("/") ? path.join(ROOT, decoded(file!)) : path.resolve(ROOT, path.dirname(rel), decoded(file!));
     if (file && !existsSync(target)) broken.push(`link ${href}`);
-    else if (anchor && (!file || target.endsWith(".md")) && !headingAnchors(file ? readFileSync(target, "utf8") : content).has(anchor)) {
+    else if (anchor && (!file || target.endsWith(".md")) && !headingAnchors(file ? markdownTokens(readFileSync(target, "utf8")) : tokens).has(decoded(anchor))) {
       broken.push(`anchor ${href}`);
     }
   }
-  for (const [, run, named] of content.matchAll(/npm run (?:-s )?([\w:-]+)|`((?:proof|test|smoke):[\w:-]+)`/g)) {
-    const script = (run ?? named)!;
+  // Commands count wherever they appear, code blocks included.
+  for (const [, run, named] of content.matchAll(/\bnpm[ \t]+run(?:[ \t]+-[\w-]+)*[ \t]+([\w:.-]+)|`((?:proof|test|smoke):[\w:.-]+)`/g)) {
+    const script = (run ?? named)!.replace(/[.:]+$/, "");
     if (!Object.hasOwn(scripts, script)) broken.push(`script ${script}`);
   }
   return broken;
@@ -695,14 +712,31 @@ function testDocumentationLinks() {
     assert.deepEqual(brokenReferences(rel, content, scripts), [], `${rel} has references that lead nowhere`);
   }
 
-  const example = [
-    "# Play, then keep", "## Twice", "## Twice", "```sh", "# Not a heading", "```",
-    "[ok](#play-then-keep) [ok](#twice-1) [ok](../README.md) [ok](https://example.com/#x)", "`npm run verify` and `proof:onboarding`.",
-    "[gone](moved.md) [gone](#not-a-heading) [gone](../README.md#moved)", "`npm run proof:moved`, then `test:moved`.",
-  ].join("\n");
-  assert.deepEqual(brokenReferences("docs/example.md", example, scripts), [
-    "link moved.md", "anchor #not-a-heading", "anchor ../README.md#moved", "script proof:moved", "script test:moved",
-  ]);
+  const cases: [markdown: string, broken: string[]][] = [
+    ["[ok](../README.md) [ok](https://example.com/#x) [ok](mailto:hello@example.org)", []],
+    ["[gone](moved.md)", ["link moved.md"]],
+    ["![gone](moved.png)", ["link moved.png"]],
+    ["[gone](htps://example.com/start)", ["link htps://example.com/start"]],
+    ["[Setup][start]\n\n[start]: moved.md", ["link moved.md"]],
+    ["[gone](../README.md(ghost))", ["link ../README.md(ghost)"]],
+    ["[ok](/README.md) [ok](../app/(dashboard)/home/page.tsx) [ok](../README.md \"Title\")", []],
+    ["`[title](example.md)`\n\n```md\n[Example](example.md)\n```", []],
+    ["[ok](cloud-hosts.md#reproduce-locally) [gone](../README.md#moved)", ["anchor ../README.md#moved"]],
+    ["# Play, then keep\n\n[ok](#play-then-keep)", []],
+    ["## Setup ##\n\n[ok](#setup) [gone](#setup-)", ["anchor #setup-"]],
+    ["  ## Start here\n\n[ok](#start-here)", []],
+    ["Overview\n--------\n\n[ok](#overview)", []],
+    ["## Use `npm` and [links](../README.md)\n\n[ok](#use-npm-and-links)", []],
+    ["## Café\n\n[ok](#caf%C3%A9) [gone](#caf%zz)", ["anchor #caf%zz"]],
+    ["## Play\n## Play-1\n## Play\n\n[ok](#play-1) [ok](#play-2)", []],
+    ["~~~md\n## Ghost\n~~~\n\n[gone](#ghost)", ["anchor #ghost"]],
+    ["````md\n```\n## Ghost\n```\n````\n\n[gone](#ghost)", ["anchor #ghost"]],
+    ["---\nname: skill\n---\n\n[gone](#name-skill)", ["anchor #name-skill"]],
+    ["`npm run verify`, `npm run -s verify`, `npm run --silent verify` and `proof:onboarding`. Then npm run verify.", []],
+    ["```sh\nnpm run proof:moved\n```", ["script proof:moved"]],
+    ["npm   run moved, npm run verify.moved, `test:moved`", ["script moved", "script verify.moved", "script test:moved"]],
+  ];
+  for (const [markdown, broken] of cases) assert.deepEqual(brokenReferences("docs/example.md", markdown, scripts), broken, markdown);
 }
 
 function testCursorPluginBundle() {

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { BrowserContext, CDPSession, Page, Request } from "playwright-core";
-import { clearFolder, Edited, gitIn, holdsWork, openFolder, projectIn, readIdea, rememberFiles, same, settle, tidy, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
+import { clearFolder, Edited, gitIn, holdsWork, openFolder, projectIn, readIdea, rememberFiles, same, settle, tidy, whyLeft, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
 import { answerFacts, codeFinder, type Alike, type PageFacts, type Place } from "./page-facts";
 import { pageLayer, type Card, type Layer, type Told, type View } from "./page-layer";
 import { Problem } from "./problem";
@@ -196,7 +196,7 @@ export class Ideas {
 
   /** Nothing is going on, or only the question about files that the builder changed. */
   private resting(note?: string): View {
-    return this.undecided.length ? { step: "changed", files: this.undecided.map(({ file }) => file), note } : { step: "rest", note };
+    return this.undecided.length ? { step: "changed", ...whyLeft(this.undecided), note } : { step: "rest", note };
   }
 
   private async show(view: View) {
@@ -873,10 +873,20 @@ export class Ideas {
 
 const emptyCard = (id: string): IdeaCard => ({ id, title: "", summary: "", controls: [], values: {}, from: new Map() });
 
+/** Which files someone edited, apart from the ones that only hold the rest of the same idea. */
+function reasons(left: Left[]) {
+  const { edited, idea, unclear } = whyLeft(left);
+  return [
+    ...(edited.length ? [`Someone edited ${edited.join(", ")} while an idea was in the app.`] : []),
+    ...(unclear.length ? [`Someone changed ${unclear.join(", ")}, or Studio couldn’t write it. It may still hold an idea.`] : []),
+    ...(idea.length ? [`Nobody edited ${idea.join(", ")}. The rest of the idea is there, and half of one can break the app, so Studio left it in.`] : []),
+  ].join(" ");
+}
+
 function leftAlone(left: Left[]) {
   const saved = left.flatMap((each) => each.saved ?? []);
   const added = left.filter((each) => !each.saved).map(({ file }) => file);
-  return `${left.map(({ file }) => file).join(", ")} did not go back as it was, because someone changed it or Studio couldn’t write it. It may still hold an idea. ` +
+  return `${left.map(({ file }) => file).join(", ")} did not go back as it was. ${reasons(left)} ` +
     (saved.length ? `What was there before is in ${saved.join(", ")}. ` : "") + (added.length ? `${added.join(", ")} was not there before. ` : "") + "Studio asks the builder about it in the app’s window. If that window is closed, show them the difference and ask which to keep.";
 }
 
@@ -892,7 +902,7 @@ export function putBack(root: string): { agent: string; builder: string } | null
       ...(left.length ? [`The app’s window stopped while an idea was in the app. ${leftAlone(left)}`] : []),
     ].join("\n"),
     builder: left.length
-      ? `Studio stopped while an idea was in your app. ${left.map(({ file }) => file).join(", ")} may still hold it, because someone changed it since. Nothing of yours was replaced. Studio asks you which version to keep once your app is open.`
+      ? `Studio stopped while an idea was in your app. ${left.map(({ file }) => file).join(", ")} may still hold it. ${reasons(left)} Nothing of yours was replaced. Studio asks you which version to keep once your app is open.`
       : "Studio stopped while an idea was in your app. Your files are back as they were.",
   };
 }

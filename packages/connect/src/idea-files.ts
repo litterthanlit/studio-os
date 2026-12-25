@@ -166,8 +166,23 @@ export class Edited extends Problem {
 /** What a journal holds about one file: its bytes as they were, and the ones Studio wrote last. While a write is on its way, also the next ones. */
 type Noted = { file: string; existed: boolean; held: boolean; last?: string; next?: string };
 
-/** A file that did not go back, and where its own content is now. That is empty if there was no such file before. */
-export type Left = { file: string; saved?: string };
+/**
+ * A file that did not go back, and where its own content is now. That is empty if there was no such file before.
+ * With neither `edited` nor `idea`, nobody can tell whose content it is, or Studio couldn't write it. Notes from an older Studio have neither.
+ */
+export type Left = {
+  file: string; saved?: string;
+  /** Someone edited it while an idea was in the app. */
+  edited?: true;
+  /** Nobody edited it. It stays because the rest of its idea does. This is the hash of what it holds, so a later edit shows. */
+  idea?: string;
+};
+
+/** The names of these files by why they stayed. */
+export const whyLeft = (left: Left[]) => {
+  const names = (which: (each: Left) => unknown) => left.filter(which).map(({ file }) => file);
+  return { edited: names(({ edited }) => edited), idea: names(({ idea }) => idea), unclear: names(({ edited, idea }) => !edited && !idea) };
+};
 
 /**
  * The repo's own files hold one version at a time: the builder's, or one idea.
@@ -216,21 +231,29 @@ export class WorkingCopy {
   /**
    * Puts everything back, and returns what did not go back. A file that someone else edited stays as it is.
    * If that file held an idea, all of the idea stays, because half of one can break the app.
+   * `unclear` names files whose content can be an edit or Studio's own unfinished work.
    */
-  restore(theirs: string[] = []): Left[] {
+  restore(theirs: string[] = [], unclear: string[] = []): Left[] {
     const found = this.look().map((each) => (theirs.includes(each.file) ? { ...each, whose: "theirs" as const } : each));
     const stays = found.some(({ file, whose }) => whose === "theirs" && this.held.has(file));
     return found.flatMap(({ file, was, seen, whose }) => {
+      const stay = (why: Pick<Left, "edited" | "idea"> = {}): Left[] => [{ file, ...(was ? { saved: this.keepAside(file, was) } : {}), ...why }];
       try {
         const at = placeOf(this.root, file);
         if (whose !== "theirs" && same(seen, was)) return [];
         if (whose === "formatted") this.copyAside(`replaced/${file}`, seen!);
-        if (whose !== "theirs" && !(stays && this.held.has(file)) && this.write(at, was, seen)) {
+        if (whose !== "theirs") {
+          if (stays && this.held.has(file)) return stay({ idea: sign(seen) });
+          // It only refuses when somebody saved the file just now.
+          if (!this.write(at, was, seen)) return stay({ edited: true });
           this.last.set(file, was);
           return [];
         }
+        // An idea that somebody committed is theirs, but its content is still Studio's.
+        const known = !unclear.includes(file) && this.now(file) !== undefined && !(seen && this.written.has(hash(seen)));
+        return stay(known ? { edited: true } : {});
       } catch { /* It can't be read or written. The others still go back. */ }
-      return [{ file, ...(was ? { saved: this.keepAside(file, was) } : {}) }];
+      return stay();
     });
   }
 
@@ -414,10 +437,12 @@ export class WorkingCopy {
   undecided(): Left[] {
     try {
       const all = JSON.parse(read(ownPlace(this.root, REVIEW))?.toString() ?? "[]") as Left[];
-      return all.filter(({ file, saved }) => {
+      return all.flatMap((each) => {
+        const { file, saved, idea } = each;
         const was = saved ? this.aside(saved) : null;
         const now = this.now(file);
-        return now !== undefined && (!saved || was) && !same(now, was);
+        if (now === undefined || (saved && !was) || same(now, was)) return [];
+        return [idea && idea !== sign(now) ? { file, ...(saved ? { saved } : {}), edited: true as const } : each];
       });
     } catch {
       return [];
@@ -475,6 +500,7 @@ export class WorkingCopy {
   /** An earlier run may have been killed while an idea was in the repo. Returns nothing if there is nothing to put back. */
   recover(): { back: string[]; left: Left[] } | null {
     if (!existsSync(ownPlace(this.root, JOURNAL))) return null;
+    let unclear: string[];
     try {
       const { files, written } = JSON.parse(readFileSync(this.journal, "utf8")) as { files: Noted[]; written: string[] };
       this.before = new Map(files.map(({ file, existed }) => [file, existed ? readFileSync(ownPlace(this.root, `${ORIGINAL}/${file}`)) : null]));
@@ -485,12 +511,15 @@ export class WorkingCopy {
         const now = this.now(file);
         if (now !== undefined && [last, next].includes(sign(now))) this.last.set(file, now);
       }
+      // Killed halfway through a write, Studio may have left half of an idea there. An older Studio did not note what it wrote last.
+      unclear = files.filter(({ last, next }) => next || !last).map(({ file }) => file);
     } catch {
       throw new Problem("Studio stopped while an idea was in the app, and couldn’t read what to put back. The builder’s files as they were are in .studio-os/ideas/original. Compare them with the app’s files, put back what is missing, then delete .studio-os/ideas and run this again.");
     }
     const holding = [...this.before].filter(([file, was]) => { const now = this.now(file); return now === undefined || !same(now, was); }).map(([file]) => file);
     // Someone found the idea in their code since, and committed it. It is theirs now.
-    const left = this.restore(holding.filter((file) => { const now = this.now(file); return now && same(now, this.lastCommit(file)); }));
+    const committed = holding.filter((file) => { const now = this.now(file); return now && same(now, this.lastCommit(file)); });
+    const left = this.restore(committed, unclear);
     // The question comes first, so it is still asked if Studio stops right here.
     if (left.length) this.askAbout(left);
     this.forget();

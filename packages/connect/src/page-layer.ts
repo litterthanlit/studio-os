@@ -20,8 +20,8 @@ export type View =
     agent: "here" | "away"; asked?: string; said?: string;
   }
   | { step: "kept"; title: string; files: string[]; choices: string[] }
-  /** The builder changed these files while an idea was in them. */
-  | { step: "changed"; files: string[]; note?: string };
+  /** Files that did not go back: the ones someone edited, the ones that only hold the rest of the same idea, and the ones Studio can't tell about. */
+  | { step: "changed"; edited: string[]; idea: string[]; unclear: string[]; note?: string };
 
 export type Told =
   | { type: "ready" }
@@ -116,7 +116,7 @@ export function pageLayer() {
   .dock{left:50%;bottom:20px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);transition:opacity .16s}
   .dock.up{bottom:auto;top:20px} .dock.away{opacity:0;pointer-events:none}
   .row{display:flex;align-items:center;gap:8px;min-width:0} .bar{padding:6px;gap:4px} .grow{flex:1;min-width:0}
-  .title{font-weight:500} .muted{color:var(--muted);font-size:12px} .told{padding:0 8px 0 10px;max-width:520px} .told .muted{font-size:13px}
+  .title{font-weight:500} .muted{color:var(--muted);font-size:12px} .told{padding:0 8px 0 10px;max-width:520px;overflow-wrap:anywhere} .told .muted{font-size:13px}
   button{border:0;background:none;cursor:pointer;height:32px;padding:0 12px;border-radius:8px;font-weight:500;color:var(--text);white-space:nowrap}
   button:hover{background:var(--group)} button:focus-visible,textarea:focus-visible,input:focus-visible,[role=slider]:focus-visible{outline:2px solid var(--ring);outline-offset:1px}
   button.ink{background:var(--ink);color:var(--on)} button.ink:hover{opacity:.9} button.quiet{height:28px;padding:0 8px;font-weight:400;color:var(--muted)}
@@ -611,12 +611,21 @@ export function pageLayer() {
     };
   };
 
-  const changedPanel = ({ files, note }: Extract<View, { step: "changed" }>): Panel => {
-    const names = files.map((file) => file.split("/").at(-1)!);
+  const changedPanel = ({ edited, idea, unclear, note }: Extract<View, { step: "changed" }>): Panel => {
+    const files = [...edited, ...unclear, ...idea];
+    const last = (file: string) => file.split("/").at(-1)!;
+    // Two files of one app are often both called page.tsx.
+    const names = (some: string[]) => some.map((file) => (files.filter((each) => last(each) === last(file)).length > 1 ? file : last(file)))
+      .join(", ").replace(/, (?!.*, )/, " and ");
+    const [title, ...more] = [
+      ...(edited.length ? [`Someone edited ${names(edited)} while an idea was in your app. Studio left it alone.`] : []),
+      ...(unclear.length ? [`${names(unclear)} changed while an idea was showing. Studio left it alone.`] : []),
+      ...(idea.length ? [`The rest of the idea is still in ${names(idea)}, which nobody edited.`] : []),
+    ];
     const mine = h("button", { class: "ink", onclick: () => tell({ type: "decide", back: false }) }, "Keep my version");
     const node = h("div", { class: "panel dock bar row kept", role: "region", "aria-label": "Files that changed" },
-      h("div", { class: "told", role: "status", title: files.join("\n") }, h("span", { class: "title" }, note ?? `${names.length > 2 ? `${names.length} files` : names.join(" and ")} changed while an idea was showing. Studio left it alone.`),
-        h("span", { class: "muted" }, " Either way, Studio keeps a copy of the other version.")),
+      h("div", { class: "told", role: "status", title: files.join("\n") }, h("span", { class: "title" }, note ?? title!),
+        h("span", { class: "muted" }, `${note ? "" : more.map((each) => ` ${each}`).join("")} Either way, Studio keeps a copy of the other version.`)),
       h("button", { title: "What was there before the ideas", onclick: () => tell({ type: "decide", back: true }) }, "Go back to before"), mine);
     return { key: keyOf(view), node, focus: () => mine.focus({ preventScroll: true }) };
   };
@@ -631,7 +640,7 @@ export function pageLayer() {
       case "changed": return changedPanel(next);
     }
   };
-  const keyOf = (next: View) => (next.step === "rest" ? `rest ${next.note} ${next.undo}` : next.step === "changed" ? `changed ${next.note} ${next.files}` : next.step === "ask" || next.step === "ideas" ? `${next.step} ${next.id}` : next.step);
+  const keyOf = (next: View) => (next.step === "rest" ? `rest ${next.note} ${next.undo}` : next.step === "changed" ? `changed ${JSON.stringify(next)}` : next.step === "ask" || next.step === "ideas" ? `${next.step} ${next.id}` : next.step);
 
   /** Follows the page as it scrolls and moves. Runs only while something is marked. */
   const follow = () => {

@@ -66,6 +66,13 @@ export async function savedPicture(token: string | undefined, projectId: string,
   return savedImage;
 }
 
+export async function readReview(s: CloudSession, token: string | undefined, signal: AbortSignal) {
+  const { sessionId, projectId, revision } = s;
+  const result = await request({ action: "review_context", sessionId, projectId, revision }, token, signal);
+  if (result.session.revision === revision && result.session.draft?.digest === s.draft?.digest)
+    return result.reviewContext;
+}
+
 // Never replay a mutation on top of a newly read revision. A late poll can't
 // replace a response from an edit, even if the request completes out of order.
 export function useCloudSession({ projectId, sessionId, token, initialRoute, initialIntent, onExit, onSession }: EditorProps) {

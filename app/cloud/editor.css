@@ -149,6 +149,11 @@
 .ce-dialog del { color: var(--error); }
 .ce-dialog ins { color: var(--success); }
 .ce-dialog textarea { resize: vertical; }
+.ce-review .ce-stack > .ce-row:first-child {
+  position: sticky; top: 0; z-index: 1;
+  background: var(--ed-panel); box-shadow: 0 -24px var(--ed-panel); padding-block: 4px;
+}
+.ce-review pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ce-outcome { font-size: 12px; padding: 0 8px; }
 .ce-identity { justify-self: start; max-width: 100%; gap: 0; }
 .ce-identity .ce-back { margin-left: 6px; }

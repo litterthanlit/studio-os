@@ -500,6 +500,11 @@ async function main() {
     const restored = await send({ action: "undo" });
     assert.equal(restored.capture, varied.capture);
     const draft = await send({ action: "keep" });
+    const context = await send({ action: "review_context" });
+    assert.equal(context.session.revision, draft.session.revision);
+    assert.ok(context.reviewContext?.some(c => c.ids.length && c.line > 0 && c.left.includes("\n")));
+    assert.equal((await send({ action: "resume" })).reviewContext, undefined);
+    await assert.rejects(send({ action: "review_context" }, agent), (e: CloudError) => e.status === 403);
     const approve = { action: "approve", digest: draft.session.draft!.digest } as const;
     await assert.rejects(send(approve, agent), (e: CloudError) => e.status === 403);
     assert.equal((await auth.query(api.approvals.list, { projectId })).length, 0);

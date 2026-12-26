@@ -192,6 +192,7 @@ export type CloudSession = {
   error?: string;
 };
 export type CloudResponse = {
+  reviewContext?: { line: number; left: string; right: string; ids: string[] }[];
   lastPlaySaveId?: string;
   publishing?: boolean;
   adaptiveOptions?: string[];
@@ -216,7 +217,7 @@ export type CloudAction =
   | { action: "pin_status"; id: string; state: "open" | "resolved" | "remove" }
   | { action: "status"; observedError?: boolean }
   | { action: "resume"; pinId?: string }
-  | { action: "plan" | "render" | "cancel" | "keep" | "undo" | "redo" | "dismiss" }
+  | { action: "plan" | "render" | "cancel" | "review_context" | "keep" | "undo" | "redo" | "dismiss" }
   | { action: "play"; confirmPath?: string }
   | { action: "discover_controls" }
   | { action: "consent"; digest: string }

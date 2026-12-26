@@ -197,8 +197,15 @@ async function proof() {
     await shot("05b-refinement");
     await click("option-B");
     await click("keep", 1);
+    const review = page.getByRole("dialog", { name: "Review your draft" });
+    await review.getByRole("button", { name: "Keep editing" }).waitFor();
+    await page.keyboard.press("Escape");
+    await review.waitFor({ state: "hidden" });
+    assert((await read()).session.draft, "Dismissing review must preserve the draft");
     await click("undo");
+    assert.equal((await read()).session.draft, undefined);
     await click("keep", 1);
+    await review.waitFor();
     const draft = (await read()).session.draft!;
     assert(draft.edits[0].replace.includes("scale(0.94)"));
     assert(!(await owner.store.read(sessionId)).record!.memory);

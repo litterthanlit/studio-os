@@ -10,6 +10,7 @@ import { ModePicker, NavigationBar, NavigationSurface, useNavigation } from "./P
 import { AdaptiveActions, AdaptiveViewport, DragSurface, type Spot } from "./AdaptivePlay";
 import { axesFor, nearby, PlayPoint, sourcePoint } from "./PlayPoint";
 import { startInstrument, type LiveTick } from "./instrument-host";
+import { adaptiveReadouts } from "./adaptive-readout";
 import { Slider, type Change } from "./Preview";
 import type { Send } from "./useCloudSession";
 
@@ -105,6 +106,35 @@ function Instrument({ program, tick, playing, draw, failed }: {
   return <div ref={host} className="ce-instrument" />;
 }
 
+// Sample only the opening runner PNG. The live iframe stays opaque and
+// movement, new captures and incoming ideas cannot change the room lighting.
+function useDarkStage(image?: string) {
+  const [opening] = useState(image);
+  const [dark, setDark] = useState(false);
+  useEffect(() => {
+    if (!opening?.startsWith("data:image/png;base64,")) return;
+    const frame = new Image();
+    frame.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 12;
+      canvas.height = 8;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(frame, 0, 0, 12, 8);
+      const rgba = ctx.getImageData(0, 0, 12, 8).data;
+      let dim = 0;
+      for (let i = 0; i < rgba.length; i += 4) {
+        const light = .2126 * rgba[i] + .7152 * rgba[i + 1] + .0722 * rgba[i + 2];
+        if (rgba[i + 3] > 240 && light < 96) dim++;
+      }
+      if (dim > 12 * 8 * .6) setDark(true);
+    };
+    frame.src = opening;
+    return () => { frame.onload = null; };
+  }, [opening]);
+  return dark;
+}
+
 // Local exploration is independent of request and poll latency. The owner
 // decides which settings to send. Captures always refer to runner pixels.
 export function LivePlay({ data, initial, live, error, busy, send, close, branchId, refreshing }: Props) {
@@ -114,6 +144,8 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
   const option = session.options.find(o => o.id === activeId);
   const program = live.kind === "instrument" ? live.program : undefined;
   const adaptive = live.kind === "adaptive" ? live : undefined;
+  const darkStage = useDarkStage(adaptive ? data.frame?.image : undefined);
+  const controlReadout = useMemo(() => adaptive && adaptiveReadouts(adaptive), [adaptive]);
   const nav = useNavigation(initial.playView);
   const tuneRef = useRef<((values: CloudValue[], at?: number) => void) | null>(null);
   const orbit = useMemo(() => !!adaptive && /canvas|webgl/i.test(adaptive.html) &&
@@ -383,14 +415,26 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
 
   const gestures = { values, preview: shape, shaping: !!shaping, disabled: !readyToPlay || freeze || !!gesture,
     commit: (next: CloudValue[]) => record({ values: next, timeMs: seekable && playing ? shown.current.timeMs : clock }) };
+  const actions = !!knobs.length && (nav.mode === "Tune"
+    ? <AdaptiveActions {...gestures} controls={knobs} axes={axes}
+        setAxes={next => setFocus({ point: target, axes: next.map(i => knobs[i].id) })} compare={adaptive ? compare : undefined} />
+    : <NavigationBar nav={nav} disabled={!readyToPlay || freeze}
+        restart={() => { nav.resetCamera(); ready("opening"); restart(n => n + 1); }} />);
+  const caption = !readyToPlay ? (status === "error" ? "Preview stopped" : "Starting…")
+    : showOriginal ? "Original" : program ? (canPoint ? "Tap to pin · Drag to tune" : "Drag to tune")
+    : nav.mode !== "Tune" ? "Live app" : nav.rotated || target ? "Drag to tune" : "Tap a detail · Drag to tune";
   return <main className={"ce-root ce-player editor-shell" + (adaptive ? " ce-adaptive" : "")}
     data-testid="live-player" data-state={status} data-revision={session.revision}
-    data-editor-theme={session.theme}>
-    <header className="ce-header">
+    data-editor-theme={darkStage ? "dark" : session.theme}>
+    <header className="ce-header" title={session.repoKey + " · " + initial.baseSha.slice(0, 8)}>
       <div className="ce-panel ce-row ce-player-title">
         <button aria-label="Back to ideas" title="Back to ideas" disabled={busy || !!shaping} onClick={() => back()}><ArrowLeft size={16} /></button>
         <span className="ce-cut" role="status">{newIdeas ? newIdeas + (newIdeas === 1 ? " new idea" : " new ideas") + " · Back to compare" : option?.title ?? source.title}</span>
       </div>
+      {adaptive && <div className="ce-play-tools ce-row" title={caption}>
+        <ModePicker nav={nav} orbit={orbit} disabled={blocked || !!shaping || !!gesture} />
+        {actions}
+      </div>}
       <div className="ce-panel ce-actions">
         <button title="Reset to opening values" aria-label="Reset to opening values"
           onClick={() => { record(first); if (seekable) setPlaying(false); }}
@@ -425,15 +469,12 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
     </div>}
     <div className="ce-body">
       <section className="ce-workspace" aria-label="Play">
-        <div className="ce-caption ce-row">
+        {!adaptive && <div className="ce-caption ce-row">
           <span className="ce-row ce-cut"><span className="ce-status-light" data-on={readyToPlay} />
-            {readyToPlay ? (showOriginal ? "Original" : program ? (canPoint ? "Tap to pin · Drag to tune" : "Drag to tune") : nav.mode !== "Tune" ? "Live app" :
-              nav.rotated ? "Drag to tune" : target ? "Drag to tune" : "Tap a detail · Drag to tune") :
-              status === "error" ? "Preview stopped" : "Starting…"}
+            {caption}
           </span>
-          {adaptive && <ModePicker nav={nav} orbit={orbit} disabled={blocked || !!shaping || !!gesture} />}
           <span className="ce-cut ce-source-caption">{session.repoKey} · {initial.baseSha.slice(0, 8)}</span>
-        </div>
+        </div>}
         <div className="ce-viewport">
           <div className="ce-artboard ce-live-screen" data-testid="live-screen"
             style={adaptive ? { aspectRatio: size.width / size.height, width: "min(100%," + (100 * size.width / size.height) + "cqh)" } : undefined}>
@@ -449,7 +490,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
                   at={canPoint && !focus && !program ? at : undefined}
                   hint={canPoint && !focus && !program ? hint : undefined} />
               : !freeze && <NavigationSurface key={nav.mode} nav={nav} />)}
-            {target && canPoint && readyToPlay && nav.mode === "Tune" && !showOriginal && !shaping &&
+            {target && canPoint && readyToPlay && nav.mode === "Tune" && !showOriginal && !shaping && !gesture &&
               <PlayPoint key={target.join()} point={target} view={view} size={size} labels={labels} blocked={!!blocked || !!comparison || !!gesture}
                 instant={seekable ? seconds(clock) : undefined}
                 clear={() => setFocus(undefined)} pin={a => save(false, a)} error={error} />}
@@ -458,11 +499,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
               <img alt="Last saved preview" src={data.frame.image} />}
           </div>
         </div>
-        {!!knobs.length && (nav.mode === "Tune"
-          ? <AdaptiveActions {...gestures} controls={knobs} axes={axes}
-              setAxes={next => setFocus({ point: target, axes: next.map(i => knobs[i].id) })} compare={adaptive ? compare : undefined} />
-          : <NavigationBar nav={nav} disabled={!readyToPlay || freeze}
-              restart={() => { nav.resetCamera(); ready("opening"); restart(n => n + 1); }} />)}
+        {!adaptive && actions}
         {program && <div className="ce-transport ce-panel ce-row">
           <button onClick={toggle} disabled={!readyToPlay || freeze} aria-label={playing ? "Pause artwork" : "Play artwork"}>
             {playing ? <Pause size={15} /> : <Play size={15} />}
@@ -484,7 +521,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
       <aside className="ce-inspector ce-panel ce-stack" aria-label="Live controls">
         {!adaptive && <h1 className="ce-heading">Tune</h1>}
         <div className="ce-knobs">
-          {knobs.map(control => <Slider key={control.id}
+          {knobs.map(control => <Slider key={control.id} readout={controlReadout}
             control={{ ...control, value: showOriginal ? 0 : (shaping ?? point.values).find(c => c.id === control.id)!.value }}
             revision={initial.revision} preview={setGesture} change={gesture}
             disabled={!readyToPlay || freeze || !!shaping || showOriginal}
@@ -512,7 +549,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
               : full ? "Return to ideas to clear a capture slot."
               : last ? <><Check size={14} /> Saved {last} in Studio{changed && ". New edits are local."}</>
               : seekable ? "Save settings and the precise playhead."
-              : adaptive && orbit ? "Saves settings, pan and zoom. Motion and orbit aren’t recorded."
+              : adaptive && orbit ? "Saves settings, pan and zoom. No motion or orbit."
               : adaptive ? "Saves settings, pan and zoom. Motion may restart."
               : program ? "Saves the settings. Motion resets on restore." : "Saves a checked layout in Studio. Code stays unchanged."}
           </p>

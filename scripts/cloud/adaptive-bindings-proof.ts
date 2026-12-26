@@ -1,6 +1,7 @@
 /** Offline end-to-end edit equivalence. No account, Vite execution, or source writes. */
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { adaptiveReadouts } from "../../app/cloud/adaptive-readout";
 import { createAdaptiveOption, readAppFromFiles } from "../../lib/cloud/adaptive";
 import { applyEdits, exactEdits } from "../../lib/cloud/edits";
 import { cloudOptionSchema } from "../../lib/cloud/schema";
@@ -57,6 +58,11 @@ assert.equal(cloudOptionSchema.safeParse({
 const take = { spread: 0.7, dots: 0.5, spin: 0.5, hue: -0.8, zoom: -0.4, words: 0.5 };
 setValues(option, Object.entries(take).map(([id, value]) => ({ id, value })));
 const values = Object.fromEntries(valuesOf(sheet, take, local.cells));
+const readout = adaptiveReadouts(option.adaptive);
+assert.equal(readout("hue", take.hue).swatch, values["src/look.js#PAINT.ink"]);
+assert.equal(readout("words", take.words).text, values["src/style.css##count letter-spacing"] + "px");
+assert.equal(readout("spread", 0).text, "1×");
+assert.equal(readout("zoom", take.zoom).text, "-40%");
 const from = Object.fromEntries(cells.map(c => [c.id, c.value]));
 const { edits } = editsNow(root, { values, from });
 assert.equal(edits.length, 7);

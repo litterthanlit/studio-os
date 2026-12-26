@@ -56,7 +56,10 @@ async function vite(input: RenderInput) {
     // A single large clock jump skips chained timers and triggers GSAP's
     // lag smoothing. Compare all intros against their fully visible state.
     await copyFile(resolve("node_modules/gsap/dist/gsap.min.js"), join(project, "gsap.js"));
+    // Put the reference and the fading text on the same kind of layer.
+    // The solid edge also gives each row a font-independent opacity sample.
     await writeFile(join(project, "intro.html"), `<!doctype html>
+      <style>h1,p { will-change: opacity; border-left: 8px solid black }</style>
       <main>
         <h1>Welcome</h1><p>Ready to explore</p>
         <p id="single">Tween</p><p id="sequence">Timeline</p>
@@ -173,12 +176,15 @@ async function vite(input: RenderInput) {
           const pixels = (frame: CloudFrame) =>
             sharp(Buffer.from(frame.image.split(",")[1], "base64")).ensureAlpha().raw().toBuffer();
           const [expected, actual] = await Promise.all([pixels(reference), pixels(saved)]);
-          const changed = reference.targets.filter(({ y, height }) => {
+          const changed = reference.targets.flatMap(({ selector, label, x, y, height }) => {
+            if (selector.startsWith("main:") && !selector.includes(">")) return [];
             const start = Math.floor(y) * reference.width * 4;
             const end = Math.ceil(y + height) * reference.width * 4;
-            return !expected.subarray(start, end).equals(actual.subarray(start, end));
+            if (expected.subarray(start, end).equals(actual.subarray(start, end))) return [];
+            const edge = (Math.floor(y + height / 2) * reference.width + Math.floor(x) + 4) * 4;
+            return [`${label} (${Math.round(100 - actual[edge] / 2.55)}%)`];
           });
-          assert.fail(`Unfinished scripted intro ${JSON.stringify(mode)}. Changed rows: ${changed.map(t => t.label).join(", ")}`);
+          assert.fail(`Scripted intro mismatch ${JSON.stringify(mode)}. Changed rows: ${changed.join(", ")}`);
         }
       }
       const tuned = await capture(browser, origin, { ...art, warm: true });

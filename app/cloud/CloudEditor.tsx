@@ -63,7 +63,12 @@ function Editor({ props, data, state }: { props: EditorProps; data: CloudRespons
       s.plan?.digest, s.route, s.scrollY, s.selection, s.scope, s.paths, s.theme, s.reducedMotion,
       s.runtime, s.consented, s.activeId, s.options.find(o => o.id === s.activeId), data.capture]);
   }, [data]);
-  const [review, setReview] = useState<CloudResponse>();
+  // Freeze the successful keep response for the modal. Any later update
+  // must show a stale review, never replace what the owner was reading.
+  const [snapshot, setReview] = useState<CloudResponse | "opening">();
+  const review = snapshot === "opening" ? undefined : snapshot;
+  if (snapshot === "opening")
+    setReview(data.session.draft && !data.session.approval ? data : undefined);
   const [zoom, setZoom] = useState(false);
   const [comparing, setComparing] = useState(props.initialCompare);
   const [route, setRoute] = useState<string>();
@@ -176,14 +181,16 @@ function Editor({ props, data, state }: { props: EditorProps; data: CloudRespons
           <button className="ce-primary" data-testid="cloud-review" disabled={locked || !!mismatch || !selected}
             onClick={() => setReview(data)}>Review draft</button> :
           !compare && <button className="ce-primary" data-testid="cloud-keep" disabled={blocked || !active || !!mismatch || !selected || !!data.untouchedInstrument}
-            onClick={() => send({ action: "keep" })}>Keep</button>}
+            onClick={async () => {
+              if (await send({ action: "keep" }, session.revision)) setReview("opening");
+            }}>Review changes</button>}
       </div>}
     </header>
     {staleChange && !locked && <div className="ce-alert ce-panel ce-row" role="alert">
       <span>The idea changed during your adjustment. Your value for {change.id} was {change.value}. The saved idea is unchanged.</span>
       <button onClick={() => setChange(undefined)}>Dismiss</button>
     </div>}
-    {failure && <div className="ce-alert ce-panel ce-row" role="alert">
+    {failure && !review && <div className="ce-alert ce-panel ce-row" role="alert">
       <span>{failure}</span>{failure.includes("Startup plan changed")
         ? <button disabled={busy} onClick={() => send({ action: "plan" })}>Review startup</button>
         : <button disabled={busy} onClick={refresh}>Refresh</button>}
@@ -262,7 +269,7 @@ function Editor({ props, data, state }: { props: EditorProps; data: CloudRespons
             </div> :
             <div className="ce-hint ce-row" role="status">
               {picked?.mark ? "Add a note to this area." : picked ? "Check the selection before asking for ideas." : session.draft ?
-                session.approval ? "Approved version" : "Choose Undo to keep editing this draft." : session.selection && !selected ?
+                session.approval ? "Approved version" : "Draft saved in Studio. Review it or return to editing." : session.selection && !selected ?
                 "This target moved. Select it again." : depth ?
                 <>Hold to try the press. Drag sideways to adjust.</> : screen ?
                 "Point at a detail to leave feedback for your agent." :
@@ -315,6 +322,6 @@ function Editor({ props, data, state }: { props: EditorProps; data: CloudRespons
           </div>}
       </aside>}
     </div>
-    {review && <Review snapshot={review} current={session} close={() => setReview(undefined)} send={send} busy={busy} error={failure || ""} />}
+    {review && <Review token={props.token} snapshot={review} current={session} close={() => setReview(undefined)} send={send} busy={busy} error={failure || ""} />}
   </main>;
 }

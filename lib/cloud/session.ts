@@ -1,4 +1,5 @@
 import { combineSections, rememberFrame } from "./screen";
+import { reviewContext } from "./review-context";
 import { maxCloudFrameBytes } from "./frame-parts";
 import { composeOption, guideVariation } from "./composition";
 import { changeLayout } from "./layout";
@@ -177,7 +178,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   const byTask = req.action === "open" || req.action === "discover";
   const key = byTask ? req.taskId : req.sessionId;
   if (!key) throw new CloudError("Session ID required.");
-  const snapshot = await store.read(key, byTask, !agent || req.action === "screen",
+  const snapshot = await store.read(key, byTask, (!agent && req.action !== "review_context") || req.action === "screen",
     ["open", "resume", "status"].includes(req.action), req.action === "capture_image" ? req.id : undefined);
   const { link, preference } = snapshot;
   const saved = snapshot.record;
@@ -419,6 +420,15 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     return publishApproved(files);
   }
   if (req.revision !== s.revision) stale();
+  if (req.action === "review_context") {
+    const option = active(s);
+    if (!option || !s.draft || s.draft.optionId !== option.id || s.approval || record.job || !sharesSelection(s))
+      stale("Open the current draft to review its changes.");
+    const files = await services.source(link, s.route);
+    const latest = await store.read(s.sessionId);
+    if (!sameLink(link, latest.link) || latest.record?.session.revision !== s.revision) stale();
+    return { session: withoutRecipes(s), sessionUrl: sessionUrl.href, reviewContext: reviewContext(files, s, option) };
+  }
   if (req.action === "source" || req.action === "screen") {
     if (!agent || !sharesSelection(s) || record.job || s.approval)
       throw new CloudError("A confirmed active selection is required.", 403);

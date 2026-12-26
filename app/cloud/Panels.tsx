@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronDown, Cloud, Component, Copy, GitPullRequestDraft, PanelsTopLeft, Plus, Search, Sparkles, X } from "lucide-react";
 import type { CloudFrame, CloudMark, CloudPreference, CloudResponse, CloudSession, CloudTarget } from "@/lib/cloud/types";
 import { supportsDiscovery, type Send } from "./useCloudSession";
+import { DraftChanges } from "./DraftChanges";
 import { PlayButton } from "./Captures";
 
 type PanelProps = { session: CloudSession; send: Send; busy: boolean };
@@ -263,7 +264,8 @@ export function Note({ send, busy, session, hidden, text, setText }: PanelProps 
   </div>;
 }
 
-export function Review({ snapshot, current, close, send, busy, error }: {
+export function Review({ snapshot, current, close, send, busy, error, token }: {
+  token?: string;
   snapshot: CloudResponse; current: CloudSession; close: () => void; send: Send; busy: boolean; error: string;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
@@ -276,7 +278,7 @@ export function Review({ snapshot, current, close, send, busy, error }: {
     return () => node?.close();
   }, []);
   if (!draft) return null;
-  return <dialog className="ce-dialog ce-panel" ref={modal} aria-labelledby="cloud-review-title" onCancel={close}>
+  return <dialog className="ce-dialog ce-panel ce-review" ref={modal} aria-labelledby="cloud-review-title" onCancel={close}>
     <div className="ce-stack">
       <div className="ce-row">
         <GitPullRequestDraft size={18} /><h2 id="cloud-review-title">Review your draft</h2>
@@ -288,20 +290,19 @@ export function Review({ snapshot, current, close, send, busy, error }: {
       {snapshot.frame?.image.startsWith("data:image/png;base64,") &&
         // eslint-disable-next-line @next/next/no-img-element -- Frozen PNG, never a public URL.
         <img alt="Draft preview" src={snapshot.frame.image} />}
-      {draft.edits.map((edit, i) => <div key={i}>
-        <strong>{edit.path}</strong>
-        <pre><del>{"− " + edit.find.split("\n").join("\n− ")}</del>{"\n"}<ins>{"+ " + edit.replace.split("\n").join("\n+ ")}</ins></pre>
-      </div>)}
+      <DraftChanges session={snapshot.session} token={token} adaptive={snapshot.adaptiveOptions?.includes(draft.optionId)} />
       <label>Why this direction? (optional)
         <textarea data-testid="cloud-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={2000} />
       </label>
-      {changed ? <p role="alert">This draft has changed. Close this review and check the new version.</p>
-        : <p>{publicationEnabled
+      {(changed || error) && <p role="alert">{error || "This draft has changed. Close this review and check the new version."}</p>}
+      <p>{publicationEnabled
           ? "Studio will check the approved code in a clean build before opening a draft pull request."
-          : "Dry run. Studio will save your decision and check the approved code. No pull request will be opened."}</p>}
-      {error && <p role="alert">{error}</p>}
+          : "Dry run. Studio will save your decision and check the approved code. No pull request will be opened."}</p>
       <div className="ce-row">
-        <button onClick={close}>Back</button>
+        {changed ? <button onClick={close}>Close review</button> :
+          <button disabled={busy || !current.canUndo} onClick={async () => {
+            if (await send({ action: "undo" }, revision)) close();
+          }}>Keep editing</button>}
         <button className="ce-primary" data-testid="cloud-approve" disabled={busy || changed || !snapshot.frame}
           onClick={async () => {
             if (await send({ action: "approve", digest: draft.digest, reason: reason.trim() || undefined }, revision)) close();

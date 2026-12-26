@@ -2,7 +2,7 @@
  * checked-in checkout fixture. No downloaded project or model input runs. */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -36,32 +36,79 @@ async function vite(input: RenderInput) {
       <canvas width="360" height="180"></canvas><script type="module">
         const ctx = document.querySelector("canvas").getContext("2d");
         const points = Array.from({length: 100}, () => [Math.random()*350, Math.random()*170]);
-        const size = location.search ? 9 : 3;
+        const size = location.search === "?larger" ? 9 : 3;
+        if (location.search === "?late") {
+          document.body.setAttribute("aria-busy", "true");
+          setTimeout(() => document.body.removeAttribute("aria-busy"), 320);
+        }
         function paint(time) {
           ctx.clearRect(0,0,360,180);
           ctx.fillStyle = "hsl("+time/10+" 80% 50%)";
           for (const [x,y] of points) ctx.fillRect(x,y,size,size);
+          // Both the exact clock phase and the frame count affect the PNG.
+          ctx.fillRect(time % 300, 175, 1, 5);
+          ctx.fillRect(Math.floor(Math.random()*300), 0, 1, 5);
           requestAnimationFrame(paint);
         }
         requestAnimationFrame(paint);
       </script>`);
-    // One fade starts on load, the other only receives its start time on
-    // the first frame. Compare both against a fully visible reference.
+    // A single large clock jump skips chained timers and triggers GSAP's
+    // lag smoothing. Compare all intros against their fully visible state.
+    await copyFile(resolve("node_modules/gsap/dist/gsap.min.js"), join(project, "gsap.js"));
     await writeFile(join(project, "intro.html"), `<!doctype html>
-      <main><h1>Welcome</h1><p>Ready to explore</p></main>
+      <main>
+        <h1>Welcome</h1><p>Ready to explore</p>
+        <p id="single">Tween</p><p id="sequence">Timeline</p>
+        <p id="delayed">Delayed</p><p id="chain">Chained</p>
+        <p id="eased">Eased</p><p id="capped">Capped step</p>
+        <p id="interval">Interval</p><p id="clock">Clock</p>
+      </main>
+      <script src="/gsap.js"></script>
       <script>
         if (!location.search) {
-          function fade(el, start) {
+          function fade(el, start, duration = 1200) {
             el.style.opacity = 0;
             requestAnimationFrame(function tick(t) {
               start ??= t;
-              const opacity = Math.min(1, (t - start) / 1200);
+              const opacity = Math.min(1, (t - start) / duration);
               el.style.opacity = opacity;
               if (opacity < 1) requestAnimationFrame(tick);
             });
           }
           fade(document.querySelector("h1"), performance.now());
           fade(document.querySelector("p"));
+          const byId = id => document.getElementById(id);
+          for (const el of document.querySelectorAll("p[id]")) el.style.opacity = 0;
+          gsap.to("#single", { opacity: 1, duration: .6 });
+          gsap.timeline().to("#sequence", { opacity: .5, duration: .4 })
+            .to("#sequence", { opacity: 1, duration: .4 });
+          setTimeout(() => fade(byId("delayed"), performance.now(), 600), 300);
+          let count = 0;
+          setTimeout(function next() {
+            byId("chain").style.opacity = ++count / 5;
+            if (count < 5) setTimeout(next, 100);
+          }, 100);
+          const start = performance.now();
+          const frames = matchMedia("(prefers-reduced-motion: reduce)").matches ? 48 : 95;
+          let draws = 0;
+          requestAnimationFrame(function check(t) {
+            draws++;
+            if (t < 1520) requestAnimationFrame(check);
+            else if (start === 0 && t === 1520 && draws === frames) byId("clock").style.opacity = 1;
+          });
+          const timer = setInterval(() => {
+            clearInterval(timer);
+            if (performance.now() > start) byId("interval").style.opacity = 1;
+          }, 0);
+          let eased = 0, capped = 0, last = start;
+          requestAnimationFrame(function tick(t) {
+            eased += (1 - eased) * .1;
+            capped = Math.min(1, capped + Math.min(50, t - last) / 600);
+            last = t;
+            byId("eased").style.opacity = eased > .99 ? 1 : eased;
+            byId("capped").style.opacity = capped;
+            if (eased <= .99 || capped < 1) requestAnimationFrame(tick);
+          });
         }
       </script>`);
     const server = await createServer({
@@ -105,14 +152,16 @@ async function vite(input: RenderInput) {
       const art = { theme: "light", route: "/art.html", reducedMotion: false, adaptiveFrame: true };
       const intro = { ...art, route: "/intro.html" };
       const reference = await capture(browser, origin, { ...intro, route: "/intro.html?done", adaptiveFrame: false });
-      for (const warm of [true, false]) {
-        const saved = await capture(browser, origin, { ...intro, warm });
+      for (const mode of [{ warm: true }, { warm: false }, { frozenWebGL: true, reducedMotion: true }]) {
+        const saved = await capture(browser, origin, { ...intro, ...mode });
         assert(saved.image === reference.image, "Adaptive capture must show the finished scripted intro");
       }
       const tuned = await capture(browser, origin, { ...art, warm: true });
       assert(tuned.motion?.length, "The preview should continue to animate after capture");
       const rebuilt = await capture(browser, origin, art);
       assert(tuned.image === rebuilt.image, "Rebuilding seeded animation must reproduce the exact PNG");
+      const late = await capture(browser, origin, { ...art, route: "/art.html?late", warm: true });
+      assert(late.image === rebuilt.image, "Waiting for a busy screen must not shift the saved frame");
       const changed = await capture(browser, origin, { ...art, route: "/art.html?larger", warm: true });
       assert(changed.image !== tuned.image, "A different drawing must still fail pixel verification");
       console.log("Adaptive Vite artwork retained motion, matched rebuilt pixels and detected a changed drawing.");

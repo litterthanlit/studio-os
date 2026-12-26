@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { ChatPrompt } from "./ChatPrompt";
 import { Check, Lasso, MapPin, RotateCcw, SquareDashed, Trash2, X } from "lucide-react";
 import { markBounds, visiblePin } from "@/lib/cloud/mark";
 import type { CloudAnnotation, CloudMark, CloudSession, CloudTarget, MarkPoint } from "@/lib/cloud/types";
@@ -152,6 +153,7 @@ export function PinList({ session, busy, send, capture, focus }: PinPanel & { fo
         <p>#{pin.number} · {title(pin.optionId)} · {pin.section ?? pin.target?.label ?? pin.kind}
           {!current && " · Earlier view"}</p>
         <div>{pin.text}</div>
+        {current && !pin.resolved && !session.draft && <ChatPrompt pin={pin.number} />}
         {pin.resolved && <p>{pin.resolved.by === "agent" ? "Agent addressed in " + title(pin.resolved.optionId) : "Resolved"}</p>}
         {!session.draft && <div className="ce-row">
           <button className="ce-text-button" disabled={busy} onClick={() => send({ action: "pin_status", id: pin.id, state: pin.resolved ? "open" : "resolved" })}>

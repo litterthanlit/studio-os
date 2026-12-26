@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronDown, Cloud, Component, Copy, GitPullRequestDraft, PanelsTopLeft, Plus, Search, Sparkles, X } from "lucide-react";
+import { ChatPrompt } from "./ChatPrompt";
 import type { CloudFrame, CloudMark, CloudPreference, CloudResponse, CloudSession, CloudTarget } from "@/lib/cloud/types";
 import { supportsDiscovery, type Send } from "./useCloudSession";
 import { PlayButton } from "./Captures";
@@ -246,14 +247,22 @@ export function DetailNote({ session, target, mark, send, close, busy }: PanelPr
 export function Note({ send, busy, session, hidden, text, setText }: PanelProps & {
   hidden?: boolean; text: string; setText: (text: string) => void;
 }) {
+  const [savedAt, setSavedAt] = useState<number>();
   return <div className="ce-compose" hidden={hidden}>
+    {!text && savedAt !== undefined && session.options.length === savedAt && <div className="ce-row">
+      <span role="status">Saved. If chat is idle, send this prompt.</span>
+      <ChatPrompt key={session.revision} />
+    </div>}
     {session.notes.length > 0 && <details>
       <summary className="ce-cut">Saved for your agent · {session.notes.length}</summary>
       {session.notes.map((note, i) => <p key={i}>{note}</p>)}
     </details>}
     <form className="ce-panel ce-row" onSubmit={async (e) => {
       e.preventDefault();
-      if (text.trim() && await send({ action: "note", text })) setText("");
+      if (text.trim() && await send({ action: "note", text })) {
+        setSavedAt(session.options.length);
+        setText("");
+      }
     }}>
       <Sparkles size={18} />
       <input aria-label="Note for your agent" placeholder="Leave a note for your agent…" maxLength={2048}

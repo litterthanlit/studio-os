@@ -410,6 +410,24 @@ async function main() {
     assert.deepEqual(writes, ["discover_controls", "capture", "play"]);
     await mode("Save & share").click();
     await page.getByText(/Note saved/).waitFor();
+    const copy = mode("Copy for chat");
+    const writesBeforeCopy = writes.slice();
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true,
+      value: { async writeText() { throw Error("denied"); } },
+    }));
+    await copy.click();
+    const manual = page.getByLabel("Prompt for your agent");
+    const prompt = await manual.inputValue();
+    assert.match(prompt, /current pin #1/);
+    assert(!prompt.includes(sessionId) && !prompt.includes("Let this area breathe"));
+    await mode("Close prompt").click();
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+      value: { async writeText(text: string) { document.body.dataset.copied = text; } },
+    }));
+    await copy.click();
+    await mode("Paste in chat").waitFor();
+    assert.equal(await page.evaluate(() => document.body.dataset.copied), prompt);
+    assert.deepEqual(writes, writesBeforeCopy);
     const marked = (await host.call("inspect_cloud_session", { sessionId })).data;
     assert.deepEqual(marked.annotations[0].points, [savedPoint]);
     assert.equal(marked.annotations[0].text, "Let this area breathe");

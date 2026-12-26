@@ -9,6 +9,7 @@ import { MomentStrip, quickName } from "./Captures";
 import { ModePicker, NavigationBar, NavigationSurface, useNavigation } from "./PreviewNavigation";
 import { AdaptiveActions, AdaptiveViewport, DragSurface, type Spot } from "./AdaptivePlay";
 import { axesFor, nearby, PlayPoint, sourcePoint } from "./PlayPoint";
+import { visiblePin } from "@/lib/cloud/mark";
 import { startInstrument, type LiveTick } from "./instrument-host";
 import { Slider, type Change } from "./Preview";
 import type { Send } from "./useCloudSession";
@@ -174,6 +175,9 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
   const knobs = source.controls.filter(c => supported.includes(c.id));
   const axes = axesFor(knobs, focus);
   const target = focus?.point;
+  const shared = pinned && target && !changed && !conflict ? session.annotations?.findLast(p =>
+    p.kind === "pin" && p.points[0][0] === target[0] && p.points[0][1] === target[1] &&
+    p.values && visiblePin(p, session, data.capture)) : undefined;
   const canPoint = (!program || (seekable && !playing)) && !nav.rotated;
   const view = nav.snapshot();
   const newIdeas = session.options.filter(o => o.id !== activeId && !initial.options.some(i => i.id === o.id)).length;
@@ -451,6 +455,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
               : !freeze && <NavigationSurface key={nav.mode} nav={nav} />)}
             {target && canPoint && readyToPlay && nav.mode === "Tune" && !showOriginal && !shaping &&
               <PlayPoint key={target.join()} point={target} view={view} size={size} labels={labels} blocked={!!blocked || !!comparison || !!gesture}
+                shared={shared}
                 instant={seekable ? seconds(clock) : undefined}
                 clear={() => setFocus(undefined)} pin={a => save(false, a)} error={error} />}
             {!readyToPlay && sameSurface && data.frame?.image.startsWith("data:image/png;base64,") &&
@@ -504,7 +509,8 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
             {saving === "capture" ? (savingTime === undefined ? "Saving in the cloud. Keep playing."
               : <>Saving {seconds(savingTime)}. Keep playing.</>)
               : saving === "pin" ? "Saving your note…"
-              : pinned && target && !changed ? "Note saved. Ask your agent to explore this point."
+              : shared && !shared.resolved ? "An idle chat needs a prompt. Paste it there to continue."
+              : shared?.resolved?.by === "agent" ? "Your agent answered this pin with a new idea."
               : saving === "branch" ? "Checking the saved image before making a copy…"
               : selected && session.options.length >= 24 ? "All 24 ideas are in use. You can still compare moments."
               : selected ? "Branch to edit a copy. The original stays in Ideas."

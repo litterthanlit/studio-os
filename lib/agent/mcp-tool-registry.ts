@@ -1805,7 +1805,9 @@ export function registerStudioOsMcpTools(
             matchedProjectId = matches.length === 1 ? matches[0]!.id : "";
             if (!matchedProjectId) return buildProjectGalleryResult(context.apiBase, projects, canCreateProject, true);
           }
-          const selectedProject = cloudEnabled && projects.length !== 1 ? null : pickMostRecentlyUpdatedProject(projects);
+          // A bare open_canvas resumes the last canvas. Repository hints above
+          // and cloud session tools still require an unambiguous match.
+          const selectedProject = pickMostRecentlyUpdatedProject(projects);
 
           if (args.mode === "gallery" || (hasRepoArg && !matchedProjectId)) {
             return buildProjectGalleryResult(context.apiBase, projects, canCreateProject, hasRepoArg && !matchedProjectId);

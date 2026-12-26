@@ -72,6 +72,7 @@ const callLog: ConvexCallRecord[] = [];
 let simulateMissingAssertProjectAccess = false;
 let simulatePreDeploySnapshot = false;
 let simulateMissingApprovals = false;
+let simulateMissingCloudHint = false;
 let simulateCounterConflicts = 0;
 const runIdAliases = new Map<string, string>();
 
@@ -97,6 +98,9 @@ function installCountingConvexBridge(
       const fullName = getFunctionName(ref as any);
       callLog.push({ kind, name: fullName, args });
       const [moduleName, fnName] = fullName.split(":");
+      if (simulateMissingCloudHint && fullName === "projects:listMineForUserAgent" && args.includeCloud) {
+        throw new Error("Cloud metadata temporarily unavailable");
+      }
 
       if (moduleName === "providerSecurity") {
         if (simulateCounterConflicts > 0) {
@@ -1906,6 +1910,8 @@ async function main() {
     assert.equal(gallery.structuredContent.projectId, null);
     assert.equal(gallery.structuredContent.canCreateProject, true);
     assert.ok(gallery.structuredContent.projects.length >= 2);
+    const latest = [...gallery.structuredContent.projects].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    assert.equal((await call("open_canvas", {})).structuredContent.projectId, latest.id);
     assert.ok(gallery.structuredContent.projects.every((p: { id: string }) => p.id !== bob.projectId));
     const unknown = await call("open_canvas", { repo: "unmatched/unknown" });
     assert.equal(unknown.structuredContent.projectId, null, "never open an unrelated project");
@@ -2073,6 +2079,16 @@ async function main() {
       assert.equal(eligible.tryIdeasCommand, undefined);
       assert.equal(countCalls("projects:listMineForUserAgent"), 1, "repo matching reuses its project lookup");
       assert.equal((await lookup({}, boundPat)).cloud.projectId, projectId);
+      simulateMissingCloudHint = true;
+      try {
+        for (const result of [await lookup({}, boundPat), await direct(pat, { projectId })]) {
+          assert.equal(result.projectId, projectId);
+          assert.ok(result.brief);
+          local(result);
+        }
+      } finally {
+        simulateMissingCloudHint = false;
+      }
       assert.equal((await direct(alice.userId, { projectId })).cloud.projectId, projectId);
       local(await direct(pat, { projectId, local: true }));
       await db.ctx().db.patch(aliceSecondProjectId, {

@@ -216,6 +216,7 @@ export async function POST(req: NextRequest) {
       preferCloud && !matchedProject
         ? agentListProjects(convexAuth, { projectId: resolvedProjectId, includeCloud: true })
             .then(rows => rows.find(p => p._id === resolvedProjectId))
+            .catch(() => undefined)
         : matchedProject,
     ]);
     const hosted = preferCloud && workspaceProject?.cloudEligible === true;

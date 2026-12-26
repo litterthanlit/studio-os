@@ -96,6 +96,11 @@ export type DiscoveredNavLink = {
   isActive?: boolean;
 };
 
+/** A router template needs a concrete example before it can be opened. */
+export function needsRouteValues(path: string) {
+  return /[\[*]|(?:^|\/):/.test(path);
+}
+
 /**
  * Static page paths worth capturing, in order: no dynamic segments, no /api, no error pages
  * (`/404`, `/500`, `/_error`, `/not-found`, etc.), no parallel-route slots (`@modal`) or
@@ -105,7 +110,7 @@ export function capturablePaths(routes: RepoRouteSummary[], limit: number = MAX_
   const paths: string[] = [];
   for (const route of routes) {
     if (paths.length >= limit) break;
-    if (route.path.includes("[")) continue;
+    if (needsRouteValues(route.path)) continue;
     const fileSegments = (route.filePath ?? "").split("/").filter(Boolean);
     if (fileSegments.some((segment) => segment.startsWith("@") || INTERCEPTING_SEGMENT.test(segment))) continue;
     const raw = route.path.split("/").filter(Boolean);
@@ -282,7 +287,7 @@ export function mergeDiscoveredNavigationPaths(input: {
 
   for (const link of input.navLinks) {
     const path = siteRelativePath(input.baseUrl, link.href, { rejectQueryParams: true });
-    if (!path || path === "/") continue;
+    if (!path || path === "/" || needsRouteValues(path)) continue;
     if (isUtilityOrNonPagePath(path)) continue;
     const label = (link.label ?? "").trim();
     const prev = byPath.get(path);
@@ -305,7 +310,7 @@ export function mergeDiscoveredNavigationPaths(input: {
   const staticSet = new Set<string>();
   for (const raw of input.staticPaths) {
     const path = siteRelativePath(input.baseUrl, capturePageUrl(input.baseUrl, raw) ?? "");
-    if (!path || staticSet.has(path)) continue;
+    if (!path || needsRouteValues(path) || staticSet.has(path)) continue;
     staticSet.add(path);
     staticNormalized.push(path);
   }

@@ -220,6 +220,8 @@ export type ReferenceItem = BaseCanvasItem & {
   title?: string;
   source?: "upload" | "arena" | "pinterest" | "url" | "generated";
   sourceUrl?: string;
+  /** Path inside the app, independent of the deployment prefix and editable title. */
+  captureSourceRoute?: string;
   annotation?: string;
   extracted?: { colors: string[]; fonts: string[]; tags: string[] };
   isStyleRef?: boolean;

@@ -415,8 +415,23 @@
 
 /* The app keeps the full stage. The two axes and the strip of discovered
    controls are Studio UI, outside both sandboxed documents. */
-.ce-adaptive .ce-body { flex-direction: column; gap: 8px; align-items: center; }
-.ce-adaptive .ce-workspace { width: 100%; height: auto; }
+.ce-adaptive { padding: 6px 8px; gap: 6px; background-image: none; }
+.ce-play-tools { grid-column: 1 / -1; grid-row: 2; justify-content: center; flex-wrap: wrap; gap: 4px; }
+.ce-play-tools .ce-axes { padding: 3px; margin: 0; }
+.ce-adaptive .ce-body { flex-direction: column; gap: 6px; align-items: center; }
+.ce-adaptive .ce-workspace { width: 100%; height: auto; gap: 0; }
+.ce-adaptive .ce-quick-recall { padding-block: 0; }
+.ce-adaptive .ce-quick-recall:has(> p:only-child) { display: none; }
+.ce-adaptive .ce-actions, .ce-adaptive .ce-player-title { padding-block: 3px; }
+@media (min-width: 1152px) {
+  .ce-adaptive .ce-header { grid-template-columns: minmax(100px,1fr) minmax(0,auto) minmax(220px,1fr); }
+  .ce-adaptive .ce-play-tools { grid-area: 1 / 2; flex-wrap: nowrap; }
+  .ce-adaptive .ce-actions { grid-column: 3; }
+}
+@media (max-width: 1399px) {
+  .ce-play-tools .ce-axes > span { display: none; }
+}
+
 .ce-adaptive .ce-gesture { position: absolute; inset: 0; cursor: move; touch-action: none; }
 .ce-axes {
   min-width: 0; max-width: 100%; align-self: center; padding: 5px;
@@ -431,13 +446,18 @@
 .ce-axes button[aria-pressed=true] { background: var(--ed-accent-tint); color: var(--ed-text); }
 .ce-adaptive .ce-inspector {
   display: grid; align-self: center; grid-template-columns: minmax(0, 1fr) clamp(248px, 24vw, 309px);
-  width: min(100%, 1350px); align-items: center; gap: 12px; padding: 10px; max-height: 34dvh;
+  width: min(100%, 1440px); align-items: center; gap: 8px; padding: 6px; max-height: 34dvh;
 }
 .ce-adaptive .ce-knobs { grid-template-columns: repeat(auto-fit, minmax(141px, 1fr)); gap: 5px; }
-.ce-adaptive .ce-slider { min-height: max(42px, var(--ce-hit)); padding-inline: 10px; }
+.ce-adaptive .ce-slider { min-height: max(44px, var(--ce-hit)); padding: 4px 10px; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; }
+.ce-adaptive .ce-slider .ce-cut { white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
+.ce-swatch {
+  display: inline-block; vertical-align: middle; width: 14px; height: 14px; margin-right: 5px;
+  border-radius: var(--ed-radius-control); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ed-text) 20%, transparent);
+}
 .ce-adaptive .ce-slider::after { content: ""; position: absolute; bottom: 0; left: 50%; width: 1px; height: 6px; background: var(--ed-text-muted); }
 .ce-adaptive .ce-slider > span:nth-child(3) { color: var(--ed-text-secondary); font-size: 12px; }
-.ce-adaptive .ce-player-save { gap: 5px; }
+.ce-adaptive .ce-player-save { gap: 3px; }
 .ce-adaptive .ce-player-save p { line-height: 1.3; }
 @media (max-width: 900px) {
   .ce-adaptive .ce-inspector { display: flex; padding: 8px; align-items: stretch; gap: 8px; max-height: 36dvh; }
@@ -464,8 +484,6 @@
   .ce-adaptive .ce-player-save { flex-shrink: 0; }
 }
 
-.ce-adaptive .ce-caption { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); gap: 8px; }
-.ce-adaptive .ce-source-caption { justify-self: end; max-width: 100%; }
 .ce-adaptive .ce-modes { padding: 3px; gap: 2px; }
 .ce-adaptive .ce-modes button { padding: 0 11px; gap: 6px; }
 .ce-adaptive .ce-modes button[aria-pressed=true] { background: var(--ed-group); color: var(--ed-text); }
@@ -476,8 +494,7 @@
 .ce-adaptive .ce-navigation p { padding: 0 10px; font-size: 12px; color: var(--ed-text-secondary); }
 .ce-adaptive .ce-navigation output { font-variant-numeric: tabular-nums; min-width: 5ch; text-align: center; }
 @media (max-width: 720px) {
-  .ce-adaptive .ce-caption { display: flex; flex-wrap: nowrap; }
-  .ce-adaptive .ce-source-caption, .ce-adaptive .ce-navigation p span { display: none; }
+  .ce-adaptive .ce-navigation p span { display: none; }
   .ce-adaptive .ce-modes button { padding-inline: 8px; }
 }
 @media (max-width: 420px) {

@@ -20,21 +20,26 @@ export type Shaping = {
   commit: (change: Change) => void;
 };
 
-export function Slider({ control, revision, targetKey, disabled, change, preview, commit }: Shaping & { control: CloudControl }) {
+export function Slider({ control, revision, targetKey, disabled, change, preview, commit, readout }: Shaping & {
+  control: CloudControl;
+  readout?: (id: string, value: number) => { text: string; swatch?: string; description?: string };
+}) {
   const editing = change?.id === control.id;
   const value = editing ? change.value : control.value;
+  const display = readout?.(control.id, value);
+  const text = display?.text ?? displayValue(control, value);
   const origin = useRef<Origin | null>(null);
   function finish() {
     origin.current = null;
     if (editing && !disabled) commit(change);
   }
-  return <label className="ce-slider">
+  return <label className="ce-slider" title={display && control.label + " · " + (display.description ?? text)}>
     <span className="ce-fill" style={{ width: `${100 * (value - control.min) / (control.max - control.min)}%` }} />
     <span className="ce-cut">{control.label}</span>
-    <span>{displayValue(control, value)}</span>
+    <span>{display?.swatch && <i aria-hidden className="ce-swatch" style={{ backgroundColor: display.swatch }} />}{text}</span>
     <input
       type="range" min={control.min} max={control.max} step={control.step}
-      aria-label={control.label} aria-valuetext={displayValue(control, value)}
+      aria-label={control.label} aria-valuetext={display?.description ?? text}
       value={value} disabled={disabled} data-testid={"cloud-control-" + control.id}
       onPointerDown={(e) => { origin.current = { revision, targetKey }; e.currentTarget.setPointerCapture(e.pointerId); }}
       onChange={(e) => preview({ ...(origin.current ?? { revision, targetKey }), id: control.id, value: e.currentTarget.valueAsNumber })}

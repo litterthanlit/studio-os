@@ -8,6 +8,7 @@ import { loadFixture, fixtureRunner, sampleOptions } from "../runner";
 import { FakeConvex, installConvexAuthStub, seedOwner } from "../../lib/fake-convex";
 import { mergeStudioProjects, type RemoteStudioProject } from "../../../lib/studio-projects";
 import { viewerHtml } from "./harness";
+import { sliderRecovery } from "./slider-recovery";
 
 async function projectCards() {
   installConvexAuthStub();
@@ -69,6 +70,7 @@ async function proof() {
   if (output) await mkdir(output, { recursive: true });
   const browser = await launchBrowser();
   try {
+    await sliderRecovery(browser, html, structuredClone(session), frame);
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     page.setDefaultTimeout(6000);
     const errors: string[] = [];

@@ -302,7 +302,18 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   async function save(extra: Omit<Write, "expected" | "record"> = {}) {
     const expected = s.revision;
     prepareWrite(record, expected + 1);
-    await store.write({ expected, record, ...extra });
+    try {
+      await store.write({ expected, record, ...extra });
+    } catch (error) {
+      if (req.action !== "approve" || !s.approval?.verified) throw error;
+      // The mutation can commit before its reply is lost. Confirm our exact
+      // revision, decision and unique reservation on the authorized session.
+      // Convex moves memory into the approvals ledger in the same transaction.
+      const observed = await store.read(s.sessionId).catch(() => undefined);
+      if (!observed || !sameLink(observed.link, link) ||
+          JSON.stringify(observed.record) !== JSON.stringify({ ...record, memory: undefined }) ||
+          (record.job && record.job.expiresAt <= Date.now())) throw error;
+    }
     return result(extra.frame === null ? undefined : extra.frame);
   }
   if (req.action === "open") {
@@ -473,7 +484,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     if (s.approval) stale("This decision is frozen.");
     if (agent && (record.job || s.status !== "waiting_for_agent"))
       throw new CloudError("Only the owner can stop this preview.", 403);
-    if (record.job?.kind === "approve") stale("Verification is in progress.");
+    if (record.job?.kind === "approve" && record.job.expiresAt > Date.now()) stale("Verification is in progress.");
     delete record.job;
     s.status = "cancelled";
     return endPreview();
@@ -1116,7 +1127,14 @@ export async function cloudSession(services: CloudServices, body: unknown) {
           : "Could not start this app. Check the runtime, lockfile and test environment.";
     rollback.session.error = message;
     rollback.session.revision = saved!.session.revision + 2;
-    await store.write({ expected: rollback.session.revision - 1, record: rollback });
+    // A cancellation or newer commit wins the revision check. Preserve the
+    // original failure instead of replacing it with a rollback conflict.
+    try {
+      await store.write({ expected: rollback.session.revision - 1, record: rollback });
+    } catch {
+      if (error instanceof CloudError) throw error;
+      stale(isApproval ? "Refresh to check whether the approval was saved." : "Refresh to check the latest preview.");
+    }
     throw error instanceof CloudError ? error : new CloudError(message, 422);
   }
   return publishApproved(publication.files, publication.frame);

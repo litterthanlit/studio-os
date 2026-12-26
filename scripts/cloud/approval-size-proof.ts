@@ -8,7 +8,8 @@ import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import type { CloudAction, CloudOption, CloudResponse } from "../../lib/cloud/types";
 import { testStore } from "./test-store";
 
-async function exercise(scenario: "oversized" | "slow" | "expired" | "retry" | "receipt" | "forgotten") {
+async function exercise(scenario: "oversized" | "slow" | "expired" | "retry" | "receipt" | "forgotten" |
+  "lostApproval" | "lostReceipt" | "wrongLease" | "stopExpired") {
   const oversized = scenario === "oversized";
   const sha = "a".repeat(40);
   const { projectId, auth, db, store } = await testStore(sha);
@@ -101,13 +102,48 @@ async function exercise(scenario: "oversized" | "slow" | "expired" | "retry" | "
   const reason = "青".repeat(2000);
   const approve = { action: "approve", digest, reason } as const;
   const write = owner.store.write;
+  if (scenario === "stopExpired") {
+    const record = (await owner.store.read(sessionId)).record!;
+    const expected = record.session.revision++;
+    record.session.status = "rendering";
+    record.job = { kind: "approve", id: "interrupted", expiresAt: clock() + 240000 };
+    await write({ expected, record });
+    await send({ action: "resume" });
+    await assert.rejects(send({ action: "cancel" }), /Verification is in progress/);
+    try {
+      Date.now = () => clock() + 240001;
+      await assert.rejects(send({ action: "cancel" }, agent), /Only the owner/);
+      assert.equal((await send({ action: "cancel" })).session.status, "cancelled");
+      assert.equal((await owner.store.read(sessionId)).record?.job, undefined);
+      assert.equal((await list()).length, 0);
+    } finally { Date.now = clock; }
+    return;
+  }
+  let dropped = false;
   owner.store.write = async args => {
     if (scenario === "expired" && args.record.memory) Date.now = () => clock() + 240001;
     if (scenario === "receipt" && args.record.session.approval?.prUrl && published === 1)
       throw new Error("Connection lost before saving the PR URL");
+    if (scenario === "wrongLease" && args.record.job?.kind === "publish") {
+      const other = structuredClone(args);
+      other.record.job!.id = "another-tab";
+      await write(other);
+      throw new Error("Another owner tab committed first");
+    }
     await write(args);
+    if ((scenario === "lostApproval" && args.record.job?.kind === "publish") ||
+        (scenario === "lostReceipt" && args.record.session.approval?.prUrl)) {
+      dropped = true;
+      throw new Error("Reply lost after commit");
+    }
   };
   try {
+    if (scenario === "wrongLease") {
+      await assert.rejects(send(approve), /Refresh to check/);
+      assert.equal(published, 0, "Never publish under another request's reservation");
+      assert.equal((await owner.store.read(sessionId)).record?.job?.id, "another-tab");
+      return;
+    }
     if (scenario === "expired") {
       await assert.rejects(send(approve), /approval/i);
       assert.equal(published, 0);
@@ -120,6 +156,7 @@ async function exercise(scenario: "oversized" | "slow" | "expired" | "retry" | "
       Date.now = () => clock() + 240001;
     } else {
       await send(approve);
+      if (scenario === "lostApproval" || scenario === "lostReceipt") assert(dropped);
     }
     assert.deepEqual(seen, [{ digest, approvals: 1, source: "body{opacity:0.9}" }]);
     if (scenario === "forgotten") {
@@ -169,7 +206,8 @@ async function exercise(scenario: "oversized" | "slow" | "expired" | "retry" | "
 }
 
 async function proof() {
-  for (const scenario of ["oversized", "slow", "expired", "retry", "receipt", "forgotten"] as const) await exercise(scenario);
+  for (const scenario of ["oversized", "slow", "expired", "retry", "receipt", "forgotten",
+    "lostApproval", "lostReceipt", "wrongLease", "stopExpired"] as const) await exercise(scenario);
   console.log("PASS canonical approval before publication, size, expiry, lost responses and concurrent retries.");
 }
 void proof().catch(error => { console.error(error); process.exitCode = 1; });

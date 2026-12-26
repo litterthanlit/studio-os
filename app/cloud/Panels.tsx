@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Check, ChevronDown, Cloud, Component, Copy, GitPull
 import type { CloudFrame, CloudMark, CloudPreference, CloudResponse, CloudSession, CloudTarget } from "@/lib/cloud/types";
 import { supportsDiscovery, type Send } from "./useCloudSession";
 import { PlayButton } from "./Captures";
+import { draftRequest } from "./agent-draft";
 
 type PanelProps = { session: CloudSession; send: Send; busy: boolean };
 
@@ -311,9 +312,35 @@ export function Review({ snapshot, current, close, send, busy, error }: {
   </dialog>;
 }
 
+function AgentDraft({ request }: { request: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
+  const modal = useRef<HTMLDialogElement>(null);
+  return <>
+    <button onClick={() => modal.current?.showModal()}>Draft PR with agent</button>
+    <dialog ref={modal} className="ce-dialog ce-panel" aria-label="Draft PR with agent" onClose={() => setState("idle")}>
+      <div className="ce-stack">
+        <div className="ce-row">
+          <h2>Draft PR with agent</h2>
+          <button aria-label="Close draft request" onClick={() => modal.current?.close()}><X size={16} /></button>
+        </div>
+        <p>Copy the approved code changes and paste them into a coding agent with GitHub access. Studio won’t send anything.</p>
+        {state === "manual" ?
+          <textarea aria-label="Draft PR request" readOnly value={request} onFocus={e => e.currentTarget.select()} /> :
+          <button onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(request);
+              setState("copied");
+            } catch { setState("manual"); }
+          }}><Copy size={14} />{state === "copied" ? "Copied" : "Copy PR request"}</button>}
+      </div>
+    </dialog>
+  </>;
+}
+
 export function Outcome({ session, send, busy, publishing }: PanelProps & { publishing?: boolean }) {
   if (!session.approval) return null;
   const { digest, dryRun, prUrl, verified } = session.approval;
+  const request = draftRequest(session);
   const safe = prUrl?.toLowerCase().startsWith("https://github.com/" + session.repoKey + "/pull/") && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(prUrl);
   if (verified && !dryRun && !prUrl) return <section className="ce-outcome ce-row" role="status">
     {publishing ? "Approval saved · Opening draft PR…" : <>
@@ -324,6 +351,7 @@ export function Outcome({ session, send, busy, publishing }: PanelProps & { publ
   return <section className="ce-outcome ce-row" role="status">
     {verified && <Check size={16} />}
     {verified ? dryRun ? "Checks passed · Dry run" : "Checks passed" : "Check the approval result"}
+    {request && <AgentDraft request={request} key={digest} />}
     {safe && <a href={prUrl} rel="noreferrer" target="_blank">Open draft PR</a>}
   </section>;
 }

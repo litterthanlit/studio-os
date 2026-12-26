@@ -4,8 +4,8 @@ import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { extract } from "tar-stream";
 import { mintReadOnlyInstallationToken, validateGithubFullName } from "../repo/github-app";
-import { CloudError } from "./edits";
-import type { CloudLink } from "./store";
+import { CloudError, editable } from "./edits";
+import { sameLink, type CloudLink } from "./store";
 import type { CloudServices } from "./session";
 import type { RenderInput } from "./types";
 import { sharedModules, sharedStyles, validPath } from "./runner/plan";
@@ -193,21 +193,29 @@ function matchesPatch(before: GitEntry[], after: GitEntry[], edits: { path: stri
 
 // An operator must explicitly provision a separate single-repository publisher.
 // The normal importer and all preview sandboxes remain read only.
-export function publisher(target: CloudLink): CloudServices["publish"] {
+export function publisher(target: CloudLink, projectId?: string): CloudServices["publish"] {
   const token = process.env.STUDIO_CLOUD_PUBLISHER_TOKEN;
+  const mode = process.env.STUDIO_CLOUD_PUBLISH_ENABLED;
+  const project = process.env.STUDIO_CLOUD_PUBLISH_PROJECT_ID;
+  const root = process.env.STUDIO_CLOUD_PUBLISH_ROOT;
+  // Never fall back to repository-wide publication on a partial scoped setup.
+  if (mode === "scoped") {
+    if (!project || project !== projectId || !root ||
+        (root === "." ? target.rootPath !== "" : !validPath(root) || root !== target.rootPath))
+      return undefined;
+  } else if (mode !== "1" || project !== undefined || root !== undefined) return undefined;
   if (
     !token ||
     process.env.STUDIO_CLOUD_PUBLISH_REPO !== target.repoKey ||
     process.env.STUDIO_CLOUD_PUBLISH_INSTALLATION !== String(target.installationId) ||
-    process.env.STUDIO_CLOUD_PUBLISH_REPO_ID !== String(target.repoId) ||
-    process.env.STUDIO_CLOUD_PUBLISH_ENABLED !== "1"
+    process.env.STUDIO_CLOUD_PUBLISH_REPO_ID !== String(target.repoId)
   )
     return undefined;
   return async (link, draft, files) => {
     if (
-      link.repoKey !== target.repoKey ||
-      link.repoId !== target.repoId ||
-      link.installationId !== target.installationId
+      !sameLink(link, target) ||
+      !draft.edits.length ||
+      draft.edits.some(({ path }) => !editable(path, target.rootPath) || !Object.hasOwn(files, path))
     )
       throw new CloudError("Publisher scope mismatch.", 403);
     const checked = async (path: string, data?: object) => {
@@ -216,6 +224,12 @@ export function publisher(target: CloudLink): CloudServices["publish"] {
         throw new CloudError("Could not confirm GitHub publication. Retry the same draft.", 502);
       return response.json();
     };
+    if (mode === "scoped") {
+      const meta = await checked("");
+      if (meta.id !== target.repoId || meta.full_name?.toLowerCase() !== target.repoKey ||
+          meta.default_branch !== target.branch)
+        throw new CloudError("Publisher scope mismatch. Re-sync before approving.", 409);
+    }
     const ensureFresh = async () => {
       if ((await branch(link, token)) !== link.baseSha)
         throw new CloudError("Branch has changed. Re-sync before approving.", 409);

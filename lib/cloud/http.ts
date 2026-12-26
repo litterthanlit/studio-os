@@ -105,7 +105,7 @@ export async function cloudRoute(req: NextRequest, role: "owner" | "agent") {
         store,
         source,
         head,
-        publisherFor: role === "owner" ? publisher : undefined,
+        publisherFor: role === "owner" ? link => publisher(link, creds.projectId) : undefined,
         origin: canonicalOriginFromRequest(req),
         runner: sandboxRunner(auth.userId, serviceSecret, play ? surface => { live = surface; } : undefined),
         ...(role === "owner" ? { suggestInstrument } : {}),

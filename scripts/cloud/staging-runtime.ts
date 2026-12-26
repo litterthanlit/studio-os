@@ -161,7 +161,8 @@ async function artSession(files: RenderInput["files"], modulePath: string) {
 
 async function main() {
   if (process.env.VERCEL_ENV !== "preview" || process.env.STUDIO_TEST_AUTHORIZED !== "staging-only" ||
-      process.env.STUDIO_CLOUD_PUBLISH_ENABLED === "1" || process.env.STUDIO_CLOUD_RUNNER !== "vercel") {
+      ["1", "scoped"].includes(process.env.STUDIO_CLOUD_PUBLISH_ENABLED ?? "") ||
+      process.env.STUDIO_CLOUD_RUNNER !== "vercel") {
     throw Error("Requires specifically authorized isolated preview.");
   }
   step = "discover-vite";

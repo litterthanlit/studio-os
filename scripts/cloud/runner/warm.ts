@@ -31,6 +31,20 @@ async function vite(input: RenderInput) {
     await mkdir(join(incoming, "src"), { recursive: true });
     await symlink(resolve("node_modules"), join(project, "node_modules"), "dir");
     for (const [name, bytes] of Object.entries(input.files)) await writeFile(join(project, name), bytes);
+    // Both the animation frame and the layout must survive a cold rebuild.
+    await writeFile(join(project, "art.html"), `<!doctype html>
+      <canvas width="360" height="180"></canvas><script type="module">
+        const ctx = document.querySelector("canvas").getContext("2d");
+        const points = Array.from({length: 100}, () => [Math.random()*350, Math.random()*170]);
+        const size = location.search ? 9 : 3;
+        function paint(time) {
+          ctx.clearRect(0,0,360,180);
+          ctx.fillStyle = "hsl("+time/10+" 80% 50%)";
+          for (const [x,y] of points) ctx.fillRect(x,y,size,size);
+          requestAnimationFrame(paint);
+        }
+        requestAnimationFrame(paint);
+      </script>`);
     const server = await createServer({
       root: project, configFile: false, logLevel: "silent", cacheDir: join(temp, "deps"),
       server: { host: "127.0.0.1", port: 0 },
@@ -69,6 +83,14 @@ async function vite(input: RenderInput) {
       await assert.rejects(replace("../outside.jsx"));
       assert.equal(await readFile(join(project, path), "utf8"), base);
       console.log("Warm Vite and Chromium, measured presses 0.99 → 0.97 → 0.94 → 0.99 (ms)", times);
+      const art = { theme: "light", route: "/art.html", reducedMotion: false, adaptiveFrame: true };
+      const tuned = await capture(browser, origin, { ...art, warm: true });
+      assert(tuned.motion?.length, "The preview should continue to animate after capture");
+      const rebuilt = await capture(browser, origin, art);
+      assert(tuned.image === rebuilt.image, "Rebuilding seeded animation must reproduce the exact PNG");
+      const changed = await capture(browser, origin, { ...art, route: "/art.html?larger", warm: true });
+      assert(changed.image !== tuned.image, "A different drawing must still fail pixel verification");
+      console.log("Adaptive Vite artwork retained motion, matched rebuilt pixels and detected a changed drawing.");
       return before;
     } finally {
       await server.close();

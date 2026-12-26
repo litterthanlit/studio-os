@@ -346,6 +346,7 @@ export async function runIsolated(
             ...(input.runtime ? { runtime: input.runtime, timedCanvas } : {}),
             ...(layout ? { live: layout.option } : {}),
             ...(adaptive ? { adaptive: adaptive.probe } : {}),
+            ...(input.option?.adaptive ? { adaptiveFrame: true } : {}),
             ...(runtime.plan.fixedFrame ? { frozenWebGL: true } : {}),
             ...(previous ? { warm: true } : {}),
           })),

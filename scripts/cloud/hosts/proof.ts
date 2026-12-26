@@ -78,6 +78,7 @@ async function startHost(name: string, bound = true) {
       if (route === "/api/agent/projects") return Response.json({ matchedProjectId: "other", projects: [
         { id: projectId, name: "Store", slug: "shop-front", linkedRepo: link },
         { id: "other", name: "Store", linkedRepo: { ...link, rootPath: "apps/admin" }, updatedAt: 999 },
+        { id: "third", name: "Lab", linkedRepo: { ...link, repoKey: "github.com/test/lab", rootPath: "projects/store" } },
       ] });
       assert.equal(route, "/api/agent/cloud");
       try { return Response.json(await cloudSession(services, JSON.parse(init.body!))); }
@@ -196,7 +197,9 @@ async function main() {
     assert.equal(ambiguous.data.projects[0].repo, link.repoKey);
     assert.equal((await first.call(inspect, { repo, rootPath: "apps" })).data.reason, "no_match");
     const named = { projectName: "SHOP", appName: "Store", trigger };
-    assert.equal((await first.call(inspect, { projectName: "Store", trigger })).data.reason, "choose_project");
+    const collision = (await first.call(inspect, { projectName: "Store", trigger })).data;
+    assert.equal(collision.reason, "choose_project");
+    assert.deepEqual(collision.projects.map((p: { id: string }) => p.id), [projectId, "other", "third"]);
     assert.equal((await first.call(inspect, { ...named, appName: "Sto" })).data.reason, "no_match");
     assert.equal((await first.call(inspect, { ...named, repo: "elsewhere/shop" })).data.reason, "no_match");
     assert.equal((await first.call(inspect, { ...named, rootPath: "apps/admin" })).data.reason, "no_match");

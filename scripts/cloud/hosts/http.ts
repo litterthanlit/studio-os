@@ -129,9 +129,18 @@ export async function verifyHttp(link: CloudLink, confirmed: { record: CloudReco
         return JSON.parse(raw.content[0].text);
       };
       const intent = "Let's tune this screen";
-      const discover = await call("inspect_cloud_session", { trigger: "visual", intent, route: "/catalog" });
+      // A person may know only the app name, not the parent project or repo.
+      const visual = { trigger: "visual", intent, route: "/catalog" };
+      for (const projectName of ["Sto", "other"]) {
+        const unknown = await call("inspect_cloud_session", { ...visual, projectName });
+        assert.equal(unknown.reason, "no_match");
+        assert.equal(unknown.openArgs, undefined);
+      }
+      const discover = await call("inspect_cloud_session", visual);
       assert.deepEqual(discover.openArgs, { trigger: "visual", intent, route: "/catalog",
         projectId: "shop", taskId: discover.taskId });
+      const named = await call("inspect_cloud_session", { ...visual, taskId: discover.taskId, projectName: "Store" });
+      assert.deepEqual(named.openArgs, discover.openArgs);
       addPin(confirmed.record.session, confirmed.frame, confirmed.record.frameDigest!, {
         mark: { kind: "pin", points: [[2, 3]] }, text: "Change this detail",
       });
@@ -141,6 +150,20 @@ export async function verifyHttp(link: CloudLink, confirmed: { record: CloudReco
       const resumed = await call("open_cloud_session", found.resumeArgs);
       assert.deepEqual(resumed.annotations[0].points, [[2, 3]]);
       assert.equal(resumed.annotations[0].current, true);
+      // A stale or malformed receipt must never become a clickable link.
+      const published = confirmed.record.session;
+      const receipt = { verified: true, dryRun: false, digest: "kept", reason: "private-reason",
+        prUrl: "https://github.com/acme/shop/pull/42" };
+      published.publicationEnabled = true;
+      published.status = "published";
+      published.draft = { digest: receipt.digest, optionId: "chosen", edits: [] };
+      for (const change of [{ dryRun: true }, { verified: false }, { digest: "old" },
+        { prUrl: "https://github.com/other/shop/pull/42" }, { prUrl: receipt.prUrl + "?extra" }]) {
+        published.approval = { ...receipt, ...change };
+        const status = await call("inspect_cloud_session", { sessionId });
+        assert.equal(status.prUrl, undefined);
+        assert.doesNotMatch(JSON.stringify(status), /private-reason|https:\/\/github\.com/);
+      }
       expired = true;
       await assert.rejects(call("open_cloud_session", found.resumeArgs),
         error => error instanceof StreamableHTTPError && error.code === 401);

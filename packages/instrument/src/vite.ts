@@ -32,10 +32,11 @@ export function studio({ app, sheet, key, page, before = "", workshop = false, p
     async handleHotUpdate({ file, read }) {
       const own = ownFile(app.folder, file);
       if (!own) return;
-      // The page already shows what Keep wrote, so it does not reload.
-      if (pages.get(own) === (await read())) return [];
-      // A file the builder is in the middle of can be broken for a moment. The next save reads it again.
+      // Suppress a reload for Keep, but refresh the values used by the next
+      // deck and page load, including the CSS injected by transformIndexHtml.
+      const current = pages.get(own) === (await read());
       Object.assign(app, readApp(app.folder, app.slot));
+      if (current) return [];
     },
   };
 }

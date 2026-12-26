@@ -89,14 +89,26 @@ export function keep(at: string, version: Version, pages: Pages = new Map()): Ke
     for (const it of files) {
       // Told first, because the dev server hears about the change before this line ends.
       pages.set(it.file, it.after);
-      done.push(it);
+      placeOf(folder, it.file);
       overwrite(it.path, it.before, it.after);
+      done.push(it);
     }
   } catch (error) {
+    // Keep the page's original snapshot for stale-edit detection. Never
+    // overwrite a concurrent save or abandon the rest of the rollback.
+    const failed = files[done.length];
+    if (failed) pages.set(failed.file, failed.before);
+    const conflicts: string[] = [];
     for (const it of done) {
       pages.set(it.file, it.before);
-      if (it !== done.at(-1)) overwrite(it.path, it.after, it.before);
+      try {
+        placeOf(folder, it.file);
+        overwrite(it.path, it.after, it.before);
+      } catch {
+        conflicts.push(it.file);
+      }
     }
+    if (conflicts.length) return { ok: false, why: `Keep was interrupted. Studio couldn't restore ${conflicts.join(", ")}. Check those files before retrying.` };
     if (error instanceof Refused) return { ok: false, why: error.message };
     return { ok: false, why: `Studio couldn’t write the files (${(error as Error).message}). Your code is as it was.` };
   }

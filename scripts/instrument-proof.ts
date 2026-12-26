@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
-import { planFor, readApp } from "../packages/instrument/src/app";
+import { planFor, readApp, setupFor } from "../packages/instrument/src/app";
 import { deckScript, pageScript, stillScript, workshopScript } from "../packages/instrument/src/bundle";
 import { check, openStill } from "../packages/instrument/src/check";
 import { valuesOf, written } from "../packages/instrument/src/control";
@@ -551,6 +551,45 @@ async function keeping(browser: Browser, scripts: Scripts, sheet: Sheet) {
   console.log("ok keeping · 7 numbers in 5 files, the rebuilt app matches the screen to the pixel, and it goes back byte for byte");
 }
 
+async function keepRecovery() {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "studio-keep-")));
+  temporary.push(folder);
+  const write = (name: string, value: number) => writeFileSync(path.join(folder, name), `p { opacity: ${value}; }`);
+  const read = (name: string) => readFileSync(path.join(folder, name), "utf8");
+  write("a.css", 0.5);
+  const app = readApp(folder);
+  const pages = new Map<string, string>();
+  const plugin = studio({ app, pages, key: "test", page: "" });
+  const file = path.join(folder, "a.css");
+  plugin.transform(read("a.css"), file);
+  const [id] = app.cells.keys();
+  for (const value of [0.7, 0.8]) {
+    assert.ok(keep(folder, version(app, { [id]: value }), pages).ok);
+    assert.deepEqual(await plugin.handleHotUpdate({ file, read: () => read("a.css") }), []);
+    assert.equal(app.cells.get(id)?.value, value);
+    assert.deepEqual(setupFor(app, "test").styles, setupFor(readApp(folder), "test").styles);
+  }
+
+  const names = ["a.css", "b.css", "c.css"];
+  for (const name of names) write(name, 0.5);
+  const original = readApp(folder);
+  const values = Object.fromEntries([...original.cells.keys()].map(key => [key, 0.7]));
+  let interrupted = false;
+  class EditingPages extends Map<string, string> {
+    set(key: string, text: string) {
+      if (!interrupted && key === "c.css") {
+        interrupted = true;
+        write("a.css", 0.8);
+        write("c.css", 0.8);
+      }
+      return super.set(key, text);
+    }
+  }
+  const result = keep(folder, version(original, values), new EditingPages());
+  assert(interrupted && !result.ok && result.why.includes("a.css"));
+  assert.deepEqual(names.map(read), [0.8, 0.5, 0.8].map(n => `p { opacity: ${n}; }`));
+}
+
 /* What it refuses */
 
 async function refusing(sheet: Sheet) {
@@ -657,6 +696,7 @@ async function main() {
   mkdirSync(path.join(root, "node_modules/.cache"), { recursive: true });
   reading();
   await writing();
+  await keepRecovery();
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") return void console.log("skip the browser part (STUDIO_OS_DISABLE_SCREENSHOT is set)");
   const [page, still, workshop] = await Promise.all([pageScript(), stillScript(), workshopScript()]);
   const scripts = { page, still, workshop };

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 
 const SESSION_KEY = "studio-os:preloader-shown";
@@ -50,24 +51,24 @@ function LogoStackAnimation() {
 }
 
 export function Preloader({ children }: { children: React.ReactNode }) {
-  const [skip, setSkip] = React.useState(false);
-  const [overlay, setOverlay] = React.useState(true);
+  const pathname = usePathname();
+  const isEmbed = pathname === "/embed" || pathname?.startsWith("/embed/");
+  const [overlay, setOverlay] = React.useState<"visible" | "dismissed" | "skipped">("visible");
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
-    let shown = false;
+    if (isEmbed) return;
+    let show = false;
     try {
-      shown = Boolean(sessionStorage.getItem(SESSION_KEY));
+      show = !window.matchMedia("(prefers-reduced-motion: reduce)").matches && !sessionStorage.getItem(SESSION_KEY);
     } catch {
-      // Blocked storage must not take the page down with it.
+      // Skip the animation if storage is blocked.
     }
-    if (shown) {
-      setSkip(true);
-      setOverlay(false);
+    if (!show) {
+      setOverlay("skipped");
       return;
     }
     const t = window.setTimeout(() => {
-      setOverlay(false);
+      setOverlay("dismissed");
       try {
         sessionStorage.setItem(SESSION_KEY, "1");
       } catch {
@@ -75,43 +76,29 @@ export function Preloader({ children }: { children: React.ReactNode }) {
       }
     }, OVERLAY_MS);
     return () => window.clearTimeout(t);
-  }, []);
+  }, [isEmbed]);
 
-  if (skip) {
-    return <>{children}</>;
-  }
-
+  // Only the overlay changes. Remounting the page can repeat an open request
+  // or consume an embedded canvas's single-use ticket twice.
   return (
     <>
-      <AnimatePresence>
-        {overlay && (
-          <motion.div
-            key="preloader"
-            initial={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.28, ease: [0.25, 0.1, 0.25, 1] }}
-            style={{
-              position: "fixed",
-              inset: 0,
-              zIndex: 99999,
-              background: "#0F1729",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <LogoStackAnimation />
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: overlay ? 0 : 1 }}
-        transition={{ duration: 0.28, ease: "easeOut" }}
-      >
-        {children}
-      </motion.div>
+      {children}
+      {!isEmbed && overlay !== "skipped" && (
+        <AnimatePresence>
+          {overlay === "visible" && (
+            <motion.div
+              key="preloader"
+              aria-hidden="true"
+              className="fixed inset-0 z-[99999] flex items-center justify-center bg-[#0F1729] motion-reduce:hidden [@media(scripting:none)]:hidden"
+              initial={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.28, ease: [0.25, 0.1, 0.25, 1] }}
+            >
+              <LogoStackAnimation />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      )}
     </>
   );
 }

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { launchBrowser } from "./runner/browser";
+import { verifyPreloader } from "./preloader-proof";
 import { liveRoute, screenRoute, screenStrip } from "../../lib/cloud/canvas";
 import { cloudRouteSchema } from "../../lib/cloud/schema";
 import { cloudSession, type CloudServices } from "../../lib/cloud/session";
@@ -135,6 +136,7 @@ async function proof() {
   const css = b.outputFiles.find((file) => file.path.endsWith(".css"))!.text;
   const browser = await launchBrowser();
   try {
+    await verifyPreloader(browser);
     const page = await browser.newPage();
     const calls: CloudRequest[] = [];
     const errors: string[] = [];

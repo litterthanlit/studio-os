@@ -413,7 +413,7 @@ async function main() {
     const copy = mode("Copy for chat");
     const writesBeforeCopy = writes.slice();
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true,
-      value: { writeText: async () => { throw Error("denied"); } },
+      value: { async writeText() { throw Error("denied"); } },
     }));
     await copy.click();
     const manual = page.getByLabel("Prompt for your agent");
@@ -422,7 +422,7 @@ async function main() {
     assert(!prompt.includes(sessionId) && !prompt.includes("Let this area breathe"));
     await mode("Close prompt").click();
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
-      value: { writeText: async (text: string) => { document.body.dataset.copied = text; } },
+      value: { async writeText(text: string) { document.body.dataset.copied = text; } },
     }));
     await copy.click();
     await mode("Paste in chat").waitFor();

@@ -8,7 +8,7 @@ import * as React from "react";
  * sends the browser if the popup is blocked and the flow runs as a full-page redirect.
  * Failures come back as `error`; neutral outcomes (cancelled, pending) as `notice`.
  */
-export function useGithubConnect(onChange: () => void, returnTo: string = "/home") {
+export function useGithubConnect(onChange: (result?: "connected") => void, returnTo: string = "/home") {
   const [connecting, setConnecting] = React.useState(false);
   const [notice, setNotice] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -59,7 +59,7 @@ export function useGithubConnect(onChange: () => void, returnTo: string = "/home
         const payload = event.data as { type?: unknown; status?: unknown } | null;
         if (!payload || payload.type !== "studio-os:github-auth") return;
         finish();
-        if (payload.status === "connected") onChangeRef.current();
+        if (payload.status === "connected") onChangeRef.current("connected");
         else if (payload.status === "cancelled") setNotice("GitHub authorization was cancelled.");
         else if (payload.status === "pending") {
           setNotice("GitHub installation is pending approval.");

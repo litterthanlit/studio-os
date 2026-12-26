@@ -91,7 +91,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
   const foreground = useRef<AbortController | null>(null);
   const generation = useRef(0);
 
-  const update = useCallback(async (action?: CloudAction, revision?: number, poll = false) => {
+  const update = useCallback(async (action?: CloudAction, revision?: number, poll = false, drawing?: string) => {
     // Pin each operation to the credential it began with. Refreshing a JWT
     // must not tear down polling, abort Play or replay a foreground write.
     const bearer = credential.current;
@@ -181,6 +181,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
         const adaptive = !!before?.activeId && cached?.adaptiveOptions?.includes(before.activeId);
         const allowed = live?.kind === "adaptive"
           ? before && sameAdaptiveScreen(before, stored.session) &&
+            (!drawing || (stored.session.revision === before.revision + 2 && stored.session.suggestedDrawing === drawing)) &&
             (discover ? !before.activeId && !cached?.adaptiveOptions?.length : adaptive && stored.session.activeId === before.activeId) &&
             !!stored.session.activeId && stored.adaptiveOptions?.includes(stored.session.activeId) &&
             live.sheet.controls.length > 0 && stored.session.options.some(o => o.id === stored.session.activeId &&
@@ -227,6 +228,31 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
       }
     }
   }, [projectId, sessionId, opening]);
+
+  // One owner gesture for one disclosed file. Never follow a changed hint,
+  // account, revision or startup plan into a selection or a local frame.
+  const start = data?.session;
+  const path = start?.suggestedDrawing;
+  const openInPlay = start && path && start.status === "consent" && !start.consented && !start.selection &&
+    !start.paths.length && !start.options.length && !start.playPath && !start.dismissed && !start.draft &&
+    start.availablePaths.includes(path) && supportsDiscovery(start) ? async () => {
+    if (!start.plan || latest.current !== data || credential.current !== token) return;
+    const matches = (s: CloudSession | undefined, revision: number): s is CloudSession =>
+      !!s && credential.current === token && s.revision === revision && s.consented && !s.dismissed && !s.error &&
+      s.sessionId === start.sessionId && s.projectId === start.projectId && s.baseSha === start.baseSha &&
+      s.rootPath === start.rootPath && s.repoKey === start.repoKey && s.installationId === start.installationId &&
+      s.route === start.route && s.plan?.digest === start.plan?.digest && supportsDiscovery(s) &&
+      !s.playPath && !s.options.length && s.suggestedDrawing === path && s.availablePaths.includes(path);
+    if (!await update({ action: "consent", digest: start.plan.digest }, start.revision)) return;
+    const preview = latest.current?.session;
+    if (!matches(preview, start.revision + 2) || preview.status !== "ready" || preview.selection || preview.paths.length) return;
+    if (!await update({ action: "select", selector: ":screen", scope: "screen", paths: [path] }, preview.revision)) return;
+    const selected = latest.current?.session;
+    if (!matches(selected, preview.revision + 1) || selected.status !== "waiting_for_agent" ||
+        selected.scope !== "screen" || selected.selection?.selector !== ":screen" ||
+        selected.paths.length !== 1 || selected.paths[0] !== path) return;
+    await update({ action: "discover_controls" }, selected.revision, false, path);
+  } : undefined;
 
   // A single, explicit build request can render up to three missing previews.
   // Stop on any conflict, failed render, cancellation, or unmount. Polling never
@@ -321,6 +347,6 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
     };
   }, [update, invalidate]);
 
-  return { data, player, closePlayer: () => setPlayer(undefined), pending, busy: !!pending, reconnecting, refreshing,
+  return { data, openInPlay, player, closePlayer: () => setPlayer(undefined), pending, busy: !!pending, reconnecting, refreshing,
     error: error || pollError, buildPreviews, send: update, refresh: () => update(data ? { action: "status" } : undefined) };
 }

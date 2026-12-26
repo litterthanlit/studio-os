@@ -2148,6 +2148,21 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
       "refreshed installationId is persisted locally",
     );
 
+    // Play must stop at a denied personal grant, even when the repo can be read publicly.
+    const playSync = { convex: healConvex as never, github: { connected: true, configured: true, play: true } };
+    const previousWrites = healConvexCalls.length;
+    await assert.rejects(resyncProject(staleProject, playSync), (e: { status?: number }) => e.status === 403);
+    assert.equal(repoLookupCalls, 1, "no retry against a different installation");
+    assert.equal(healConvexCalls.length, previousWrites);
+    const freshProject = { ...staleProject, linkedRepo: healedAnalysis.linkedRepo };
+    await assert.rejects(resyncProject(freshProject, playSync), /Check this app/, "reject an unpinned app");
+    healedAnalysis.linkedRepo.lastSyncedRef = "a".repeat(40);
+    await assert.rejects(resyncProject({ ...freshProject, linkedRepo: { ...freshProject.linkedRepo, rootPath: "apps/other" } },
+      playSync), /Check this app/, "reject an app switch");
+    assert.equal(healConvexCalls.length, previousWrites);
+    assert.equal(await resyncProject(freshProject, playSync), "applied");
+    assert.equal(healBodies.at(-1)?.githubRepoId, 777);
+
     // Stale installationId 403 -> unmatched in current installations -> public fallback succeeds & clears stale installationId.
     const publicFallbackBodies: Array<Record<string, unknown>> = [];
     const publicAnalysis = {

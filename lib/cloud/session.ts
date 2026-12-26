@@ -520,6 +520,11 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       .filter((p) => Object.hasOwn(files, p) && editable(p, s.rootPath))
       .sort()
       .slice(0, 2000);
+    if (!s.selection) delete s.suggestedDrawing;
+    if (!s.selection && !s.paths.length && !s.options.length && !s.playPath && !s.runtime) {
+      const path = suggestDrawing(files, s);
+      if (path) s.suggestedDrawing = path;
+    }
     if (!s.consented) {
       s.status = "consent";
       return endPreview();
@@ -1024,9 +1029,9 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       retain: value => { next.previewTicket = value; },
     } : undefined);
     await checkLease();
+    if (!candidate.selection) delete candidate.suggestedDrawing;
     if (!candidate.selection && !candidate.options.length && !agent && services.suggestInstrument) {
       delete candidate.playPath;
-      delete candidate.suggestedDrawing;
       // Discovery reads only pinned, static declarations. A suggestion carries
       // no code or controls, and is never itself authority to run the program.
       if (!frame.scrollY && frame.targets.some(t => t.x === 0 && t.y === 0 &&

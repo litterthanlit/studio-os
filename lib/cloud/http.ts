@@ -137,7 +137,7 @@ export async function cloudRoute(req: NextRequest, role: "owner" | "agent") {
       case "RECONNECT_REQUIRED":
         return fail("Reconnect your own GitHub installation.", 403);
       case "SYNC_REQUIRED":
-        return fail("Sync a personal GitHub repository at a pinned commit first.", 422);
+        return fail("Play needs a connected personal GitHub repository. Open this project in Studio to connect GitHub and re-sync the app.", 422);
       case "LINK_CHANGED":
       case "REVISION_CONFLICT":
         return fail("The repo or design changed. Refresh before continuing.", 409);

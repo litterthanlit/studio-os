@@ -89,10 +89,23 @@ async function proof() {
   const stubs: Record<string, string> = {
     "next/dynamic":
       'import {lazy} from "react"; export default fn=>lazy(()=>fn().then(component=>({default:component})));',
-    "convex/react": "export const useConvexAuth=()=>({isLoading:false});",
+    "convex/react": `
+      import {useState} from "react";
+      export const useConvexAuth=()=>({isLoading:false,isAuthenticated:true});
+      export const useQuery=()=>{
+        const [cloudEligible,set]=useState(false);
+        window.grant=()=>set(true);
+        return [{_id:"project",slug:"brand",status:"active",name:"Test App",cloudEligible,
+          linkedRepo:{source:"github",fullName:"sample/brand",rootPath:"apps/test-app"}}];
+      };`,
+    "@/components/github/useRepoResync": `
+      const resync=async (project,_,github)=>{window.sync={project,github};window.grant()};
+      export const useRepoResync=()=>({ready:true,statuses:{},resync});`,
+    "next/navigation": `export const useRouter=()=>({}), notFound=()=>{throw Error("Not found")},
+      redirect=url=>{throw Error("Redirect "+url)};`,
     "@convex-dev/auth/react": 'export const useAuthToken=()=>"test-only";',
     "@/hooks/use-studio-projects":
-      'import {useState} from "react"; export const useStudioProjects=()=>{const [ready,set]=useState(!location.search.includes("disabled"));window.enableProject=()=>set(true);return {signedIn:true,projects:ready?[{id:"brand",name:"Test App",convexProjectId:"project",source:"convex",cloudEligible:true}]:[]}};',
+      'import {useState} from "react"; export const useStudioProjects=()=>{const [ready,set]=useState(!location.search.includes("disabled"));window.enableProject=()=>set(true);return {signedIn:true,projects:ready?[{id:"brand",name:"Test App",convexProjectId:"project",source:"convex",linkedRepo:{source:"github"},cloudEligible:!location.search.includes("setup")}]:[]}};',
     "@/lib/canvas/canvas-context":
       "export const useCanvas=()=>({savedCanvasLoaded:true,dispatch:event=>window.lastAction=event,state:{viewport:{zoom:0.5},items:[" +
       JSON.stringify(item) +
@@ -105,10 +118,17 @@ async function proof() {
       contents: `
     import {createRoot} from "react-dom/client";
     import {LiveScreens,LiveScreenRow,LiveCanvasStart,ScreenMenu,RedesignScreen} from "./app/canvas-v1/components/LiveScreens";
-    createRoot(document.getElementById("root")).render(<LiveScreens projectId="brand"><div id="canvas">Saved canvas
+    import CloudPage from "./app/cloud/page";
+    const params=new URLSearchParams(location.search);
+    const root=createRoot(document.getElementById("root"));
+    window.cloudEnabled=params.has("off")?"0":"1";
+    if (location.pathname==="/cloud")
+      CloudPage({searchParams: Promise.resolve(Object.fromEntries(params))}).then(node=>root.render(node),e=>root.render(e.message));
+    else root.render(<LiveScreens projectId="brand"><div id="canvas">Saved canvas
     <input aria-label="Local edit"/><LiveCanvasStart>Local start</LiveCanvasStart><ScreenMenu/><RedesignScreen route="/work/shop"/><LiveScreenRow/></div></LiveScreens>);`,
     },
-    define: { "process.env.NODE_ENV": '"production"' },
+    define: { "process.env.NODE_ENV": '"production"', "process.env.STUDIO_CLOUD_ENABLED": "window.cloudEnabled",
+      "process.env.NEXT_PUBLIC_CONVEX_URL": '"https://test.convex.cloud"' },
     external: ["/studio-os-mark.svg"],
     bundle: true,
     jsx: "automatic",
@@ -138,6 +158,11 @@ async function proof() {
     const page = await browser.newPage();
     const calls: CloudRequest[] = [];
     const errors: string[] = [];
+    let granted = false, changeHint = true;
+    let accounts: string[] = [];
+    let organization = false;
+    const hint = "apps/test-app/src/field.js";
+    const command = "node node_modules/vite/bin/vite.js --host 127.0.0.1";
     let arranging = false;
     let landing: "first" | "resume" | "saved" = "saved";
     const options = ["Blue", "Green", "Gold"].map((id) => ({
@@ -185,7 +210,19 @@ async function proof() {
     const waitForDiscovery = new Promise<void>(resolve => { resolveDiscovery = resolve; });
     await page.route("**/*", async (r) => {
       const url = new URL(r.request().url());
-      if (url.pathname === "/canvas")
+      if (url.pathname === "/api/integrations/github/status") return r.fulfill({ json: {
+        connected: accounts.length > 0,
+        installations: organization ? [{ accountLogin: "sample", accountType: "Organization", blockedReason: "Organization" }]
+          : accounts.map(accountLogin => ({ accountLogin, accountType: "User", blockedReason: null })),
+      } });
+      if (url.pathname === "/api/integrations/github/repos") return r.fulfill({ json: { repos: accounts.includes("Sample") ? [
+        { id: 8, installationId: 7, fullName: "sample/brand", accountLogin: granted ? "Sample" : "another", defaultBranch: "main" },
+      ] : [] } });
+      if (url.pathname === "/api/auth/github/install") {
+        assert.equal(r.request().postDataJSON().returnTo, "/cloud?projectId=project");
+        return r.fulfill({json:{authorizeUrl:"https://github.invalid"}});
+      }
+      if (url.pathname === "/canvas" || url.pathname === "/cloud")
         return r.fulfill({
           contentType: "text/html",
           body: "<style>body{margin:0}" + css + '</style><div id="root"></div><script>' + js + "</script>",
@@ -195,6 +232,17 @@ async function proof() {
       const body = r.request().postDataJSON() as CloudRequest;
       assert.equal(body.projectId, "project");
       calls.push(body);
+      if (granted && body.action !== "discover") {
+        const rendered = body.action === "consent" || body.action === "select" || body.action === "discover_controls";
+        const selected = body.action === "select";
+        return r.fulfill({ json: { frame: rendered ? saved.frame : undefined, session: {
+          ...saved.session, rootPath: "apps/test-app", consented: rendered, revision: selected ? 13 : rendered ? 12 : 10,
+          status: selected ? "waiting_for_agent" : rendered ? "ready" : "consent",
+          selection: selected ? saved.session.selection : undefined, paths: selected ? [hint] : [], availablePaths: [hint],
+          suggestedDrawing: changeHint && rendered ? "other.js" : hint,
+          plan: { digest: "a".repeat(64), command, install: "install-command" },
+        } } });
+      }
       if (body.action === "discover") await waitForDiscovery;
       if (landing === "first" && body.action === "discover") return r.fulfill({ json: { recent: [] } });
       if (landing === "resume" && body.action === "status") return r.fulfill({ json: { session: saved.session } });
@@ -331,6 +379,82 @@ async function proof() {
       if (mode === "first") assert(action.action === "open" && action.route === "/");
       else assert(action.action === "resume" && action.sessionId === "session");
     }
+    await page.goto("about:blank"); // Stop the previous session’s status polling.
+    const beforeSetup = calls.length;
+    await page.goto("https://studio.invalid/cloud?project=brand&off");
+    await page.getByText("Not found").waitFor();
+    await page.goto("https://studio.invalid/cloud");
+    await page.getByText("Redirect /home").waitFor();
+    await page.goto(origin + "&setup");
+    await page.getByRole("link", { name: "Set up Play" }).click();
+    await page.getByText("Open Test App in Play").waitFor();
+    await page.goto("https://studio.invalid/cloud?project=missing");
+    await page.getByText(/isn’t available/).waitFor();
+    await page.goto("https://studio.invalid/cloud?project=brand");
+    const connect = page.getByRole("button", { name: "Connect GitHub" });
+    await connect.waitFor();
+    await page.evaluate("window.setupCount=0; window.open=()=>{window.setupCount++;return {closed:false}}");
+    let attempts = 0;
+    const connected = async () => {
+      await connect.click();
+      await page.waitForFunction("window.setupCount === " + ++attempts);
+      await page.evaluate(() => window.postMessage({type:"studio-os:github-auth",status:"connected"}, location.origin));
+    };
+    // Connecting a personal account cannot grant access to somebody else's repo.
+    accounts = ["another"];
+    await connected();
+    const fork = page.getByRole("link", { name: "Fork on GitHub" });
+    await page.getByText(/open the fork in Studio/i).waitFor({ timeout: 5000 });
+    assert.equal(await fork.getAttribute("href"), "https://github.com/sample/brand/fork");
+    assert.equal(await connect.count(), 0);
+    await page.reload();
+    await fork.waitFor();
+    assert.equal(await connect.count(), 0);
+    accounts = [];
+    organization = true;
+    await page.goto("https://studio.invalid/cloud?projectId=project&github=connected");
+    await fork.waitFor();
+    assert.equal(await connect.count(), 0);
+    assert.equal(await page.evaluate("window.sync"), undefined);
+    assert.equal(calls.length, beforeSetup, "A foreign repo must not start Play");
+
+    // An owned but unselected repo needs a grant, even with multiple accounts.
+    organization = false;
+    accounts = ["another", "Sample"];
+    await page.reload();
+    await page.evaluate("window.setupCount=0; window.open=()=>{window.setupCount++;return {closed:false}}");
+    attempts = 0;
+    await connected();
+    await page.getByText(/Choose this repository/).waitFor();
+    assert.equal(await fork.count(), 0);
+    assert.equal(await page.evaluate("window.sync"), undefined);
+    assert.equal(calls.length, beforeSetup, "A popup alone cannot grant access");
+    granted = true;
+    await connected();
+    await page.getByTestId("cloud-editor").waitFor();
+    await page.getByText("Open Test App in Play?").waitFor();
+    const commands = page.getByLabel("Startup commands");
+    assert.equal(await commands.isVisible(), false);
+    await page.getByText("View startup commands").click();
+    assert.equal(await commands.innerText(), "install-command\n" + command);
+    assert.deepEqual(await page.evaluate("window.sync"), { project: { id:"brand", convexProjectId:"project",
+      linkedRepo:{source:"github",fullName:"sample/brand",rootPath:"apps/test-app",installationId:7,githubRepoId:8,defaultBranch:"main"} },
+      github:{connected:true,configured:true,play:true} });
+    assert.deepEqual(calls.slice(beforeSetup).filter(b => b.action !== "status").map(b => b.action), ["open"]);
+    const play = page.getByTestId("cloud-open-play");
+    await page.getByText(hint).waitFor();
+    await play.click();
+    await page.getByTestId("cloud-screen").waitFor();
+    assert.deepEqual(calls.slice(beforeSetup).filter(b => b.action !== "status").map(b => b.action), ["open", "consent"]);
+    changeHint = false;
+    await page.goto("https://studio.invalid/cloud?projectId=project&github=connected");
+    await page.getByRole("button", { name: "Re-sync & open Play" }).click();
+    const discovered = page.waitForResponse(r => r.url().endsWith("/api/cloud") && r.request().postDataJSON().action === "discover_controls");
+    await play.click();
+    await discovered;
+    const writes = calls.slice(beforeSetup).filter(b => b.action !== "status").slice(-3);
+    assert.deepEqual(writes.map(b => [b.action, b.revision]), [["consent",10],["select",12],["discover_controls",13]]);
+    assert(writes[1].action === "select" && writes[1].paths.length === 1 && writes[1].paths[0] === hint);
     assert.deepEqual(errors, []);
     console.log(
       "PASS canvas capture route → live screen → refresh → canvas ideas → same session. No implicit renders.",

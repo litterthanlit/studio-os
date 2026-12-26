@@ -29,23 +29,33 @@ export function ScreenPager({ frame, disabled, send }: { frame: CloudFrame; disa
   </div>;
 }
 
-export function Launch({ session, send, busy }: PanelProps) {
+export function Launch({ session, send, busy, openInPlay }: PanelProps & { openInPlay?: () => Promise<void> }) {
   const { plan, consented } = session;
   const launch = plan && !consented;
   const subject = session.route.startsWith("/_studio/scene/") ? "WebGL preset" :
     session.route.startsWith("/_studio/static/") ? "HTML document" : "app";
+  const app = (session.rootPath || session.repoKey).split("/").pop()?.replace(/[-_]+/g, " ")
+    .replace(/\b[a-z]/g, c => c.toUpperCase());
   return <section className="ce-launch ce-panel">
     <Cloud size={24} />
-    <h1>{busy ? "Preparing your app…" : launch ? `Run this ${subject} in Studio?` : "Open your preview"}</h1>
+    <h1>{busy ? "Preparing your app…" : launch ? `Open ${subject === "app" ? app : "this " + subject} in Play?` : "Open your preview"}</h1>
     <p>{session.repoKey} · {session.baseSha.slice(0, 8)}{session.rootPath && " · " + session.rootPath}</p>
     {session.route !== "/" && <p>Opening {session.route.replace(/^\/_studio\/(?:scene|static)\//, "") || "the first preset"}</p>}
     {launch && <>
-      <pre aria-label="Startup commands">{[plan.install, plan.command].filter(Boolean).join("\n")}</pre>
-      <p>These commands run repository code in an isolated cloud workspace. Your GitHub files stay untouched.</p>
+      <p>Studio will run this project’s code in a private cloud workspace. Only continue if you trust it. Your GitHub files stay untouched.</p>
+      <details>
+        <summary>View startup commands</summary>
+        <pre aria-label="Startup commands">{[plan.install, plan.command].filter(Boolean).join("\n")}</pre>
+      </details>
+    </>}
+    {openInPlay && <>
+      <p>Play also runs the app in an isolated frame on this device. Your connected agent can read
+        this screen and <strong>{session.suggestedDrawing}</strong>.</p>
+      <button className="ce-primary" data-testid="cloud-open-play" disabled={busy} onClick={openInPlay}>Open in Play</button>
     </>}
     {launch
-      ? <button className="ce-primary" data-testid="cloud-consent" disabled={busy}
-          onClick={() => send({ action: "consent", digest: plan.digest })}>{plan.install ? "Install & run" : "Run app"}</button>
+      ? <button className={openInPlay ? "ce-text-button" : "ce-primary"} data-testid="cloud-consent" disabled={busy}
+          onClick={() => send({ action: "consent", digest: plan.digest })}>{openInPlay ? "Run preview only" : plan.install ? "Install & run" : "Run app"}</button>
       : <button className="ce-primary" disabled={busy}
           onClick={() => send({ action: consented ? "render" : "plan" })}>
           {consented ? "Rebuild preview" : "Check startup plan"}</button>}

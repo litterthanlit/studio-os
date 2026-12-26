@@ -272,7 +272,7 @@ function Editor({ props, data, state }: { props: EditorProps; data: CloudRespons
         {session.selection && <Note {...panel} hidden={!!picked || !!session.draft || compare}
           text={note?.sessionId === session.sessionId ? note.text : ""}
           setText={text => setNote(text ? { sessionId: session.sessionId, text } : undefined)} />}
-      </section> : <Launch {...panel} />}
+      </section> : <Launch {...panel} openInPlay={state.openInPlay} />}
       {hasPanel && <aside className="ce-panel ce-inspector" aria-label="Selection">
         {picked && picked.revision !== session.revision ? <div className="ce-stack">
           <p role="status">This screen changed. Check the latest version before continuing.</p>

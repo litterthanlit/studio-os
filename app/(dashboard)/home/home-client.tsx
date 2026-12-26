@@ -908,14 +908,14 @@ export function HomeClient({ cloudEnabled = false }: { cloudEnabled?: boolean })
                         {metaParts.join(" · ")}
                       </div>
                     </Link>
-                    {cloudEnabled && signedIn && project.source === "convex" && project.cloudEligible && project.convexProjectId && (
+                    {cloudEnabled && signedIn && project.source === "convex" && (project.cloudEligible || project.linkedRepo?.source === "github") && project.convexProjectId && (
                       <Link
                         href={`/cloud?projectId=${encodeURIComponent(project.convexProjectId)}`}
                         prefetch={false}
-                        aria-label={`Open ${project.name} in the live editor`}
+                        aria-label={project.cloudEligible ? `Open ${project.name} in the live editor` : `Set up Play for ${project.name}`}
                         className="shell-focus inline-flex h-11 shrink-0 items-center gap-1 rounded-panel bg-shell-input px-3 text-[13px] font-medium text-shell-text sm:h-8"
                       >
-                        Live editor <ChevronRight size={14} />
+                        {project.cloudEligible ? "Live editor" : "Set up Play"} <ChevronRight size={14} />
                       </Link>
                     )}
                   </div>

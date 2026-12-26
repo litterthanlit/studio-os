@@ -54,7 +54,7 @@ function Editor({ props, data, state }: { props: EditorProps; data: CloudRespons
   const [picked, setPicked] = useState<{ target: CloudTarget; screen: boolean; revision: number; mark?: CloudMark }>();
   const [markMode, setMarkMode] = useState<CloudMark["kind"]>();
   const [focusedPin, focusPin] = useState<{ id: string }>();
-  const [change, setChange] = useState<Change>();
+  const [change, setChange] = useState<Change & { unsaved?: boolean }>();
   // An agent can append ideas during a gesture. A newer revision is safe
   // only when the original target, bindings, values and pixels still match.
   const targetKey = useMemo(() => {
@@ -97,22 +97,33 @@ function Editor({ props, data, state }: { props: EditorProps; data: CloudRespons
   const discovering = pending === "discover_controls";
   const canCancel = pending ? ["consent", "render", "switch", "tune", "mix", "view", "undo", "redo", "restore_capture", "play", "discover_controls"].includes(pending) : waiting;
   const locked = busy || waiting;
-  const blocked = locked || !!session.draft || !!session.approval || !!picked;
-  const staleChange = change && change.revision !== session.revision && (change.targetKey !== targetKey || blocked);
+  const readOnly = !!session.draft || !!session.approval || !!picked || !session.consented || session.status === "cancelled";
+  const staleChange = change && (change.targetKey !== targetKey || readOnly || (locked && change.revision !== session.revision));
   const adjusting = change && !staleChange && (!locked || pending === "tune")
     ? { ...change, revision: session.revision } : undefined;
+  // A rejected release is no longer a gesture. After owner verification,
+  // only the explicit retry can send it, never another blur or pointer event.
+  const retry = adjusting?.unsaved ? adjusting : undefined;
+  const blocked = locked || readOnly || !!retry;
   const marking = !blocked && !route && !adjusting && markMode;
   const hasOptions = session.options.length > 0;
   const compare = (comparing ?? !active) && screen && hasOptions && !session.draft && !picked;
-  const panel = { session, send, busy: locked };
+  const panel = { session, send, busy: locked || !!retry };
+  async function tune(c: Change) {
+    const current = active?.controls.find(control => control.id === c.id);
+    let expired = false;
+    if (current && c.value !== current.value) {
+      const ok = await send({ action: "tune", controlId: c.id, value: c.value }, c.revision,
+        { onExpired: () => { expired = true; } });
+      if (!ok && change?.unsaved) return;
+    }
+    const next = expired ? { ...c, unsaved: true } : undefined;
+    setChange(previous => previous === change ? next : previous);
+  }
   const shaping = {
-    revision: session.revision, targetKey, change: adjusting,
-    disabled: blocked, preview: setChange,
-    commit: async (c: Change) => {
-      const current = active?.controls.find(control => control.id === c.id);
-      if (current && c.value !== current.value) await send({ action: "tune", controlId: c.id, value: c.value }, c.revision);
-      setChange(undefined);
-    },
+    revision: session.revision, targetKey, change: adjusting, disabled: blocked,
+    preview: (c?: Change) => { if (!blocked) setChange(c); },
+    commit: (c: Change) => { if (!blocked) void tune(c); },
   };
   const showFrame = frame && session.consented && session.status !== "cancelled";
   const scene = session.route.startsWith("/_studio/scene/");
@@ -168,9 +179,9 @@ function Editor({ props, data, state }: { props: EditorProps; data: CloudRespons
       {canCancel ? <div className="ce-actions ce-panel" role="status">
         <button className="ce-text-button" onClick={() => send({ action: "cancel" })}><X size={14} />Cancel preview</button>
       </div> : showFrame && hasOptions && <div className="ce-actions ce-panel">
-        <button title="Undo" aria-label="Undo" data-testid="cloud-undo" disabled={locked || !!picked || !session.canUndo || !!session.approval}
+        <button title="Undo" aria-label="Undo" data-testid="cloud-undo" disabled={panel.busy || !!picked || !session.canUndo || !!session.approval}
           onClick={() => send({ action: "undo" })}><Undo2 /></button>
-        <button title="Redo" aria-label="Redo" data-testid="cloud-redo" disabled={locked || !!picked || !session.canRedo || !!session.approval}
+        <button title="Redo" aria-label="Redo" data-testid="cloud-redo" disabled={panel.busy || !!picked || !session.canRedo || !!session.approval}
           onClick={() => send({ action: "redo" })}><Redo2 /></button>
         {session.approval ? <Outcome session={session} send={send} busy={locked} publishing={data.publishing} /> : session.draft ?
           <button className="ce-primary" data-testid="cloud-review" disabled={locked || !!mismatch || !selected}
@@ -179,6 +190,11 @@ function Editor({ props, data, state }: { props: EditorProps; data: CloudRespons
             onClick={() => send({ action: "keep" })}>Keep</button>}
       </div>}
     </header>
+    {retry && !locked && <div className="ce-alert ce-panel ce-row" role="alert">
+      <span>Your change wasn’t saved.</span>
+      <button onClick={() => tune(retry)}>Retry change</button>
+      <button onClick={() => setChange(undefined)}>Discard change</button>
+    </div>}
     {staleChange && !locked && <div className="ce-alert ce-panel ce-row" role="alert">
       <span>The idea changed during your adjustment. Your value for {change.id} was {change.value}. The saved idea is unchanged.</span>
       <button onClick={() => setChange(undefined)}>Dismiss</button>
@@ -296,7 +312,7 @@ function Editor({ props, data, state }: { props: EditorProps; data: CloudRespons
               <div><h2>{active.title}</h2><p>{active.summary}</p></div>
               {active.controls.map((control) => <Slider key={control.id} control={control} {...shaping} />)}
               {data.untouchedInstrument && <p>Change a setting to keep this idea.</p>}
-              {screen && !session.draft && <MixSections active={active} options={session.options} disabled={locked} send={send} />}
+              {screen && !session.draft && <MixSections active={active} options={session.options} disabled={panel.busy} send={send} />}
               {depth && (mismatch ? <p role="alert">The app rendered a different press depth. Ask your agent to check it before keeping.</p> :
                 <div className="ce-row ce-measure" role="status">{frame.pressedScale === undefined ?
                   "Press depth hasn’t been measured" :

@@ -95,8 +95,8 @@ async function run() {
           await page.locator("#candidate[data-body=matte]").waitFor({ timeout: 5000 });
           const { pressedScale: changed } = await measure(page, { selector: "#candidate" });
           const { pressedScale: sibling } = await measure(page, { selector: "#sibling" });
-          assert(Math.abs(changed - expect) < 0.001);
-          assert(Math.abs(sibling - 0.97) < 0.001);
+          assert(changed !== undefined && Math.abs(changed - expect) < 0.001);
+          assert(sibling !== undefined && Math.abs(sibling - 0.97) < 0.001);
           assert.equal(await page.evaluate("window.interactions"), 0);
           console.log(label, theme, { changed, sibling, interactions: 0 });
         } finally {

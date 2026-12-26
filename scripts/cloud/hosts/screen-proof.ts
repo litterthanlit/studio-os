@@ -201,11 +201,13 @@ export async function verifyScreen(link: CloudLink) {
         baseId: "Gallery", id: "NewHero", title: "New hero", summary: "Rescale the title",
         edits: [{ path: page, find: hero, replace: "<h1 style='font-size:{{size}}px'>Air</h1>" }],
         controls: [
-          { ...options[0].controls[0], max: 60 },
+          { ...options[0].controls[0], value: 28, max: 60 },
           { id: "size", label: "Title", min: 20, max: 60, step: 1, unit: "px", value: 35 },
         ],
       };
       await nextHost.call(compose, { ...old, composition: edit }, true);
+      // Restating the original gap must fail instead of silently substituting 28.
+      await nextHost.call(compose, { ...pin(), composition: { ...edit, controls: [options[0].controls[0], edit.controls[1]] } }, true);
       await nextHost.call(compose, { ...pin(), composition: { ...edit, edits: [{ ...edit.edits[0], path: other }] } }, true);
       await nextHost.call(compose, { ...pin(), composition: { ...edit, controls: [{ ...edit.controls[0], max: 20 }, edit.controls[1]] } }, true);
       await nextHost.call(compose, { ...pin(), composition: { ...instruction, id: "Bad", take: [{ optionId: "Gallery", section: "Missing" }] } }, true);
@@ -227,7 +229,7 @@ export async function verifyScreen(link: CloudLink) {
       // Another proposal must survive both undo and redo of a previous layout.
       await nextHost.call(compose, { ...pin(), composition: {
         ...instruction, id: "Fine", baseId: "Gallery", take: undefined,
-        controls: [{ ...options[0].controls[0], step: 0.5 }],
+        controls: [{ ...options[0].controls[0], value: 28, step: 0.5 }],
       } });
       await owner({ action: "undo" });
       assert.equal(orderedOptions(current())[0].id, "Gallery");
@@ -237,6 +239,32 @@ export async function verifyScreen(link: CloudLink) {
       assert.deepEqual(current().layout?.positions, [position]);
       assert.equal(current().activeId, data.activeId);
       assert.equal(renders, renderCount, "agent proposals and layout-only history run no code");
+      const gap = mixed.controls[0];
+      await owner({ action: "tune", controlId: gap.id, value: 36 });
+      const beforeBranch = pin();
+      const fromCapture = {
+        baseId: data.activeId, id: "FromQuiet", title: "From Quiet", summary: "Try a new title",
+        variation: { captureId: data.captures[0].id, values: [] },
+        edits: [{ path: page, find: hero, replace: "<h1>Still</h1>" }],
+      };
+      for (const bad of [
+        { baseId: "Gallery" },
+        { variation: { captureId: "missing", values: [] } },
+        { controls: [{ ...gap, value: 36 }] },
+        { variation: { ...fromCapture.variation, values: [{ id: gap.id, value: 104 }] } },
+      ]) await nextHost.call(compose, { ...beforeBranch, composition: { ...fromCapture, ...bad } }, true);
+      assert.deepEqual(pin(), beforeBranch);
+      await nextHost.call(compose, { ...beforeBranch, composition: fromCapture });
+      assert.equal(current().options.at(-1)!.controls[0].value, 28);
+      assert.equal(current().options.at(-1)!.edits.find(e => e.section === "Hero")!.replace, "<h1>Still</h1>");
+      await nextHost.call(compose, { ...pin(), composition: {
+        ...fromCapture, id: "Tighter", edits: undefined,
+        variation: { ...fromCapture.variation, values: [{ id: gap.id, value: 24 }] },
+      } });
+      assert.equal(current().options.at(-1)!.controls[0].value, 24);
+      assert.equal(current().activeId, data.activeId);
+      assert.equal(current().options[3].controls[0].value, 36);
+      assert.deepEqual(record!.captures![0].values, data.captures[0].values);
       await owner({ action: "dismiss" });
       await nextHost.call(compose, { ...pin(), composition: { ...edit, id: "AfterPause" } }, true);
       await nextHost.call(inspect, { ...pin(), sourcePath: style }, true);

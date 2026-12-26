@@ -641,8 +641,6 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       stale("Wait for the owner to confirm the selection.");
     const compose = (spec: import("./types").CloudComposition) => {
       if (!spec.variation) return composeOption(s, spec);
-      if (spec.edits || spec.controls || spec.take)
-        throw new CloudError("Adjust the existing controls separately from source edits.");
       // Revalidate the capture against the pinned source on a private copy.
       // Changing an agent's starting point must never switch the owner's view.
       const copy = structuredClone(record);
@@ -650,8 +648,15 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       if (captureId && restoreMoment(copy, captureId).optionId !== spec.baseId)
         stale("Choose a capture of this option.");
       const base = copy.session.options.find(o => o.id === spec.baseId);
-      if (!base?.adaptive) throw new CloudError("Choose an option with discovered controls.");
-      if (!setValues(base, values) && !spec.variation.guides)
+      if (!base) stale("Choose an existing option.");
+      const composing = spec.edits || spec.controls || spec.take;
+      if (base.adaptive && composing)
+        throw new CloudError("Adjust the existing controls separately from source edits.");
+      if (!base.adaptive && (!captureId || spec.variation.guides))
+        throw new CloudError("For an agent idea, name its saved capture and omit guides.");
+      const changed = setValues(base, values);
+      if (composing) return composeOption(copy.session, spec);
+      if (!changed && !spec.variation.guides)
         throw new CloudError("Change a control or suggest a guide for the variation.");
       guideVariation(base, spec.variation.guides);
       return { ...base, id: spec.id, title: spec.title, summary: spec.summary };

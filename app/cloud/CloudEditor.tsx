@@ -33,14 +33,18 @@ export function CloudEditor(props: EditorProps) {
 
 function Session(props: EditorProps) {
   const state = useCloudSession(props);
-  const { data, busy, reconnecting, error, refresh } = state;
+  const { data, busy, reconnecting, refreshing, error, refresh } = state;
   if (!data) return <Notice onExit={props.onExit}>{error || "Opening your project…"}
     {error && <button className="ce-primary" disabled={busy} onClick={refresh}>Try again</button>}</Notice>;
   return <>
-    {reconnecting && <Notice>{error || "Reconnecting to Studio…"}
-      <button className="ce-primary" disabled={busy} onClick={refresh}>Try again</button></Notice>}
+    {(reconnecting || refreshing) && <Notice>{(reconnecting && error) || "Reconnecting to Studio…"}
+      {reconnecting && <button className="ce-primary" disabled={busy} onClick={refresh}>Try again</button>}</Notice>}
     <Activity mode={reconnecting ? "hidden" : "visible"}>
-      <Editor props={props} data={data} state={state} />
+      {/* Keep the running frame and gesture effects mounted across a normal
+          JWT refresh. Hide the prior owner's view until access is confirmed. */}
+      <div inert={refreshing} style={{ display: "contents", visibility: refreshing ? "hidden" : undefined }}>
+        <Editor props={props} data={data} state={state} />
+      </div>
     </Activity>
   </>;
 }
@@ -80,7 +84,7 @@ function Editor({ props, data, state }: { props: EditorProps; data: CloudRespons
   if (session.dismissed) return <Notice onExit={props.onExit}>Studio is paused for this task.
     <button className="ce-primary" disabled={busy} onClick={() => send({ action: "resume" })}>Reopen</button>{error}</Notice>;
 
-  if (player) return <LivePlay {...player} data={data} busy={busy} send={send} error={error}
+  if (player) return <LivePlay {...player} data={data} busy={busy} send={send} error={error} refreshing={state.refreshing}
     close={() => { closePlayer(); setComparing(false); setChange(undefined); }} />;
 
   const screen = session.scope === "screen" && !!session.selection;

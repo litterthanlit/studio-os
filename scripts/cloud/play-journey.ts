@@ -139,6 +139,10 @@ async function run() {
     let offline = false;
     let denied = 0;
     let dropCapture = false;
+    let releasePlay!: () => void;
+    const playGate = new Promise<void>(resolve => { releasePlay = resolve; });
+    let verifyOwner!: () => void;
+    const ownerGate = new Promise<void>(resolve => { verifyOwner = resolve; });
     page.on("pageerror", e => errors.push(e.message));
     await page.route("**/*", async r => {
       const url = new URL(r.request().url());
@@ -146,6 +150,8 @@ async function run() {
       if (url.pathname === "/cloud") return r.fulfill({ contentType: "text/html", body: html });
       if (url.pathname !== "/api/cloud") { traffic.push(url.pathname); return r.abort(); }
       const body = r.request().postDataJSON();
+      if (body.action === "play") await playGate;
+      if (body.action === "status" && r.request().headers().authorization === "Bearer renewed") await ownerGate;
       if (denied && body.action === "status") return r.fulfill({ status: denied, json: { error: "Access interrupted" } });
       if (offline && body.action === "status") {
         return r.fulfill({ status: 503, json: { error: "Connection lost during Play" } });
@@ -174,8 +180,21 @@ async function run() {
     const note = page.getByLabel("Note for your agent", { exact: true });
     const unsent = "Hold this thought until I compare the spacing.";
     await note.fill(unsent);
+    const firstPlay = page.waitForRequest(r => r.url().endsWith("/api/cloud") && r.postDataJSON().action === "play");
+    const nextStatus = (token: string) => page.waitForResponse(r => r.url().endsWith("/api/cloud") &&
+      r.request().headers().authorization === "Bearer " + token && r.request().postDataJSON().action === "status");
     await screen("cloud-play").click();
     if (!checkout) await screen("cloud-start-live").click();
+    await firstPlay;
+    const checked = nextStatus("renewed");
+    await page.evaluate("window.rotateToken('renewed')");
+    await page.getByText("Reconnecting to Studio…").waitFor();
+    assert(!await note.isVisible(), "the previous owner's draft must stay private");
+    verifyOwner();
+    await checked;
+    await note.waitFor();
+    assert.equal(await note.inputValue(), unsent);
+    releasePlay();
     await page.locator('[data-testid="live-player"][data-state="ready"]').waitFor();
     const mirror = await (await page.locator('iframe[title="Live layout"]').elementHandle())!.contentFrame();
     assert(mirror);
@@ -204,6 +223,11 @@ async function run() {
     assert.match(await screen("play-target").innerText(), /Headline size/);
     assert.equal(await size.inputValue(), "64");
     await page.mouse.down();
+    const rechecked = nextStatus("again");
+    await page.evaluate("window.rotateToken('again')");
+    await rechecked;
+    await screen("live-surface-drag").waitFor();
+    assert(!mirror.isDetached(), "a token refresh must preserve the live frame");
     await page.mouse.move(px + 95, py, { steps: 6 });
     await page.mouse.up();
     await mirror.waitForFunction(sel => parseFloat(getComputedStyle(document.querySelector(sel)!).fontSize) > 64, heading);
@@ -392,7 +416,7 @@ async function run() {
       assert.equal(JSON.parse(decodeURIComponent((await download.getAttribute("href"))!.split(",")[1])).values[1].value, 46);
       assert(await screen("live-apply").isDisabled());
       denied = 403;
-      await wake();
+      await page.evaluate("window.rotateToken('another-account')");
       await page.getByText("Access interrupted").waitFor();
       assert.equal(await screen("live-player").count(), 0);
     }

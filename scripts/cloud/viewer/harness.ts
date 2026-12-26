@@ -8,7 +8,9 @@ export async function viewerHtml(projectId: string, sessionId?: string): Promise
     stdin: {
       contents: `import { createRoot } from "react-dom/client";
         import { CloudEditor } from "./app/cloud/CloudEditor";
-        createRoot(document.getElementById("root")).render(<CloudEditor {...${JSON.stringify({ projectId, sessionId })}} />);`,
+        const root = createRoot(document.getElementById("root"));
+        window.rotateToken = token => root.render(<CloudEditor {...${JSON.stringify({ projectId, sessionId })}} token={token} />);
+        window.rotateToken();`,
       resolveDir: process.cwd(), loader: "tsx",
     },
     define: { "process.env.NODE_ENV": '"production"' }, external: ["/studio-os-mark.svg"],

@@ -20,6 +20,7 @@ type Props = {
   data: CloudResponse;
   error: string;
   busy: boolean;
+  refreshing?: boolean;
   send: Send;
   close: () => void;
 };
@@ -106,7 +107,7 @@ function Instrument({ program, tick, playing, draw, failed }: {
 
 // Local exploration is independent of request and poll latency. The owner
 // decides which settings to send. Captures always refer to runner pixels.
-export function LivePlay({ data, initial, live, error, busy, send, close, branchId }: Props) {
+export function LivePlay({ data, initial, live, error, busy, send, close, branchId, refreshing }: Props) {
   const { session } = data;
   const source = initial.options.find(o => o.id === initial.activeId)!;
   const activeId = branchId ?? initial.activeId;
@@ -356,7 +357,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
     } finally { setSaving(undefined); }
   }
   const handleKey = useEffectEvent((e: KeyboardEvent) => {
-      if (e.defaultPrevented || discard.current?.open || e.repeat || e.altKey || (e.target instanceof Element && e.target.closest("dialog")) ||
+      if (refreshing || e.defaultPrevented || discard.current?.open || e.repeat || e.altKey || (e.target instanceof Element && e.target.closest("dialog")) ||
           e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement ||
           (e.target instanceof HTMLInputElement && e.target.type !== "range")) return;
       if (e.metaKey || e.ctrlKey) {

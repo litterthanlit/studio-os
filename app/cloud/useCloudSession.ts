@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { LiveSurface, PlayResponse } from "@/lib/cloud/live";
 import type { CloudAction, CloudRequest, CloudResponse, CloudSession } from "@/lib/cloud/types";
 
@@ -83,6 +83,8 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
   // Keep the draft in this mount only. A refreshed credential must pass a
   // server-side owner check for this exact session before the UI can resume.
   const [verified, setVerified] = useState<{ token?: string }>();
+  const credential = useRef(token);
+  useLayoutEffect(() => { credential.current = token; }, [token]);
   const task = useRef("");
   const pendingSave = useRef<string | undefined>(undefined);
   const latest = useRef<CloudResponse | undefined>(undefined);
@@ -90,6 +92,9 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
   const generation = useRef(0);
 
   const update = useCallback(async (action?: CloudAction, revision?: number, poll = false) => {
+    // Pin each operation to the credential it began with. Refreshing a JWT
+    // must not tear down polling, abort Play or replay a foreground write.
+    const bearer = credential.current;
     if (foreground.current) {
       if (action?.action !== "cancel") return false;
       foreground.current.abort();
@@ -107,7 +112,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
       setPollError("");
     }
     const turn = generation.current;
-    const current = () => turn === generation.current;
+    const current = () => turn === generation.current && (!poll || bearer === credential.current);
     try {
       if (!id) task.current ||= crypto.randomUUID();
       const firstAction = action ?? (before ? { action: "status" } : id ? { action: "resume" } : {
@@ -117,7 +122,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
         ? firstAction.saveId : undefined;
       if (saveId) pendingSave.current = saveId;
       const read = (command: CloudAction, key?: string, version?: number) =>
-        request({ ...command, sessionId: key, projectId, revision: version }, token, controller.signal, poll ? cached : undefined);
+        request({ ...command, sessionId: key, projectId, revision: version }, bearer, controller.signal, poll ? cached : undefined);
       let result: PlayResponse;
       let conflict = "";
       try {
@@ -162,7 +167,8 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
         pendingSave.current = undefined;
         setError("");
       }
-      setVerified(previous => previous && previous.token === token ? previous : { token });
+      if (!cached || credential.current === bearer)
+        setVerified(previous => previous && previous.token === bearer ? previous : { token: bearer });
       if (poll) setPollError("");
       if (poll && result === cached) return true;
       // Runtime bytes are ephemeral. Even owner canvas callbacks only see
@@ -220,7 +226,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
         setPending(undefined);
       }
     }
-  }, [projectId, sessionId, token, opening]);
+  }, [projectId, sessionId, opening]);
 
   // A single, explicit build request can render up to three missing previews.
   // Stop on any conflict, failed render, cancellation, or unmount. Polling never
@@ -235,19 +241,49 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
     }
   }
 
+  const refreshing = !!data && !!verified && verified.token !== token;
+  const reconnecting = !!data && !verified;
   const notified = useRef<CloudResponse | undefined>(undefined);
   useEffect(() => {
-    if (data && notified.current !== data) {
+    if (data && !refreshing && !reconnecting && notified.current !== data) {
       notified.current = data;
       onSession?.(data);
     }
-  }, [data, onSession]);
+  }, [data, onSession, refreshing, reconnecting]);
 
   const invalidate = useCallback(() => {
     generation.current++;
     foreground.current?.abort();
     foreground.current = null;
   }, []);
+
+  useEffect(() => {
+    // Check access independently, even during a long render. A 204 verifies
+    // this owner and revision. Never replace the editor or replay the action.
+    const cached = latest.current;
+    if (!refreshing || !cached) return;
+    const controller = new AbortController();
+    const { sessionId, revision } = cached.session;
+    void request({ action: "status", projectId, sessionId, revision }, token, controller.signal, cached)
+      .then(() => {
+        if (!controller.signal.aborted) setVerified({ token });
+      })
+      .catch(e => {
+        if (controller.signal.aborted) return;
+        if (e instanceof RequestError && [403, 404].includes(e.status)) {
+          invalidate();
+          setPending(undefined);
+          setPlayer(undefined);
+          latest.current = undefined;
+          setData(undefined);
+          setError(e.message);
+        } else {
+          setVerified(undefined);
+          setPollError("Reconnecting to Studio. Your edits are still here.");
+        }
+      });
+    return () => controller.abort();
+  }, [refreshing, projectId, token, invalidate]);
 
   useEffect(() => {
     const start = setTimeout(() => void update(), 0);
@@ -285,7 +321,6 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
     };
   }, [update, invalidate]);
 
-  const reconnecting = !!data && (!verified || verified.token !== token);
-  return { data, player, closePlayer: () => setPlayer(undefined), pending, busy: !!pending, reconnecting,
+  return { data, player, closePlayer: () => setPlayer(undefined), pending, busy: !!pending, reconnecting, refreshing,
     error: error || pollError, buildPreviews, send: update, refresh: () => update(data ? { action: "status" } : undefined) };
 }

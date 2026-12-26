@@ -483,8 +483,13 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
         encodeURIComponent(JSON.stringify({ optionId: activeId, baseSha: initial.baseSha, queue }, null, 2))}>
         Download pending settings
       </a>
-      {!conflict && head.revision === session.revision &&
-        <button disabled={busy} onClick={() => { sent.current = undefined; setSettled(undefined); }}>Retry pending saves</button>}
+      {!conflict && <button disabled={busy || refreshing} onClick={() => {
+        // A failed render or a new sibling can advance the revision without
+        // changing this idea. Only an explicit retry can move the queue ahead.
+        sent.current = undefined;
+        setSettled(undefined);
+        setQueue(items => items.map(item => ({ ...item, revision: session.revision })));
+      }}>Retry pending saves</button>}
       <button disabled={busy} onClick={() => setQueue([])}>Discard pending saves</button>
     </div>}
     <div className="ce-body">

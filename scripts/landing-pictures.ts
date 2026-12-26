@@ -43,7 +43,7 @@ async function main() {
     await browser.close();
     close();
   }
-  console.log("Pictures saved to public/landing and public/og-image.png. Look at them before you commit.");
+  console.log("Pictures saved to public/landing and public/og-image.png. Look at them before you commit, and raise the number after og-image.png in app/layout.tsx.");
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

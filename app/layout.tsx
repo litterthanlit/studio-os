@@ -12,6 +12,9 @@ const title = "Studio OS · Build software, visually";
 const description =
   "Point at a part of the web app running on your computer and ask your coding agent for three ideas. Try them in place and keep the one that looks right.";
 
+// Other apps keep a link preview by its address. Raise the number when the picture changes, so they fetch it again.
+const preview = "/og-image.png?v=2";
+
 export const metadata: Metadata = {
   title: {
     default: "Studio OS",
@@ -38,7 +41,7 @@ export const metadata: Metadata = {
     siteName: "Studio OS",
     images: [
       {
-        url: "/og-image.png",
+        url: preview,
         width: 1200,
         height: 630,
         alt: "Build software, visually. With the coding agent you already love.",
@@ -49,7 +52,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title,
     description,
-    images: ["/og-image.png"],
+    images: [preview],
   },
 };
 

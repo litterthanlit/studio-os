@@ -51,8 +51,7 @@ export function PlayPoint({ point, view, size, labels, blocked, pin, clear, erro
     <div className={styles.marker} data-testid="play-point" aria-hidden
       style={{ left: left * 100 + "%", top: top * 100 + "%" }} />
     <div className={styles.tag + " ce-panel ce-row"} data-testid="play-target" style={{
-      left: "clamp(8px, calc(" + left * 100 + "% - 144px), 100% - 296px)",
-      top: "clamp(6px, calc(" + top * 100 + "% + " + (top > .55 ? "-77px" : "25px") + "), 100% - 54px)",
+      top: top > .5 ? 8 : undefined, bottom: top > .5 ? undefined : 8,
     }}>
       <span className="ce-cut" role="status" title={names || undefined}>{names || instant || "No nearby controls"}</span>
       {pin && <button className="ce-text-button" aria-label="Add note for agent" disabled={blocked}

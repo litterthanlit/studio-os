@@ -229,6 +229,15 @@ async function main() {
     const control = opened.session.options[0].controls.find((c) => c.label === "Spread")!;
     const slider = screen("cloud-control-" + control.id);
     await proveAdaptiveRuntime(page);
+    const desktop = page.viewportSize()!;
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const stage = (await screen("live-screen").boundingBox())!;
+    assert(stage.width * stage.height >= 1280 * 800 * .7, "Reserve most of the view for the live drawing");
+    assert.equal(await screen("live-player").getAttribute("data-editor-theme"), "dark");
+    assert.equal(opened.session.theme, "light", "The room adapts without changing the app theme");
+    assert.match((await slider.getAttribute("aria-valuetext"))!, /times the original/);
+    await shot("00-stage");
+    await page.setViewportSize(desktop);
     // The left disc's edge is local to Radius. A first drag should take it
     // directly, without a trip through the axes menu or a preliminary click.
     const pad = screen("live-surface-drag");
@@ -242,12 +251,15 @@ async function main() {
     const knob = screen("cloud-control-" + radius.id);
     assert(Number(await knob.inputValue()) > 0);
     assert.match(await screen("play-target").innerText(), /Radius/);
+    const tag = (await screen("play-target").boundingBox())!;
+    assert(Math.abs(tag.y + tag.height / 2 - py) > spot.height / 3, "Keep the tag away from the focused detail");
     await shot("00-focused");
     await page.getByRole("button", { name: "Undo adjustment" }).click();
     for (const cancel of ["escape", "visibility"]) {
       await page.mouse.move(px, py);
       await page.mouse.down();
       await page.mouse.move(px + 95, py, { steps: 5 });
+      assert(await screen("play-target").isHidden());
       if (cancel === "escape") await page.keyboard.press("Escape");
       else await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
       await page.mouse.up();

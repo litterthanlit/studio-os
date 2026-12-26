@@ -53,6 +53,27 @@ async function vite(input: RenderInput) {
         }
         requestAnimationFrame(paint);
       </script>`);
+    await writeFile(join(project, "loading.html"), `<!doctype html>
+      <main style="min-height:1800px"></main><script>
+        const main = document.querySelector("main");
+        const mode = location.search.slice(1);
+        function show() {
+          main.innerHTML = '<h1>Loaded</h1>';
+          const start = performance.now();
+          requestAnimationFrame(function tick(t) {
+            main.querySelector("h1").textContent = "Loaded " + (t - start);
+            requestAnimationFrame(tick);
+          });
+        }
+        if (mode === "ready") show();
+        if (mode === "empty") setTimeout(show, 2000);
+        if (mode === "busy") fetch("/slow-data").then(r => r.text()).then(show);
+        if (mode === "late") setTimeout(() => import("/slow-module.js").then(show), 1200);
+        if (mode === "header") {
+          main.textContent = "Loading";
+          setTimeout(() => fetch("/slow-data").then(r => r.text()).then(show), 300);
+        }
+      </script>`);
     // A single large clock jump skips chained timers and triggers GSAP's
     // lag smoothing. Compare all intros against their fully visible state.
     await copyFile(resolve("node_modules/gsap/dist/gsap.min.js"), join(project, "gsap.js"));
@@ -131,6 +152,16 @@ async function vite(input: RenderInput) {
     const server = await createServer({
       root: project, configFile: false, logLevel: "silent", cacheDir: join(temp, "deps"),
       server: { host: "127.0.0.1", port: 0 },
+      plugins: [{
+        name: "delayed-resources",
+        configureServer(vite) {
+          vite.middlewares.use((req, res, next) => {
+            if (req.url !== "/slow-data" && req.url !== "/slow-module.js") return next();
+            res.setHeader("Content-Type", "text/javascript");
+            setTimeout(() => res.end("export default 1"), 260);
+          });
+        },
+      }],
     });
     try {
       await server.listen();
@@ -167,6 +198,23 @@ async function vite(input: RenderInput) {
       assert.equal(await readFile(join(project, path), "utf8"), base);
       console.log("Warm Vite and Chromium, measured presses 0.99 → 0.97 → 0.94 → 0.99 (ms)", times);
       const art = { theme: "light", route: "/art.html", reducedMotion: false, adaptiveFrame: true };
+      const loading = (mode: string, warm: boolean, scrollY = 0) => capture(browser, origin, {
+        ...art, route: "/loading.html?" + mode, warm, scrollY, reducedMotion: true,
+      });
+      const ready = await loading("ready", true);
+      assert(ready.targets.some(t => t.label === "Loaded 1520"));
+      for (const warm of [false, true]) {
+        const busy = await loading("busy", warm);
+        assert(busy.image === ready.image, "Loading a blank screen must not advance the artwork");
+        for (const mode of ["header", "late"]) {
+          const loaded = await loading(mode, warm);
+          assert(loaded.targets.some(t => t.label.startsWith("Loaded ")), mode);
+        }
+      }
+      await assert.rejects(loading("empty", true), /App unavailable/);
+      const scrolled = await loading("ready", true, 10);
+      assert.equal(scrolled.scrollY, 10);
+      assert(scrolled.targets.some(t => t.label === "Loaded 1520"));
       const intro = { ...art, route: "/intro.html" };
       const reference = await capture(browser, origin, { ...intro, route: "/intro.html?done", adaptiveFrame: false });
       for (const mode of [{ warm: true }, { warm: false }, { frozenWebGL: true, reducedMotion: true }]) {
@@ -187,7 +235,15 @@ async function vite(input: RenderInput) {
           assert.fail(`Scripted intro mismatch ${JSON.stringify(mode)}. Changed rows: ${changed.join(", ")}`);
         }
       }
-      const tuned = await capture(browser, origin, { ...art, warm: true });
+      let firstImage = "";
+      const tuned = await capture(browser, origin, { ...art, warm: true }, async frame => {
+        assert.equal(frame.motion, undefined);
+        firstImage = frame.image;
+        return true;
+      });
+      assert(firstImage === tuned.image, "Deliver the actual PNG before optional sampling");
+      const still = await capture(browser, origin, { ...art, warm: true }, async () => false);
+      assert(still.image === tuned.image && !still.motion, "Keep the PNG when the clip budget runs out");
       assert(tuned.motion?.length, "The preview should continue to animate after capture");
       const rebuilt = await capture(browser, origin, art);
       assert(tuned.image === rebuilt.image, "Rebuilding seeded animation must reproduce the exact PNG");

@@ -86,7 +86,7 @@ function captureDigest(frame: CloudFrame) {
 
 // Bump whenever a warm runner or its last frame can no longer satisfy the
 // current capture contract. Expiring tickets still get their normal teardown.
-const captureVersion = "adaptive-frame-v4";
+const captureVersion = "adaptive-frame-v5";
 
 // Hash file bytes, not an option name, formatted selector or mutable control.
 // The first untouched starter and its original produce the same digest. Keep

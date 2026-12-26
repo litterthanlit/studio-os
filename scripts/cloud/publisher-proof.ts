@@ -71,6 +71,7 @@ function fakeGitHub() {
     wrongTree: false, wrongParent: false, wrongRef: false, wrongRepo: false, duplicate: false,
     truncated: false, extraChange: false, executable: false, ready: false, wrongBase: false,
     ambiguous: "" as "" | "branch" | "pull", close: false, invalidLink: false,
+    prBase: link.baseSha,
   };
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -86,15 +87,16 @@ function fakeGitHub() {
     if (method === "POST") state.writes.push(endpoint);
     const branch = { ref: "refs/heads/" + ref, object: { sha: commit, type: "commit" } };
     const repo = { id: link.repoId, full_name: link.repoKey };
+    const tip = state.stale ? "5".repeat(40) : link.baseSha;
     const pr = {
       number: 1, draft: !state.ready, state: state.close ? "closed" : "open",
       head: { sha: commit, ref: state.wrongRef ? "different" : ref, repo: state.wrongRepo ? { ...repo, id: 789 } : repo },
-      base: { sha: state.wrongBase ? commit : state.stale ? "5".repeat(40) : link.baseSha, ref: link.branch, repo },
+      base: { sha: state.wrongBase ? commit : state.prBase, ref: link.branch, repo },
       html_url: state.invalidLink ? "https://invalid.example/link" : expectedUrl,
     };
     switch (method + " " + endpoint) {
       case "GET /commits/" + link.branch:
-        return Response.json({ sha: state.stale ? "5".repeat(40) : link.baseSha });
+        return Response.json({ sha: tip });
       case "GET /git/commits/" + link.baseSha:
         return Response.json({ sha: link.baseSha, tree: { sha: baseTree } });
       case "GET /git/trees/" + baseTree:
@@ -143,6 +145,7 @@ function fakeGitHub() {
         assert.equal(data.head, ref);
         assert.equal(data.base, link.branch);
         state.createdPr = true;
+        state.prBase = pr.base.sha = tip;
         if (state.ambiguous === "pull") throw new Error("Response lost after creation");
         return Response.json(pr);
       default: throw new Error("Unexpected request " + method + " " + endpoint);
@@ -186,6 +189,11 @@ async function exercisePublisher() {
     await assert.rejects(send, /response lost/i);
     lost.stale = true;
     const originalWrites = lost.writes.slice();
+    assert.equal(lost.prBase, link.baseSha, "the draft remembers its creation base");
+    assert.equal(await send(), expectedUrl);
+    assert.deepEqual(lost.writes, originalWrites);
+    // A reply reporting the current base is also valid for this exact patch.
+    lost.prBase = "5".repeat(40);
     assert.equal(await send(), expectedUrl);
     assert.deepEqual(lost.writes, originalWrites);
     for (const field of ["wrongTree", "wrongParent", "close", "wrongRef", "wrongRepo", "invalidLink", "duplicate",

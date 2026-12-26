@@ -286,7 +286,9 @@ export function publisher(target: CloudLink): CloudServices["publish"] {
       pr.base.ref !== link.branch ||
       !pr.draft ||
       pr.head.sha !== commit.sha ||
-      pr.base.sha !== base ||
+      // On read-only recovery GitHub can still report the PR's creation
+      // base. Its parent and full patch have already been checked above.
+      (pr.base.sha !== base && !(recovering && pr.base.sha === link.baseSha)) ||
       pr.state !== "open"
     )
       throw new CloudError("Review the existing pull request before continuing.", 409);

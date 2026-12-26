@@ -213,12 +213,12 @@ export function DragSurface({ disabled, shaping, values, preview, commit, x, y, 
 
 // Mouse, touch and keyboard use the same momentary controls. Losing the
 // pointer, focus or the tab always releases a hold, including during Wander.
-function Hold({ kind, disabled, begin, end }: {
-  kind: "original" | "wander"; disabled: boolean; begin: () => void; end: () => void;
+export function Hold({ kind, label, disabled, begin, end }: {
+  kind: "original" | "wander" | "variation"; label?: string; disabled: boolean; begin: () => void; end: () => void;
 }) {
   const held = useRef<"key" | number | undefined>(undefined);
   const [pressed, setPressed] = useState(false);
-  const compare = kind === "original";
+  const compare = kind !== "wander";
   function release() {
     if (held.current === undefined) return;
     held.current = undefined;
@@ -238,7 +238,7 @@ function Hold({ kind, disabled, begin, end }: {
     };
   }, []);
   return <button className="ce-text-button" data-testid={"live-" + kind} disabled={disabled} aria-pressed={pressed}
-    title={compare ? "Hold to compare with the original" : "Hold to explore new settings. Release to keep them."}
+    title={label ? "Hold to preview " + label : compare ? "Hold to compare with the original" : "Hold to explore new settings. Release to keep them."}
     onContextMenu={e => e.preventDefault()}
     onPointerDown={e => {
       if (disabled || e.button !== 0 || held.current !== undefined) return;
@@ -257,7 +257,7 @@ function Hold({ kind, disabled, begin, end }: {
     onKeyUp={e => { if (held.current === "key" && (e.key === " " || e.key === "Enter")) release(); }}
     onBlur={release}>
     {compare ? <SplitSquareHorizontal size={15} /> : <Orbit size={15} />}
-    {compare ? "Original" : "Wander"}
+    {label ? "Hold idea" : compare ? "Original" : "Wander"}
   </button>;
 }
 

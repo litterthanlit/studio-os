@@ -1,13 +1,13 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Camera, Check, LoaderCircle, Pause, Play, Redo2, RotateCcw, Undo2 } from "lucide-react";
+import { ArrowLeft, Camera, Check, Pause, Play, Redo2, RotateCcw, Undo2 } from "lucide-react";
 import { LiveLayout, type LayoutRegion } from "@/lib/cloud/layout-live/LiveLayout";
 import type { InstrumentProgram } from "@/lib/cloud/instrument/types";
 import type { LiveSurface } from "@/lib/cloud/live";
 import { isPreviewView, type PreviewView } from "@/lib/cloud/preview-view";
 import type { CloudCapture, CloudOption, CloudResponse, CloudSession, CloudValue, PlayAnnotation, PlayFocus } from "@/lib/cloud/types";
-import { MomentStrip, quickName } from "./Captures";
+import { MomentStrip, quickName, type PlayMoment } from "./Captures";
 import { ModePicker, NavigationBar, NavigationSurface, useNavigation } from "./PreviewNavigation";
-import { AdaptiveActions, AdaptiveViewport, DragSurface, type Spot } from "./AdaptivePlay";
+import { AdaptiveActions, AdaptiveViewport, DragSurface, Hold, type Spot } from "./AdaptivePlay";
 import { axesFor, nearby, PlayPoint, sourcePoint } from "./PlayPoint";
 import { startInstrument, type LiveTick } from "./instrument-host";
 import { Slider, type Change } from "./Preview";
@@ -23,6 +23,11 @@ type Props = {
   refreshing?: boolean;
   send: Send;
   close: () => void;
+};
+
+type PendingSave = {
+  revision: number; saveId: string; name?: string; values: CloudValue[];
+  runtime?: { timeMs: number }; view?: PreviewView; focus: PlayFocus | null;
 };
 
 // Only recalling a capture moves the view with undo. Ordinary navigation
@@ -125,7 +130,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
     values: controls(source), timeMs: initial.runtime?.timeMs ?? program?.timeMs ?? 0,
   }));
   const [committed, markSaved] = useState(first);
-  const [unconfirmed, setUnconfirmed] = useState<{ id: string; tick: LiveTick; title?: string; pin: boolean }>();
+  const [unconfirmed, setUnconfirmed] = useState<{ id: string; tick: LiveTick; pin: boolean }>();
   const [history, setHistory] = useState<Adjustments>({ index: 0, items: [first] });
   const [comparison, setComparison] = useState<Comparison>();
   const point = history.items[history.index];
@@ -143,8 +148,11 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
   const [time, setTime] = useState<number>();
   const [name, setName] = useState("");
   const [last, setLast] = useState<string>();
-  const [savingTime, setSavingTime] = useState<number>();
-  const [saving, setSaving] = useState<"apply" | "capture" | "branch" | "pin">();
+  const [saving, setSaving] = useState<"apply" | "branch" | "pin">();
+  const [queue, setQueue] = useState<PendingSave[]>([]);
+  const [settled, setSettled] = useState<string>();
+  const sent = useRef<string>(undefined);
+  const head = queue[0];
   const [pinned, setPinned] = useState(false);
   const [leavingWithDraft, setLeavingWithDraft] = useState(false);
   const discard = useRef<HTMLDialogElement>(null);
@@ -162,15 +170,50 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
   // Advance only the saved baseline. The hand may already have moved again.
   if (sameSurface && unconfirmed && data.lastPlaySaveId === unconfirmed.id) {
     markSaved(unconfirmed.tick);
-    setLast(unconfirmed.title);
     setPinned(unconfirmed.pin);
     setUnconfirmed(undefined);
   }
+  // The next moment may only follow the receipt for its predecessor. A
+  // late poll can confirm a lost reply. Never retry a capture automatically.
+  if (head && sameSurface && data.lastPlaySaveId === head.saveId) {
+    markSaved({ values: head.values, timeMs: head.runtime?.timeMs ?? first.timeMs });
+    setLast(head.runtime ? head.name + " · " + seconds(head.runtime.timeMs) : head.name);
+    const saved = head.name && data.captures?.find(c => c.revision > head.revision && c.name === head.name);
+    if (saved && comparison?.id === head.saveId) setComparison({ ...comparison, id: saved.id });
+    // If another write followed a lost response, don't advance over it.
+    setQueue(queue.slice(1).map(item => ({ ...item, revision: saved ? saved.revision : head.revision })));
+  }
   const conflict = !sameSurface || (!saving && option && (!equal(controls(option), committed.values) ||
     (session.runtime?.timeMs ?? program?.timeMs ?? 0) !== committed.timeMs));
-  const blocked = busy || !!saving || !!conflict || !readyToPlay || showOriginal || session.status === "rendering";
-  const full = (data.captures?.length ?? 0) >= 12;
-  const freeze = saving === "apply" || saving === "branch";
+  const paused = !!head && (head.saveId === settled || !!conflict || head.revision !== session.revision);
+  const finishing = !!head && !paused && !queue.at(-1)?.name;
+  const pending = useMemo<PlayMoment[]>(() => queue.flatMap(({ name, saveId, runtime, values, view, focus }) => name ?
+    [{ name, id: saveId, runtime, values, view, focus: focus ?? undefined }] : []), [queue]);
+  const nextName = quickName(data, pending);
+  // Only siblings running the same discovered app can be auditioned in
+  // place. Edited code must go through its own checked render.
+  const [previewId, setPreviewId] = useState<string>();
+  const sibling = useMemo(() => adaptive && session.options.findLast(o =>
+    o.id !== activeId && data.adaptiveOptions?.includes(o.id) &&
+    o.controls.length === source.controls.length &&
+    o.controls.every((c, i) => c.id === source.controls[i].id) &&
+    JSON.stringify(o.edits) === JSON.stringify(source.edits)),
+    [adaptive, session.options, activeId, data.adaptiveOptions, source]);
+  const preview = sibling && sibling.id === previewId && !conflict ? controls(sibling) : undefined;
+  const blocked = !!preview || busy || !!head || !!saving || !!conflict || !readyToPlay || showOriginal || session.status === "rendering";
+  const canQueue = !preview && !!head && !paused && !finishing && readyToPlay && !showOriginal;
+  const full = (data.captures?.length ?? 0) + pending.length >= 12;
+  const freeze = !!preview || finishing || saving === "apply" || saving === "branch";
+  useEffect(() => {
+    if (!head || busy || refreshing || paused || sent.current === head.saveId) return;
+    const { revision, name, ...input } = head;
+    sent.current = input.saveId;
+    void send(name ? { action: "capture", name, ...input } : { action: "tune_many", ...input }, revision)
+      .then(ok => {
+        if (ok && !name) close();
+        else setSettled(input.saveId);
+      });
+  }, [head, busy, refreshing, paused, send, close]);
   const knobs = source.controls.filter(c => supported.includes(c.id));
   const axes = axesFor(knobs, focus);
   const target = focus?.point;
@@ -211,11 +254,11 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
   const selected = moments.find(item => item.id === comparison?.id);
 
   useEffect(() => {
-    if (!unsaved && !saving) return;
+    if (!unsaved && !saving && !head) return;
     function protect(e: BeforeUnloadEvent) { e.preventDefault(); e.returnValue = true; }
     window.addEventListener("beforeunload", protect);
     return () => window.removeEventListener("beforeunload", protect);
-  }, [unsaved, saving]);
+  }, [unsaved, saving, head]);
 
   function draw(tick: LiveTick) {
     const firstDraw = !readyToPlay;
@@ -260,8 +303,8 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
       setPlaying(false);
     }
   }
-  function recall(c?: CloudCapture) {
-    if (!canRecall || (c && (conflict || !moments.includes(c)))) return;
+  function recall(c?: PlayMoment) {
+    if (!canRecall || (c && (conflict || ![...moments, ...pending].includes(c)))) return;
     if (seekable) setPlaying(false);
     setTime(undefined);
     if (!c) {
@@ -312,7 +355,12 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
     setPlaying(!playing);
   }
   function back(saveDraft = false) {
-    if (busy || shaping) return;
+    if (shaping) return;
+    if (head) {
+      if (saveDraft && canQueue && !comparison) void save(false);
+      return;
+    }
+    if (busy) return;
     if (saveDraft && changed && !comparison?.dirty) return void save(false);
     if (unsaved) {
       setLeavingWithDraft(saveDraft && changed);
@@ -321,8 +369,8 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
     else close();
   }
   async function save(capture: boolean, annotation?: PlayAnnotation) {
-    if (blocked || (capture ? full : shaping || gesture)) return false;
-    if (!capture && !changed && !annotation) { close(); return true; }
+    if ((blocked && (!canQueue || annotation)) || (capture ? full : shaping || gesture)) return false;
+    if (!capture && !changed && !annotation && !head) { close(); return true; }
     // Latch the controls and a paused seek at the click. A slow GPU can
     // still be acknowledging the preceding values. Only a running clock
     // comes from the last displayed frame. Later gestures stay local.
@@ -335,29 +383,32 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
       ...(adaptive ? { view: nav.snapshot() } : {}),
       focus: focus && (nav.rotated || playing) ? { axes: focus.axes } : focus ?? null,
     };
-    const title = name.trim() || quickName(data);
     setLast(undefined);
-    setSavingTime(capture && seekable ? timeMs : undefined);
-    setSaving(capture ? "capture" : annotation ? "pin" : "apply");
     setPinned(false);
+    if (capture || head) {
+      // The settings are available immediately. Only the server can supply
+      // the checked image. An unnamed final entry means Save & exit.
+      const title = capture ? name.trim() || nextName : undefined;
+      setQueue(items => [...items, { ...input, revision: session.revision, name: title }]);
+      if (capture) setName("");
+      return true;
+    }
+    setSaving(annotation ? "pin" : "apply");
     try {
-      const ok = await send(capture ? { action: "capture", name: title, ...input }
-        : { action: "tune_many", annotation, ...input }, session.revision);
+      const ok = await send({ action: "tune_many", annotation, ...input }, session.revision);
       if (!ok) {
-        setUnconfirmed({ id: input.saveId, tick: { values: snapshot.values, timeMs },
-          title: capture ? title : undefined, pin: !!annotation });
+        setUnconfirmed({ id: input.saveId, tick: { values: snapshot.values, timeMs }, pin: !!annotation });
       } else {
         setUnconfirmed(undefined);
         markSaved({ values: snapshot.values, timeMs });
         if (annotation) setPinned(true);
-        else if (!capture) close();
-        else { setLast(seekable ? title + " · " + seconds(timeMs) : title); setName(""); }
+        else close();
       }
       return ok;
     } finally { setSaving(undefined); }
   }
   const handleKey = useEffectEvent((e: KeyboardEvent) => {
-      if (refreshing || e.defaultPrevented || discard.current?.open || e.repeat || e.altKey || (e.target instanceof Element && e.target.closest("dialog")) ||
+      if (preview || refreshing || e.defaultPrevented || discard.current?.open || e.repeat || e.altKey || (e.target instanceof Element && e.target.closest("dialog")) ||
           e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement ||
           (e.target instanceof HTMLInputElement && e.target.type !== "range")) return;
       if (e.metaKey || e.ctrlKey) {
@@ -370,8 +421,8 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
         e.preventDefault(); toggle();
       } else if (e.key === "Escape" && !(e.target instanceof HTMLInputElement)) {
         if (shaping) return;
-        if (target) setFocus(undefined);
-        else if (comparison) recall();
+        if (comparison) recall();
+        else if (target) setFocus(undefined);
         else back();
       }
   });
@@ -388,8 +439,11 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
     data-editor-theme={session.theme}>
     <header className="ce-header">
       <div className="ce-panel ce-row ce-player-title">
-        <button aria-label="Back to ideas" title="Back to ideas" disabled={busy || !!shaping} onClick={() => back()}><ArrowLeft size={16} /></button>
-        <span className="ce-cut" role="status">{newIdeas ? newIdeas + (newIdeas === 1 ? " new idea" : " new ideas") + " · Back to compare" : option?.title ?? source.title}</span>
+        <button aria-label="Back to ideas" title="Back to ideas" disabled={!!preview || busy || !!head || !!shaping} onClick={() => back()}><ArrowLeft size={16} /></button>
+        {sibling && <Hold kind="variation" label={sibling.title}
+          disabled={!readyToPlay || !!shaping || !!gesture || !!conflict || showOriginal || finishing || !!saving}
+          begin={() => setPreviewId(sibling.id)} end={() => setPreviewId(undefined)} />}
+        <span className="ce-cut" role="status">{preview ? sibling?.title : newIdeas ? newIdeas + (newIdeas === 1 ? " new idea" : " new ideas") + " · Back to compare" : option?.title ?? source.title}</span>
       </div>
       <div className="ce-panel ce-actions">
         <button title="Reset to opening values" aria-label="Reset to opening values"
@@ -399,10 +453,10 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
           onClick={() => change(history.index - 1)}><Undo2 size={16} /></button>
         <button title="Redo adjustment" aria-label="Redo adjustment" disabled={freeze || !!shaping || showOriginal || history.index === history.items.length - 1}
           onClick={() => change(history.index + 1)}><Redo2 size={16} /></button>
-        <button className="ce-primary" data-testid="live-apply" disabled={busy || !!shaping || showOriginal || (changed && blocked)}
-          title={changed ? "Save this idea in Studio and exit. Repository unchanged." : "Return to ideas"}
+        <button className="ce-primary" data-testid="live-apply" disabled={!!preview || !!shaping || showOriginal || (head ? !canQueue || !!comparison : busy || (changed && blocked))}
+          title={changed || head ? "Save this idea in Studio and exit. Repository unchanged." : "Return to ideas"}
           onClick={() => back(true)}>
-          {saving === "apply" ? "Applying…" : changed ? "Save & exit" : "Done"}
+          {finishing ? "Saving…" : saving === "apply" ? "Applying…" : changed || head ? "Save & exit" : "Done"}
         </button>
       </div>
     </header>
@@ -423,6 +477,21 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
           }}>Retry live view</button>
         </> : error}
     </div>}
+    {paused && <div role="alert" className="ce-alert ce-panel ce-row">
+      <span>Save paused. Check your saved moments before trying again.</span>
+      <a download="pending-settings.json" href={"data:application/json;charset=utf-8," +
+        encodeURIComponent(JSON.stringify({ optionId: activeId, baseSha: initial.baseSha, queue }, null, 2))}>
+        Download pending settings
+      </a>
+      {!conflict && <button disabled={busy || refreshing} onClick={() => {
+        // A failed render or a new sibling can advance the revision without
+        // changing this idea. Only an explicit retry can move the queue ahead.
+        sent.current = undefined;
+        setSettled(undefined);
+        setQueue(items => items.map(item => ({ ...item, revision: session.revision })));
+      }}>Retry pending saves</button>}
+      <button disabled={busy} onClick={() => setQueue([])}>Discard pending saves</button>
+    </div>}
     <div className="ce-body">
       <section className="ce-workspace" aria-label="Play">
         <div className="ce-caption ce-row">
@@ -438,7 +507,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
           <div className="ce-artboard ce-live-screen" data-testid="live-screen"
             style={adaptive ? { aspectRatio: size.width / size.height, width: "min(100%," + (100 * size.width / size.height) + "cqh)" } : undefined}>
             {live.kind === "adaptive" ?
-              <AdaptiveViewport key={attempt} cameraRef={nav.camera} tuneRef={tuneRef} transform={nav.transform} live={live} showOriginal={showOriginal} values={values} {...size}
+              <AdaptiveViewport key={attempt} cameraRef={nav.camera} tuneRef={tuneRef} transform={nav.transform} live={live} showOriginal={showOriginal} values={preview ?? values} {...size}
                 ready={() => ready("ready")} failed={stopped} />
               : live.kind === "layout" ? <LiveLayout key={attempt} regions={layoutRegions} layout={live.layout} values={values} onReady={ok => ready(ok ? "ready" : "error")} />
               : <Instrument key={attempt} program={live.program} tick={{ values, timeMs: clock }} playing={playing}
@@ -476,7 +545,8 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
           <output ref={readout} aria-live="off">{seconds(first.timeMs)}</output>
         </div>}
         {(sameSurface || comparison) && <div className="ce-quick-recall">
-          <MomentStrip items={moments} disabled={!canRecall} recall={recall}
+          <MomentStrip pending={pending} paused={paused} currentId={comparison?.id}
+            items={moments} disabled={!canRecall} recall={recall}
             comparing={!!comparison} selected={selected} branch={branch}
             branching={saving === "branch"} blocked={blocked} limit={session.options.length >= 24} />
         </div>}
@@ -493,16 +563,18 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
         </div>
         <div className="ce-stack ce-player-save">
           <div className="ce-row">
-            <input maxLength={64} placeholder={quickName(data)} value={name} onChange={e => setName(e.target.value)}
-              disabled={busy || full} aria-label="Moment name" />
-            <button className="ce-primary" data-testid="live-capture" disabled={blocked || full}
+            <input maxLength={64} placeholder={nextName} value={name} onChange={e => setName(e.target.value)}
+              disabled={(!canQueue && busy) || finishing || full} aria-label="Moment name" />
+            <button className="ce-primary" data-testid="live-capture" disabled={(blocked && !canQueue) || full}
               title="Save this draft and a moment in Studio (C). Repository unchanged." onClick={() => save(true)}>
-              {saving === "capture" ? <LoaderCircle size={15} /> : <Camera size={15} />} Capture
+              <Camera size={15} /> Capture
             </button>
           </div>
           <p role="status" className="ce-row">
-            {saving === "capture" ? (savingTime === undefined ? "Saving in the cloud. Keep playing."
-              : <>Saving {seconds(savingTime)}. Keep playing.</>)
+            {paused ? "Pending saves are still on this device."
+              : finishing ? "Finishing saves before leaving Play…"
+              : head ? (!head.runtime ? "Saving in the cloud. Keep playing."
+              : <>Saving {seconds(head.runtime.timeMs)}. Keep playing.</>)
               : saving === "pin" ? "Saving your note…"
               : pinned && target && !changed ? "Note saved. Ask your agent to explore this point."
               : saving === "branch" ? "Checking the saved image before making a copy…"

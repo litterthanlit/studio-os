@@ -62,6 +62,7 @@ async function vite(input: RenderInput) {
         <p id="delayed">Delayed</p><p id="chain">Chained</p>
         <p id="eased">Eased</p><p id="capped">Capped step</p>
         <p id="interval">Interval</p><p id="clock">Clock</p>
+        <p id="native">Native handoff</p>
       </main>
       <script src="/gsap.js"></script>
       <script>
@@ -79,6 +80,18 @@ async function vite(input: RenderInput) {
           fade(document.querySelector("p"));
           const byId = id => document.getElementById(id);
           for (const el of document.querySelectorAll("p[id]")) el.style.opacity = 0;
+          // Framer Motion releases the native effect, then writes the
+          // final style on a script frame after the finish event.
+          requestAnimationFrame(() => {
+            const el = byId("native");
+            const effect = el.animate({ opacity: [0, 1] }, { duration: 600, fill: "both" });
+            // Keep slow test machines from finishing it before capture.
+            effect.pause();
+            effect.onfinish = () => {
+              effect.cancel();
+              requestAnimationFrame(() => el.style.opacity = 1);
+            };
+          });
           gsap.to("#single", { opacity: 1, duration: .6 });
           gsap.timeline().to("#sequence", { opacity: .5, duration: .4 })
             .to("#sequence", { opacity: 1, duration: .4 });

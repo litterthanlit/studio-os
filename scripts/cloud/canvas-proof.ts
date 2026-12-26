@@ -92,7 +92,7 @@ async function proof() {
     "convex/react": "export const useConvexAuth=()=>({isLoading:false});",
     "@convex-dev/auth/react": 'export const useAuthToken=()=>"test-only";',
     "@/hooks/use-studio-projects":
-      'export const useStudioProjects=()=>({signedIn:true,projects:[{id:"brand",name:"Test App",convexProjectId:"project",source:"convex",cloudEligible:!location.search.includes("disabled")}]});',
+      'import {useState} from "react"; export const useStudioProjects=()=>{const [ready,set]=useState(!location.search.includes("disabled"));window.enableProject=()=>set(true);return {signedIn:true,projects:ready?[{id:"brand",name:"Test App",convexProjectId:"project",source:"convex",cloudEligible:true}]:[]}};',
     "@/lib/canvas/canvas-context":
       "export const useCanvas=()=>({savedCanvasLoaded:true,dispatch:event=>window.lastAction=event,state:{viewport:{zoom:0.5},items:[" +
       JSON.stringify(item) +
@@ -106,7 +106,7 @@ async function proof() {
     import {createRoot} from "react-dom/client";
     import {LiveScreens,LiveScreenRow,LiveCanvasStart,ScreenMenu,RedesignScreen} from "./app/canvas-v1/components/LiveScreens";
     createRoot(document.getElementById("root")).render(<LiveScreens projectId="brand"><div id="canvas">Saved canvas
-    <LiveCanvasStart>Local start</LiveCanvasStart><ScreenMenu/><RedesignScreen route="/work/shop"/><LiveScreenRow/></div></LiveScreens>);`,
+    <input aria-label="Local edit"/><LiveCanvasStart>Local start</LiveCanvasStart><ScreenMenu/><RedesignScreen route="/work/shop"/><LiveScreenRow/></div></LiveScreens>);`,
     },
     define: { "process.env.NODE_ENV": '"production"' },
     external: ["/studio-os-mark.svg"],
@@ -181,6 +181,8 @@ async function proof() {
       },
     };
     page.on("pageerror", (e) => errors.push(e.message));
+    let resolveDiscovery!: () => void;
+    const waitForDiscovery = new Promise<void>(resolve => { resolveDiscovery = resolve; });
     await page.route("**/*", async (r) => {
       const url = new URL(r.request().url());
       if (url.pathname === "/canvas")
@@ -193,6 +195,7 @@ async function proof() {
       const body = r.request().postDataJSON() as CloudRequest;
       assert.equal(body.projectId, "project");
       calls.push(body);
+      if (body.action === "discover") await waitForDiscovery;
       if (landing === "first" && body.action === "discover") return r.fulfill({ json: { recent: [] } });
       if (landing === "resume" && body.action === "status") return r.fulfill({ json: { session: saved.session } });
       if (arranging && body.action !== "discover")
@@ -211,8 +214,16 @@ async function proof() {
     assert.equal(calls.length, 0);
     await page.getByText("Local start").waitFor();
     assert.equal(await page.getByTestId("canvas-open-preview").count(), 0);
-    await page.goto(origin);
+    const localEdit = page.getByLabel("Local edit");
+    await localEdit.fill("in progress");
+    await page.evaluate(url => history.replaceState(null, "", url), origin);
+    await page.evaluate("window.enableProject()");
+    await page.getByText("Checking for a saved preview…").waitFor();
+    await page.getByText("Local start").waitFor();
+    assert.equal(await localEdit.inputValue(), "in progress");
+    resolveDiscovery();
     await page.getByTestId("canvas-screen-row").waitFor();
+    assert.equal(await localEdit.inputValue(), "in progress");
     assert.equal(await page.getByTestId("canvas-open-preview").count(), 0, "a saved preview replaces the start cue");
     await page.getByTestId("redesign-selected-screen").click();
     // The opening notice also offers Back. Wait for the session and URL
@@ -276,6 +287,14 @@ async function proof() {
     await handle.press("ArrowLeft");
     await page.getByRole("button", { name: "Tidy up" }).waitFor();
     assert.deepEqual(record.session.layout?.positions, [{ optionId: "Gold", x: card.x - 8, y: card.y }]);
+    assert(await handle.evaluate(e => e === document.activeElement));
+    const previousRevision = record.session.revision;
+    const moved = page.waitForResponse(r => r.url().endsWith("/api/cloud") && r.request().postDataJSON().action === "arrange");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    await moved;
+    assert.equal(record.session.revision, previousRevision + 1);
+    assert.deepEqual(record.session.layout?.positions, [{ optionId: "Gold", x: card.x - 24, y: card.y }]);
     await page.getByRole("button", { name: "Tidy up" }).click();
     await page.getByRole("button", { name: "Tidy up" }).waitFor({ state: "hidden" });
     assert.deepEqual(record.session.layout, { order: ["Blue", "Gold", "Green"] });
@@ -302,6 +321,7 @@ async function proof() {
       await page.getByText("Test App").waitFor();
       const start = page.getByRole("button", { name: mode === "first" ? "Open live preview" : "Resume preview" });
       await start.waitFor();
+      await page.getByText("Local start").waitFor();
       assert(calls.slice(before).every(b => b.action === "discover" || b.action === "status"));
       await start.click();
       await page.getByTestId("cloud-editor").waitFor();

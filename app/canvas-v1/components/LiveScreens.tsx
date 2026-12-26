@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { useAuthToken } from "@convex-dev/auth/react";
 import { ProjectWave } from "@/components/new-project/ProjectWave";
@@ -32,16 +32,11 @@ export function LiveScreens({ projectId, children }: { projectId: string; childr
   const { signedIn, projects } = useStudioProjects();
   const project = projects.find((p) => p.id === projectId || p.convexProjectId === projectId);
   const token = useAuthToken();
-  if (
-    !signedIn ||
-    !token ||
-    !project?.cloudEligible ||
-    !project.convexProjectId ||
-    project.source !== "convex"
-  )
-    return children;
+  const id = signedIn && token && project?.cloudEligible && project.source === "convex"
+    ? project.convexProjectId : undefined;
+  // Resolving eligibility must not remount the canvas underneath a local edit.
   return (
-    <BridgeProvider key={project.convexProjectId} id={project.convexProjectId} name={project.name} token={token}>
+    <BridgeProvider key={projectId} id={id ?? ""} name={project?.name ?? ""} token={token ?? ""}>
       {children}
     </BridgeProvider>
   );
@@ -59,6 +54,15 @@ function BridgeProvider({ id, name, token, children }: { id: string; name: strin
   const [layoutBusy, setLayoutBusy] = useState(false);
   const [layoutError, setLayoutError] = useState("");
   const [recent, setRecent] = useState<Recent[]>([]);
+  const [boundId, setBoundId] = useState(id);
+  if (boundId !== id) {
+    setBoundId(id);
+    setLatest(undefined);
+    setRecent([]);
+    setChecking(true);
+    setLayoutError("");
+    if (boundId) setLaunch(undefined);
+  }
 
   const [canvasKey, setCanvasKey] = useState(() =>
     typeof window !== "undefined" ? new URLSearchParams(location.search).get("screenSession") : undefined,
@@ -80,10 +84,11 @@ function BridgeProvider({ id, name, token, children }: { id: string; name: strin
     [id, token],
   );
   useEffect(() => {
-    if (launch) return;
+    if (!id || launch) return;
     const abort = new AbortController();
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(10_000)]);
     async function read(body: object) {
-      const result = await request(body, abort.signal);
+      const result = await request(body, signal);
       if (!result.ok) throw new Error("Session unavailable");
       return result.json();
     }
@@ -196,10 +201,10 @@ function BridgeProvider({ id, name, token, children }: { id: string; name: strin
     focus();
   }
   // Keep the project provider alive and remove canvas keyboard handlers during editing.
-  if (launch) return <Editor {...launch} projectId={id} onExit={exit} onSession={onSession} />;
+  if (id && launch) return <Editor {...launch} projectId={id} onExit={exit} onSession={onSession} />;
   return (
     <Context.Provider
-      value={{
+      value={!id ? undefined : {
         name,
         checking,
         latest,
@@ -223,28 +228,31 @@ function BridgeProvider({ id, name, token, children }: { id: string; name: strin
 
 /** The existing cloud boundary decides eligibility. An empty local canvas
  * can still have a saved live screen, which takes precedence over this cue. */
-export function LiveCanvasStart({ children }: { children: ReactNode }) {
+export function LiveCanvasStart({ children, localHint }: { children: ReactNode; localHint?: ReactNode }) {
   const live = useContext(Context);
-  if (!live) return children;
-  if (live.checking) return <p role="status" className="text-[13px] text-text-muted">Checking for a saved preview…</p>;
+  if (!live) return <>{localHint}{children}</>;
   if (live.latest && screenStrip(live.latest, [])) return null;
   const session = live.latest?.session;
   const resume = session && session.status !== "cancelled" && !session.dismissed;
   return (
     <div className="flex w-full flex-col items-center gap-3">
-      <div className="w-44"><ProjectWave identity={live.name} /></div>
-      <h2 className="max-w-full truncate text-[20px] font-medium text-text-primary">{live.name}</h2>
-      <p className="max-w-[280px] text-[13px] leading-relaxed text-text-secondary">
-        {resume ? "Continue where you left off." : "Preview your app in a private workspace. You’ll review the commands before it runs."}
-      </p>
-      <button
-        type="button"
-        data-testid="canvas-open-preview"
-        className="mt-1 flex min-h-11 items-center gap-2 rounded-[8px] bg-[var(--ed-ink)] px-4 text-[13px] font-medium text-[var(--ed-ink-text)] focus-visible:outline-2 focus-visible:outline-accent"
-        onClick={() => live.start(resume ? { sessionId: session.sessionId } : { initialRoute: "/", initialIntent: "Explore this app" })}
-      >
-        <Play size={14} aria-hidden="true" />{resume ? "Resume preview" : "Open live preview"}
-      </button>
+      {live.checking ? <p role="status" className="text-[13px] text-text-muted">Checking for a saved preview…</p> : <>
+        <div className="w-44"><ProjectWave identity={live.name} /></div>
+        <h2 className="max-w-full truncate text-[20px] font-medium text-text-primary">{live.name}</h2>
+        <p className="max-w-[280px] text-[13px] leading-relaxed text-text-secondary">
+          {resume ? "Continue where you left off." : "Preview your app in a private workspace. You’ll review the commands before it runs."}
+        </p>
+        <button
+          type="button"
+          data-testid="canvas-open-preview"
+          className="mt-1 flex min-h-11 items-center gap-2 rounded-[8px] bg-[var(--ed-ink)] px-4 text-[13px] font-medium text-[var(--ed-ink-text)] focus-visible:outline-2 focus-visible:outline-accent"
+          onClick={() => live.start(resume ? { sessionId: session.sessionId } : { initialRoute: "/", initialIntent: "Explore this app" })}
+        >
+          <Play size={14} aria-hidden="true" />{resume ? "Resume preview" : "Open live preview"}
+        </button>
+      </>}
+      <p className="text-[11px] text-text-muted">You can also paste or drop images here.</p>
+      {children}
     </div>
   );
 }
@@ -428,6 +436,25 @@ export function LiveScreenRow() {
   }>();
   const data = live?.latest;
   const row = data && screenStrip(data, state.items);
+  const [nudge, setNudge] = useState<{
+    id: string | null; session: string; revision: number; dx: number; dy: number;
+  }>();
+  const keys = nudge && nudge.session === data?.session.sessionId && nudge.revision === data.session.revision
+    ? nudge : undefined;
+  // Preview key repeats immediately and persist the burst as one undoable move.
+  const commitNudge = useEffectEvent(() => {
+    if (!keys || !live || live.layoutBusy) return;
+    const card = row?.cards.find(c => c.id === keys.id);
+    if (!card) return;
+    void live.arrange({ action: "arrange", change: { position: {
+      optionId: card.id, x: Math.round(card.x + keys.dx), y: Math.round(card.y + keys.dy),
+    } } }).finally(() => setNudge(undefined));
+  });
+  useEffect(() => {
+    if (!keys) return;
+    const timer = setTimeout(() => commitNudge(), 160);
+    return () => clearTimeout(timer);
+  }, [keys]);
   if (!data || !row || !live) return null;
   const locked = live.layoutBusy || data.session.status === "rendering";
   const editable = !data.session.draft && !data.session.approval;
@@ -488,13 +515,14 @@ export function LiveScreenRow() {
       </div>
       {row.cards.map((card) => {
         const moving = drag?.id === card.id && drag.revision === data.session.revision ? drag : undefined;
+        const offset = moving ?? (keys?.id === card.id ? keys : undefined);
         return (
           <div
             key={card.id ? "idea-" + card.id : "original"}
             className="pointer-events-auto absolute w-[480px]"
             style={{
-              left: card.x - row.x + (moving?.dx ?? 0),
-              top: card.y - row.y + (moving?.dy ?? 0),
+              left: card.x - row.x + (offset?.dx ?? 0),
+              top: card.y - row.y + (offset?.dy ?? 0),
               zIndex: moving ? 2 : undefined,
             }}
           >
@@ -528,7 +556,7 @@ export function LiveScreenRow() {
                 type="button"
                 aria-label={"Move " + card.title + " on canvas"}
                 title="Drag to move, or use the arrow keys"
-                disabled={locked}
+                aria-disabled={locked}
                 className="absolute bottom-0 left-0 flex size-8 touch-none cursor-grab items-center justify-center active:cursor-grabbing"
                 onKeyDown={(event) => {
                   const distance = event.shiftKey ? 64 : 8;
@@ -538,10 +566,12 @@ export function LiveScreenRow() {
                   if (!dx && !dy) return;
                   event.preventDefault();
                   event.stopPropagation();
-                  void move(card.id, card.x + dx, card.y + dy);
+                  if (locked || drag || (keys && keys.id !== card.id)) return;
+                  setNudge({ id: card.id, session: data.session.sessionId, revision: data.session.revision,
+                    dx: (keys?.dx ?? 0) + dx, dy: (keys?.dy ?? 0) + dy });
                 }}
                 onPointerDown={(event) => {
-                  if (!event.isPrimary || event.button !== 0 || drag) return;
+                  if (locked || keys || !event.isPrimary || event.button !== 0 || drag) return;
                   event.currentTarget.setPointerCapture(event.pointerId);
                   setDrag({
                     id: card.id,
@@ -565,7 +595,7 @@ export function LiveScreenRow() {
                 onPointerCancel={() => setDrag(undefined)}
                 onPointerUp={(event) => {
                   if (drag?.pointer !== event.pointerId) return;
-                  if (moving && (moving.dx || moving.dy)) {
+                  if (!locked && moving && (moving.dx || moving.dy)) {
                     void move(card.id, card.x + moving.dx, card.y + moving.dy).finally(() =>
                       setDrag(undefined),
                     );

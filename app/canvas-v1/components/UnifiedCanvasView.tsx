@@ -2275,7 +2275,7 @@ export function UnifiedCanvasView({
         !canvasTextPlace.drawRect && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6">
           <div className="pointer-events-auto flex w-full max-w-[360px] flex-col items-center text-center">
-            <LiveCanvasStart>
+            <LiveCanvasStart localHint={<>
               <p className="text-[13px] font-medium text-[var(--text-primary)]">
                 {state.variables?.repoVariableIds ? "No screens on this canvas" : "Drop references or connect a coding agent"}
               </p>
@@ -2286,6 +2286,7 @@ export function UnifiedCanvasView({
                   <>Paste or drop images to anchor taste, press <kbd className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1 font-mono text-[10px]">K</kbd> for Direction, or connect via MCP.</>
                 )}
               </p>
+            </>}>
               <div className="mt-3.5 flex items-center gap-2">
                 <button
                   type="button"

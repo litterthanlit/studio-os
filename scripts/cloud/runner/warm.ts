@@ -45,6 +45,25 @@ async function vite(input: RenderInput) {
         }
         requestAnimationFrame(paint);
       </script>`);
+    // One fade starts on load, the other only receives its start time on
+    // the first frame. Compare both against a fully visible reference.
+    await writeFile(join(project, "intro.html"), `<!doctype html>
+      <main><h1>Welcome</h1><p>Ready to explore</p></main>
+      <script>
+        if (!location.search) {
+          function fade(el, start) {
+            el.style.opacity = 0;
+            requestAnimationFrame(function tick(t) {
+              start ??= t;
+              const opacity = Math.min(1, (t - start) / 1200);
+              el.style.opacity = opacity;
+              if (opacity < 1) requestAnimationFrame(tick);
+            });
+          }
+          fade(document.querySelector("h1"), performance.now());
+          fade(document.querySelector("p"));
+        }
+      </script>`);
     const server = await createServer({
       root: project, configFile: false, logLevel: "silent", cacheDir: join(temp, "deps"),
       server: { host: "127.0.0.1", port: 0 },
@@ -84,6 +103,12 @@ async function vite(input: RenderInput) {
       assert.equal(await readFile(join(project, path), "utf8"), base);
       console.log("Warm Vite and Chromium, measured presses 0.99 → 0.97 → 0.94 → 0.99 (ms)", times);
       const art = { theme: "light", route: "/art.html", reducedMotion: false, adaptiveFrame: true };
+      const intro = { ...art, route: "/intro.html" };
+      const reference = await capture(browser, origin, { ...intro, route: "/intro.html?done", adaptiveFrame: false });
+      for (const warm of [true, false]) {
+        const saved = await capture(browser, origin, { ...intro, warm });
+        assert(saved.image === reference.image, "Adaptive capture must show the finished scripted intro");
+      }
       const tuned = await capture(browser, origin, { ...art, warm: true });
       assert(tuned.motion?.length, "The preview should continue to animate after capture");
       const rebuilt = await capture(browser, origin, art);

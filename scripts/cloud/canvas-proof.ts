@@ -158,7 +158,9 @@ async function proof() {
     const page = await browser.newPage();
     const calls: CloudRequest[] = [];
     const errors: string[] = [];
-    let granted = false;
+    let granted = false, changeHint = true;
+    const hint = "apps/test-app/src/field.js";
+    const command = "node node_modules/vite/bin/vite.js --host 127.0.0.1";
     let arranging = false;
     let landing: "first" | "resume" | "saved" = "saved";
     const options = ["Blue", "Green", "Gold"].map((id) => ({
@@ -223,10 +225,17 @@ async function proof() {
       const body = r.request().postDataJSON() as CloudRequest;
       assert.equal(body.projectId, "project");
       calls.push(body);
-      if (granted && body.action === "open") return r.fulfill({ json: { session: {
-        ...saved.session, rootPath: "apps/test-app", consented: false,
-        plan: { digest: "a".repeat(64), command: "start-command", install: "install-command" },
-      } } });
+      if (granted && body.action !== "discover") {
+        const rendered = body.action === "consent" || body.action === "select" || body.action === "discover_controls";
+        const selected = body.action === "select";
+        return r.fulfill({ json: { frame: rendered ? saved.frame : undefined, session: {
+          ...saved.session, rootPath: "apps/test-app", consented: rendered, revision: selected ? 13 : rendered ? 12 : 10,
+          status: selected ? "waiting_for_agent" : rendered ? "ready" : "consent",
+          selection: selected ? saved.session.selection : undefined, paths: selected ? [hint] : [], availablePaths: [hint],
+          suggestedDrawing: changeHint && rendered ? "other.js" : hint,
+          plan: { digest: "a".repeat(64), command, install: "install-command" },
+        } } });
+      }
       if (body.action === "discover") await waitForDiscovery;
       if (landing === "first" && body.action === "discover") return r.fulfill({ json: { recent: [] } });
       if (landing === "resume" && body.action === "status") return r.fulfill({ json: { session: saved.session } });
@@ -395,11 +404,25 @@ async function proof() {
     const commands = page.getByLabel("Startup commands");
     assert.equal(await commands.isVisible(), false);
     await page.getByText("View startup commands").click();
-    assert.equal(await commands.innerText(), "install-command\nstart-command");
+    assert.equal(await commands.innerText(), "install-command\n" + command);
     assert.deepEqual(await page.evaluate("window.sync"), { project: { id:"brand", convexProjectId:"project",
       linkedRepo:{source:"github",fullName:"sample/brand",rootPath:"apps/test-app",installationId:7,githubRepoId:8,defaultBranch:"main"} },
       github:{connected:true,configured:true,play:true} });
     assert.deepEqual(calls.slice(beforeSetup).filter(b => b.action !== "status").map(b => b.action), ["open"]);
+    const play = page.getByTestId("cloud-open-play");
+    await page.getByText(hint).waitFor();
+    await play.click();
+    await page.getByTestId("cloud-screen").waitFor();
+    assert.deepEqual(calls.slice(beforeSetup).filter(b => b.action !== "status").map(b => b.action), ["open", "consent"]);
+    changeHint = false;
+    await page.goto("https://studio.invalid/cloud?projectId=project&github=connected");
+    await page.getByRole("button", { name: "Re-sync & open Play" }).click();
+    const discovered = page.waitForResponse(r => r.url().endsWith("/api/cloud") && r.request().postDataJSON().action === "discover_controls");
+    await play.click();
+    await discovered;
+    const writes = calls.slice(beforeSetup).filter(b => b.action !== "status").slice(-3);
+    assert.deepEqual(writes.map(b => [b.action, b.revision]), [["consent",10],["select",12],["discover_controls",13]]);
+    assert(writes[1].action === "select" && writes[1].paths.length === 1 && writes[1].paths[0] === hint);
     assert.deepEqual(errors, []);
     console.log(
       "PASS canvas capture route → live screen → refresh → canvas ideas → same session. No implicit renders.",

@@ -28,7 +28,7 @@ export function ScreenPager({ frame, disabled, send }: { frame: CloudFrame; disa
   </div>;
 }
 
-export function Launch({ session, send, busy }: PanelProps) {
+export function Launch({ session, send, busy, openInPlay }: PanelProps & { openInPlay?: () => Promise<void> }) {
   const { plan, consented } = session;
   const launch = plan && !consented;
   const subject = session.route.startsWith("/_studio/scene/") ? "WebGL preset" :
@@ -47,9 +47,14 @@ export function Launch({ session, send, busy }: PanelProps) {
         <pre aria-label="Startup commands">{[plan.install, plan.command].filter(Boolean).join("\n")}</pre>
       </details>
     </>}
+    {openInPlay && <>
+      <p>Play also runs the app in an isolated frame on this device. Your connected agent can read
+        this screen and <strong>{session.suggestedDrawing}</strong>.</p>
+      <button className="ce-primary" data-testid="cloud-open-play" disabled={busy} onClick={openInPlay}>Open in Play</button>
+    </>}
     {launch
-      ? <button className="ce-primary" data-testid="cloud-consent" disabled={busy}
-          onClick={() => send({ action: "consent", digest: plan.digest })}>{plan.install ? "Install & run" : "Run app"}</button>
+      ? <button className={openInPlay ? "ce-text-button" : "ce-primary"} data-testid="cloud-consent" disabled={busy}
+          onClick={() => send({ action: "consent", digest: plan.digest })}>{openInPlay ? "Run preview only" : plan.install ? "Install & run" : "Run app"}</button>
       : <button className="ce-primary" disabled={busy}
           onClick={() => send({ action: consented ? "render" : "plan" })}>
           {consented ? "Rebuild preview" : "Check startup plan"}</button>}

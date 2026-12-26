@@ -90,7 +90,7 @@ const schema = z.discriminatedUnion("action", [
   }),
   z.strictObject({ ...base, action: z.literal("status"), observedError: z.boolean().optional() }),
   z.strictObject({ ...base, action: z.literal("resume"), pinId: id.optional() }),
-  z.strictObject({ ...base, action: z.enum(["plan", "render", "keep", "undo", "redo", "dismiss", "cancel"]) }),
+  z.strictObject({ ...base, action: z.enum(["plan", "render", "review_context", "keep", "undo", "redo", "dismiss", "cancel"]) }),
   z.strictObject({ ...base, action: z.literal("play"), confirmPath: path.optional() }),
   z.strictObject({ ...base, action: z.literal("discover_controls") }),
   z.strictObject({ ...base, action: z.literal("note"), text }),

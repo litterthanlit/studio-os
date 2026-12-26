@@ -97,6 +97,12 @@ async function proof() {
         polls++;
         return r.fulfill({ status: 204 });
       }
+      if (request.action === "review_context") {
+        assert.equal(request.revision, session.revision);
+        return r.fulfill({ json: { session, reviewContext: option.edits.map((_, i) => ({
+          line: 42 + i, ids: [option.controls[i].id], left: ".button {\n", right: "\n}",
+        })) } });
+      }
       if (!["resume", "status"].includes(request.action)) {
         writes.push(request);
         if (stale) {
@@ -217,7 +223,13 @@ async function proof() {
     await page.waitForTimeout(3600);
     assert.ok(polls > 0, "Passive status checks include revision");
     assert.equal(await page.getByRole("alert").count(), 0, "204 preserves latest frame and selection");
-    await page.getByTestId("cloud-keep").click();
+    await page.getByRole("button", { name: "Review changes" }).click();
+    const modal = page.getByRole("dialog");
+    await modal.getByText(/Line 43 · Tone 15°/).waitFor();
+    assert.equal(await modal.getByText("style.css", { exact: true }).count(), 1);
+    assert(await modal.getByRole("button", { name: "Keep editing" }).isEnabled());
+    assert(!writes.some(r => r.action === "approve"));
+    await page.keyboard.press("Escape");
     await page.getByTestId("cloud-review").click();
     assert.ok(await page.getByRole("dialog").isVisible());
     assert.match(await page.getByTestId("cloud-approve").innerText(), /run checks/);

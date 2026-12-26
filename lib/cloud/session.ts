@@ -73,6 +73,7 @@ function checkpoint(s: CloudSession, otherId?: string | null): Checkpoint {
     ...(other ? { other: { optionId: other.id, values: other.controls.map(c => c.value) } } : {}),
   };
 }
+const pressVersion = "two-axis-v1";
 function captureDigest(frame: CloudFrame) {
   return digest([
     frame.image,
@@ -94,7 +95,7 @@ const captureVersion = "timed-canvas-v1";
 function renderDigest(input: RenderInput, link: CloudLink, planDigest: string) {
   const hash = createHash("sha256").update(JSON.stringify([
     captureVersion, link, planDigest, input.rootPath, input.route, input.theme, input.reducedMotion,
-    input.scrollY ?? 0, input.runtime ?? null, input.pressSelector ?? null,
+    input.scrollY ?? 0, input.runtime ?? null, input.pressSelector ? [pressVersion, input.pressSelector] : null,
   ]));
   for (const path of Object.keys(input.files).sort()) {
     const bytes = input.files[path];
@@ -942,7 +943,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   // Take it out of circulation before reattaching. Racing requests must win
   // the revision CAS below before they may even contact the sandbox.
   const warm = !adaptivePlay && !isApproval && !candidate.draft && services.runner.canReuse;
-  const scope = digest([captureVersion, s.projectId, s.sessionId, link, s.plan.digest]);
+  const scope = digest([captureVersion, pressVersion, s.projectId, s.sessionId, link, s.plan.digest]);
   const previous = record.previewTicket;
   const ticket = previous && warm && warm(previous, scope) ? previous : undefined;
   delete record.previewTicket;

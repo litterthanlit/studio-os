@@ -6,6 +6,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
+import { mock } from "node:test";
 import { promisify } from "node:util";
 import type { Sandbox } from "@vercel/sandbox";
 import sharp from "sharp";
@@ -52,6 +53,58 @@ async function vite(input: RenderInput) {
           requestAnimationFrame(paint);
         }
         requestAnimationFrame(paint);
+      </script>`);
+    await writeFile(join(project, "loading.html"), `<!doctype html>
+      <main style="min-height:1800px"></main><script>
+        const main = document.querySelector("main");
+        const mode = location.search.slice(1);
+        function show() {
+          main.innerHTML = '<h1>Loaded</h1>';
+          const start = performance.now();
+          requestAnimationFrame(function tick(t) {
+            main.querySelector("h1").textContent = "Loaded " + (t - start);
+            requestAnimationFrame(tick);
+          });
+        }
+        if (mode === "ready") show();
+        if (mode === "worker") {
+          const worker = new Worker(URL.createObjectURL(new Blob(["postMessage('ready')"])));
+          worker.onmessage = show;
+        }
+        if (mode === "empty") setTimeout(show, 2000);
+        if (mode === "busy") fetch("/slow-data").then(r => r.text()).then(show);
+        if (mode === "late") setTimeout(() => import("/slow-module.js").then(show), 1200);
+        if (mode === "header" || mode === "boundary") {
+          main.textContent = "Loading";
+          setTimeout(() => fetch("/slow-data").then(r => r.text()).then(show), mode === "boundary" ? 330 : 300);
+        }
+        if (mode === "last") {
+          main.textContent = "Loading";
+          setTimeout(() => fetch("/slow-data").then(r => r.text()).then(show), 1515);
+        }
+        if (mode === "reveal") {
+          main.innerHTML = '<h1 style="position:absolute;top:1250px;margin:0;opacity:0;border-left:20px solid black">Heading</h1>';
+          const heading = main.firstChild;
+          new IntersectionObserver(([entry], observer) => {
+            if (!entry.isIntersecting) return;
+            observer.disconnect();
+            const start = performance.now();
+            requestAnimationFrame(function fade(t) {
+              heading.style.opacity = Math.min(1, (t - start) / 600);
+              if (t - start < 600) requestAnimationFrame(fade);
+            });
+          }).observe(heading);
+        }
+      </script>`);
+    await writeFile(join(project, "step.html"), `<!doctype html>
+      <body style="margin:0"><canvas width="640" height="180"></canvas><script>
+        const ctx = document.querySelector("canvas").getContext("2d");
+        let x = 0;
+        requestAnimationFrame(function draw() {
+          ctx.clearRect(0,0,640,180);
+          ctx.fillRect(x += 4,0,24,180);
+          requestAnimationFrame(draw);
+        });
       </script>`);
     // A single large clock jump skips chained timers and triggers GSAP's
     // lag smoothing. Compare all intros against their fully visible state.
@@ -131,6 +184,16 @@ async function vite(input: RenderInput) {
     const server = await createServer({
       root: project, configFile: false, logLevel: "silent", cacheDir: join(temp, "deps"),
       server: { host: "127.0.0.1", port: 0 },
+      plugins: [{
+        name: "delayed-resources",
+        configureServer(vite) {
+          vite.middlewares.use((req, res, next) => {
+            if (req.url !== "/slow-data" && req.url !== "/slow-module.js") return next();
+            res.setHeader("Content-Type", "text/javascript");
+            setTimeout(() => res.end("export default 1"), 260);
+          });
+        },
+      }],
     });
     try {
       await server.listen();
@@ -167,6 +230,34 @@ async function vite(input: RenderInput) {
       assert.equal(await readFile(join(project, path), "utf8"), base);
       console.log("Warm Vite and Chromium, measured presses 0.99 → 0.97 → 0.94 → 0.99 (ms)", times);
       const art = { theme: "light", route: "/art.html", reducedMotion: false, adaptiveFrame: true };
+      const loading = (mode: string, warm: boolean, scrollY = 0) => capture(browser, origin, {
+        ...art, route: "/loading.html?" + mode, warm, scrollY, reducedMotion: true,
+      });
+      const ready = await loading("ready", true);
+      assert(ready.targets.some(t => t.label === "Loaded 1520"));
+      for (const warm of [false, true]) {
+        const revealed = await loading("reveal", warm, 1000);
+        assert.equal(revealed.scrollY, 1000);
+        const heading = revealed.targets.find(t => t.label === "Heading");
+        assert(heading);
+        // An invisible heading is still a hit target. Measure its solid black border.
+        const edge = await sharp(Buffer.from(revealed.image.split(",")[1], "base64"))
+          .extract({ left: Math.floor(heading.x) + 5, top: Math.floor(heading.y) + 5, width: 1, height: 1 })
+          .greyscale().raw().toBuffer();
+        assert.equal(edge[0], 0, "Scroll-triggered heading must be fully visible");
+        const busy = await loading("busy", warm);
+        assert(busy.image === ready.image, "Loading a blank screen must not advance the artwork");
+        for (const mode of ["worker", "header", "boundary", "late", "last"]) {
+          const loaded = await loading(mode, warm);
+          assert(loaded.targets.some(t => mode === "last" ? t.label === "Loaded" : t.label.startsWith("Loaded ")), mode);
+          if (mode === "header" || mode === "boundary")
+            assert(loaded.targets.some(t => t.label === "Loaded 1184"), "Start on the same clock step");
+        }
+      }
+      await assert.rejects(loading("empty", true), /App unavailable/);
+      const scrolled = await loading("ready", true, 10);
+      assert.equal(scrolled.scrollY, 10);
+      assert(scrolled.targets.some(t => t.label === "Loaded 1520"));
       const intro = { ...art, route: "/intro.html" };
       const reference = await capture(browser, origin, { ...intro, route: "/intro.html?done", adaptiveFrame: false });
       for (const mode of [{ warm: true }, { warm: false }, { frozenWebGL: true, reducedMotion: true }]) {
@@ -187,8 +278,25 @@ async function vite(input: RenderInput) {
           assert.fail(`Scripted intro mismatch ${JSON.stringify(mode)}. Changed rows: ${changed.join(", ")}`);
         }
       }
-      const tuned = await capture(browser, origin, { ...art, warm: true });
+      let firstImage = "";
+      const tuned = await capture(browser, origin, { ...art, warm: true }, async frame => {
+        assert.equal(frame.motion, undefined);
+        firstImage = frame.image;
+        return true;
+      });
+      assert(firstImage === tuned.image, "Deliver the actual PNG before optional sampling");
+      const still = await capture(browser, origin, { ...art, warm: true }, async () => false);
+      assert(still.image === tuned.image && !still.motion, "Keep the PNG when the clip budget runs out");
       assert(tuned.motion?.length, "The preview should continue to animate after capture");
+      const step = await capture(browser, origin, { ...art, route: "/step.html", warm: true });
+      assert(step.motion && step.motion.length >= 3);
+      for (const { ms, image } of step.motion) {
+        const { data, info } = await sharp(Buffer.from(image.split(",")[1], "base64"))
+          .greyscale().raw().toBuffer({ resolveWithObject: true });
+        const left = data.subarray(20 * info.width, 21 * info.width).findIndex(value => value < 100);
+        // 95 intro frames, then 4 pixels every 16 ms. JPEGs are half resolution.
+        assert.equal(left * 2, 380 + ms / 4, "Motion must advance every frame at the advertised speed");
+      }
       const rebuilt = await capture(browser, origin, art);
       assert(tuned.image === rebuilt.image, "Rebuilding seeded animation must reproduce the exact PNG");
       const late = await capture(browser, origin, { ...art, route: "/art.html?late", warm: true });
@@ -213,6 +321,7 @@ async function transport(input: RenderInput, frame: CloudFrame) {
   let starts = 0, installs = 0, servers = 0, stops = 0, gets = 0;
   let lookupSignal: AbortSignal | undefined;
   let warm = false;
+  let response: unknown = frame;
   const session = {
     sessionId: "vm-123", status: "running", routes: [] as string[],
     networkPolicy: { allow: ["registry.npmjs.org"] } as unknown,
@@ -243,15 +352,22 @@ async function transport(input: RenderInput, frame: CloudFrame) {
         assert(job.cwd.endsWith("/project"));
         updated.push(job.args.slice(refresh + 1));
       }
-      return { wait: async () => ({ exitCode: 0 }) };
+      return { wait: async ({signal}: {signal: AbortSignal}) => {
+        signal.throwIfAborted();
+        return { exitCode: 0 };
+      } };
     },
     async readFile({path}: {path: string}) {
       assert.equal(path, responses.at(-1));
-      return Readable.from([Buffer.from(JSON.stringify(frame))]);
+      return Readable.from([Buffer.from(JSON.stringify(response))]);
     },
   };
   const vm = { name: "test-vm", persistent: false, currentSession: () => session, stop: session.stop } as unknown as Sandbox;
-  const create = async () => { starts++; return vm; };
+  const create = async () => {
+    starts++;
+    session.networkPolicy = { allow: ["registry.npmjs.org"] };
+    return vm;
+  };
   const get = async ({name, resume, signal}: {name: string; resume: boolean; signal: AbortSignal}) => {
     lookupSignal = signal;
     assert.equal(name, "test-vm");
@@ -294,6 +410,23 @@ async function transport(input: RenderInput, frame: CloudFrame) {
   await pool.release(ticket);
   assert.deepEqual([starts, stops], [1, 1]);
   console.log("One VM and dev server, four frames. Scope, network, expiry, reset and shutdown checks passed.");
+
+  // The trusted launcher finished writing the PNG but failed to exit in time.
+  warm = false;
+  const collect = () => runIsolated({ ...input, pressSelector: undefined, reducedMotion: false }, create, {
+    pool, edit: { scope, paths: [], retain: () => assert.fail("Never reuse a stalled runner") },
+  });
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const clock = mock.method(AbortSignal, "timeout", (ms: number) =>
+    ms === 64_000 ? AbortSignal.abort(new DOMException("Clip deadline", "TimeoutError")) : timeout(ms));
+  try {
+    assert.equal((await collect()).image, frame.image);
+    response = { image: "partial" };
+    await assert.rejects(collect(), /did not render/);
+    assert.equal(stops, 3, "Stop the stalled VM even when the frame is valid");
+  } finally {
+    clock.mock.restore();
+  }
 }
 
 export async function verifyWarmRunner() {

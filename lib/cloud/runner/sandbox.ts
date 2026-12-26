@@ -196,6 +196,8 @@ export async function runIsolated(
   if (editing?.edit.ticket && !previous) throw new CloudError("Preview expired. Retry to restart.", 409);
   const started = Date.now();
   let retain = false;
+  let clipDeadline: AbortSignal | undefined;
+  let recoveringStill = false;
   const suffix = editing ? "-" + randomBytes(16).toString("hex") : "";
   let reason = "Private preview is unavailable.";
   try {
@@ -223,7 +225,16 @@ export async function runIsolated(
         env: { NEXT_TELEMETRY_DISABLED: "1", ...(cwd === tools ? { TMPDIR: tools } : {}) },
       });
       if (detach) return;
-      const { exitCode } = await job.wait({ signal });
+      const wait = clipDeadline ? AbortSignal.any([signal, clipDeadline]) : signal;
+      const done = await job.wait({ signal: wait }).catch(error => {
+        // Only our clip deadline may fall back to the private frame file.
+        // Cancellation and unrelated command failures must still fail closed.
+        if (!clipDeadline?.aborted || signal.aborted) throw error;
+        recoveringStill = true;
+        return null;
+      });
+      if (!done) return;
+      const { exitCode } = done;
       if (exitCode === 65 && adaptive && args.includes(home + "/adaptive-build.mjs")) throw playbackTooLarge();
       if (exitCode !== 0) throw new Error();
     }
@@ -358,6 +369,10 @@ export async function runIsolated(
       ? "Could not capture this playhead. After drawing, set data-studio-time-ms on the full-screen canvas to the requested time."
       : "The app did not render. Check the route and whether it requires login, environment variables or external services.";
     if (adaptive) reason = "The app did not render or its live controls could not be checked in time.";
+    // Leave time to collect a completed PNG if optional sampling or browser
+    // shutdown stalls. Read and validate this request's result as usual.
+    if (!adaptive && !layout && !input.runtime && !pressSelector && !reducedMotion)
+      clipDeadline = AbortSignal.timeout(64_000);
     await run("node", suffix ? ["launch.mjs", suffix] : ["launch.mjs"], tools);
     const raw = await readResult(session, signal, suffix, layout, adaptive);
     if (adaptive) {
@@ -374,7 +389,7 @@ export async function runIsolated(
       throw new Error();
     }
     signal.throwIfAborted();
-    if (editing && vm.name && session.sessionId) {
+    if (!recoveringStill && editing && vm.name && session.sessionId) {
       const expiresAt = previous ? previous.expiresAt : started + wallTime;
       if (expiresAt > Date.now() + 20_000) {
         editing.edit.retain(editing.pool.seal({

@@ -45,6 +45,8 @@ Return to the canvas to compare rendered ideas. The previews belong to the owner
 
 ## What the preview covers
 
+Play saves a picture at **1,520 ms** of animation time for apps with discovered controls. Loading data and code can pause that clock. Longer scripted intros may still be fading in. If the screen stays empty or requests stall, retry the capture. A motion preview is optional and may be omitted on slow renders.
+
 - A screen can span several 1280 × 800 viewports, up to 40,000 pixels down. Compare the same route, scroll position, theme and motion setting. Approval checks the active viewport. Other sizes, offscreen elements and application behavior need separate tests.
 - A session holds up to six preview thumbnails within its byte budget. The owner can build up to three missing previews in sequence. A whole-screen proposal can use up to eight confirmed files, eight exact replacements and eight numeric controls. Discovered Play controls use a separate path.
 - The private browser doesn't inherit your app sign-in. For a state only you can reach, use the [local helper](../packages/connect/README.md#show-your-running-app-to-studio) or bring a screenshot to the canvas. A screenshot is a visual reference and has no live controls.

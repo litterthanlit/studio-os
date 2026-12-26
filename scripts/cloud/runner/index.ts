@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { launchBrowser } from "./browser";
 import { capture } from "../../../lib/cloud/runner/capture.mjs";
+import { previewRuntime } from "../../../lib/cloud/runner/plan";
 import type { CloudOption, CloudRunner, RenderInput } from "../../../lib/cloud/types";
 
 type App = "vite" | "next";
@@ -89,7 +90,7 @@ async function trustedFiles(input: RenderInput) {
     }
     throw new Error("Not an offline fixture");
   }
-  return { name, files };
+  return { name, files } as const;
 }
 
 async function freePort() {
@@ -105,61 +106,83 @@ export const fixtureRunner: CloudRunner = {
   async render(input) {
     input.signal?.throwIfAborted();
     const { name, files } = await trustedFiles(input);
-    const port = await freePort();
-    const root = await mkdtemp(join(tmpdir(), "studio-cloud-"));
-    const deps = resolve("node_modules");
-    try {
-      for (const [path, bytes] of Object.entries(files)) {
-        await mkdir(join(root, dirname(path)), { recursive: true });
-        await writeFile(join(root, path), bytes);
-      }
-      await symlink(deps, join(root, "node_modules"), "dir");
-      const args =
-        name === "vite"
-          ? [join(deps, "vite/bin/vite.js"), "--host", "127.0.0.1", "--strictPort", "--port", port]
-          : [join(deps, "next/dist/bin/next"), "dev", "--webpack", "-H", "127.0.0.1", "-p", port];
-      const app = spawn(process.execPath, args, {
-        cwd: root,
-        detached: true,
-        stdio: "ignore",
-        env: {
-          NODE_ENV: "development",
-          PATH: process.env.PATH,
-          HOME: root,
-          NEXT_TELEMETRY_DISABLED: "1",
-          CI: "1",
-        },
-      });
-      const stop = () => {
-        if (app.pid)
-          try {
-            process.kill(-app.pid, "SIGKILL");
-          } catch {
-            /* exited */
-          }
-      };
-      try {
-        const browser = await launchBrowser();
-        const abort = () => {
-          stop();
-          void browser.close();
-        };
-        input.signal?.addEventListener("abort", abort, { once: true });
-        try {
-          input.signal?.throwIfAborted();
-          return await capture(browser, "http://127.0.0.1:" + port, {
-            ...input,
-            pressSelector: input.pressSelector,
-          });
-        } finally {
-          input.signal?.removeEventListener("abort", abort);
-          await browser.close();
-        }
-      } finally {
-        stop();
-      }
-    } finally {
-      await rm(root, { recursive: true, force: true, maxRetries: 3 });
-    }
+    return renderFixture(name, { ...input, files });
   },
 };
+
+// Only these fixed fixture bytes can exercise a non-root page locally.
+export async function renderPayScreen(name: App, configured: boolean) {
+  const input = await loadFixture(name);
+  const { files } = input;
+  if (name === "vite") {
+    files["index.html"] = Buffer.from(`<!doctype html><h1></h1><script type="module">
+      document.querySelector("h1").textContent = location.pathname === import.meta.env.BASE_URL + "pay" ? "Pay" : "Home"
+    </script>`);
+    if (configured) files["vite.config.mjs"] = Buffer.from('import { defineConfig } from "vite"; export default defineConfig({ base: "/repo/" });');
+  } else {
+    files["pages/pay.jsx"] = Buffer.from('export default function Pay() { return <h1>Pay</h1> }');
+    if (configured) files["next.config.mjs"] = Buffer.from('const config = { devIndicators: false, basePath: "/repo" }; export default config;');
+  }
+  const { route } = previewRuntime(files, "", "/pay");
+  return renderFixture(name, { ...input, route });
+}
+
+async function renderFixture(name: App, input: RenderInput) {
+  const { files } = input;
+  const port = await freePort();
+  const root = await mkdtemp(join(tmpdir(), "studio-cloud-"));
+  const deps = resolve("node_modules");
+  try {
+    for (const [path, bytes] of Object.entries(files)) {
+      await mkdir(join(root, dirname(path)), { recursive: true });
+      await writeFile(join(root, path), bytes);
+    }
+    await symlink(deps, join(root, "node_modules"), "dir");
+    const args =
+      name === "vite"
+        ? [join(deps, "vite/bin/vite.js"), "--host", "127.0.0.1", "--strictPort", "--port", port]
+        : [join(deps, "next/dist/bin/next"), "dev", "--webpack", "-H", "127.0.0.1", "-p", port];
+    const app = spawn(process.execPath, args, {
+      cwd: root,
+      detached: true,
+      stdio: "ignore",
+      env: {
+        NODE_ENV: "development",
+        PATH: process.env.PATH,
+        HOME: root,
+        NEXT_TELEMETRY_DISABLED: "1",
+        CI: "1",
+      },
+    });
+    const stop = () => {
+      if (app.pid)
+        try {
+          process.kill(-app.pid, "SIGKILL");
+        } catch {
+          /* exited */
+        }
+    };
+    try {
+      const browser = await launchBrowser();
+      const abort = () => {
+        stop();
+        void browser.close();
+      };
+      input.signal?.addEventListener("abort", abort, { once: true });
+      try {
+        input.signal?.throwIfAborted();
+        return await capture(browser, "http://127.0.0.1:" + port, {
+          ...input,
+          pressSelector: input.pressSelector,
+        });
+      } finally {
+        input.signal?.removeEventListener("abort", abort);
+        await browser.close();
+      }
+    } finally {
+      stop();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+}

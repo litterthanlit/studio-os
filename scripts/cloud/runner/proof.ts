@@ -7,11 +7,12 @@ import { unpack } from "../../../lib/cloud/github";
 import type { Sandbox } from "@vercel/sandbox";
 import { applyEdits, editable, exactEdits } from "../../../lib/cloud/edits";
 import { preparePlan } from "../../../lib/cloud/runner";
+import { previewRuntime } from "../../../lib/cloud/runner/plan";
 import { runIsolated, sanitizeFrame } from "../../../lib/cloud/runner/sandbox";
 import { capture } from "../../../lib/cloud/runner/capture.mjs";
 import { launchBrowser } from "./browser";
 import type { CloudFrame, RenderInput } from "../../../lib/cloud/types";
-import { fixtureRunner, loadFixture, sampleOptions, sampleRefinement } from "./index";
+import { fixtureRunner, loadFixture, renderPayScreen, sampleOptions, sampleRefinement } from "./index";
 import { verifyWarmRunner } from "./warm";
 
 async function transport(input: RenderInput, fixture: CloudFrame) {
@@ -238,7 +239,41 @@ async function longPage(input: RenderInput) {
   }
 }
 
+async function basePaths() {
+  for (const name of ["vite", "next"] as const) {
+    // Both deployments exposed /repo/pay, but only one dev server mounts /repo.
+    for (const configured of [false, true]) {
+      const frame = await renderPayScreen(name, configured);
+      assert(frame.targets.some(t => t.label === "Pay"), name + " must open the payment screen");
+    }
+    const { files } = await loadFixture(name);
+    const nested = Object.fromEntries(Object.entries(files).map(([p, bytes]) => ["app/" + p, bytes]));
+    const config = name === "vite" ? "vite.config.ts" : "next.config.mjs";
+    const key = name === "vite" ? "base" : "basePath";
+    const route = (source: string, page = "/pay") => previewRuntime({
+      ...nested, [config]: Buffer.from('export default { ' + key + ': "/wrong" }'),
+      ["app/" + config]: Buffer.from(source),
+    }, "app", page).route;
+    const literal = name === "vite"
+      ? 'export default defineConfig({ base: "/a/b/" })'
+      : 'module.exports = { "basePath": "/a/b" }';
+    assert.equal(route(literal), "/a/b/pay");
+    assert.equal(route(literal, "/"), "/a/b/");
+    assert.equal(route('const app = { ' + key + ': `/shop` } as const; export default app'), "/shop/pay");
+    assert.throws(() => route(literal, "//foreign.invalid"), /local app route/);
+    for (const source of [
+      '// ' + key + ': "/wrong"\nexport default { nested: { ' + key + ': "/wrong" } }',
+      'export default { ' + key + ': process.env.BUILD ? "/prod/" : "/" }',
+      'export default { ' + key + ': "/repo", ...dynamic }',
+      ...["//foreign", "/../admin", "/shop?x", "https://foreign", "/a//b", "/.hidden", "/_studio/scene"].map(
+        path => 'export default { ' + key + ': "' + path + '" }'),
+    ]) assert.equal(route(source), "/pay");
+  }
+  console.log("Chromium opened /pay on Vite and Next.js with configured and deployment-only prefixes.");
+}
+
 async function main() {
+  await basePaths();
   const original = await loadFixture("vite");
   await verifyWarmRunner();
   await longPage(original);

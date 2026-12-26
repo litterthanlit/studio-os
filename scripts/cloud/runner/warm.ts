@@ -67,6 +67,10 @@ async function vite(input: RenderInput) {
           });
         }
         if (mode === "ready") show();
+        if (mode === "worker") {
+          const worker = new Worker(URL.createObjectURL(new Blob(["postMessage('ready')"])));
+          worker.onmessage = show;
+        }
         if (mode === "empty") setTimeout(show, 2000);
         if (mode === "busy") fetch("/slow-data").then(r => r.text()).then(show);
         if (mode === "late") setTimeout(() => import("/slow-module.js").then(show), 1200);
@@ -243,7 +247,7 @@ async function vite(input: RenderInput) {
         assert.equal(edge[0], 0, "Scroll-triggered heading must be fully visible");
         const busy = await loading("busy", warm);
         assert(busy.image === ready.image, "Loading a blank screen must not advance the artwork");
-        for (const mode of ["header", "boundary", "late", "last"]) {
+        for (const mode of ["worker", "header", "boundary", "late", "last"]) {
           const loaded = await loading(mode, warm);
           assert(loaded.targets.some(t => mode === "last" ? t.label === "Loaded" : t.label.startsWith("Loaded ")), mode);
           if (mode === "header" || mode === "boundary")

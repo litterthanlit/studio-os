@@ -390,7 +390,7 @@ export type ResyncOptions = {
   /** Aborts the requests; an aborted re-sync saves nothing and resolves "aborted". */
   signal?: AbortSignal;
   /** For the error copy of a public repo that 404s, as in onboarding. */
-  github?: { connected: boolean; configured: boolean };
+  github?: { connected: boolean; configured: boolean; play?: boolean };
   /**
    * In the editor: apply the merge to the live canvas (as one undoable step) instead of storage, and
    * return the state it applied.
@@ -550,13 +550,16 @@ async function analyzeResyncTargetWithRecovery(
     throw new DOMException("aborted", "AbortError");
   }
 
+  if (opts.github?.play && (initialTarget.kind !== "installed" || !initialTarget.repo.id))
+    throw new Error("Connect this repository to GitHub before opening Play.");
   try {
     // Preserve the distinction between an unknown/unset root (`undefined`, allowing app-root
     // inference to recover a missing subfolder) and an explicitly selected repo root (`""`).
     const result = await analyzeTarget(initialTarget, repo.rootPath, opts.signal, opts.convexReady);
     return { target: initialTarget, result };
   } catch (initialError) {
-    if (opts.signal.aborted || initialTarget.kind !== "installed") {
+    // A Play connection must never turn a failed grant into a public import.
+    if (opts.github?.play || opts.signal.aborted || initialTarget.kind !== "installed") {
       throw initialError;
     }
 
@@ -631,13 +634,18 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
     }
     if (!result.analysis) throw new Error(repoInputError("unknown").message);
     const analysis = withResolvedLinkedRepo(result.analysis, target);
+    if (opts.github?.play && ((analysis.linkedRepo.rootPath ?? "") !== (repo.rootPath ?? "")
+      || analysis.linkedRepo.fullName.toLowerCase() !== repo.fullName.toLowerCase()
+      || !/^[0-9a-f]{40}$/.test(analysis.linkedRepo.lastSyncedRef ?? ""))) {
+      throw new Error("Check this app and its branch in GitHub settings before opening Play.");
+    }
     const resyncWarnings = result.warnings?.length
       ? result.warnings
       : result.treeTruncated
         ? ["GitHub truncated this repository's file tree. Some routes or components may be omitted."]
         : [];
     let captured: CapturedPage[] = [];
-    if (result.previewUrl) {
+    if (result.previewUrl && !opts.github?.play) {
       const { paths, fallbackPaths } = splitCaptureCandidates(analysis.routes);
       captured =
         (await requestCapture(result.previewUrl, paths.length ? paths : ["/"], signal, {

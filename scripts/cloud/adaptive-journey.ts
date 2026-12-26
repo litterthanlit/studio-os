@@ -476,6 +476,23 @@ async function main() {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await page.locator('[data-testid="live-player"][data-revision="' + varied.session.revision + '"]').waitFor();
     await page.getByText("1 new idea · Back to compare").waitFor();
+    const audition = screen("live-variation");
+    await audition.focus();
+    const beforeHold = await pixels();
+    const count = writes.length;
+    await page.keyboard.down("Space");
+    await page.keyboard.press("c");
+    assert(await screen("live-capture").isDisabled());
+    await page.evaluate(async () => {
+      for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+    });
+    assert(!beforeHold.equals(await pixels()), "Hold should preview the agent's variation");
+    await page.keyboard.up("Space");
+    await page.evaluate(async () => {
+      for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+    });
+    assert(beforeHold.equals(await pixels()), "Release should restore the designer's settings");
+    assert.equal(writes.length, count);
     await page.getByLabel("Moment name").fill("In between");
     const position = (await pad.boundingBox())!;
     const settings = () => page.locator(".ce-knobs input[type=range]")

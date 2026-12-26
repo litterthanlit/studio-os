@@ -7,7 +7,7 @@ import { isPreviewView, type PreviewView } from "@/lib/cloud/preview-view";
 import type { CloudCapture, CloudOption, CloudResponse, CloudSession, CloudValue, PlayAnnotation, PlayFocus } from "@/lib/cloud/types";
 import { MomentStrip, quickName, type PlayMoment } from "./Captures";
 import { ModePicker, NavigationBar, NavigationSurface, useNavigation } from "./PreviewNavigation";
-import { AdaptiveActions, AdaptiveViewport, DragSurface, type Spot } from "./AdaptivePlay";
+import { AdaptiveActions, AdaptiveViewport, DragSurface, Hold, type Spot } from "./AdaptivePlay";
 import { axesFor, nearby, PlayPoint, sourcePoint } from "./PlayPoint";
 import { startInstrument, type LiveTick } from "./instrument-host";
 import { Slider, type Change } from "./Preview";
@@ -190,10 +190,20 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
   const pending = useMemo<PlayMoment[]>(() => queue.flatMap(({ name, saveId, runtime, values, view, focus }) => name ?
     [{ name, id: saveId, runtime, values, view, focus: focus ?? undefined }] : []), [queue]);
   const nextName = quickName(data, pending);
-  const blocked = busy || !!head || !!saving || !!conflict || !readyToPlay || showOriginal || session.status === "rendering";
-  const canQueue = !!head && !paused && !finishing && readyToPlay && !showOriginal;
+  // Only siblings running the same discovered app can be auditioned in
+  // place. Edited code must go through its own checked render.
+  const [previewId, setPreviewId] = useState<string>();
+  const sibling = useMemo(() => adaptive && session.options.findLast(o =>
+    o.id !== activeId && data.adaptiveOptions?.includes(o.id) &&
+    o.controls.length === source.controls.length &&
+    o.controls.every((c, i) => c.id === source.controls[i].id) &&
+    JSON.stringify(o.edits) === JSON.stringify(source.edits)),
+    [adaptive, session.options, activeId, data.adaptiveOptions, source]);
+  const preview = sibling && sibling.id === previewId && !conflict ? controls(sibling) : undefined;
+  const blocked = !!preview || busy || !!head || !!saving || !!conflict || !readyToPlay || showOriginal || session.status === "rendering";
+  const canQueue = !preview && !!head && !paused && !finishing && readyToPlay && !showOriginal;
   const full = (data.captures?.length ?? 0) + pending.length >= 12;
-  const freeze = finishing || saving === "apply" || saving === "branch";
+  const freeze = !!preview || finishing || saving === "apply" || saving === "branch";
   useEffect(() => {
     if (!head || busy || refreshing || paused || sent.current === head.saveId) return;
     const { revision, name, ...input } = head;
@@ -398,7 +408,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
     } finally { setSaving(undefined); }
   }
   const handleKey = useEffectEvent((e: KeyboardEvent) => {
-      if (refreshing || e.defaultPrevented || discard.current?.open || e.repeat || e.altKey || (e.target instanceof Element && e.target.closest("dialog")) ||
+      if (preview || refreshing || e.defaultPrevented || discard.current?.open || e.repeat || e.altKey || (e.target instanceof Element && e.target.closest("dialog")) ||
           e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement ||
           (e.target instanceof HTMLInputElement && e.target.type !== "range")) return;
       if (e.metaKey || e.ctrlKey) {
@@ -429,8 +439,11 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
     data-editor-theme={session.theme}>
     <header className="ce-header">
       <div className="ce-panel ce-row ce-player-title">
-        <button aria-label="Back to ideas" title="Back to ideas" disabled={busy || !!head || !!shaping} onClick={() => back()}><ArrowLeft size={16} /></button>
-        <span className="ce-cut" role="status">{newIdeas ? newIdeas + (newIdeas === 1 ? " new idea" : " new ideas") + " · Back to compare" : option?.title ?? source.title}</span>
+        <button aria-label="Back to ideas" title="Back to ideas" disabled={!!preview || busy || !!head || !!shaping} onClick={() => back()}><ArrowLeft size={16} /></button>
+        {sibling && <Hold kind="variation" label={sibling.title}
+          disabled={!readyToPlay || !!shaping || !!gesture || !!conflict || showOriginal || finishing || !!saving}
+          begin={() => setPreviewId(sibling.id)} end={() => setPreviewId(undefined)} />}
+        <span className="ce-cut" role="status">{preview ? sibling?.title : newIdeas ? newIdeas + (newIdeas === 1 ? " new idea" : " new ideas") + " · Back to compare" : option?.title ?? source.title}</span>
       </div>
       <div className="ce-panel ce-actions">
         <button title="Reset to opening values" aria-label="Reset to opening values"
@@ -440,7 +453,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
           onClick={() => change(history.index - 1)}><Undo2 size={16} /></button>
         <button title="Redo adjustment" aria-label="Redo adjustment" disabled={freeze || !!shaping || showOriginal || history.index === history.items.length - 1}
           onClick={() => change(history.index + 1)}><Redo2 size={16} /></button>
-        <button className="ce-primary" data-testid="live-apply" disabled={!!shaping || showOriginal || (head ? !canQueue || !!comparison : busy || (changed && blocked))}
+        <button className="ce-primary" data-testid="live-apply" disabled={!!preview || !!shaping || showOriginal || (head ? !canQueue || !!comparison : busy || (changed && blocked))}
           title={changed || head ? "Save this idea in Studio and exit. Repository unchanged." : "Return to ideas"}
           onClick={() => back(true)}>
           {finishing ? "Saving…" : saving === "apply" ? "Applying…" : changed || head ? "Save & exit" : "Done"}
@@ -489,7 +502,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close, branch
           <div className="ce-artboard ce-live-screen" data-testid="live-screen"
             style={adaptive ? { aspectRatio: size.width / size.height, width: "min(100%," + (100 * size.width / size.height) + "cqh)" } : undefined}>
             {live.kind === "adaptive" ?
-              <AdaptiveViewport key={attempt} cameraRef={nav.camera} tuneRef={tuneRef} transform={nav.transform} live={live} showOriginal={showOriginal} values={values} {...size}
+              <AdaptiveViewport key={attempt} cameraRef={nav.camera} tuneRef={tuneRef} transform={nav.transform} live={live} showOriginal={showOriginal} values={preview ?? values} {...size}
                 ready={() => ready("ready")} failed={stopped} />
               : live.kind === "layout" ? <LiveLayout key={attempt} regions={layoutRegions} layout={live.layout} values={values} onReady={ok => ready(ok ? "ready" : "error")} />
               : <Instrument key={attempt} program={live.program} tick={{ values, timeMs: clock }} playing={playing}

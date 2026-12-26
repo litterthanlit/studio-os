@@ -33,7 +33,7 @@ async function main() {
     await page.addStyleTag({ content: "header a + a, h1 + div { display: none !important } [data-sample-card] { --covered: 250px !important; --header: 80px !important }" });
     // The logo's font comes from Google, as it does in app/layout.tsx.
     await page.addStyleTag({ url: "https://fonts.googleapis.com/css2?family=Noto+Serif:wght@400..700&display=swap" });
-    const logoFonts = await page.evaluate(async () => (await document.fonts.load('500 16px "Noto Serif"', "studio OS")).length);
+    const logoFonts = await page.evaluate(async () => (await document.fonts.load('600 16px "Noto Serif"', "studio OS")).length);
     if (!logoFonts) throw new Error("Noto Serif didn’t load, so the logo would be drawn in another font");
     await page.evaluate(() => document.fonts.ready);
     await page.locator("canvas[data-drawn]").waitFor();

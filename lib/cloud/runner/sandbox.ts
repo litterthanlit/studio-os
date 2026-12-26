@@ -8,7 +8,7 @@ import { maxCloudFrameBytes as maxFrame } from "../frame-parts";
 import { seekableCanvas } from "../instrument";
 import type { CloudFrame, CloudOption, EditRun, RenderInput } from "../types";
 import { sandboxStopMs, type PrivatePool } from "./lease";
-import { prepareAdaptive, type AdaptiveRequest } from "./adaptive-plan";
+import { playbackTooLarge, prepareAdaptive, type AdaptiveRequest } from "./adaptive-plan";
 export type { AdaptiveBuild, AdaptiveRequest } from "./adaptive-plan";
 import { installArgs, port, previewRuntime, validPath } from "./plan";
 
@@ -100,6 +100,7 @@ async function readResult(session: Session, signal: AbortSignal, suffix: string,
   let size = 0;
   for await (const chunk of file) {
     size += chunk.length;
+    if (adaptive && size > limit) throw playbackTooLarge();
     if (!Buffer.isBuffer(chunk) || size > limit) throw new Error("Frame too large");
     chunks.push(chunk);
   }
@@ -221,7 +222,10 @@ export async function runIsolated(
         timeoutMs: detach ? wallTime : 65_000,
         env: { NEXT_TELEMETRY_DISABLED: "1", ...(cwd === tools ? { TMPDIR: tools } : {}) },
       });
-      if (!detach && (await job.wait({ signal })).exitCode !== 0) throw new Error();
+      if (detach) return;
+      const { exitCode } = await job.wait({ signal });
+      if (exitCode === 65 && adaptive && args.includes(home + "/adaptive-build.mjs")) throw playbackTooLarge();
+      if (exitCode !== 0) throw new Error();
     }
     const asApp = (command: string[], launch = false, cwd = app) =>
       run(

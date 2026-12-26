@@ -117,6 +117,14 @@ async function inspectFixture(reviewed: RenderInput, paths: string[], recipe?: C
       });
     } else await writeFile(file, planned.modules[0].code);
     const probe = await import(pathToFileURL(join(dir, "adaptive-probe.mjs")).href);
+    if (reviewed.route === "/" && !recipe) {
+      // Both inputs fit separately. Their encoded combination must be
+      // rejected before the first visual check, even without a browser.
+      const large = join(dir, "large.html");
+      await writeFile(large, "x".repeat(3_600_000));
+      const adaptive = { ...planned.probe, assets: [["/data/field.bin", Buffer.alloc(1_500_000).toString("base64")]] };
+      assert.deepEqual(await probe.inspectAdaptive(null, { adaptive, route: "/" }, large), { tooLarge: true });
+    }
     const browser = await launchBrowser();
     try {
       planned.accept(await probe.inspectAdaptive(browser, {

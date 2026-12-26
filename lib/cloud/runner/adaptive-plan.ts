@@ -22,6 +22,9 @@ export type AdaptiveRequest = {
   receive: (result: AdaptiveBuild) => void;
 };
 
+const maxHtml = 5_500_000;
+const maxPlaybackBytes = 6_000_000;
+export const playbackTooLarge = () => new CloudError("The app is too large for interactive playback.", 422);
 const unsupported = () => new CloudError(
   "No live controls survived the visual check. Try a drawing or style file with adjustable numbers or colors.", 422,
 );
@@ -87,10 +90,14 @@ export function prepareAdaptive(input: RenderInput, request: AdaptiveRequest) {
   });
   return {
     modules,
-    probe: { setup, protocol: PROTOCOL, tests, assets, hitGrid },
+    probe: { setup, protocol: PROTOCOL, tests, assets, hitGrid, maxHtml, maxPlaybackBytes },
     accept(raw: unknown) {
+      if (raw && typeof raw === "object" && (
+        ("tooLarge" in raw && raw.tooLarge === true) ||
+        ("html" in raw && typeof raw.html === "string" && raw.html.length > maxHtml)
+      )) throw playbackTooLarge();
       const result = z.strictObject({
-        html: z.string().min(1).max(5_500_000),
+        html: z.string().min(1).max(maxHtml),
         ids: z.array(z.string().max(96)).max(8),
         grids: z.array(z.string().regex(hitPattern)).max(8).optional(),
       }).parse(raw);
@@ -104,8 +111,7 @@ export function prepareAdaptive(input: RenderInput, request: AdaptiveRequest) {
       const { ids, grids } = result;
       if (!request.recipe && grids && grids.length === ids.length && new Set(ids).size === ids.length)
         live.hitMap = Object.fromEntries(controls.map(c => [c.id, grids[ids.indexOf(c.id)]]));
-      if (Buffer.byteLength(JSON.stringify(live)) > 6_000_000)
-        throw new CloudError("The app is too large for interactive playback.", 422);
+      if (Buffer.byteLength(JSON.stringify(live)) > maxPlaybackBytes) throw playbackTooLarge();
       request.receive(live);
     },
   };

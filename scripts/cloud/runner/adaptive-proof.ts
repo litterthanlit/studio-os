@@ -14,7 +14,7 @@ import { adaptiveFixture, localAdaptive, paintedPoster } from "./adaptive-fixtur
 const paths = ["src/field.js", "src/style.css"];
 
 // Observe what goes into the VM and what can come back. Execute no app code.
-async function transport(input: RenderInput, ids: string[], deny: boolean) {
+async function transport(input: RenderInput, ids: string[], deny: boolean, oversized?: "build" | "response") {
   let started = false, delivered = false, stopped = false;
   const session = {
     networkPolicy: { allow: ["registry.npmjs.org"] } as unknown,
@@ -39,10 +39,12 @@ async function transport(input: RenderInput, ids: string[], deny: boolean) {
         assert.equal(cmd, "runuser");
         assert.deepEqual(args.slice(0, 5), ["-u", "studioapp", "--", "env", "-i"]);
         started = true;
+        if (oversized === "build") return { wait: async () => ({ exitCode: 65 }) };
       }
       return { wait: async () => ({ exitCode: 0 }) };
     },
     async readFile() {
+      if (oversized === "response") return Readable.from([Buffer.alloc(6_100_001)]);
       const adaptive = { html: "<canvas></canvas>", ids };
       return Readable.from([Buffer.from(JSON.stringify(adaptive))]);
     },
@@ -52,7 +54,10 @@ async function transport(input: RenderInput, ids: string[], deny: boolean) {
     persistent: false, currentSession: () => session, stop: async () => { stopped = true; },
   }) as unknown as Sandbox;
   const work = runIsolated(input, create, undefined, undefined, { paths, receive: result => { build = result; } });
-  if (deny) {
+  if (oversized) {
+    await assert.rejects(work, { status: 422, message: /too large for interactive playback/ });
+    assert(!build);
+  } else if (deny) {
     assert.equal(await work, undefined);
     assert(build);
     assert.deepEqual(build.sheet.controls.map(c => c.id), ids);
@@ -151,6 +156,9 @@ async function main() {
   const input = await adaptiveFixture();
   const fail = () => { throw new Error("Unexpected bundle"); };
   const plan = prepareAdaptive(input, { paths, receive: fail });
+  for (const oversized of [{ tooLarge: true }, { ids: [], html: "a".repeat(5_500_001) }]) {
+    assert.throws(() => plan.accept(oversized), { status: 422, message: /too large for interactive playback/ });
+  }
   assert.throws(() => plan.accept({ ids: ["unconfirmed"], html: "<canvas>" }), /visual check/);
   assert.throws(() => plan.accept({ ids: ["c0"], html: "<canvas>", controls: [] }));
   assert.throws(() => plan.accept({ ids: [plan.probe.tests[0].id], html: "<canvas>", grids: ["private source"] }), /invalid_format/);
@@ -158,6 +166,8 @@ async function main() {
   assert.deepEqual(plan.probe.assets.map(([path]) => path).sort(), ["/data/field.json", "/data/radii.bin"]);
   await transport(input, [plan.probe.tests[0].id], false);
   await transport(input, [plan.probe.tests[0].id], true);
+  await transport(input, [], true, "build");
+  await transport(input, [], true, "response");
 
   const live = await localAdaptive(input, paths);
   pointChecks(live);

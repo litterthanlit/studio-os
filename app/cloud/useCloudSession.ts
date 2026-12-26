@@ -91,7 +91,8 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
   const foreground = useRef<AbortController | null>(null);
   const generation = useRef(0);
 
-  const update = useCallback(async (action?: CloudAction, revision?: number, poll = false) => {
+  const update = useCallback(async (action?: CloudAction, revision?: number,
+    { poll = false, onExpired }: { poll?: boolean; onExpired?: () => void } = {}) => {
     // Pin each operation to the credential it began with. Refreshing a JWT
     // must not tear down polling, abort Play or replay a foreground write.
     const bearer = credential.current;
@@ -207,6 +208,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
     } catch (e) {
       if (!current()) return false;
       if (cached && e instanceof RequestError && (e.status === 401 || (poll && [409, 422].includes(e.status)))) {
+        if (e.status === 401) onExpired?.();
         setVerified(undefined);
         setPollError(e.status === 401 ? "Reconnecting to Studio. Your edits are still here." : e.message);
         return false;
@@ -296,7 +298,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
       clearTimeout(timer);
       polling = true;
       const before = latest.current;
-      const ok = before && await update({ action: "status", ...(before.session.error ? { observedError: true } : {}) }, undefined, true);
+      const ok = before && await update({ action: "status", ...(before.session.error ? { observedError: true } : {}) }, undefined, { poll: true });
       polling = false;
       const after = latest.current;
       // Check promptly while waiting for the agent, back off on idle canvases.

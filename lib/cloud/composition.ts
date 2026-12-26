@@ -58,7 +58,9 @@ export function composeOption(session: CloudSession, spec: CloudComposition): Cl
     changed.add(c.id);
     const prior = definitions.get(c.id);
     if (prior && prior.unit !== c.unit) throw new CloudError("Use a new control ID for a different unit.");
-    definitions.set(c.id, { ...c, value: prior?.value ?? c.value });
+    if (prior && prior.value !== c.value)
+      throw new CloudError("Inspect the starting values or name the saved capture before revising this control.", 409);
+    definitions.set(c.id, c);
   }
   const bindings = new Set(
     merged.flatMap((edit) =>

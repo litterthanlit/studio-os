@@ -104,6 +104,7 @@ async function journey() {
     if (output) await page.screenshot({ path: join(output, name + ".png") });
   };
   const release = Promise.withResolvers<void>();
+  const rapid = Promise.withResolvers<void>();
   const apply = Promise.withResolvers<void>();
   const stale = Promise.withResolvers<void>();
   const submitted = Promise.withResolvers<CloudRequest>();
@@ -130,6 +131,7 @@ async function journey() {
         if (!["resume", "status", "capture_image"].includes(body.action)) writes.push(body.action);
         if (body.action === "capture") {
           if (body.name === "Late") submitted.resolve(body);
+          if (body.name === "Wake") await rapid.promise;
           await (body.name === "Late" ? stale : release).promise;
         }
         if (body.action === "tune_many") await apply.promise;
@@ -313,6 +315,8 @@ async function journey() {
     assert.deepEqual(writes, [...expected, "play"]);
 
     // Keep the response pending until after another real adjustment and seek.
+    await page.mouse.click(pad.x + pad.width * .4, pad.y + pad.height * .6);
+    await ui("play-target").waitFor();
     await ui("live-capture").click();
     const saving = page.getByText("Saving 2.350 s. Keep playing.");
     await saving.waitFor();
@@ -344,6 +348,12 @@ async function journey() {
     assert.equal(renders, start + 1);
     assert.deepEqual(writes.slice(-2), ["play", "capture"]);
     await shot("05-recalled");
+    await ui("play-target").waitFor();
+    await page.keyboard.press("Escape");
+    await at(5900);
+    assert.equal(await ui("live-my-edits").count(), 0, "One Escape returns from a pointed moment");
+    await ui("live-recall").click();
+    await at(timeMs);
     await page.setViewportSize({ width: 390, height: 844 });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await shot("06-phone");
@@ -393,6 +403,47 @@ async function journey() {
     assert.equal(restored.pastChoices, undefined);
     await shot("08-restored");
 
+    // Queue two poses and an exit while the first capture is still on the
+    // wire. Each pose has its own time and controls, even after more edits.
+    await ui("cloud-play").click();
+    await ui("cloud-start-live").click();
+    await player();
+    await at(timeMs);
+    const beforeRapid = writes.length;
+    await page.getByLabel("Moment name").fill("Wake");
+    await ui("live-capture").click();
+    await ui("pending-moment").waitFor();
+    await a.press("Home");
+    await seek(4400);
+    const next = await settings();
+    assert.notDeepEqual(next, values);
+    assert.equal(await page.getByLabel("Moment name").getAttribute("placeholder"), "Moment 3");
+    await page.keyboard.press("c");
+    assert.equal(await ui("pending-moment").count(), 2);
+    assert.equal(await ui("pending-moment").locator("img").count(), 0, "A pending recipe has no verified thumbnail");
+    await ui("pending-moment").last().click();
+    await at(timeMs);
+    assert.deepEqual(await settings(), values);
+    await page.keyboard.press("Escape");
+    await at(4400);
+    assert.deepEqual(await settings(), next);
+    await button("Reset to opening values").click();
+    await at(timeMs);
+    await ui("live-apply").click();
+    assert(await ui("live-capture").isDisabled());
+    assert.deepEqual(writes.slice(beforeRapid), ["capture"]);
+    rapid.resolve();
+    await stable();
+    const flushed = await owner();
+    assert.deepEqual(writes.slice(beforeRapid), ["capture", "capture", "tune_many"]);
+    assert.deepEqual(flushed.captures?.slice(0, 2).map(c => [c.name, c.runtime?.timeMs, c.values]),
+      [["Moment 3", 4400, next], ["Wake", timeMs, values]]);
+    assert.equal(flushed.session.runtime?.timeMs, timeMs);
+    assert.equal(flushed.capture, saved.capture);
+    for (const item of flushed.captures!.slice(0, 2)) await owner({ action: "remove_capture", id: item.id });
+    await page.reload();
+    await stable();
+
     // A second tab changes the saved playhead while this capture is in flight.
     await ui("cloud-play").click();
     await ui("cloud-start-live").click();
@@ -426,6 +477,9 @@ async function journey() {
     assert(request.action === "capture");
     assert.deepEqual(request.values, await settings(), "Capture used an earlier control value");
     assert.equal(request.runtime?.timeMs, 3600, "Capture used an earlier paused frame");
+    const capturesBeforeConflict = writes.length;
+    await ui("live-capture").click();
+    assert.equal(await ui("pending-moment").count(), 2);
     const other = await owner({ action: "tune_many", values: [], runtime: { timeMs: 8400 } });
     const beforeStale = renders;
     stale.resolve();
@@ -438,6 +492,10 @@ async function journey() {
     assert.deepEqual(final.captures, [moment]);
     assert.equal(renders, beforeStale);
     assert.deepEqual(failed, [409]);
+    const pending = page.getByRole("link", { name: "Download pending settings" });
+    const settingsUrl = (await pending.getAttribute("href"))!;
+    assert.equal(JSON.parse(decodeURIComponent(settingsUrl.split(",")[1])).queue.length, 2);
+    assert.equal(writes.length, capturesBeforeConflict, "A conflict must stop the queue");
     assert.deepEqual(errors, []);
     assert.deepEqual(traffic, []);
     await shot("09-conflict");
@@ -476,6 +534,7 @@ async function journey() {
     throw error;
   } finally {
     release.resolve();
+    rapid.resolve();
     apply.resolve();
     stale.resolve();
     await browser.close();

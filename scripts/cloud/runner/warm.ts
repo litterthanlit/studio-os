@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import type { Sandbox } from "@vercel/sandbox";
+import sharp from "sharp";
 import { capture } from "../../../lib/cloud/runner/capture.mjs";
 import { privatePool } from "../../../lib/cloud/runner/lease";
 import { preparePlan } from "../../../lib/cloud/runner/plan";
@@ -167,7 +168,18 @@ async function vite(input: RenderInput) {
       const reference = await capture(browser, origin, { ...intro, route: "/intro.html?done", adaptiveFrame: false });
       for (const mode of [{ warm: true }, { warm: false }, { frozenWebGL: true, reducedMotion: true }]) {
         const saved = await capture(browser, origin, { ...intro, ...mode });
-        assert(saved.image === reference.image, "Adaptive capture must show the finished scripted intro");
+        if (saved.image !== reference.image) {
+          // Keep the byte-exact check, but name the rows that differ in CI.
+          const pixels = (frame: CloudFrame) =>
+            sharp(Buffer.from(frame.image.split(",")[1], "base64")).ensureAlpha().raw().toBuffer();
+          const [expected, actual] = await Promise.all([pixels(reference), pixels(saved)]);
+          const changed = reference.targets.filter(({ y, height }) => {
+            const start = Math.floor(y) * reference.width * 4;
+            const end = Math.ceil(y + height) * reference.width * 4;
+            return !expected.subarray(start, end).equals(actual.subarray(start, end));
+          });
+          assert.fail(`Unfinished scripted intro ${JSON.stringify(mode)}. Changed rows: ${changed.map(t => t.label).join(", ")}`);
+        }
       }
       const tuned = await capture(browser, origin, { ...art, warm: true });
       assert(tuned.motion?.length, "The preview should continue to animate after capture");

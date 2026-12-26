@@ -4,7 +4,7 @@ import sharp from "sharp";
 import { readAppFromFiles } from "../../../lib/cloud/adaptive";
 import { CloudError } from "../../../lib/cloud/edits";
 import { cloudSession, type CloudServices } from "../../../lib/cloud/session";
-import type { CloudAction, CloudResponse, PlayAnnotation, PlayFocus } from "../../../lib/cloud/types";
+import type { CloudAction, CloudResponse, CloudValue, PlayAnnotation, PlayFocus } from "../../../lib/cloud/types";
 import { testStore } from "../test-store";
 import { screenHost } from "./screen";
 
@@ -16,8 +16,9 @@ async function proof() {
   const { projectId, store } = await testStore("b".repeat(40), "sample/notes", root);
   const cells = [...readAppFromFiles(files, root, [path]).cells.values()];
   assert.deepEqual(cells.map(c => c.value), [8, 14]);
+  const viewport = { width: 360, height: 240 };
   const png = async (background: string) => "data:image/png;base64," +
-    (await sharp({ create: { width: 96, height: 64, channels: 3, background } }).png().toBuffer()).toString("base64");
+    (await sharp({ create: { ...viewport, channels: 3, background } }).png().toBuffer()).toString("base64");
   const original = await png("white"), edited = await png("blue");
   let renders = 0, builds = 0, reads = 0, fail = false;
   const services: CloudServices = {
@@ -30,7 +31,7 @@ async function proof() {
         renders++;
         if (fail) throw new CloudError("Fixture failure", 422);
         const image = Buffer.from(input.files[path]).toString() === source ? original : edited;
-        return { image, width: 96, height: 64,
+        return { image, ...viewport,
           targets: [{ selector: ".book", label: "Book", path: other, x: 8, y: 1, width: 80, height: 60 }] };
       },
       async adaptive() {
@@ -73,6 +74,19 @@ async function proof() {
     const captured = await owner({ action: "capture", name: "First pass", focus });
     assert.deepEqual(captured.session.playFocus, focus);
     assert.deepEqual(captured.captures?.[0].focus, focus);
+    // The next host only has the name. It can read all shared settings as soon as the owner saves.
+    const resume = { trigger: "explicit", resume: true, captureName: "First pass" };
+    const recent = (await second.call(inspect, resume)).data;
+    assert.equal(recent.shouldOpen, true);
+    assert.deepEqual(recent.resumeArgs, { projectId, sessionId, trigger: "explicit" });
+    const immediate = (await second.call(open, recent.resumeArgs)).data;
+    const moment = captured.captures![0];
+    assert.equal(immediate.revision, captured.session.revision);
+    assert.deepEqual(immediate.captures, [{
+      id: moment.id, name: "First pass", createdAt: moment.createdAt, revision: moment.revision,
+      optionId: moment.optionId, values: moment.values, route, theme: moment.theme,
+      reducedMotion: moment.reducedMotion, scrollY: moment.scrollY,
+    }]);
     assert.equal((await second.call(inspect, pointed)).data.reason, "no_current_pin");
     const annotation: PlayAnnotation = {
       mark: { kind: "pin", points: [[23, 45]] }, text: "Soften the inset. Keep the outside gap.", controlIds: ["inner"],
@@ -81,7 +95,7 @@ async function proof() {
     const ask = { action: "tune_many", annotation, values, focus: null } as const;
     for (const controlIds of [["missing"], ["inner", "inner"]])
       await assert.rejects(owner({ ...ask, annotation: { ...annotation, controlIds } }), /Choose controls/);
-    for (const bad of [{ axes: ["missing"] }, { axes: ["outer", "outer"] }, { axes: ["inner"], point: [96, 0] }] as PlayFocus[])
+    for (const bad of [{ axes: ["missing"] }, { axes: ["outer", "outer"] }, { axes: ["inner"], point: [viewport.width, 0] }] as PlayFocus[])
       await assert.rejects(owner({ ...ask, focus: bad }), /Choose a point/);
     await assert.rejects(cloudSession(agent, { ...ask, projectId, sessionId, revision: captured.session.revision }), /Owner/);
     assert.deepEqual([renders, builds], [1, 1]);
@@ -98,6 +112,15 @@ async function proof() {
     assert.equal(asked.session.annotations![0].capture, asked.capture);
     assert.notEqual(asked.capture, start.capture);
     const before = [reads, renders, builds];
+    // A second host can see the saved moment and newer hand edits separately.
+    // Finding the capture must never restore it over those edits.
+    const continued = (await second.call(open, recent.resumeArgs)).data;
+    assert.equal(continued.sessionUrl, opened.sessionUrl);
+    assert.equal(continued.revision, asked.session.revision);
+    assert.deepEqual(continued.captures, immediate.captures);
+    assert.deepEqual(continued.options[0].controls.map(({ id, value }: CloudValue) => ({ id, value })), values);
+    assert.doesNotMatch(JSON.stringify(continued), /private.ts|base64|axes|playFocus|margin:|bindings/);
+    assert.deepEqual([reads, renders, builds], before);
     await second.call(inspect, { ...pointed, projectId: "other" }, true);
     await second.call(inspect, { ...pointed, trigger: "project" }, true);
     await second.call(inspect, { ...pointed, intent: "new" }, true);
@@ -166,6 +189,15 @@ async function proof() {
     assert.deepEqual(result.session.annotations![0].resolved, { by: "agent", optionId: suggestion.id });
     assert.equal((await second.call(inspect, select)).data.reason, "no_current_pin");
     assert.equal(renders, renderCount);
+    const branch = await second.call(compose, { sessionId, revision: result.session.revision, composition: {
+      ...suggestion, id: "from-capture", baseId: continued.captures[0].optionId,
+      variation: { captureId: continued.captures[0].id, values: [{ id: "inner", value: 0.6 }] },
+    } });
+    assert.equal(branch.data.activeId, baseId);
+    assert.deepEqual(branch.data.options[0].controls, continued.options[0].controls);
+    assert.deepEqual(branch.data.options.at(-1).controls.map((c: CloudValue) => c.value),
+      [continued.captures[0].values[0].value, 0.6]);
+    assert.equal(renders, renderCount);
     const pending = (await second.call(inspect, pointed)).data.resumeArgs;
     await owner({ action: "preference", preference: "manual" });
     assert.equal((await second.call(inspect, pointed)).data.reason, "preference");
@@ -174,6 +206,7 @@ async function proof() {
     await owner({ action: "dismiss" });
     assert.equal((await second.call(open, pending)).data.reason, "dismissed");
     assert.equal((await second.call(inspect, pointed)).data.reason, "no_current_pin");
+    assert.equal((await second.call(inspect, resume)).data.reason, "no_recent_match");
     const closed = await second.call(inspect, { sessionId, optionIds: ["quiet"] });
     assert.doesNotMatch(JSON.stringify(closed), /Book inset|book.css|private.ts|inset|inner|First pass/);
     const hidden = await cloudSession(agent, { projectId, sessionId, action: "status" }) as CloudResponse;
@@ -184,7 +217,29 @@ async function proof() {
     assert.equal((await owner({ action: "undo" })).session.playFocus, undefined);
     assert.deepEqual((await owner({ action: "redo" })).session.playFocus, focus);
     assert.doesNotMatch(JSON.stringify(await cloudSession(agent, { projectId, sessionId, action: "status" })), /"focus"|playFocus|axes/);
-    console.log("PASS Play point · two SDK clients + Convex handlers · simulated identities, source, runner and agent");
+
+    // Only the owner's verified, published decision yields a draft link on a fresh read.
+    const prUrl = "https://github.com/Sample/Notes/pull/42";
+    let publishes = 0;
+    services.publish = async () => { publishes++; return prUrl; };
+    await owner({ action: "switch", optionId: "from-capture" });
+    const kept = await owner({ action: "keep" });
+    assert.equal((await second.call(inspect, { sessionId })).data.prUrl, undefined);
+    assert.equal(publishes, 0);
+    const digest = kept.session.draft!.digest;
+    await owner({ action: "approve", digest });
+    const published = (await second.call(inspect, { sessionId })).data;
+    assert.equal(published.status, "published");
+    assert.equal(published.prUrl, prUrl);
+    const reopened = (await first.call(open, recent.resumeArgs)).data;
+    assert.equal(reopened.prUrl, prUrl);
+    for (const result of [published, reopened]) {
+      assert.equal(result.draft, undefined);
+      assert.equal(result.approval, undefined);
+      assert.ok(!JSON.stringify(result).includes(digest));
+    }
+    assert.equal(publishes, 1);
+    console.log("PASS Play point · two SDK clients + Convex handlers · simulated identities, source, runner, publisher and agent");
   } finally { await first.close(); await second.close(); }
 }
 

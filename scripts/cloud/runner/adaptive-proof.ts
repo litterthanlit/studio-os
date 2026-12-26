@@ -15,7 +15,7 @@ const paths = ["src/field.js", "src/style.css"];
 
 // Observe what goes into the VM and what can come back. Execute no app code.
 async function transport(input: RenderInput, ids: string[], deny: boolean, oversized?: "build" | "response") {
-  let started = false, delivered = false, stopped = false;
+  let started = false, delivered = false, stopped = false, adaptiveFrame = false;
   const session = {
     networkPolicy: { allow: ["registry.npmjs.org"] } as unknown,
     routes: [],
@@ -26,6 +26,8 @@ async function transport(input: RenderInput, ids: string[], deny: boolean, overs
       for (const { path, content } of files) {
         if (/\/(?:modules\.json|adaptive-build\.mjs|request\.json|src\/field\.js)$/.test(path))
           assert.equal(this.networkPolicy, "deny-all");
+        if (path.endsWith("/request.json"))
+          adaptiveFrame = JSON.parse(content.toString()).adaptiveFrame === true;
         if (path.endsWith("/modules.json")) {
           assert.deepEqual(JSON.parse(content.toString()).map((m: { file: string }) => m.file).sort(), paths);
           delivered = true;
@@ -44,6 +46,9 @@ async function transport(input: RenderInput, ids: string[], deny: boolean, overs
       return { wait: async () => ({ exitCode: 0 }) };
     },
     async readFile() {
+      if (input.option) return Readable.from([Buffer.from(JSON.stringify({
+        width: 1280, height: 800, targets: [], image: "data:image/png;base64,iVBORw0KGgoA",
+      }))]);
       if (oversized === "response") return Readable.from([Buffer.alloc(6_100_001)]);
       const adaptive = { html: "<canvas></canvas>", ids };
       return Readable.from([Buffer.from(JSON.stringify(adaptive))]);
@@ -53,6 +58,11 @@ async function transport(input: RenderInput, ids: string[], deny: boolean, overs
   const create = async () => ({
     persistent: false, currentSession: () => session, stop: async () => { stopped = true; },
   }) as unknown as Sandbox;
+  if (input.option) {
+    await runIsolated(input, create);
+    assert(adaptiveFrame && stopped && !delivered, "Cold approval needs a seeded frame without probe code");
+    return;
+  }
   const work = runIsolated(input, create, undefined, undefined, { paths, receive: result => { build = result; } });
   if (oversized) {
     await assert.rejects(work, { status: 422, message: /too large for interactive playback/ });
@@ -66,6 +76,7 @@ async function transport(input: RenderInput, ids: string[], deny: boolean, overs
     assert(!build);
   }
   assert.equal(delivered, deny);
+  assert.equal(adaptiveFrame, false);
   assert.equal(started, deny);
   assert(stopped);
 }
@@ -177,6 +188,7 @@ async function main() {
   const hits = { context: "test", hitMap: live.hitMap! };
   const option = createAdaptiveOption({ ...input, paths, id: "field", cells: live.cells, sheet: live.sheet, hits });
   assert(option.adaptive);
+  await transport({ ...input, option }, [], true);
   assert.deepEqual(option.adaptive.hits, hits);
   const resumed = prepareAdaptive(input, { paths, recipe: option.adaptive, receive: fail });
   assert.deepEqual(resumed.probe.tests, []);

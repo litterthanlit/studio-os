@@ -1,13 +1,19 @@
-/** In-memory tarballs and fetch only. No account, git commands, environment credentials or network. */
+/** In-memory tarballs, Convex handlers, synthetic frames and simulated GitHub. No account or network. */
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { createGzip } from "node:zlib";
+import sharp from "sharp";
 import { pack, type Headers as TarHeader } from "tar-stream";
+import { api } from "../../convex/_generated/api";
+import { draftRequest } from "../../app/cloud/agent-draft";
 import { publisher, unpack } from "../../lib/cloud/github";
+import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import type { CloudLink } from "../../lib/cloud/store";
+import type { CloudAction, CloudResponse } from "../../lib/cloud/types";
+import { testStore } from "./test-store";
 
 const link: CloudLink = {
-  repoKey: "test-owner/mock-project", repoId: 123, installationId: 456,
+  repoKey: "test-owner/mock-project", repoId: 20, installationId: 17,
   baseSha: "1".repeat(40), branch: "main", rootPath: "app",
 };
 const file = "app/app.css";
@@ -22,7 +28,6 @@ const draft = {
     { path: file, find: ".97", replace: ".94" },
   ],
 };
-const ref = "studio/" + draft.digest;
 const commit = "2".repeat(40);
 const tree = "3".repeat(40);
 const baseTree = "4".repeat(40);
@@ -65,9 +70,10 @@ async function archives() {
   console.log("PASS · archive root, secrets, dynamic routes, links, traversal, collisions and malformed archive");
 }
 
-function fakeGitHub() {
+function fakeGitHub(digest = draft.digest) {
+  const ref = "studio/" + digest;
   const state = {
-    writes: [] as string[], createdRef: false, createdPr: false, stale: false,
+    writes: [] as string[], createdRef: false, createdPr: false, stale: false, wrongName: false,
     wrongTree: false, wrongParent: false, wrongRef: false, wrongRepo: false, duplicate: false,
     truncated: false, extraChange: false, executable: false, ready: false, wrongBase: false,
     ambiguous: "" as "" | "branch" | "pull", close: false, invalidLink: false,
@@ -76,7 +82,7 @@ function fakeGitHub() {
     const url = new URL(String(input));
     const prefix = "/repos/" + link.repoKey;
     assert.equal(url.origin, "https://api.github.com");
-    assert.ok(url.pathname.startsWith(prefix + "/"));
+    assert.ok(url.pathname === prefix || url.pathname.startsWith(prefix + "/"));
     assert.equal(init?.redirect, "manual");
     assert.ok(new Headers(init?.headers).get("authorization") === "Bearer " + secret);
     const endpoint = url.pathname.slice(prefix.length);
@@ -93,6 +99,12 @@ function fakeGitHub() {
       html_url: state.invalidLink ? "https://invalid.example/link" : expectedUrl,
     };
     switch (method + " " + endpoint) {
+      case "GET ":
+        return Response.json({
+          id: state.wrongRepo ? 789 : repo.id,
+          full_name: state.wrongName ? "other/repo" : repo.full_name,
+          default_branch: state.wrongBase ? "other" : link.branch,
+        });
       case "GET /commits/" + link.branch:
         return Response.json({ sha: state.stale ? "5".repeat(40) : link.baseSha });
       case "GET /git/commits/" + link.baseSha:
@@ -152,6 +164,86 @@ function fakeGitHub() {
   return state;
 }
 
+async function exerciseApproval(dry = false) {
+  const { projectId, auth, store } = await testStore(link.baseSha, link.repoKey, link.rootPath);
+  process.env.STUDIO_CLOUD_PUBLISH_PROJECT_ID = projectId;
+  const decisions = () => auth.query(api.approvals.list, { projectId });
+  const owner: CloudServices = {
+    role: "owner", projectId, origin: "https://studio.invalid", store: store(false),
+    source: async () => ({ [file]: Buffer.from("button { padding: 12px; scale: .97 }\n") }),
+    head: async () => link.baseSha,
+    plan: () => ({ digest: "a".repeat(64), command: "Fixture", install: "" }),
+    runner: { async render({ files: input }) {
+      const background = Buffer.from(input[file]).equals(files[file]) ? "#000" : "#fff";
+      const png = await sharp({ create: { width: 1280, height: 800, channels: 3, background } }).png().toBuffer();
+      return { width: 1280, height: 800, targets: [], image: "data:image/png;base64," + png.toString("base64") };
+    } },
+    publisherFor: target => dry ? undefined : publisher(target, projectId),
+  };
+  const agent: CloudServices = { ...owner, role: "agent", store: store(true) };
+  let result = await cloudSession(agent, {
+    projectId, action: "open", taskId: "draft", explicit: true, intent: "Adjust spacing",
+  }) as CloudResponse;
+  const { sessionId } = result.session;
+  async function send(action: CloudAction, actor = owner) {
+    result = await cloudSession(actor, { ...action, sessionId, projectId, revision: result.session.revision }) as CloudResponse;
+    return result;
+  }
+  const before = fakeGitHub();
+  await send({ action: "plan" });
+  await send({ action: "consent", digest: result.session.plan!.digest });
+  await send({ action: "select", selector: ":screen", scope: "screen", paths: [file] });
+  await send({ action: "submit", options: [{
+    id: "spacing", title: "More space", summary: "Room to press",
+    controls: [{ id: "space", label: "Space", min: 8, max: 20, step: 1, unit: "px", value: 16 }],
+    edits: [{ ...draft.edits[0], replace: "{{space}}px" }, draft.edits[1]],
+  }] }, agent);
+  await send({ action: "switch", optionId: "spacing" });
+  await send({ action: "tune", controlId: "space", value: 14 });
+  const saved = await send({ action: "capture", name: "Desired spacing" });
+  await send({ action: "tune", controlId: "space", value: 18 });
+  const resumed = await send({ action: "resume" }, { ...agent, store: store(true) });
+  assert.equal(resumed.captures?.[0].id, saved.captures![0].id);
+  assert.equal(resumed.captures?.[0].image, undefined);
+  await send({ action: "restore_capture", id: saved.captures![0].id });
+  const kept = await send({ action: "keep" });
+  const digest = kept.session.draft!.digest;
+  const approve = { action: "approve", digest } as const;
+  await assert.rejects(send(approve, agent), /owner access/i);
+  assert.equal(draftRequest(kept.session), undefined);
+  if (dry) {
+    const { session } = await send({ ...approve, reason: "Private reason" });
+    const request = draftRequest(session)!;
+    assert.ok(request);
+    assert.doesNotMatch(request, /Private reason|unrelated|Desired spacing/);
+    const data = JSON.parse(request.split("\n").at(-1)!);
+    assert.equal(data.decision, digest);
+    assert.equal(data.baseSha, link.baseSha);
+    assert.equal(data.repoKey, link.repoKey);
+    assert.deepEqual(data.edits, draft.edits);
+    assert.equal(draftRequest({ ...session, approval: { ...session.approval!, digest: "wrong" } }), undefined);
+    assert.equal(draftRequest({ ...session, paths: [] }), undefined);
+    assert.deepEqual(before.writes, []);
+    return;
+  }
+  await assert.rejects(send(approve, { ...owner, publisherFor: () => undefined }), /publishing mode/i);
+  assert.deepEqual(before.writes, []);
+  assert.deepEqual(await decisions(), []);
+  const state = fakeGitHub(digest);
+  const apiFetch = globalThis.fetch;
+  globalThis.fetch = async (...args) => {
+    if (!state.writes.length) assert.deepEqual((await decisions()).map(d => d.pickedOptionMessageId), [digest]);
+    return apiFetch(...args);
+  };
+  const published = await send(approve);
+  assert.equal(draftRequest(published.session), undefined);
+  assert.equal(published.session.approval?.prUrl, expectedUrl, published.session.error);
+  await send(approve);
+  assert.deepEqual((await decisions()).map(d => d.pickedOptionMessageId), [digest]);
+  assert.deepEqual(state.writes, ["/git/trees", "/git/commits", "/git/refs", "/pulls"]);
+  console.log("PASS · agent option, hand tuning, restore, owner-only approval and one draft with the exact captured edit");
+}
+
 async function exercisePublisher() {
   const settings = {
     STUDIO_CLOUD_PUBLISHER_TOKEN: secret,
@@ -162,7 +254,15 @@ async function exercisePublisher() {
   };
   const previous = { ...process.env };
   const originalFetch = globalThis.fetch;
+  const scoped = {
+    ...settings,
+    STUDIO_CLOUD_PUBLISH_ENABLED: "scoped",
+    STUDIO_CLOUD_PUBLISH_PROJECT_ID: "only-this-project",
+    STUDIO_CLOUD_PUBLISH_ROOT: link.rootPath,
+  };
   try {
+    delete process.env.STUDIO_CLOUD_PUBLISH_ROOT;
+    delete process.env.STUDIO_CLOUD_PUBLISH_PROJECT_ID;
     Object.assign(process.env, settings);
     for (const name of Object.keys(settings)) {
       delete process.env[name];
@@ -212,9 +312,43 @@ async function exercisePublisher() {
       assert.ok(state.writes.every(p => p === "/git/trees"));
     }
     console.log("PASS · scope, stale base, incorrect existing branch, closed or mismatched prior PR");
+    const project = scoped.STUDIO_CLOUD_PUBLISH_PROJECT_ID;
+    Object.assign(process.env, scoped);
+    for (const name of Object.keys(scoped)) {
+      delete process.env[name];
+      assert.equal(publisher(link, project), undefined, name);
+      Object.assign(process.env, scoped);
+    }
+    process.env.STUDIO_CLOUD_PUBLISH_ENABLED = "1";
+    assert.equal(publisher(link, project), undefined);
+    Object.assign(process.env, scoped);
+    assert.equal(publisher(link), undefined);
+    assert.equal(publisher(link, "other-project"), undefined);
+    for (const different of [{ rootPath: "" }, { rootPath: "app-copy" }, { repoKey: "other/repo" },
+      { repoId: 77 }, { installationId: 22 }]) {
+      assert.equal(publisher({ ...link, ...different }, project), undefined);
+    }
+    const publishScoped = publisher(link, project)!;
+    for (const flag of ["wrongRepo", "wrongName", "wrongBase"] as const) {
+      const state = fakeGitHub();
+      state[flag] = true;
+      await assert.rejects(() => publishScoped(link, draft, files), /scope/i);
+      assert.deepEqual(state.writes, []);
+    }
+    const state = fakeGitHub();
+    await assert.rejects(() => publishScoped({ ...link, rootPath: "other" }, draft, files), /scope/i);
+    for (const path of ["app-copy/shared.js", "app/../shared.js", "app/.hidden.js", "shared.js"]) {
+      const outside = { ...draft, edits: [{ ...draft.edits[0], path }] };
+      await assert.rejects(() => publishScoped(link, outside, { ...files, [path]: files[file] }), /scope/i);
+    }
+    assert.deepEqual(state.writes, []);
+    assert.equal(await publishScoped(link, draft, files), expectedUrl);
+    console.log("PASS · scoped mode confines publication to the authenticated project, repository, branch and app");
+    await exerciseApproval(true);
+    await exerciseApproval();
   } finally {
     globalThis.fetch = originalFetch;
-    for (const name of Object.keys(settings)) {
+    for (const name of [...Object.keys(scoped), "CONVEX_INTERNAL_API_SECRET"]) {
       if (previous[name] === undefined) delete process.env[name];
       else process.env[name] = previous[name];
     }

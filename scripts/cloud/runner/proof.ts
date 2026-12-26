@@ -8,7 +8,7 @@ import type { Sandbox } from "@vercel/sandbox";
 import { applyEdits, editable, exactEdits } from "../../../lib/cloud/edits";
 import { preparePlan } from "../../../lib/cloud/runner";
 import { runIsolated, sanitizeFrame } from "../../../lib/cloud/runner/sandbox";
-import { capture } from "../../../lib/cloud/runner/capture.mjs";
+import { capture, measure } from "../../../lib/cloud/runner/capture.mjs";
 import { launchBrowser } from "./browser";
 import type { CloudFrame, RenderInput } from "../../../lib/cloud/types";
 import { fixtureRunner, loadFixture, sampleOptions, sampleRefinement } from "./index";
@@ -167,6 +167,27 @@ async function nestedApp(input: RenderInput, fixture: CloudFrame) {
   await transport({ ...input, files, rootPath: root }, fixture);
 }
 
+async function verifyPressAxes(browser: Awaited<ReturnType<typeof launchBrowser>>) {
+  const page = await browser.newPage();
+  for (const [effect, expected] of [
+    ["transform: rotate(15deg) scale(.94)", 0.94],
+    ["transform: scale(.94,.7)", undefined],
+    ["transform: scaleX(.94)", undefined],
+    ["width: 94px", undefined],
+    ["width: 94px; height: 47px", undefined],
+  ] as const) {
+    await page.setContent(`<style>button { width:100px; height:50px; transform:rotate(15deg); transition:transform 30ms }
+      button:active { ${effect} }</style><button onpointerdown="this.remove()">Sample</button>`);
+    const { pressedScale } = await measure(page, { selector: "button" });
+    assert.equal(pressedScale, expected, effect);
+    assert.equal(await page.locator("button").evaluate(el => el.matches(":active")), false);
+  }
+  await page.setContent(`<style>button { transition: transform 8s }
+    button:active { transition: none; transform: scale(.94) }</style><button>Slow release</button>`);
+  assert.equal((await measure(page, { selector: "button" })).pressedScale, undefined);
+  await page.close();
+}
+
 async function longPage(input: RenderInput) {
   // The navigation paints immediately. The route and its first tile arrive separately.
   const server = createServer((request, response) => {
@@ -197,6 +218,7 @@ async function longPage(input: RenderInput) {
   });
   const browser = await launchBrowser();
   try {
+    await verifyPressAxes(browser);
     await new Promise<void>((ready, reject) => server.on("error", reject).listen(0, "127.0.0.1", ready));
     const address = server.address();
     assert(address && typeof address !== "string");

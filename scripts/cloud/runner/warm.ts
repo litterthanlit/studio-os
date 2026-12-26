@@ -74,6 +74,33 @@ async function vite(input: RenderInput) {
           main.textContent = "Loading";
           setTimeout(() => fetch("/slow-data").then(r => r.text()).then(show), 300);
         }
+        if (mode === "last") {
+          main.textContent = "Loading";
+          setTimeout(() => fetch("/slow-data").then(r => r.text()).then(show), 1515);
+        }
+        if (mode === "reveal") {
+          main.innerHTML = '<h1 style="position:absolute;top:1250px;margin:0;opacity:0;border-left:20px solid black">Heading</h1>';
+          const heading = main.firstChild;
+          new IntersectionObserver(([entry], observer) => {
+            if (!entry.isIntersecting) return;
+            observer.disconnect();
+            const start = performance.now();
+            requestAnimationFrame(function fade(t) {
+              heading.style.opacity = Math.min(1, (t - start) / 600);
+              if (t - start < 600) requestAnimationFrame(fade);
+            });
+          }).observe(heading);
+        }
+      </script>`);
+    await writeFile(join(project, "step.html"), `<!doctype html>
+      <body style="margin:0"><canvas width="640" height="180"></canvas><script>
+        const ctx = document.querySelector("canvas").getContext("2d");
+        let x = 0;
+        requestAnimationFrame(function draw() {
+          ctx.clearRect(0,0,640,180);
+          ctx.fillRect(x += 4,0,24,180);
+          requestAnimationFrame(draw);
+        });
       </script>`);
     // A single large clock jump skips chained timers and triggers GSAP's
     // lag smoothing. Compare all intros against their fully visible state.
@@ -205,11 +232,21 @@ async function vite(input: RenderInput) {
       const ready = await loading("ready", true);
       assert(ready.targets.some(t => t.label === "Loaded 1520"));
       for (const warm of [false, true]) {
+        const revealed = await loading("reveal", warm, 1000);
+        assert.equal(revealed.scrollY, 1000);
+        const heading = revealed.targets.find(t => t.label === "Heading");
+        assert(heading);
+        // An invisible heading is still a hit target. Measure its solid black border.
+        const edge = await sharp(Buffer.from(revealed.image.split(",")[1], "base64"))
+          .extract({ left: Math.floor(heading.x) + 5, top: Math.floor(heading.y) + 5, width: 1, height: 1 })
+          .greyscale().raw().toBuffer();
+        assert.equal(edge[0], 0, "Scroll-triggered heading must be fully visible");
         const busy = await loading("busy", warm);
         assert(busy.image === ready.image, "Loading a blank screen must not advance the artwork");
-        for (const mode of ["header", "late"]) {
+        for (const mode of ["header", "late", "last"]) {
           const loaded = await loading(mode, warm);
-          assert(loaded.targets.some(t => t.label.startsWith("Loaded ")), mode);
+          assert(loaded.targets.some(t => mode === "last" ? t.label === "Loaded" : t.label.startsWith("Loaded ")), mode);
+          if (mode === "header") assert(loaded.targets.some(t => t.label === "Loaded 1184"), "Start on the same clock step");
         }
       }
       await assert.rejects(loading("empty", true), /App unavailable/);
@@ -246,6 +283,15 @@ async function vite(input: RenderInput) {
       const still = await capture(browser, origin, { ...art, warm: true }, async () => false);
       assert(still.image === tuned.image && !still.motion, "Keep the PNG when the clip budget runs out");
       assert(tuned.motion?.length, "The preview should continue to animate after capture");
+      const step = await capture(browser, origin, { ...art, route: "/step.html", warm: true });
+      assert(step.motion && step.motion.length >= 3);
+      for (const { ms, image } of step.motion) {
+        const { data, info } = await sharp(Buffer.from(image.split(",")[1], "base64"))
+          .greyscale().raw().toBuffer({ resolveWithObject: true });
+        const left = data.subarray(20 * info.width, 21 * info.width).findIndex(value => value < 100);
+        // 95 intro frames, then 4 pixels every 16 ms. JPEGs are half resolution.
+        assert.equal(left * 2, 380 + ms / 4, "Motion must advance every frame at the advertised speed");
+      }
       const rebuilt = await capture(browser, origin, art);
       assert(tuned.image === rebuilt.image, "Rebuilding seeded animation must reproduce the exact PNG");
       const late = await capture(browser, origin, { ...art, route: "/art.html?late", warm: true });

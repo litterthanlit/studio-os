@@ -1,9 +1,10 @@
+import { ChatPrompt } from "./ChatPrompt";
 import { useRef, useState } from "react";
 import { MessageSquarePlus, X } from "lucide-react";
 import { controlsAt } from "@/lib/cloud/adaptive/point";
 import type { LayoutRegion } from "@/lib/cloud/layout-live/LiveLayout";
 import type { LiveSurface } from "@/lib/cloud/live";
-import type { CloudControl, MarkPoint, PlayAnnotation, PlayFocus } from "@/lib/cloud/types";
+import type { CloudAnnotation, CloudControl, MarkPoint, PlayAnnotation, PlayFocus } from "@/lib/cloud/types";
 import type { PreviewView } from "@/lib/cloud/preview-view";
 import type { Spot } from "./AdaptivePlay";
 import styles from "./adaptive.module.css";
@@ -33,7 +34,8 @@ export function axesFor(controls: CloudControl[], focus?: PlayFocus) {
   return indices?.length && indices.every(i => i >= 0) ? indices : controls.length > 1 ? [0, 1] : [0];
 }
 
-export function PlayPoint({ point, view, size, labels, blocked, pin, clear, error, instant }: {
+export function PlayPoint({ point, view, size, labels, blocked, pin, clear, error, instant, shared }: {
+  shared?: CloudAnnotation;
   point: MarkPoint; view: PreviewView; size: Size; labels: CloudControl[];
   blocked: boolean; clear: () => void; error: string;
   pin?: (a: PlayAnnotation) => Promise<boolean>;
@@ -54,8 +56,11 @@ export function PlayPoint({ point, view, size, labels, blocked, pin, clear, erro
       left: "clamp(8px, calc(" + left * 100 + "% - 144px), 100% - 296px)",
       top: "clamp(6px, calc(" + top * 100 + "% + " + (top > .55 ? "-77px" : "25px") + "), 100% - 54px)",
     }}>
-      <span className="ce-cut" role="status" title={names || undefined}>{names || instant || "No nearby controls"}</span>
-      {pin && <button className="ce-text-button" aria-label="Add note for agent" disabled={blocked}
+      <span className="ce-cut" role="status" title={names || undefined}>
+        {shared && !shared.resolved ? "Note saved · #" + shared.number : names || instant || "No nearby controls"}
+      </span>
+      {shared && !shared.resolved && <ChatPrompt key={shared.id} pin={shared.number} />}
+      {pin && (!shared || shared.resolved) && <button className="ce-text-button" aria-label="Add note for agent" disabled={blocked}
         onClick={() => dialog.current?.showModal()}><MessageSquarePlus size={15}/> Ask</button>}
       <button aria-label="Clear point" onClick={clear}><X size={15}/></button>
     </div>
@@ -74,7 +79,7 @@ export function PlayPoint({ point, view, size, labels, blocked, pin, clear, erro
         <h2>{names || (instant ? "At " + instant : "At this point")}</h2>
         <textarea rows={3} maxLength={500} aria-label="Request for your agent" placeholder="What should change here?"
           value={note} onChange={e => setNote(e.target.value)} disabled={pending}/>
-        <p>Save your edits in Studio and share this point and note with your connected agent. Your code stays unchanged.</p>
+        <p>Save your edits in Studio and share this point and note with your connected agent. An idle chat needs a prompt to continue.</p>
         {error && <p role="alert">{error}</p>}
         <div className="ce-row">
           <button type="button" disabled={pending} onClick={() => dialog.current?.close()}>Cancel</button>

@@ -86,6 +86,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
   const credential = useRef(token);
   useLayoutEffect(() => { credential.current = token; }, [token]);
   const task = useRef("");
+  const checkNow = useRef<(() => void) | undefined>(undefined);
   const pendingSave = useRef<string | undefined>(undefined);
   const latest = useRef<CloudResponse | undefined>(undefined);
   const foreground = useRef<AbortController | null>(null);
@@ -251,6 +252,14 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
     }
   }, [data, onSession, refreshing, reconnecting]);
 
+  const wasPlaying = useRef(false);
+  const waiting = data?.session.status === "waiting_for_agent";
+  useEffect(() => {
+    // Don't wait out an idle poll when we leave Play or send a request.
+    if ((wasPlaying.current && !player) || waiting) checkNow.current?.();
+    wasPlaying.current = !!player;
+  }, [player, waiting]);
+
   const invalidate = useCallback(() => {
     generation.current++;
     foreground.current?.abort();
@@ -301,18 +310,20 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
       const after = latest.current;
       // Check promptly while waiting for the agent, back off on idle canvases.
       delay = !ok || after !== before || after?.session.status === "rendering"
-        ? 1500 : Math.min(delay * 1.5, after?.session.options.length ? 12000 : 3500);
+        ? 1500 : Math.min(delay * 1.5, after?.session.options.length && after.session.status !== "waiting_for_agent" ? 12000 : 3500);
       if (!closed && !document.hidden) timer = setTimeout(poll, delay);
     }
     function wake() {
       clearTimeout(timer);
       if (!document.hidden) void poll();
     }
+    checkNow.current = wake;
     timer = setTimeout(poll, delay);
     document.addEventListener("visibilitychange", wake);
     window.addEventListener("focus", wake);
     return () => {
       closed = true;
+      checkNow.current = undefined;
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("focus", wake);
       clearTimeout(timer);

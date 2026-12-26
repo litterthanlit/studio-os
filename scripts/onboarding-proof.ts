@@ -42,7 +42,7 @@ import {
 } from "../lib/repo/repo-picker";
 import { INSTALLATION_BLOCKED_CODE, INSTALLATION_BLOCK_MESSAGE } from "../lib/repo/installation-access";
 import { captureBasePath, capturePageUrl } from "../lib/repo/capture-paths";
-import { resolveResyncErrorActions, setupErrorFrom, uploadCaptures } from "../lib/repo/setup-requests";
+import { analyzeTarget, resolveResyncErrorActions, setupErrorFrom, uploadCaptures } from "../lib/repo/setup-requests";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RepoSyncErrorPopover } from "../app/canvas-v1/components/RepoSyncChip";
@@ -1172,6 +1172,55 @@ async function proveProjectPayload() {
   } finally {
     if (!hadWindow) delete g.window;
     delete g.localStorage;
+  }
+}
+
+async function proveFolderAnalysis() {
+  const payload = {
+    folderName: "  demo  ",
+    files: [{ path: "apps/web/package.json", content: JSON.stringify({ name: "local-app", dependencies: { next: "15.0.0" } }) }],
+    allPaths: ["apps/web/package.json", "apps/web/app/receipt/page.tsx"],
+  };
+  const target = { kind: "folder" as const, rootPath: "apps/web", payload };
+  const signal = new AbortController().signal;
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  const realFetch = globalThis.fetch;
+  // A working API must never see a local folder, even when it would accept the upload.
+  globalThis.fetch = async (input, init) => {
+    requests.push({ url: String(input), init });
+    return Response.json({ analysis: fixtureAnalysis });
+  };
+  try {
+    const local = await analyzeTarget(target, undefined, signal, false);
+    assert.equal(requests.length, 0, "local folder analysis makes no requests");
+    assert.ok(local.analysis);
+    assert.equal(local.analysis.linkedRepo.source, "folder-upload");
+    assert.equal(local.analysis.linkedRepo.fullName, "demo");
+    assert.equal(local.analysis.linkedRepo.rootPath, target.rootPath);
+    assert.equal(local.analysis.suggestedName, "Local App");
+    assert.deepEqual(local.analysis.routes.map((route) => route.path), ["/receipt"]);
+    assert.deepEqual(local.appRoots, []);
+    assert.equal(local.previewUrl, null);
+
+    const controller = new AbortController();
+    const pending = analyzeTarget(target, undefined, controller.signal, false);
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    await assert.rejects(analyzeTarget(target, undefined, controller.signal, false), { name: "AbortError" });
+    assert.equal(requests.length, 0, "cancelled folder analysis stays local");
+
+    const cloud = await analyzeTarget(target, undefined, signal, true);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, "/api/projects/analyze-repo");
+    assert.equal(requests[0].init?.method, "POST");
+    assert.equal(requests[0].init?.signal, signal);
+    assert.deepEqual(JSON.parse(String(requests[0].init?.body)), { mode: "folder", rootPath: target.rootPath, ...payload });
+    assert.equal(cloud.analysis?.linkedRepo.fullName, fixtureAnalysis.linkedRepo.fullName);
+
+    globalThis.fetch = async () => Response.json({ error: "Unauthorized" }, { status: 401 });
+    await assert.rejects(analyzeTarget(target, undefined, signal, true), { message: SIGN_IN_MESSAGE, status: 401 });
+  } finally {
+    globalThis.fetch = realFetch;
   }
 }
 
@@ -4457,6 +4506,7 @@ proveDeployedSite()
   .then(proveCapturePages)
   .then(proveSetupProgress)
   .then(proveProjectPayload)
+  .then(proveFolderAnalysis)
   .then(proveAnalyzeResponse)
   .then(proveInstalledPreview)
   .then(proveCaptureLimits)

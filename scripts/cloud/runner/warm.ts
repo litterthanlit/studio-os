@@ -70,9 +70,9 @@ async function vite(input: RenderInput) {
         if (mode === "empty") setTimeout(show, 2000);
         if (mode === "busy") fetch("/slow-data").then(r => r.text()).then(show);
         if (mode === "late") setTimeout(() => import("/slow-module.js").then(show), 1200);
-        if (mode === "header") {
+        if (mode === "header" || mode === "boundary") {
           main.textContent = "Loading";
-          setTimeout(() => fetch("/slow-data").then(r => r.text()).then(show), 300);
+          setTimeout(() => fetch("/slow-data").then(r => r.text()).then(show), mode === "boundary" ? 330 : 300);
         }
         if (mode === "last") {
           main.textContent = "Loading";
@@ -243,10 +243,11 @@ async function vite(input: RenderInput) {
         assert.equal(edge[0], 0, "Scroll-triggered heading must be fully visible");
         const busy = await loading("busy", warm);
         assert(busy.image === ready.image, "Loading a blank screen must not advance the artwork");
-        for (const mode of ["header", "late", "last"]) {
+        for (const mode of ["header", "boundary", "late", "last"]) {
           const loaded = await loading(mode, warm);
           assert(loaded.targets.some(t => mode === "last" ? t.label === "Loaded" : t.label.startsWith("Loaded ")), mode);
-          if (mode === "header") assert(loaded.targets.some(t => t.label === "Loaded 1184"), "Start on the same clock step");
+          if (mode === "header" || mode === "boundary")
+            assert(loaded.targets.some(t => t.label === "Loaded 1184"), "Start on the same clock step");
         }
       }
       await assert.rejects(loading("empty", true), /App unavailable/);

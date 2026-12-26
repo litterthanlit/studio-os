@@ -38,6 +38,7 @@ Record the first request for help, time to first useful change and whether the b
 ## Working in this repo
 
 - [README](README.md) covers setup. [GitHub deployment](docs/deploy/github.md) covers operator configuration. The files under `extensions/` ship to agents using the product.
+- The [landing page](components/marketing-cursor/cursor-site.tsx) says only what “What works today” supports, limits included. Its product pictures come from the real helper. Retake them with `npm run landing:pictures` when Studio’s panels change. Run `npm run proof:landing` for changes here.
 - Follow [DESIGN.md](DESIGN.md) and [design tokens](lib/design/tokens.ts) for UI changes. Convex owns signed-in project state. The browser holds drafts and cache.
 - Run the relevant `proof:*` scripts in [package.json](package.json). Use `npm run proof:session-continuity` and `npm run proof:repo-invariants` for guide, link and MCP documentation changes.
 - Full checks are `npm run verify` and `STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:all`. For sign-in, routing, layout or canvas start-up changes, also run `npm run smoke:app` ([setup](README.md#continuous-integration)). For capture and visual review changes, also run `npm run proof:onboarding`, `npm run proof:impl-review`, `npm run proof:helper`, `npm run proof:ideas` and `npm run proof:instrument` with screenshots enabled. Report skipped checks separately.

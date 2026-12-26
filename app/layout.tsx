@@ -8,21 +8,17 @@ import { Preloader } from "@/components/preloader";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { StudioConvexProvider } from "./convex-provider";
 
+const title = "Studio OS · Build software, visually";
+const description =
+  "Point at a part of the web app running on your computer and ask your coding agent for three ideas. Try them in place and keep the one that looks right.";
+
 export const metadata: Metadata = {
   title: {
     default: "Studio OS",
     template: "%s | Studio OS",
   },
-  description:
-    "Studio OS is the all-in-one workspace built for creative professionals. Manage projects, assets, clients, and your entire studio — beautifully.",
-  keywords: [
-    "studio management",
-    "creative studio software",
-    "designer workspace",
-    "project management for designers",
-    "creative operating system",
-    "studio OS",
-  ],
+  description,
+  keywords: ["design with a coding agent", "visual software builder", "Claude Code", "Codex", "Cursor", "Studio OS"],
   metadataBase: new URL("https://studio-os.io"),
   manifest: "/manifest.webmanifest",
   icons: {
@@ -37,24 +33,22 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     url: "https://studio-os.io",
-    title: "Studio OS — The Operating System for Creative Studios",
-    description:
-      "The all-in-one workspace built for creative professionals. Manage projects, assets, clients, and your entire studio — beautifully.",
+    title,
+    description,
     siteName: "Studio OS",
     images: [
       {
         url: "/og-image.png",
         width: 1200,
         height: 630,
-        alt: "Studio OS — The Operating System for Creative Studios",
+        alt: "Build software, visually. With the coding agent you already love.",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Studio OS — The Operating System for Creative Studios",
-    description:
-      "The all-in-one workspace built for creative professionals. Manage projects, assets, clients, and your entire studio — beautifully.",
+    title,
+    description,
     images: ["/og-image.png"],
   },
 };

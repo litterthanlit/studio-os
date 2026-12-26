@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildSync } from "esbuild";
-import { chromium, type BrowserContext, type Locator, type Page } from "playwright";
+import { chromium, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright";
 import { parseArgs } from "../packages/connect/src/args";
 import { clearFolder, Edited, gitIn, holdsWork, openFolder, readIdea, rememberFiles, settle, tidy, whyLeft, WorkingCopy, type Control } from "../packages/connect/src/idea-files";
 import { putBack } from "../packages/connect/src/ideas";
@@ -670,7 +670,7 @@ createRoot(document.querySelector("#root")).render(<App />);
 };
 
 /** A small dev server. Styles swap in place and code loads the page again, which are the two things real ones do. */
-async function devServer(app: ReturnType<typeof repo>) {
+async function devServer(app: ReturnType<typeof repo>, csp = "default-src 'self'; img-src 'none'; frame-src *") {
   const open = new Set<ServerResponse>();
   const client = `const link = document.querySelector("link");
     new EventSource("/changes").onmessage = ({ data }) => { if (data === "css") link.href = "/app.css?" + Date.now(); else location.reload(); };`;
@@ -694,7 +694,7 @@ async function devServer(app: ReturnType<typeof repo>) {
   });
   const server = createServer((req, res) => {
     // Nothing of Studio's may depend on what the app allows its own page to do.
-    res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'none'; frame-src *");
+    res.setHeader("Content-Security-Policy", csp);
     if (req.url === "/changes") {
       res.writeHead(200, { "Content-Type": "text/event-stream" }).write("\n");
       open.add(res);
@@ -741,16 +741,16 @@ const within = async (look: () => Promise<unknown> | unknown, what: string) => {
   assert.fail(what);
 };
 
-/** The app in its window, with Studio beside it. */
-async function openApp(files: Record<string, string>, project: string) {
+/** The app in its window, with Studio beside it. scripts/landing-pictures.ts opens one the same way. */
+export async function openApp(files: Record<string, string>, project: string, { window = { viewport: null, args: ["--window-size=1200,900"] }, csp }: { window?: Pick<BrowserContextOptions, "viewport" | "deviceScaleFactor"> & { args?: string[] }; csp?: string } = {}) {
   const app = repo(files);
-  const server = await devServer(app);
+  const server = await devServer(app, csp);
   const home = mkdtempSync(path.join(tmpdir(), "studio-ideas-home-"));
   const own = path.join(home, ".studio-os", "browser");
   mkdirSync(own, { recursive: true });
   const key = "k".repeat(48);
   writeFileSync(path.join(own, `${project}.key`), key);
-  const context = await chromium.launchPersistentContext(path.join(home, "profile"), { executablePath, headless: true, viewport: null, args: ["--window-size=1200,900"] });
+  const context = await chromium.launchPersistentContext(path.join(home, "profile"), { executablePath, headless: true, ...window });
   let helper: Awaited<ReturnType<typeof serve>> | undefined;
   const close = async () => {
     await context.close().catch(() => undefined);
@@ -1701,4 +1701,4 @@ async function main() {
   console.log("Ideas proof passed. Pointed at, tried, shaped and kept in a running app, and nothing of the builder’s was lost.");
 }
 
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -31,6 +31,9 @@ export function screenRoute(item?: CanvasItem) {
   if (!item) return;
   let route: string | undefined;
   if (item.kind === "reference" && item.referenceKind === "current-screen") {
+    if (item.captureSourceRoute !== undefined) {
+      return typeof item.captureSourceRoute === "string" ? liveRoute("screen", item.captureSourceRoute) : undefined;
+    }
     if (item.sourceUrl) {
       try {
         const url = new URL(item.sourceUrl);

@@ -406,6 +406,15 @@ async function proveCapturePages() {
   const r = (path: string) => ({ path, filePath: "", kind: "page" });
   assert.deepEqual(capturablePaths([r("/"), r("/pricing"), r("/share/[id]"), r("/api/health"), r("/(marketing)/about"), r("/[...slug]")]), ["/", "/pricing", "/about"]);
   assert.equal(capturablePaths(Array.from({ length: 10 }, (_, i) => r(`/p${i}`))).length, 6);
+  const examples = ["/docs/*", "/invoice/:id", "/shop/:item?", "/[...path]", "/docs/tea", "/invoice/42"];
+  assert.deepEqual(splitCaptureCandidates(examples.map(path => r(path))), {
+    paths: ["/docs/tea", "/invoice/42"], fallbackPaths: [],
+  });
+  assert.deepEqual(mergeDiscoveredNavigationPaths({
+    baseUrl: "https://example.test", staticPaths: examples,
+    navLinks: examples.map((href, order) => ({ href, order, tier: "nav" })),
+    visitedPaths: new Set(), capturedFinalPaths: new Set(),
+  }), ["/docs/tea", "/invoice/42"]);
   assert.deepEqual(capturablePaths([r("/(a)/x"), r("/(b)/x"), r("/api"), r("/y")], 1), ["/x"], "dedupes after stripping groups; limit applies");
   // Parallel-route slots and intercepting routes are not pages of their own.
   assert.deepEqual(
@@ -2372,6 +2381,7 @@ async function proveFinalWave() {
   );
   assert.deepEqual(pageRefs.map((r) => r.sourceUrl), ["https://u.github.io/repo/", "https://u.github.io/repo/about"], "references point at the site under its base path");
   assert.deepEqual(pageRefs.map((r) => r.title), ["/", "/about"]);
+  assert.deepEqual(pageRefs.map((r) => r.captureSourceRoute), ["/", "/about"]);
   const rootRefs = buildCaptureReferences([{ path: "/about", imageUrl: "https://cdn/x.jpg", width: 1440, height: 900 }], "https://acme.vercel.app");
   assert.equal(rootRefs[0]!.sourceUrl, "https://acme.vercel.app/about");
 
@@ -2379,6 +2389,11 @@ async function proveFinalWave() {
   // before base paths were honored (https://u.github.io/about) is replaced in place.
   const fx = resyncFixture();
   const stale = { ...pageRefs[1]!, id: "ref-capture-2-stale", sourceUrl: "https://u.github.io/about", contentHash: "stalestale" };
+  const renamed = { ...pageRefs[1]!, captureSourceRoute: undefined, title: "Meet the team" };
+  const upgraded = mergeResync({ ...fx.canvas, items: [renamed] }, {
+    variableStore: fx.next, captured: [pageRefs[1]!], basePath: captureBasePath(pages),
+  });
+  assert.deepEqual(upgraded.items, [{ ...renamed, captureSourceRoute: "/about" }]);
   const canvas = { ...fx.canvas, items: [pageRefs[0]!, stale] };
   const newRefs = buildCaptureReferences(
     [

@@ -13,7 +13,7 @@ import {
 } from "@/lib/canvas/unified-canvas-state";
 import { CAPTURE_REFERENCE_ID_PREFIX } from "@/lib/canvas/reference-selection";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
-import { capturePageUrl, prioritizeCapturablePaths } from "@/lib/repo/capture-paths";
+import { capturePageUrl, prioritizeCapturablePaths, siteRelativePath } from "@/lib/repo/capture-paths";
 import { COLOR_ROLE_VARS, COLOR_ROLES } from "@/lib/repo/repo-found";
 import { countComponentSources, type RepoAnalysisResult } from "@/lib/repo/repo-types";
 
@@ -297,6 +297,7 @@ export function buildCaptureReferences(uploads: UploadedCapture[], baseUrl: stri
       title: upload.path,
       source: "url",
       sourceUrl,
+      captureSourceRoute: siteRelativePath(baseUrl, sourceUrl) ?? undefined,
       weight: "default",
       referenceKind: "current-screen",
       ...(upload.storageId ? { storageId: upload.storageId, contentHash: upload.contentHash } : {}),

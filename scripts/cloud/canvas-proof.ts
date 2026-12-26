@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { launchBrowser } from "./runner/browser";
 import { liveRoute, screenRoute, screenStrip } from "../../lib/cloud/canvas";
+import { buildCaptureReferences } from "../../lib/repo/setup-steps";
 import { cloudRouteSchema } from "../../lib/cloud/schema";
 import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import type { CloudRecord } from "../../lib/cloud/store";
@@ -60,6 +61,12 @@ const saved: CloudResponse = {
 };
 async function proof() {
   assert.equal(screenRoute(item), "/work/shop");
+  const [pay] = buildCaptureReferences([
+    { path: "/pay", imageUrl: "https://images.invalid/pay.jpg", width: 1440, height: 900 },
+  ], "https://site.invalid/shop");
+  assert.equal(screenRoute({ ...pay, title: "/checkout" }), "/pay");
+  assert.equal(screenRoute({ ...pay, captureSourceRoute: "//host.invalid" }), undefined);
+  assert.equal(screenRoute({ ...pay, captureSourceRoute: "/_studio/scene/halo" }), undefined);
   assert.equal(screenRoute({ ...item, sourceUrl: "https://site.invalid//elsewhere" }), undefined);
   assert.equal(screenRoute({ ...item, referenceKind: "inspiration" }), undefined);
   assert.equal(liveRoute("screen", "/"), "/");
@@ -91,6 +98,8 @@ async function proof() {
       'import {lazy} from "react"; export default fn=>lazy(()=>fn().then(component=>({default:component})));',
     "convex/react": "export const useConvexAuth=()=>({isLoading:false});",
     "@convex-dev/auth/react": 'export const useAuthToken=()=>"test-only";',
+    "@/lib/repo/use-repo-snapshot":
+      'export const useRepoSnapshot=id=>({snapshot:{projectId:id, routes:["/pay","/(store)/pay","/shop","/invoice/:id","/docs/*"].map(path=>({path}))}});',
     "@/hooks/use-studio-projects":
       'import {useState} from "react"; export const useStudioProjects=()=>{const [ready,set]=useState(!location.search.includes("disabled"));window.enableProject=()=>set(true);return {signedIn:true,projects:ready?[{id:"brand",name:"Test App",convexProjectId:"project",source:"convex",cloudEligible:true}]:[]}};',
     "@/lib/canvas/canvas-context":
@@ -303,6 +312,12 @@ async function proof() {
     await page.getByTestId("canvas-live").click();
     await page.getByText("Open a screen or artwork").click();
     const launch = page.getByRole("button", { name: "Review launch" });
+    const choices = page.locator("#live-screen-paths option");
+    await choices.first().waitFor({ state: "attached" });
+    assert.deepEqual(await choices.evaluateAll(options => options.map(o => o.getAttribute("value"))), ["/pay", "/shop"]);
+    await page.getByLabel("Path in this app").fill("/invoice/:id");
+    await launch.click();
+    await page.getByText(/Replace each placeholder/).waitFor();
     await page.getByLabel("Path in this app").fill("//outside.invalid");
     await launch.click();
     await page.getByRole("alert").waitFor();

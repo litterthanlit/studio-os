@@ -1,4 +1,6 @@
 import { posix } from "node:path";
+import { parse } from "@babel/parser";
+import type { Node } from "@babel/types";
 import { z } from "zod";
 import { CloudError, digest } from "../edits";
 import type { RenderInput } from "../types";
@@ -69,6 +71,56 @@ export function validPath(path: string) {
 
 const configName = /^(?:next|vite)\.config\.[cm]?[jt]s$/;
 const viteDev = /^vite(?: --host (?:127\.0\.0\.1|localhost))?$/;
+
+// Inspect the exported config without loading the app or evaluating its code.
+// A deployment-only prefix (for example a build flag) is absent in dev.
+function appBase(files: RenderInput["files"], prefix: string, next: boolean) {
+  const extensions = next ? ["js", "mjs", "ts", "mts"] : ["js", "mjs", "ts", "cjs", "mts", "cts"];
+  const config = extensions.map(ext => files[prefix + (next ? "next" : "vite") + ".config." + ext]).find(Boolean);
+  if (!config || config.length > 256_000) return "";
+  const field = next ? "basePath" : "base";
+  try {
+    const body = parse(Buffer.from(config).toString(), { sourceType: "unambiguous", plugins: ["typescript"] }).program.body;
+    const constants = new Map<string, Node>();
+    let value: Node | undefined;
+    for (const statement of body) {
+      if (statement.type === "VariableDeclaration" && statement.kind === "const") {
+        for (const { id, init } of statement.declarations)
+          if (id.type === "Identifier" && init) constants.set(id.name, init);
+      }
+      if (statement.type === "ExportDefaultDeclaration") value = statement.declaration;
+      if (statement.type !== "ExpressionStatement") continue;
+      const e = statement.expression;
+      if (e.type === "AssignmentExpression" && e.operator === "=" && e.left.type === "MemberExpression" &&
+          !e.left.computed && e.left.object.type === "Identifier" && e.left.object.name === "module" &&
+          e.left.property.type === "Identifier" && e.left.property.name === "exports") value = e.right;
+    }
+    for (let depth = 0; value && depth < 8; depth++) {
+      if (value.type === "Identifier") value = constants.get(value.name);
+      else if (value.type === "TSAsExpression" || value.type === "TSSatisfiesExpression") value = value.expression;
+      else if (!next && value.type === "CallExpression" && value.callee.type === "Identifier" &&
+          value.callee.name === "defineConfig") value = value.arguments[0];
+      else break;
+    }
+    if (value?.type !== "ObjectExpression") return "";
+    // A later spread or computed key could override an earlier literal.
+    for (const prop of value.properties.toReversed()) {
+      if (prop.type === "SpreadElement" || prop.computed) return "";
+      const key = prop.key.type === "Identifier" ? prop.key.name : prop.key.type === "StringLiteral" ? prop.key.value : "";
+      if (key !== field) continue;
+      if (prop.type !== "ObjectProperty") return "";
+      const literal = prop.value.type === "StringLiteral" ? prop.value.value :
+        prop.value.type === "TemplateLiteral" && !prop.value.expressions.length ? prop.value.quasis[0].value.cooked : null;
+      if (!literal) return "";
+      const base = literal.replace(/\/$/, "");
+      if (base === "/_studio" || base.startsWith("/_studio/")) return "";
+      return /^\/[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/.test(base) && !base.split("/").includes("node_modules") ? base : "";
+    }
+  } catch {
+    // Unrecognized syntax is not evidence of a dev-server prefix.
+  }
+  return "";
+}
 
 export function sharedModules(files: RenderInput["files"], root: string) {
   if (!root || !validPath(root)) return [];
@@ -239,6 +291,7 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
   const { dependencies, devDependencies, optionalDependencies } = pkg.data;
   return {
     plan,
+    basePath: appBase(files, prefix, next),
     generators,
     styles,
     modules,
@@ -262,7 +315,10 @@ export function previewRuntime(files: RenderInput["files"], rootPath: string, ro
       throw new CloudError("Choose a supported gradient preset from this workspace.");
     return { kind: "scene" as const, ...prepared, route: "/" + name };
   }
-  return { kind: "app" as const, ...prepare(files, rootPath), route };
+  // Keep the session and capture app-relative. Only the server URL needs the mount point.
+  if (!route.startsWith("/") || route.startsWith("//")) throw new CloudError("Choose a local app route.");
+  const app = prepare(files, rootPath);
+  return { kind: "app" as const, ...app, route: app.basePath + route };
 }
 
 export function preparePlan(files: RenderInput["files"], rootPath: string, route = "/"): LaunchPlan {

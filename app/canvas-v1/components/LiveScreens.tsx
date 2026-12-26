@@ -6,6 +6,8 @@ import { useAuthToken } from "@convex-dev/auth/react";
 import { ProjectWave } from "@/components/new-project/ProjectWave";
 import { Play, GripVertical, PanelsTopLeft, Redo2, Undo2 } from "lucide-react";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
+import { capturablePaths, needsRouteValues } from "@/lib/repo/capture-paths";
+import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { liveRoute, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
 import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
@@ -15,6 +17,7 @@ type Launch = { sessionId?: string; initialRoute?: string; initialIntent?: strin
 type Recent = { sessionId: string; intent: string };
 type ArrangeAction = { action: "arrange"; change: LayoutChange } | { action: "undo" | "redo" };
 type Bridge = {
+  projectId: string;
   name: string;
   checking: boolean;
   route?: string;
@@ -205,6 +208,7 @@ function BridgeProvider({ id, name, token, children }: { id: string; name: strin
   return (
     <Context.Provider
       value={!id ? undefined : {
+        projectId: id,
         name,
         checking,
         latest,
@@ -282,13 +286,25 @@ const entries = {
   scene: { name: "Shader preset", label: "GradientConfig export name", sample: "halo" },
 };
 
-function OpenPath({ start }: Pick<Bridge, "start">) {
+function ScreenPaths({ projectId }: { projectId: string }) {
+  const { snapshot } = useRepoSnapshot(projectId);
+  const routes = snapshot?.projectId === projectId ? snapshot.routes : [];
+  return (
+    <datalist id="live-screen-paths">
+      {capturablePaths(routes, routes.length).filter(path => liveRoute("screen", path)).map(path =>
+        <option key={path} value={path} />)}
+    </datalist>
+  );
+}
+
+function OpenPath({ projectId, start }: Pick<Bridge, "projectId" | "start">) {
+  const [expanded, setExpanded] = useState(false);
   const [kind, setKind] = useState<LiveEntry>("screen");
   const [value, setValue] = useState("");
   const [invalid, setInvalid] = useState(false);
   const field = "w-full rounded-md bg-[var(--ed-group)] p-2 text-[13px]";
   return (
-    <details className="p-2 text-[13px]">
+    <details className="p-2 text-[13px]" onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary className="cursor-pointer">Open a screen or artwork</summary>
       <form
         className="grid gap-2 pt-2"
@@ -322,6 +338,7 @@ function OpenPath({ start }: Pick<Bridge, "start">) {
             value={value}
             aria-invalid={invalid}
             placeholder={entries[kind].sample}
+            list={kind === "screen" ? "live-screen-paths" : undefined}
             autoComplete="off"
             spellCheck={false}
             onChange={(event) => {
@@ -330,9 +347,12 @@ function OpenPath({ start }: Pick<Bridge, "start">) {
             }}
           />
         </label>
+        {expanded && kind === "screen" && <ScreenPaths projectId={projectId} />}
         {invalid && (
           <span role="alert">
-            Use a project {kind === "scene" ? "preset name" : "path"} like {entries[kind].sample}.
+            {kind === "screen" && needsRouteValues(value)
+              ? "Replace each placeholder with a real value, like /invoice/42."
+              : `Use a project ${kind === "scene" ? "preset name" : "path"} like ${entries[kind].sample}.`}
           </span>
         )}
         <button type="submit" className={field}>
@@ -391,7 +411,7 @@ export function ScreenMenu() {
           >
             Redesign {live.route || "a screen"}
           </button>
-          <OpenPath start={live.start} />
+          <OpenPath projectId={live.projectId} start={live.start} />
           {live.latest?.previews?.length ? (
             <button
               className={button}

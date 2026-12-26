@@ -180,7 +180,11 @@ async function verifyPressAxes(browser: Awaited<ReturnType<typeof launchBrowser>
       button:active { ${effect} }</style><button onpointerdown="this.remove()">Sample</button>`);
     const { pressedScale } = await measure(page, { selector: "button" });
     assert.equal(pressedScale, expected, effect);
+    assert.equal(await page.locator("button").evaluate(el => el.matches(":active")), false);
   }
+  await page.setContent(`<style>button { transition: transform 8s }
+    button:active { transition: none; transform: scale(.94) }</style><button>Slow release</button>`);
+  assert.equal((await measure(page, { selector: "button" })).pressedScale, undefined);
   await page.close();
 }
 

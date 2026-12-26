@@ -6,6 +6,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
+import { mock } from "node:test";
 import { promisify } from "node:util";
 import type { Sandbox } from "@vercel/sandbox";
 import sharp from "sharp";
@@ -269,6 +270,7 @@ async function transport(input: RenderInput, frame: CloudFrame) {
   let starts = 0, installs = 0, servers = 0, stops = 0, gets = 0;
   let lookupSignal: AbortSignal | undefined;
   let warm = false;
+  let response: unknown = frame;
   const session = {
     sessionId: "vm-123", status: "running", routes: [] as string[],
     networkPolicy: { allow: ["registry.npmjs.org"] } as unknown,
@@ -299,15 +301,22 @@ async function transport(input: RenderInput, frame: CloudFrame) {
         assert(job.cwd.endsWith("/project"));
         updated.push(job.args.slice(refresh + 1));
       }
-      return { wait: async () => ({ exitCode: 0 }) };
+      return { wait: async ({signal}: {signal: AbortSignal}) => {
+        signal.throwIfAborted();
+        return { exitCode: 0 };
+      } };
     },
     async readFile({path}: {path: string}) {
       assert.equal(path, responses.at(-1));
-      return Readable.from([Buffer.from(JSON.stringify(frame))]);
+      return Readable.from([Buffer.from(JSON.stringify(response))]);
     },
   };
   const vm = { name: "test-vm", persistent: false, currentSession: () => session, stop: session.stop } as unknown as Sandbox;
-  const create = async () => { starts++; return vm; };
+  const create = async () => {
+    starts++;
+    session.networkPolicy = { allow: ["registry.npmjs.org"] };
+    return vm;
+  };
   const get = async ({name, resume, signal}: {name: string; resume: boolean; signal: AbortSignal}) => {
     lookupSignal = signal;
     assert.equal(name, "test-vm");
@@ -350,6 +359,23 @@ async function transport(input: RenderInput, frame: CloudFrame) {
   await pool.release(ticket);
   assert.deepEqual([starts, stops], [1, 1]);
   console.log("One VM and dev server, four frames. Scope, network, expiry, reset and shutdown checks passed.");
+
+  // The trusted launcher finished writing the PNG but failed to exit in time.
+  warm = false;
+  const collect = () => runIsolated({ ...input, pressSelector: undefined, reducedMotion: false }, create, {
+    pool, edit: { scope, paths: [], retain: () => assert.fail("Never reuse a stalled runner") },
+  });
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const clock = mock.method(AbortSignal, "timeout", (ms: number) =>
+    ms === 64_000 ? AbortSignal.abort(new DOMException("Clip deadline", "TimeoutError")) : timeout(ms));
+  try {
+    assert.equal((await collect()).image, frame.image);
+    response = { image: "partial" };
+    await assert.rejects(collect(), /did not render/);
+    assert.equal(stops, 3, "Stop the stalled VM even when the frame is valid");
+  } finally {
+    clock.mock.restore();
+  }
 }
 
 export async function verifyWarmRunner() {

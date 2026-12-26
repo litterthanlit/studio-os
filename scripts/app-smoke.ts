@@ -190,6 +190,14 @@ async function main() {
   const browser = await chromium.launch({ executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined });
   try {
     await until("An answer from the app", 30, async () => (await fetch(base)).ok);
+    if (process.env.STUDIO_CLOUD_ENABLED !== "1") {
+      for (const path of ["/cloud?project=app-smoke", "/oauth/pair?request=0123456789abcdef",
+        "/api/cloud", "/api/agent/cloud", "/api/oauth/pair"]) {
+        const method = path.startsWith("/api/") ? "POST" : "GET";
+        const response = await fetch(base + path, { method, redirect: "manual" });
+        assert.equal(response.status, 404, `${method} ${path} should be unavailable with cloud off`);
+      }
+    }
     const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
     page.setDefaultTimeout(20_000);
     await walkThrough(page, base, convexUrl);

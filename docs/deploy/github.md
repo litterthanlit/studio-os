@@ -2,7 +2,7 @@
 
 Designers connect GitHub from Settings and the New Project picker. They never create the GitHub App. This page is for whoever deploys Studio OS.
 
-The App is read-only: `contents: read` and `metadata: read`. Studio OS never writes to a repository.
+The import App uses read-only access to contents and metadata. Read-only access to deployments lets Studio find deployed pages. Keep these permissions read-only. The optional [cloud publisher](../cloud-editing.md#staging-checklist) uses a separate, narrowly scoped credential and requires explicit owner approval to open a draft PR. Connecting GitHub alone cannot publish changes.
 
 Studio OS reads only installations on the connecting person's own GitHub account. An installation token can read every repo the installation covers, so organization installations and other people's accounts stay blocked until each person's access is checked per repo. The rule is in `lib/repo/installation-access.ts`. Accounts connected before this rule need one reconnect.
 

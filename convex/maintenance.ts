@@ -10,6 +10,10 @@ export const purgeExpiredOAuthAndPresence = internalMutation({
   handler: async (ctx) => {
     const time = now();
 
+    const pairings = await ctx.db.query("oauthPairings")
+      .withIndex("by_expires_at", q => q.lt("expiresAt", time)).take(PURGE_BATCH_LIMIT);
+    for (const row of pairings) await ctx.db.delete(row._id);
+
     // 1. Expired oauthCodes (expiresAt < now - 1h)
     const expiredCodes = await ctx.db
       .query("oauthCodes")

@@ -72,6 +72,7 @@ const callLog: ConvexCallRecord[] = [];
 let simulateMissingAssertProjectAccess = false;
 let simulatePreDeploySnapshot = false;
 let simulateMissingApprovals = false;
+let simulateMissingCloudHint = false;
 let simulateCounterConflicts = 0;
 const runIdAliases = new Map<string, string>();
 
@@ -97,6 +98,9 @@ function installCountingConvexBridge(
       const fullName = getFunctionName(ref as any);
       callLog.push({ kind, name: fullName, args });
       const [moduleName, fnName] = fullName.split(":");
+      if (simulateMissingCloudHint && fullName === "projects:listMineForUserAgent" && args.includeCloud) {
+        throw new Error("Cloud metadata temporarily unavailable");
+      }
 
       if (moduleName === "providerSecurity") {
         if (simulateCounterConflicts > 0) {
@@ -1906,6 +1910,8 @@ async function main() {
     assert.equal(gallery.structuredContent.projectId, null);
     assert.equal(gallery.structuredContent.canCreateProject, true);
     assert.ok(gallery.structuredContent.projects.length >= 2);
+    const latest = [...gallery.structuredContent.projects].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    assert.equal((await call("open_canvas", {})).structuredContent.projectId, latest.id);
     assert.ok(gallery.structuredContent.projects.every((p: { id: string }) => p.id !== bob.projectId));
     const unknown = await call("open_canvas", { repo: "unmatched/unknown" });
     assert.equal(unknown.structuredContent.projectId, null, "never open an unrelated project");
@@ -1978,6 +1984,8 @@ async function main() {
     }
     const workspace = await brief("get_workspace_context");
     assert.equal(workspace.directions.length, 0, "the thread is gone");
+    assert.ok(workspace.openAppCommand && workspace.tryIdeasCommand, "a local project with a pick keeps both commands");
+    assert.equal(workspace.cloud, undefined);
     assert.ok(workspace.approvals.every((approval: Record<string, unknown>) => !("choice" in approval)), "said once, in the brief");
 
     // This project is shared with Bob, who can open the canvas. The owner's reasons stay private.
@@ -2025,7 +2033,94 @@ async function main() {
     console.log("[proof:mcp-roundtrips] 11. a later agent reads the choice, what lost and why, and only while the owner keeps it");
   }
 
-  console.log("proof:mcp-roundtrips passed (11/11)");
+  // 12. The same agent can work on a synced personal app and a local-only
+  // app. Project lookup must use the current link, including after revocation.
+  {
+    const previous = process.env.STUDIO_CLOUD_ENABLED;
+    const { POST: workspacePost } = await import("../app/api/agent/workspace/route");
+    const projectId = alice.projectId;
+    const repo = "acme/studio-demo";
+    const fullLink = {
+      source: "github", fullName: repo, defaultBranch: "main", lastSyncedRef: "a".repeat(40),
+      installationId: 27, githubRepoId: 35, rootPath: "apps/store",
+    };
+    const lookup = async (input: Record<string, unknown>, token = pat) => {
+      const { json } = await mcpToolCall(mcpPost, token, "get_workspace_context", input);
+      assert.equal(json.result?.isError, undefined, JSON.stringify(json));
+      return JSON.parse(json.result.content[0].text);
+    };
+    const local = (result: { cloud?: unknown; tryIdeasCommand?: string }) => {
+      assert.equal(result.cloud, undefined);
+      assert.ok(result.tryIdeasCommand);
+    };
+    const direct = async (token: string, input: Record<string, unknown>) => {
+      const response = await workspacePost(new NextRequest(ORIGIN + "/api/agent/workspace", {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      }));
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    try {
+      process.env.STUDIO_CLOUD_ENABLED = "1";
+      local(await lookup({ repo }));
+      local(await lookup({ projectId: aliceSecondProjectId }));
+      const install = db.insertRaw("githubInstallations", {
+        userId: alice.userId, installationId: 27, accountLogin: "Acme", accountType: "User", ownAccount: true,
+      });
+      for (const change of [{ lastSyncedRef: "main" }, { source: "folder-upload" }, { defaultBranch: "" }]) {
+        await db.ctx().db.patch(projectId, { linkedRepo: { ...fullLink, ...change } });
+        local(await lookup({ repo }));
+      }
+      await db.ctx().db.patch(projectId, { linkedRepo: fullLink });
+      resetCallLog();
+      const eligible = await lookup({ repo });
+      assert.equal(eligible.cloud.inspect, "inspect_cloud_session");
+      assert.equal(eligible.tryIdeasCommand, undefined);
+      assert.equal(countCalls("projects:listMineForUserAgent"), 1, "repo matching reuses its project lookup");
+      assert.equal((await lookup({}, boundPat)).cloud.projectId, projectId);
+      simulateMissingCloudHint = true;
+      try {
+        for (const result of [await lookup({}, boundPat), await direct(pat, { projectId })]) {
+          assert.equal(result.projectId, projectId);
+          assert.ok(result.brief);
+          local(result);
+        }
+      } finally {
+        simulateMissingCloudHint = false;
+      }
+      assert.equal((await direct(alice.userId, { projectId })).cloud.projectId, projectId);
+      local(await direct(pat, { projectId, local: true }));
+      await db.ctx().db.patch(aliceSecondProjectId, {
+        linkedRepoKey: repo, linkedRepo: { ...fullLink, rootPath: "apps/admin" },
+      });
+      local(await direct(bob.userId, { projectId: aliceSecondProjectId }));
+      local(await direct(`${alice.userId}|embedded-brief`, { projectId: aliceSecondProjectId }));
+      assert.equal((await lookup({ repo })).matched, false, "never guess between two cloud apps");
+      assert.equal((await lookup({ repo, rootPath: "apps" })).matched, false);
+      assert.equal((await lookup({ repo, rootPath: "apps/admin" })).cloud.projectId, aliceSecondProjectId);
+      process.env.STUDIO_CLOUD_ENABLED = "0";
+      const legacy = await lookup({ repo });
+      local(legacy);
+      process.env.STUDIO_CLOUD_ENABLED = "1";
+      const explicitLocal = await direct(pat, { repo, local: true });
+      local(explicitLocal);
+      assert.equal(explicitLocal.projectId, legacy.projectId);
+      await db.ctx().db.patch(install, { accountType: "Organization" });
+      const organization = await lookup({ repo });
+      local(organization);
+      assert.equal(organization.projectId, legacy.projectId, "local-only monorepos retain local tie-breaking");
+      local(await lookup({ projectId }));
+      await db.ctx().db.patch(install, { accountType: "User", suspendedAt: Date.now() });
+      local(await lookup({}, boundPat));
+    } finally {
+      if (previous === undefined) delete process.env.STUDIO_CLOUD_ENABLED;
+      else process.env.STUDIO_CLOUD_ENABLED = previous;
+    }
+    console.log("[proof:mcp-roundtrips] 12. eligible cloud workspaces, local fallback and repo matching verified");
+  }
+
+  console.log("proof:mcp-roundtrips passed (12/12)");
 }
 
 main().catch((error) => {

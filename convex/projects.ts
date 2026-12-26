@@ -18,6 +18,7 @@ import {
 import { parseAgentProjectInput } from "../lib/agent/project-create";
 import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
 import { buildProjectPreviewSummary } from "../lib/canvas/canvas-preview-summary";
+import { installationBlock } from "../lib/repo/installation-access";
 import { normalizeRepoKey } from "../lib/repo/repo-types";
 import {
   CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT,
@@ -51,25 +52,50 @@ function projectWithoutCreationId(project: Doc<"projects">) {
   return fields;
 }
 
+// Shared by dashboard cards and agent workspaces. This is only a hint. The
+// session endpoint rechecks ownership, the installation and the pin on use.
+async function ownerProjects(
+  ctx: QueryCtx, ownerId: Id<"users">, projectId: Id<"projects"> | undefined, includeCloud: boolean,
+) {
+  let projects: Doc<"projects">[];
+  if (projectId) {
+    const project = await ctx.db.get(projectId);
+    if (!project || project.ownerId !== ownerId || project.status === "deleted") return [];
+    projects = [project];
+  } else {
+    projects = await ctx.db.query("projects")
+      .withIndex("by_owner", q => q.eq("ownerId", ownerId))
+      .filter(q => q.neq(q.field("status"), "deleted")).collect();
+  }
+  const personal = new Map<number, string | null>();
+  if (includeCloud && projects.some(p => p.status === "active" && p.linkedRepo?.source === "github")) {
+    const installationId = projectId && projects[0]?.linkedRepo?.installationId;
+    const installations = installationId
+      ? await ctx.db.query("githubInstallations").withIndex("by_user_installation",
+          q => q.eq("userId", ownerId).eq("installationId", installationId)).take(2)
+      : await ctx.db.query("githubInstallations").withIndex("by_user", q => q.eq("userId", ownerId)).take(100);
+    for (const row of installations) {
+      personal.set(row.installationId, personal.has(row.installationId) || installationBlock(row)
+        ? null : row.accountLogin.toLowerCase());
+    }
+  }
+  return projects.map(project => {
+    const repo = project.linkedRepo;
+    const eligible = project.status === "active" && repo?.source === "github" &&
+      repo.installationId && repo.githubRepoId && repo.defaultBranch && /^[0-9a-f]{40}$/.test(repo.lastSyncedRef ?? "") &&
+      personal.get(repo.installationId) === repo.fullName.split("/")[0].toLowerCase();
+    return { ...projectWithoutCreationId(project), ...(eligible ? { cloudEligible: true as const } : {}) };
+  });
+}
+
 export const listMine = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { projectId: v.optional(v.id("projects")) },
+  handler: async (ctx, { projectId }) => {
     const user = await getCurrentUser(ctx);
     if (!user) return [];
-    const scopedProjectId = await getSessionProjectScope(ctx);
-    if (scopedProjectId) {
-      const project = await ctx.db.get(scopedProjectId);
-      if (!project || project.status === "deleted" || project.ownerId !== user._id) {
-        return [];
-      }
-      return [projectWithoutCreationId(project)];
-    }
-    const projects = await ctx.db
-      .query("projects")
-      .withIndex("by_owner", (q) => q.eq("ownerId", user._id))
-      .filter((q) => q.neq(q.field("status"), "deleted"))
-      .collect();
-    return projects.map(projectWithoutCreationId);
+    const scope = await getSessionProjectScope(ctx);
+    if (scope && projectId && scope !== projectId) return [];
+    return ownerProjects(ctx, user._id, scope ?? projectId, !scope);
   },
 });
 
@@ -112,6 +138,10 @@ const OAUTH_SPENT_TOKEN_DELETE_BUDGET = 200;
 
 const PROJECT_CHILD_TABLES = [
   // Heavy tables first (up to ~512 KiB – 1 MiB JSON/state per row)
+  { table: "cloudSessions", index: "by_project_and_task", heavy: true, maxBatch: 3 },
+  { table: "cloudSessionHeads", index: "by_project_and_session", heavy: false, maxBatch: 25 },
+  { table: "cloudFrames", index: "by_project_and_session", heavy: true, maxBatch: 2 },
+  { table: "cloudPreferences", index: "by_project", heavy: false, maxBatch: 1 },
   { table: "canvasDocuments", index: "by_project", heavy: true, maxBatch: 1 },
   { table: "canvasSnapshots", index: "by_project", heavy: true, maxBatch: 4 },
   { table: "generationRuns", index: "by_project", heavy: true, maxBatch: 4 },
@@ -1080,6 +1110,7 @@ const projectListItem = v.object({
   brief: v.optional(v.string()),
   linkedRepo: v.optional(linkedRepoValidator),
   linkedRepoKey: v.optional(v.string()),
+  cloudEligible: v.optional(v.literal(true)),
   updatedAt: v.number(),
 });
 
@@ -1087,27 +1118,25 @@ export const listMineForUserAgent = query({
   args: {
     actingUserId: v.id("users"),
     serviceSecret: v.string(),
+    projectId: v.optional(v.id("projects")),
+    includeCloud: v.optional(v.boolean()),
   },
   returns: v.array(projectListItem),
   handler: async (ctx, args) => {
     assertServiceSecret(args.serviceSecret);
     const user = await ctx.db.get(args.actingUserId);
     if (!user || user.status !== "active") throw new ConvexError({ code: "UNAUTHORIZED" });
-    const rows = await ctx.db
-      .query("projects")
-      .withIndex("by_owner", (q) => q.eq("ownerId", args.actingUserId))
-      .collect();
-    return rows
-      .filter((project) => project.status !== "deleted")
-      .map((project) => ({
-        _id: project._id,
-        name: project.name,
-        slug: project.slug,
-        brief: project.brief,
-        ...(project.linkedRepo !== undefined ? { linkedRepo: project.linkedRepo } : {}),
-        ...(project.linkedRepoKey !== undefined ? { linkedRepoKey: project.linkedRepoKey } : {}),
-        updatedAt: project.updatedAt,
-      }));
+    const rows = await ownerProjects(ctx, user._id, args.projectId, args.includeCloud === true);
+    return rows.map((project) => ({
+      _id: project._id,
+      name: project.name,
+      slug: project.slug,
+      brief: project.brief,
+      ...(project.linkedRepo !== undefined ? { linkedRepo: project.linkedRepo } : {}),
+      ...(project.linkedRepoKey !== undefined ? { linkedRepoKey: project.linkedRepoKey } : {}),
+      ...(project.cloudEligible ? { cloudEligible: project.cloudEligible } : {}),
+      updatedAt: project.updatedAt,
+    }));
   },
 });
 

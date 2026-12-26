@@ -108,6 +108,10 @@ const checks: Array<[string, () => void]> = [
       assert.match(src, /sink\.listen\(0, "127\.0\.0\.1"/, "the sink listens on a port the OS picks");
       assert.doesNotMatch(src, /--proxy-server=http:\/\/127\.0\.0\.1:\d/, "no fixed proxy port");
       assert.ok(src.includes('"--webrtc-ip-handling-policy=disable_non_proxied_udp"'), "WebRTC sends no UDP outside the proxy");
+      for (const browser of [src, source("lib/cloud/runner/tools/launch.mjs")]) {
+        assert.ok(browser.includes('"--force-webrtc-ip-handling-policy=disable_non_proxied_udp"'), "headless shell enforces the non-proxied UDP policy");
+        assert.doesNotMatch(browser, /\.\.\.[\w.]+\.args\s*[,)]/, "never blindly pass the packaged browser's insecure defaults");
+      }
       assert.ok(!src.includes("proxyLaunchArgs"), "the environment's proxy is not handed to the browser");
       // Only data: and about:blank reach the browser's own loader; everything else is fetched by the server.
       assert.equal(src.split("await request.continue()").length - 1, 1, "await request.continue() appears exactly once");

@@ -130,17 +130,26 @@ export async function launchRenderBrowser(options?: { signal?: AbortSignal }): P
       `--proxy-server=http://127.0.0.1:${sinkPort}`,
       // Removes Chromium's default rule that loopback addresses skip the proxy.
       "--proxy-bypass-list=<-loopback>",
-      // WebRTC UDP does not go through a proxy: with this policy it is not sent at all.
+      // Desktop Chrome and the packaged headless shell consume different switches.
+      // The shell ignores the first one and can otherwise send ICE traffic directly.
       "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
     ];
-    if (executablePath.startsWith("/tmp/")) {
+    const packaged = executablePath.startsWith("/tmp/");
+    if (packaged) {
       const chromium = await import("@sparticuz/chromium-min");
-      args.unshift(...chromium.default.args);
+      // Keep the packaged graphics and process setup. Its full defaults also
+      // disable web security and site isolation, which public pages must retain.
+      const required = new Set([
+        "--no-zygote", "--no-pings", "--ignore-gpu-blocklist", "--in-process-gpu",
+        "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+      ]);
+      args.unshift(...chromium.default.args.filter((arg) => required.has(arg)));
     }
     throwIfAborted();
     const browser = await puppeteer.default.launch({
       executablePath,
-      headless: true,
+      headless: packaged ? "shell" : true,
       // DevTools over stdio, not a localhost WebSocket: proxy settings in the environment cannot intercept it.
       pipe: true,
       args,

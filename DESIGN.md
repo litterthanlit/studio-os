@@ -1,8 +1,25 @@
 # Studio OS design standard
 
-This page says what Studio OS UI aims for. The values live in `lib/design/tokens.ts`. That file is the single source. `app/globals.css` carries the same values as CSS variables and Tailwind utilities, and `npm run proof:repo-invariants` fails when the two disagree. ESLint (`scripts/eslint-plugin-studio-os.mjs`) points class names back at these tokens.
+## How it should feel
 
-Aim for calm, dense, precise tools. Linear, Vercel and Stripe set the tone: quiet surfaces, one accent, sharp type, small radii. Use them as a reference for tone. Do not copy their layouts or components.
+The person's app is the main surface. Let someone try a change before they have the words for it. The canvas gives them room to spread out versions and compare. Bring the tools to the work and leave the work visible.
+
+| Moment | Design for |
+| --- | --- |
+| Opening | Show the project and app the person chose. While waiting, say what will appear. Preserve the last useful view during a retry. Show an empty state only after saved work has loaded. |
+| First action | Offer one useful next step. For a playable drawing, lead with **Play**. Suggest a source file when the match is clear. Show the scope before consent. Keep a way to correct a bad suggestion. |
+| Playing | Name controls for visible effects. Prefer “Trail length” and “Particle size” over “Value 1” and “Value 2”. Put the most useful few within reach. Give each gesture one meaning and show which mode is active. Moving the view must leave edits alone. |
+| Waiting for an agent | Keep the current version usable. Distinguish a saved request from an agent actually working. Bring new ideas into view without switching away from a hand edit. |
+| Choosing | Make it easy to compare with the original, undo and return to a saved version. Say exactly what will be saved, shared or written and where. Ask before running code or widening access. |
+| Recovering | Say what happened, whether the work is safe and the next action. Offer a specific recovery such as **Reconnect GitHub** only when the cause is known. Put diagnostics behind details. |
+
+**Review by doing.** Hand the screen to someone with no instructions. Can they make a visible change, get back to the original and tell what will happen if they leave? Check the first useful action on a narrow phone and with a keyboard. For motion, check reduced motion. For a drag, measure input to visible change on the target device and check that no request, write or reload occurs during tuning.
+
+## Visual foundations
+
+Use quiet surfaces, legible type and a single accent. Let the app supply the visual character.
+
+Values live in `lib/design/tokens.ts`. `app/globals.css` carries the same values as CSS variables and Tailwind utilities. `npm run proof:repo-invariants` checks that they agree. ESLint (`scripts/eslint-plugin-studio-os.mjs`) points class names back at these tokens.
 
 ## Text
 

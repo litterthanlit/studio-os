@@ -171,6 +171,99 @@ export const approve = mutation({
   },
 });
 
+// A cloud terminal has no local browser. Only the polling client gets the
+// single-use authorization code, and only its CLI has the PKCE verifier.
+const PAIR_TTL = 10 * 60_000;
+
+export const startPair = mutation({
+  args: {
+    clientId: v.string(), redirectUri: v.string(), resource: v.string(),
+    codeChallenge: v.string(), serviceSecret: v.string(),
+  },
+  handler: async (ctx, args) => {
+    assertServiceSecret(args.serviceSecret);
+    const client = await findClient(ctx, args.clientId);
+    if (!client || !matchesRegisteredRedirectUri(client.redirectUris, args.redirectUri) ||
+        !/^http:\/\/127\.0\.0\.1:\d+\/callback(?:\/[a-zA-Z0-9_-]+)?$/.test(args.redirectUri) ||
+        !isValidS256Challenge(args.codeChallenge)) throw new Error("INVALID_PAIR");
+    const device = generateOAuthCode().slice(-64);
+    const confirmation = generateOAuthCode().slice(-8).toUpperCase();
+    const expiresAt = now() + PAIR_TTL;
+    const requestId = await ctx.db.insert("oauthPairings", {
+      clientId: args.clientId, redirectUri: args.redirectUri, resource: args.resource,
+      codeChallenge: args.codeChallenge, deviceHash: await hashOAuthSecret(device),
+      confirmationHash: await hashOAuthSecret(confirmation), attempts: 0, expiresAt,
+    });
+    return { requestId, device, confirmation, expiresAt };
+  },
+});
+
+export const pairInfo = query({
+  args: { requestId: v.string() },
+  handler: async (ctx, args) => {
+    await requireUnscopedUser(ctx);
+    const id = ctx.db.normalizeId("oauthPairings", args.requestId);
+    const row = id && await ctx.db.get(id);
+    if (!row || row.expiresAt <= now() || row.userId || row.denied) return null;
+    const client = await ctx.db.query("oauthClients").withIndex("by_client_id",
+      q => q.eq("clientId", row.clientId)).unique();
+    return client && { name: client.clientName, resource: row.resource };
+  },
+});
+
+export const decidePair = mutation({
+  args: {
+    requestId: v.id("oauthPairings"), resource: v.string(),
+    decision: v.union(v.literal("deny"), v.object({ projectId: v.id("projects"), confirmation: v.string() })),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireUnscopedUser(ctx);
+    const row = await ctx.db.get(args.requestId);
+    if (!row || row.expiresAt <= now() || row.denied || row.userId || row.resource !== args.resource)
+      return "expired";
+    if (args.decision === "deny") {
+      await ctx.db.patch(row._id, { denied: true });
+      return "denied";
+    }
+    const { projectId, confirmation } = args.decision;
+    if (!/^[0-9A-F]{8}$/.test(confirmation) || await hashOAuthSecret(confirmation) !== row.confirmationHash) {
+      const attempts = row.attempts + 1;
+      await ctx.db.patch(row._id, { attempts, denied: attempts >= 5 });
+      return attempts >= 5 ? "denied" : "mismatch";
+    }
+    const project = await ctx.db.get(projectId);
+    if (!project || project.status !== "active" || project.ownerId !== user._id) throw new Error("PROJECT_FORBIDDEN");
+    await ctx.db.patch(row._id, { userId: user._id, projectId });
+    await writeAuditLog(ctx, {
+      actorId: user._id, action: "oauth.approve", targetTable: "oauthClients",
+      targetId: row.clientId, metadata: { clientId: row.clientId, projectId, pairing: true },
+    });
+    return "approved";
+  },
+});
+
+export const collectPair = mutation({
+  args: { device: v.string(), resource: v.string(), serviceSecret: v.string() },
+  handler: async (ctx, args) => {
+    assertServiceSecret(args.serviceSecret);
+    const digest = await hashOAuthSecret(args.device);
+    const row = await ctx.db.query("oauthPairings").withIndex("by_device",
+      q => q.eq("deviceHash", digest)).unique();
+    if (!row || row.resource !== args.resource || row.expiresAt <= now() || row.denied) return null;
+    if (!row.userId || !row.projectId) return { pending: true as const };
+    const project = await ctx.db.get(row.projectId);
+    if (!project || project.status !== "active" || project.ownerId !== row.userId || !(await isActiveUser(ctx, row.userId))) return null;
+    await ctx.db.delete(row._id);
+    const code = generateOAuthCode();
+    await ctx.db.insert("oauthCodes", {
+      codeHash: await hashOAuthSecret(code), clientId: row.clientId, userId: row.userId,
+      projectId: row.projectId, redirectUri: row.redirectUri, codeChallenge: row.codeChallenge,
+      resource: row.resource, expiresAt: now() + OAUTH_CODE_TTL_MS,
+    });
+    return { pending: false as const, code };
+  },
+});
+
 export const exchangeCode = mutation({
   args: {
     code: v.string(),

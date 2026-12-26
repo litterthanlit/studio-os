@@ -22,6 +22,7 @@ import {
   extractEffectiveReferenceHints,
   loadEffectiveAgentDesignState,
 } from "@/lib/agent/effective-design-state";
+import { cloudMatches } from "@/lib/agent/mcp-cloud-tools";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { isValidAgentDirectionStatus } from "@/lib/canvas/agent-direction";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
@@ -58,6 +59,7 @@ export async function POST(req: NextRequest) {
     fidelityMode?: unknown;
     appScreen?: unknown;
     directionStatus?: unknown;
+    local?: unknown;
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
@@ -72,6 +74,8 @@ export async function POST(req: NextRequest) {
 
   const { projectId, repo, rootPath, fidelityMode, appScreen, directionStatus } = guarded.body ?? {};
 
+  const preferCloud = process.env.STUDIO_CLOUD_ENABLED === "1" && guarded.body?.local !== true &&
+    !preAuth.devBypass && !!preAuth.userId && !!preAuth.bearerToken;
   let resolvedFidelityMode: FidelityMode = "balanced";
   if (fidelityMode !== undefined) {
     if (fidelityMode !== "close" && fidelityMode !== "balanced" && fidelityMode !== "push") {
@@ -108,6 +112,7 @@ export async function POST(req: NextRequest) {
   const requestedRepoKey = repoInput ? normalizeRepoKey(repoInput) : null;
 
   let targetProjectId = explicitProjectId ?? preAuth.boundProjectId ?? null;
+  let matchedProject: AgentProject | undefined;
   let matchedProjectMeta: {
     id: string;
     name: string;
@@ -136,7 +141,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const projects = await agentListProjects(agentConvexAuthFromResult(preAuth));
+      const projects = await agentListProjects(agentConvexAuthFromResult(preAuth), preferCloud ? { includeCloud: true } : {});
       const mapped = projects.map((project: AgentProject) => ({
         id: String(project._id),
         name: project.name,
@@ -145,12 +150,15 @@ export async function POST(req: NextRequest) {
         updatedAt: project.updatedAt,
         linkedRepo: project.linkedRepo ?? null,
         linkedRepoKey: project.linkedRepoKey ?? null,
+        ...(preferCloud && project.cloudEligible ? { cloudEligible: true } : {}),
       }));
-      const { matchedProjectId, matchedRepoKey } = resolveRepoMatchedProjectId(
-        mapped,
-        repoInput,
-        rootPathInput,
-      );
+      // Local-only repos keep the original root/recency tie-breaker. Never
+      // guess which app to open when the repo includes a cloud workspace.
+      const candidates = preferCloud ? cloudMatches(mapped, repoInput) : [];
+      const matches = rootPathInput ? cloudMatches(candidates, repoInput, rootPathInput) : candidates;
+      const { matchedProjectId, matchedRepoKey } = candidates.some(p => p.cloudEligible)
+        ? { matchedProjectId: matches.length === 1 ? matches[0]!.id : null, matchedRepoKey: requestedRepoKey }
+        : resolveRepoMatchedProjectId(mapped, repoInput, rootPathInput);
       if (!matchedProjectId) {
         return NextResponse.json({
           matched: false,
@@ -160,14 +168,15 @@ export async function POST(req: NextRequest) {
         });
       }
       targetProjectId = matchedProjectId;
-      const found = mapped.find((entry) => entry.id === matchedProjectId);
-      if (found) {
-        seedProjectSlugCache(found.id, found.slug);
+      matchedProject = projects.find(project => project._id === matchedProjectId);
+      if (matchedProject) {
+        const slug = matchedProject.slug?.trim() || null;
+        seedProjectSlugCache(matchedProjectId, slug);
         matchedProjectMeta = {
-          id: found.id,
-          name: found.name,
-          slug: found.slug,
-          linkedRepo: found.linkedRepo,
+          id: matchedProjectId,
+          name: matchedProject.name,
+          slug,
+          linkedRepo: matchedProject.linkedRepo ?? null,
         };
       }
     }
@@ -188,7 +197,7 @@ export async function POST(req: NextRequest) {
         : normalizeRemoteCanvasState(null),
     );
 
-    const [doc, canvasState, effectiveState, approvals, repoSnapshot, projectSlug] = await Promise.all([
+    const [doc, canvasState, effectiveState, approvals, repoSnapshot, projectSlug, workspaceProject] = await Promise.all([
       canvasDocPromise,
       canvasStatePromise,
       loadEffectiveAgentDesignState({
@@ -202,11 +211,21 @@ export async function POST(req: NextRequest) {
       agentListApprovals(convexAuth, resolvedProjectId),
       agentLoadRepoSnapshot(convexAuth, resolvedProjectId),
       resolveProjectSlug(convexAuth, resolvedProjectId),
+      // Explicit IDs and bound tokens bypass repo discovery. Look up only
+      // the authorized project and never assume an absent hint means cloud.
+      preferCloud && !matchedProject
+        ? agentListProjects(convexAuth, { projectId: resolvedProjectId, includeCloud: true })
+            .then(rows => rows.find(p => p._id === resolvedProjectId))
+            .catch(() => undefined)
+        : matchedProject,
     ]);
+    const hosted = preferCloud && workspaceProject?.cloudEligible === true;
 
     let linkedRepoFallback: { fullName?: string | null; rootPath?: string | null; lastSyncedRef?: string | null } | null = null;
     if (!repoSnapshot?.linkedRepo) {
-      const fallbackRepo = await agentLoadLinkedRepoFallback(convexAuth, resolvedProjectId, targetProjectId);
+      const fallbackRepo = workspaceProject || preferCloud
+        ? workspaceProject?.linkedRepo
+        : await agentLoadLinkedRepoFallback(convexAuth, resolvedProjectId, targetProjectId);
       if (fallbackRepo) {
         linkedRepoFallback = {
           fullName: fallbackRepo.fullName,
@@ -249,8 +268,12 @@ export async function POST(req: NextRequest) {
       summary,
       ...directionsResult,
       approvals: withOpenFixes(approvals, canvasState.agentDirections),
-      ...(approvals?.some(({ current }) => current) ? { openAppCommand: openAppCommand(origin, resolvedProjectId) } : {}),
-      tryIdeasCommand: tryIdeasCommand(origin, resolvedProjectId),
+      ...(hosted
+        ? { cloud: { inspect: "inspect_cloud_session", open: "open_cloud_session", projectId: resolvedProjectId } }
+        : {
+          ...(approvals?.some(({ current }) => current) ? { openAppCommand: openAppCommand(origin, resolvedProjectId) } : {}),
+          tryIdeasCommand: tryIdeasCommand(origin, resolvedProjectId),
+        }),
       ...(approvals === null
         ? { approvalWarning: "Approval metadata unavailable. Stop before implementing a picked option." }
         : {}),

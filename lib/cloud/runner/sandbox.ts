@@ -1,0 +1,402 @@
+import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { Sandbox, Session } from "@vercel/sandbox";
+import { z } from "zod";
+import { CloudError, editable } from "../edits";
+import { maxCloudFrameBytes as maxFrame } from "../frame-parts";
+import { seekableCanvas } from "../instrument";
+import type { CloudFrame, CloudOption, EditRun, RenderInput } from "../types";
+import { sandboxStopMs, type PrivatePool } from "./lease";
+import { playbackTooLarge, prepareAdaptive, type AdaptiveRequest } from "./adaptive-plan";
+export type { AdaptiveBuild, AdaptiveRequest } from "./adaptive-plan";
+import { installArgs, port, previewRuntime, validPath } from "./plan";
+
+const home = "/vercel/sandbox";
+const project = home + "/project";
+const tools = home + "/studio";
+const incoming = home + "/incoming";
+const registry = "registry.npmjs.org";
+const wallTime = 180_000;
+const vmOptions = (signal: AbortSignal) => ({
+  image: "vercel/sandbox/node:24" as const,
+  persistent: false,
+  resources: { vcpus: 2 },
+  ports: [],
+  timeout: wallTime,
+  signal,
+  networkPolicy: { allow: [registry] },
+});
+type Create = (
+  options: ReturnType<typeof vmOptions>,
+) => Promise<Pick<Sandbox, "persistent" | "currentSession" | "stop"> & { name?: string }>;
+
+// Frames contain only validated geometry and pixels. A live bundle travels
+// separately to the owner’s opaque iframe on an explicit Play request.
+const png = z
+  .string()
+  .max(maxFrame)
+  .regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/);
+const frameSchema = z.object({
+  width: z.literal(1280),
+  height: z.literal(800),
+  scrollY: z.number().int().min(0).max(40_000).optional(),
+  scrollHeight: z.number().int().min(800).max(2_147_483_647).optional(),
+  image: png,
+  motion: z.array(z.object({
+    ms: z.number().int().min(0).max(8000),
+    image: z.string().max(96100).regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/),
+  })).min(3).max(12).optional(),
+  pressImage: png.optional(),
+  pressedScale: z.number().min(0).max(10).optional(),
+  targets: z
+    .array(
+      z.object({
+        selector: z.string().min(1).max(400),
+        label: z.string().max(90),
+        x: z.number().min(0).max(1280),
+        y: z.number().min(0).max(800),
+        width: z.number().min(1).max(1280),
+        height: z.number().min(1).max(800),
+        path: z.string().max(320).optional(),
+      }),
+    )
+    .max(160),
+});
+
+export function sanitizeFrame(data: unknown, input: RenderInput): CloudFrame {
+  const frame = frameSchema.parse(data);
+  if (
+    (frame.scrollY === undefined) !== (frame.scrollHeight === undefined) ||
+    (frame.scrollY ?? 0) > (frame.scrollHeight ?? frame.height) - frame.height ||
+    (input.scrollY && frame.scrollY === undefined)
+  )
+    throw new Error("Invalid captured viewport");
+  if (frame.motion && (
+    input.reducedMotion || input.pressSelector ||
+    frame.motion.some((sample, i, all) => i > 0 && sample.ms <= all[i - 1].ms) ||
+    Buffer.byteLength(JSON.stringify(frame.motion)) > 300000
+  )) throw new Error("Invalid motion sample");
+  const prefix = input.rootPath ? input.rootPath + "/" : "";
+  for (const target of frame.targets) {
+    const path = prefix + target.path;
+    if (input.route.startsWith("/_studio/static/")) delete target.path;
+    else if (target.path && editable(path, input.rootPath) && Object.hasOwn(input.files, path)) target.path = path;
+    else delete target.path;
+    if (target.x + target.width > frame.width || target.y + target.height > frame.height) {
+      throw new Error("Invalid geometry");
+    }
+  }
+  return frame;
+}
+
+// Scoped to a single owner response. Never part of CloudFrame, storage, or a lease.
+export type LayoutRequest = { option: CloudOption; receive: (raw: unknown) => void };
+async function readResult(session: Session, signal: AbortSignal, suffix: string, layout?: LayoutRequest, adaptive?: ReturnType<typeof prepareAdaptive>) {
+  const file = await session.readFile({ path: tools + "/frame" + suffix + ".json" }, { signal });
+  if (!file) throw new Error("Frame missing");
+  const limit = adaptive ? 6_100_000 : layout ? maxFrame + 2_500_000 : maxFrame;
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of file) {
+    size += chunk.length;
+    if (adaptive && size > limit) throw playbackTooLarge();
+    if (!Buffer.isBuffer(chunk) || size > limit) throw new Error("Frame too large");
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+async function toolchain() {
+  const base = join(process.cwd(), "lib/cloud/runner");
+  return [
+    { path: tools + "/package.json", content: await readFile(join(base, "tools/package.json")) },
+    { path: tools + "/package-lock.json", content: await readFile(join(base, "tools/package-lock.json")) },
+    { path: tools + "/capture.mjs", content: await readFile(join(base, "capture.mjs")) },
+    { path: tools + "/launch.mjs", content: await readFile(join(base, "tools/launch.mjs")) },
+  ];
+}
+
+function sourceFiles(input: RenderInput, prefix: string, styles: string[]) {
+  const items = [];
+  let size = 0;
+  for (const [path, content] of Object.entries(input.files)) {
+    if (!path.startsWith(prefix) && !styles.includes(path)) continue;
+    const name = path;
+    if (!validPath(name)) throw new CloudError("Invalid source path.");
+    if (
+      name
+        .split("/")
+        .some((part) =>
+          /^(?:node_modules|\.git|\.next|\.env.*|\.npmrc|\.netrc|\.ssh|\.vercel|.*\.(?:pem|key|p12))$/i.test(
+            part,
+          ),
+        )
+    )
+      continue;
+    size += content.byteLength;
+    if (items.length >= 5000 || size > 32_000_000 || content.byteLength > 4_000_000) {
+      throw new CloudError("Choose a smaller app root for this preview.");
+    }
+    items.push({ path: incoming + "/" + name, content: Buffer.from(content), mode: 0o644 });
+  }
+  return items;
+}
+
+/**
+ * The one-session pin and confirmed deny-all transition follow PR #187's sandbox
+ * transport. Editing may reuse its private VM. Approval always starts clean.
+ * Only dependency metadata goes to npm. The app code runs as a separate user.
+ */
+type Editing = { pool: PrivatePool; edit: EditRun };
+export function runIsolated(input: RenderInput, create: Create, editing?: Editing, layout?: LayoutRequest): Promise<CloudFrame>;
+export function runIsolated(input: RenderInput, create: Create, editing: undefined, layout: undefined, request: AdaptiveRequest): Promise<void>;
+export async function runIsolated(
+  input: RenderInput,
+  create: Create,
+  editing?: Editing,
+  layout?: LayoutRequest,
+  request?: AdaptiveRequest,
+): Promise<CloudFrame | void> {
+  const runtime = previewRuntime(input.files, input.rootPath, input.route);
+  const { route } = runtime;
+  if (request && (editing || layout || input.runtime || input.pressSelector ||
+      !(runtime.kind === "static" || runtime.kind === "app" && runtime.args[0] === "node_modules/vite/bin/vite.js")))
+    throw new CloudError("Open a fresh drawing or Vite screen to play its values.", 422);
+  const adaptive = request ? prepareAdaptive(input, request) : undefined;
+  const timedCanvas = input.runtime ? seekableCanvas(input) : null;
+  if (input.runtime && (!timedCanvas || input.pressSelector || input.runtime.seed !== undefined ||
+      !Number.isInteger(input.runtime.timeMs) || input.runtime.timeMs < 0 || input.runtime.timeMs > 86_400_000))
+    throw new CloudError("This preview cannot restore the requested playhead.");
+  const prefix = input.rootPath ? input.rootPath + "/" : "";
+  const upload = (path: string, content: Buffer) => ({ path: incoming + "/" + path, content, mode: 0o644 });
+  const files = runtime.kind === "static" && adaptive ? [
+    // Nothing to install or execute. The sole confirmed page goes to the same
+    // offline browser probe as a bundled app, only after network isolation.
+    upload(".studio-page", Buffer.from(adaptive.modules[0].code)),
+  ] : runtime.kind === "static" ? [
+    upload(prefix + "index.html", runtime.content),
+    upload(prefix + "static.mjs", await readFile(join(process.cwd(), "lib/cloud/runner/tools/static.mjs"))),
+  ] : runtime.kind === "scene" ? [
+    ...sourceFiles({ ...input, files: Object.fromEntries(runtime.scene.paths.map(p => [p, input.files[p]])) }, prefix, []),
+    upload(runtime.scene.entry.path, runtime.scene.entry.content),
+  ] : sourceFiles(input, prefix, [...runtime.styles, ...runtime.modules]);
+  const args = runtime.kind === "static" ? ["static.mjs"] : runtime.args;
+  const generators = runtime.kind === "app" ? runtime.generators : [];
+  const app = input.rootPath ? project + "/" + input.rootPath : project;
+  if (!/^\/(?!\/)[\w/.-]{0,255}$/.test(route)) throw new CloudError("Choose a local app route.");
+  const scrollY = input.scrollY ?? 0;
+  if (!Number.isInteger(scrollY) || scrollY < 0 || scrollY > 40_000)
+    throw new CloudError("Invalid scroll position.");
+  const timeout = AbortSignal.timeout(wallTime);
+  const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
+  let vm: Awaited<ReturnType<Create>> | undefined;
+  const previous = editing?.edit.ticket && editing.pool.valid(editing.edit.ticket, editing.edit.scope);
+  // A warm miss must not spin up a new VM without a new usage reservation.
+  if (editing?.edit.ticket && !previous) throw new CloudError("Preview expired. Retry to restart.", 409);
+  const started = Date.now();
+  let retain = false;
+  const suffix = editing ? "-" + randomBytes(16).toString("hex") : "";
+  let reason = "Private preview is unavailable.";
+  try {
+    signal.throwIfAborted();
+    if (previous && editing) {
+      reason = "The warm preview expired. Retry to start a new one.";
+      vm = await editing.pool.lookup(previous, signal);
+    } else {
+      vm = await create(vmOptions(signal));
+    }
+    const session = vm.currentSession();
+    reason = "Could not confirm private sandbox isolation.";
+    if (vm.persistent !== false || session.routes.length) throw new Error();
+
+    // Detached commands do not buffer untrusted logs in a serverless function.
+    async function run(cmd: string, args: string[], cwd = home, sudo = false, detach = false) {
+      const job = await session.runCommand({
+        cmd,
+        args,
+        cwd,
+        sudo,
+        detached: true,
+        signal,
+        timeoutMs: detach ? wallTime : 65_000,
+        env: { NEXT_TELEMETRY_DISABLED: "1", ...(cwd === tools ? { TMPDIR: tools } : {}) },
+      });
+      if (detach) return;
+      const { exitCode } = await job.wait({ signal });
+      if (exitCode === 65 && adaptive && args.includes(home + "/adaptive-build.mjs")) throw playbackTooLarge();
+      if (exitCode !== 0) throw new Error();
+    }
+    const asApp = (command: string[], launch = false, cwd = app) =>
+      run(
+        "runuser",
+        [
+          "-u",
+          "studioapp",
+          "--",
+          "env",
+          "-i",
+          "HOME=/home/studioapp",
+          "PATH=/usr/local/bin:/usr/bin:/bin",
+          "NEXT_TELEMETRY_DISABLED=1",
+          "CI=1",
+          ...command,
+        ],
+        cwd,
+        true,
+        launch,
+      );
+
+    if (previous && editing) {
+      if (session.networkPolicy !== "deny-all") throw new Error();
+      // Revert paths absent from the new direction as well as applying its
+      // changes. All bytes come from the server-validated, pinned candidate.
+      const paths = [...new Set([...previous.paths, ...editing.edit.paths])];
+      if (paths.length) {
+        if (runtime.kind === "static" && paths.some(path => path !== runtime.path))
+          throw new Error("Unconfirmed static path");
+        const names = runtime.kind === "static" ? [prefix + "index.html"] : paths;
+        const uploads = names.map(name => {
+          const data = files.find(item => item.path === incoming + "/" + name);
+          if (!data || !editable(name, input.rootPath)) throw new Error("Unconfirmed edit");
+          return data;
+        });
+        reason = "Could not refresh the preview. Retry to start a new one.";
+        await session.writeFiles(uploads, { signal });
+        await asApp(["node", home + "/refresh.mjs", ...names], false, project);
+        // Give the Vite/Next watcher a chance to invalidate its import graph.
+        if (runtime.kind === "app") await new Promise(resolve => setTimeout(resolve, 125));
+      }
+    } else {
+      const policy = session.networkPolicy;
+      if (!policy || typeof policy === "string" || policy.subnets?.allow?.length ||
+          !Array.isArray(policy.allow) || policy.allow.length !== 1 || policy.allow[0] !== registry)
+        throw new Error();
+      const trusted: { path: string; content: Buffer; mode?: number }[] = await toolchain();
+      if (editing) trusted.push({
+        path: home + "/refresh.mjs",
+        mode: 0o644,
+        content: await readFile(join(process.cwd(), "lib/cloud/runner/tools/refresh.mjs")),
+      });
+      reason = "Unable to install the isolated browser.";
+      await session.writeFiles(trusted, { signal });
+      await run("chmod", ["700", tools]);
+      // The app account needs traversal on the VM workspace, never on the browser profile.
+      await run("chmod", ["go-w,a+x", home], home, true);
+      await run("npm", installArgs, tools);
+      await run("useradd", ["--create-home", "studioapp"], home, true);
+      reason = "Install failed. Check the app’s npm lockfile and target platform.";
+      if (runtime.kind === "static") {
+        await run("mkdir", ["-p", app]);
+      } else {
+        await session.writeFiles(
+          [
+            { path: app + "/package.json", content: Buffer.from(JSON.stringify(runtime.pkg)) },
+            { path: app + "/package-lock.json", content: Buffer.from(JSON.stringify(runtime.lock)) },
+          ],
+          { signal },
+        );
+      }
+      await run("chown", ["-R", "studioapp", project], home, true);
+      if (runtime.kind !== "static") await asApp(["npm", ...installArgs]);
+      reason = "Could not confirm private sandbox isolation.";
+      await session.update({ networkPolicy: "deny-all" }, { signal });
+      if (session.networkPolicy !== "deny-all" || session.routes.length) throw new Error();
+      reason = "Could not transfer the pinned app.";
+      for (let i = 0; i < files.length; i += 100) {
+        await session.writeFiles(files.slice(i, i + 100), { signal });
+      }
+      await run("chmod", ["-R", "go-w,a+rX", incoming]);
+      await asApp(["cp", "-R", incoming + "/.", "."], false, project);
+      reason = "The app's asset preparation failed. Check the reviewed Node scripts.";
+      for (const script of generators) await asApp(["node", script]);
+      if (adaptive) {
+        // Only now, after verified deny-all. The app user can read the
+        // transforms but cannot change the probe, settings or browser tools.
+        reason = "The app could not be prepared as a self-contained preview.";
+        const base = join(process.cwd(), "lib/cloud/runner/tools");
+        const page = join(process.cwd(), "packages/instrument/src/page");
+        await session.writeFiles([
+          ...runtime.kind === "static" ? [] : [
+            { path: home + "/adaptive-build.mjs", content: await readFile(join(base, "adaptive-build.mjs")), mode: 0o644 },
+            { path: home + "/modules.json", content: Buffer.from(JSON.stringify(adaptive.modules)), mode: 0o644 },
+          ],
+          { path: tools + "/adaptive-probe.mjs", content: await readFile(join(base, "adaptive-probe.mjs")) },
+          { path: tools + "/runtime.ts", content: await readFile(join(page, "runtime.ts")) },
+          { path: tools + "/still.ts", content: await readFile(join(page, "still.ts")) },
+        ], { signal });
+        if (runtime.kind !== "static")
+          await asApp(["node", home + "/adaptive-build.mjs", home + "/modules.json", project + "/.studio-page"]);
+      } else {
+        await asApp(["node", ...args], true);
+      }
+    }
+    // Load the extractor only for an explicit layout request.
+    if (layout) await session.writeFiles([{
+      path: home + "/layout-live/extract.mjs",
+      content: await readFile(join(process.cwd(), "lib/cloud/layout-live/extract.mjs")),
+    }], { signal });
+    const { theme, reducedMotion, pressSelector } = input;
+    await session.writeFiles(
+      [
+        {
+          path: tools + "/request" + suffix + ".json",
+          content: Buffer.from(JSON.stringify({
+            port, theme, route, reducedMotion, pressSelector, scrollY, scene: runtime.kind === "scene",
+            ...(input.runtime ? { runtime: input.runtime, timedCanvas } : {}),
+            ...(layout ? { live: layout.option } : {}),
+            ...(adaptive ? { adaptive: adaptive.probe } : {}),
+            ...(runtime.plan.fixedFrame ? { frozenWebGL: true } : {}),
+            ...(previous ? { warm: true } : {}),
+          })),
+        },
+      ],
+      { signal },
+    );
+    reason = timedCanvas && runtime.kind === "app"
+      ? "Could not capture this playhead. After drawing, set data-studio-time-ms on the full-screen canvas to the requested time."
+      : "The app did not render. Check the route and whether it requires login, environment variables or external services.";
+    if (adaptive) reason = "The app did not render or its live controls could not be checked in time.";
+    await run("node", suffix ? ["launch.mjs", suffix] : ["launch.mjs"], tools);
+    const raw = await readResult(session, signal, suffix, layout, adaptive);
+    if (adaptive) {
+      // The pinned original already has a frame. Avoid a second dev server
+      // and WebGL capture while checking its self-contained build.
+      signal.throwIfAborted();
+      return adaptive.accept(raw);
+    }
+    const frame = sanitizeFrame(raw, input);
+    layout?.receive(raw.liveLayout);
+    if (timedCanvas && (frame.scrollY || !frame.targets.some(t => t.selector === timedCanvas &&
+        t.x === 0 && t.y === 0 && t.width === frame.width && t.height === frame.height))) {
+      reason = "The timed artwork no longer fills the screen. Return to the regular preview.";
+      throw new Error();
+    }
+    signal.throwIfAborted();
+    if (editing && vm.name && session.sessionId) {
+      const expiresAt = previous ? previous.expiresAt : started + wallTime;
+      if (expiresAt > Date.now() + 20_000) {
+        editing.edit.retain(editing.pool.seal({
+          version: 1, name: vm.name, sessionId: session.sessionId,
+          scope: editing.edit.scope, expiresAt, paths: editing.edit.paths,
+        }));
+        retain = true;
+      }
+    }
+    return frame;
+  } catch (error) {
+    if (error instanceof CloudError) throw error;
+    // Provider errors can contain commands, source text or confidential metadata.
+    throw new CloudError(signal.aborted ? "Private preview expired or was cancelled." : reason, 503);
+  } finally {
+    if (vm && !retain) {
+      try {
+        const stop = { signal: AbortSignal.timeout(sandboxStopMs) };
+        if (previous) await vm.currentSession().stop(stop);
+        else await vm.stop(stop);
+      } catch {
+        throw new CloudError("Sandbox shutdown unconfirmed. Wait for automatic expiry before retrying.", 503);
+      }
+    }
+  }
+}

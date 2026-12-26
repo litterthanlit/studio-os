@@ -326,7 +326,7 @@ function AgentDraft({ request }: { request: string }) {
         <p>Copy the approved code changes and paste them into a coding agent with GitHub access. Studio won’t send anything.</p>
         {state === "manual" ?
           <textarea aria-label="Draft PR request" readOnly value={request} onFocus={e => e.currentTarget.select()} /> :
-          <button onClick={async () => {
+          <button className="ce-primary" onClick={async () => {
             try {
               await navigator.clipboard.writeText(request);
               setState("copied");

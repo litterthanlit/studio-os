@@ -232,7 +232,8 @@
   .ce-actions { grid-column: 2; }
   .ce-actions .ce-primary { padding-inline: 10px; }
   .ce-actions .ce-outcome { display: grid; max-width: 120px; gap: 0; }
-  .ce-outcome svg { display: none; }
+  .ce-outcome > svg { display: none; }
+  .ce-outcome > button { padding-inline: 0; white-space: normal; }
   .ce-options { grid-row: 2; grid-column: 1/-1; justify-self: center; max-width: 100%; }
   .ce-options button { min-width: 44px; }
   .ce-project summary { padding-inline: 6px; gap: 5px; }

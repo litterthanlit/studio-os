@@ -228,6 +228,28 @@ async function proof() {
     await page.getByTestId("cloud-undo").click();
     await page.getByText("Access revoked.").waitFor();
     assert.equal(await page.getByTestId("cloud-frame").count(), 0);
+    // A verified dry run may be handed to the owner's coding agent explicitly.
+    // Declining clipboard access must leave a selectable request and make no writes.
+    revoked = false;
+    session.status = "verified";
+    session.revision++;
+    const edits = [{ path: button.path, find: "0.97", replace: "0.94" }];
+    const digest = "d".repeat(64);
+    session.draft = { digest, edits, optionId: "B" };
+    session.approval = { digest, verified: true, dryRun: true, reason: "Private reasoning" };
+    const writesBefore = writes.length;
+    await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+    await page.setViewportSize({ width: 390, height: 820 });
+    await page.reload();
+    await latest(session.revision);
+    await page.getByRole("button", { name: "Draft PR with agent" }).click();
+    await page.getByRole("button", { name: "Copy PR request" }).click();
+    const request = await page.getByLabel("Draft PR request").inputValue();
+    assert.deepEqual(JSON.parse(request.split("\n").at(-1)!).edits, edits);
+    assert.doesNotMatch(request, /Private reasoning/);
+    await page.getByLabel("Close draft request").click();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.equal(writes.length, writesBefore);
     assert.deepEqual(errors, []);
     console.log("Cloud editor · Chromium passed. Vite frame, simulated session.", { simulatedDragMs });
   } finally { await browser.close(); }

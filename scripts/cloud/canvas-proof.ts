@@ -159,6 +159,8 @@ async function proof() {
     const calls: CloudRequest[] = [];
     const errors: string[] = [];
     let granted = false, changeHint = true;
+    let accounts: string[] = [];
+    let organization = false;
     const hint = "apps/test-app/src/field.js";
     const command = "node node_modules/vite/bin/vite.js --host 127.0.0.1";
     let arranging = false;
@@ -208,9 +210,14 @@ async function proof() {
     const waitForDiscovery = new Promise<void>(resolve => { resolveDiscovery = resolve; });
     await page.route("**/*", async (r) => {
       const url = new URL(r.request().url());
-      if (url.pathname === "/api/integrations/github/repos") return r.fulfill({ json: { repos: [
+      if (url.pathname === "/api/integrations/github/status") return r.fulfill({ json: {
+        connected: accounts.length > 0,
+        installations: organization ? [{ accountLogin: "sample", accountType: "Organization", blockedReason: "Organization" }]
+          : accounts.map(accountLogin => ({ accountLogin, accountType: "User", blockedReason: null })),
+      } });
+      if (url.pathname === "/api/integrations/github/repos") return r.fulfill({ json: { repos: accounts.includes("Sample") ? [
         { id: 8, installationId: 7, fullName: "sample/brand", accountLogin: granted ? "Sample" : "another", defaultBranch: "main" },
-      ] } });
+      ] : [] } });
       if (url.pathname === "/api/auth/github/install") {
         assert.equal(r.request().postDataJSON().returnTo, "/cloud?projectId=project");
         return r.fulfill({json:{authorizeUrl:"https://github.invalid"}});
@@ -393,8 +400,33 @@ async function proof() {
       await page.waitForFunction("window.setupCount === " + ++attempts);
       await page.evaluate(() => window.postMessage({type:"studio-os:github-auth",status:"connected"}, location.origin));
     };
+    // Connecting a personal account cannot grant access to somebody else's repo.
+    accounts = ["another"];
+    await connected();
+    const fork = page.getByRole("link", { name: "Fork on GitHub" });
+    await page.getByText(/open the fork in Studio/i).waitFor({ timeout: 5000 });
+    assert.equal(await fork.getAttribute("href"), "https://github.com/sample/brand/fork");
+    assert.equal(await connect.count(), 0);
+    await page.reload();
+    await fork.waitFor();
+    assert.equal(await connect.count(), 0);
+    accounts = [];
+    organization = true;
+    await page.goto("https://studio.invalid/cloud?projectId=project&github=connected");
+    await fork.waitFor();
+    assert.equal(await connect.count(), 0);
+    assert.equal(await page.evaluate("window.sync"), undefined);
+    assert.equal(calls.length, beforeSetup, "A foreign repo must not start Play");
+
+    // An owned but unselected repo needs a grant, even with multiple accounts.
+    organization = false;
+    accounts = ["another", "Sample"];
+    await page.reload();
+    await page.evaluate("window.setupCount=0; window.open=()=>{window.setupCount++;return {closed:false}}");
+    attempts = 0;
     await connected();
     await page.getByText(/Choose this repository/).waitFor();
+    assert.equal(await fork.count(), 0);
     assert.equal(await page.evaluate("window.sync"), undefined);
     assert.equal(calls.length, beforeSetup, "A popup alone cannot grant access");
     granted = true;

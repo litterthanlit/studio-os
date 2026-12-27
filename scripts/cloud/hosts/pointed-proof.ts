@@ -260,6 +260,37 @@ async function proof() {
       assert.ok(!JSON.stringify(result).includes(digest));
     }
     assert.equal(publishes, 1);
+    // The published capture is newest now. Move it to row 48, with older
+    // sessions (including a second copy of this route) still beyond the cap.
+    const addNewer = (i: number) => first.call(open, { projectId, trigger: "explicit",
+      taskId: "history-" + i, route: "/other", intent: "Try another direction " + i });
+    for (let i = 1; i <= 47; i++) await addNewer(i);
+    const matching = agent.store.matching!;
+    let pages = 0;
+    agent.store.matching = args => { pages++; return matching(args); };
+    const lookup = async (filters: object, expectedPages: number) => {
+      pages = 0;
+      const { data } = await second.call(inspect, { ...history, ...filters });
+      assert.equal(pages, expectedPages);
+      assert.equal(data.shouldOpen, false);
+      assert.equal(data.resumeArgs, undefined);
+      assert.equal(data.cursor, undefined);
+      return data;
+    };
+    assert.equal((await lookup({}, 0)).recent.length, 4);
+    assert.equal((await lookup({ route: "/other" }, 1)).recent.length, 4);
+    for (const filters of [{ route }, { captureName: "First pass" }]) {
+      const partial = await lookup(filters, 6);
+      assert.equal(partial.historyLimited, true);
+      assert.equal(partial.reason, "choose_session");
+      assert.equal(partial.recent.length, 1);
+      assert.equal(partial.recent[0].sessionId, sessionId);
+    }
+    await addNewer(48);
+    const missing = await lookup({ captureName: "First pass" }, 6);
+    assert.equal(missing.historyLimited, true);
+    assert.equal(missing.reason, "no_recent_match");
+    assert.deepEqual(missing.recent, []);
     console.log("PASS Play point · two SDK clients + Convex handlers · simulated identities, source, runner, publisher and agent");
   } finally { await first.close(); await second.close(); }
 }

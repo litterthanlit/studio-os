@@ -20,7 +20,7 @@ export const cloudInstructions = [
   "For a new visual task, include a short design intent and the requested route if known in inspect_cloud_session. When shouldOpen is true, pass openArgs directly to open_cloud_session. Reuse the returned taskId for retries of this task only. Show the returned Open in Studio link once if inline interaction is unavailable. Reuse an existing view. Never force a popup, reopen a dismissed view, or guess between projects.",
   "If the person refers to a mark they made and this host has no sessionId, inspect_cloud_session(trigger: visual, pointed: true) with route or pinNumber if named. Only open a unique match via resumeArgs. Ask about ambiguous pins by screen or number. Stop if skipped, missing or changed. Never open a replacement for a mark.",
   "For a current Play pin, use its optionId, controlIds and saved values. A confirmed sourcePath read includes bindings for those controls as absolute UTF-16 offsets [start,end). Compose a new option with baseId set to the pinned option. For adaptive options use variation.values for requested changes and variation.guides for effect names and narrower ranges, with values: [] for guides alone. Preserve other hand edits. Link the pin to the new option in resolvePins. Wait for the owner's choice.",
-  "Only when asked to open Studio or continue saved work use trigger explicit. To continue from the canvas or another conversation, inspect_cloud_session(trigger: explicit, resume: true) searches recent sessions. Include a known route or exact captureName if named. If shouldOpen, pass resumeArgs directly to open_cloud_session. Otherwise resolve ambiguity by intent or screen. If no recent match, say so. Never create a replacement, restore a capture, manufacture IDs or ask the person to paste them.",
+  "Only when asked to open Studio or continue saved work use trigger explicit. To continue from the canvas or another conversation, inspect_cloud_session(trigger: explicit, resume: true) searches recent sessions. Include a known route or exact captureName if named. If shouldOpen, pass resumeArgs directly to open_cloud_session. Otherwise resolve ambiguity by intent or screen. If historyLimited, confirm even a single candidate before opening it. If no recent match, say so. Never create a replacement, restore a capture, manufacture IDs or ask the person to paste them.",
   "For a standalone HTML poster use route /_studio/static/<relative path>.html under the connected project root. Only self-contained documents work. For a compatible GradientEngine TypeScript workspace with exported GradientConfig presets use /_studio/scene/<exact preset export name>. Confirm the file or preset from the repository before opening it. This mode previews the isolated shader, not the editor. For a Vite artwork select its app root and use its ordinary route.",
   "For creative work confirm screen scope and put bounded numeric controls such as hue, depth, timing and density on the actual source values. Preserve the underlying data. Motion samples are owner-only. Verification compares a still frame, and changing animation may block verification.",
   "For a new canvas screen use submit_design without artboardId, or open_canvas and present_visual_options for visual alternatives. Use write_canvas with atomic and expectedRevision for native sections, code and layout. Never copy a private live image or source into the shared canvas. A new running route needs a separate task and owner consent. Read get_workspace_context(projectId, appScreen: true), get_references and get_render for design context. Use get_repo_index to help the owner locate files. Only the owner may launch previews, select files, activate a mix, keep, approve or publish. After approval, inspect the session again. Link a draft PR only when prUrl is returned.",
@@ -73,6 +73,7 @@ export function cloudMatches<T extends Project>(projects: readonly T[], repo?: s
 
 type Discovery = {
   preference: CloudPreference;
+  historyLimited?: boolean;
   points?: { sessionId: string; revision: number; intent: string; route: string; pinId: string; pinNumber: number }[];
   recent?: { sessionId: string; revision: number; intent: string }[];
   session?: { sessionId: string; dismissed: boolean; revision: number };
@@ -275,9 +276,11 @@ export function registerCloudTools(
             return [{ sessionId, revision, intent, route }];
           });
         }
-        const single = recent.length === 1;
+        // A second match could be outside the search budget.
+        const single = recent.length === 1 && !result.historyLimited;
         return {
           projectId, recent, recentOnly: true, shouldOpen: single,
+          ...(result.historyLimited ? { historyLimited: true } : {}),
           ...(single ? { resumeArgs: { projectId, sessionId: recent[0]!.sessionId, trigger: event } }
             : { reason: recent.length ? "choose_session" : "no_recent_match" }),
         };

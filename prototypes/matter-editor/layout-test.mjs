@@ -77,7 +77,7 @@ const mode = process.argv[2] || "chrome",
     const input = q(".object .amount input");
     const url = baseUrl;
     await p.goto(url + "?intent=layout&focus=person");
-    await q(".outline").waitFor();
+    await q(".selection").waitFor();
     assert.equal(await order(), original);
     assert.equal(await q(".object .chosen").getAttribute("data-k"), "person");
     await click("Interact");
@@ -88,6 +88,8 @@ const mode = process.argv[2] || "chrome",
     await act(q(".object .recipient"));
     await p.getByLabel("Your note").fill("Keep this attached");
     await click("Save pin");
+    // The screen eases back beside the panel before the drag starts.
+    await p.waitForTimeout(350);
     await drag(".object .recipient", ".object .amount");
     assert.equal(await order(), moved);
     assert.equal(await input.inputValue(), "888.88");
@@ -154,17 +156,12 @@ const mode = process.argv[2] || "chrome",
     assert.equal(await order(), original);
     console.log("Phone + desktop + review + invalidation + reload OK");
     await p.goto(url + "?intent=motion&focus=send");
-    await q(".inspectscroll .tabs .current").waitFor();
-    assert.equal(
-      await q(".inspectscroll .tabs .current").innerText(),
-      "Motion",
-    );
+    await q(".rail-tabs .current").waitFor();
+    assert.equal(await q(".rail-tabs .current").innerText(), "Motion");
     assert.equal(await q(".object .chosen").getAttribute("data-k"), "send");
     await p.goto(url + "?intent=style&focus=amount");
     await q(".rail-tabs .current").waitFor();
-    assert.equal(await q(".rail-tabs .current").innerText(), "Design");
-    await btn("Tune");
-    assert.equal(await q(".inspectscroll .tabs .current").innerText(), "Style");
+    assert.equal(await q(".rail-tabs .current").innerText(), "Style");
     const set = async (name, v) => {
       const a = p.getByLabel(name + " value", { exact: true });
       await a.fill(String(v));
@@ -176,12 +173,12 @@ const mode = process.argv[2] || "chrome",
     await btn("Transfer screen");
     await set("Padding", 36);
     await click("Keep");
-    await q(".checks.issue").waitFor();
+    await q(".rail-fit.issue").waitFor();
     assert.equal(await q(".dialog").count(), 0);
     await btn("Undo (⌘Z)");
     await btn("Undo (⌘Z)");
     await btn("Undo (⌘Z)");
-    assert.equal(await q(".checks.issue").count(), 0);
+    assert.equal(await q(".rail-fit.issue").count(), 0);
     assert.deepEqual(err, []);
     console.log("Intent handoff, overflow blocks Keep, recovery OK", mode);
   } catch (e) {

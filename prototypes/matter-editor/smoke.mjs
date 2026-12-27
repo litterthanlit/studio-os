@@ -19,21 +19,13 @@ import assert from "node:assert/strict";
     await p.screenshot({ path: "Studio-Full-Editor.png" });
     for (const [tab, k] of [
       ["Motion", "send"],
-      ["Design", "wallet"],
+      ["Style", "wallet"],
       ["Layout", "person"],
     ]) {
       await p.getByRole("button", { name: "Studio OS · Project menu" }).click();
       await p.getByText("Try an agent request").click();
       await p.locator(".brief").filter({ hasText: tab }).first().click();
-      assert.equal(
-        await p.locator(".rail-tabs .current").innerText(),
-        tab === "Motion" ? "Tune" : tab,
-      );
-      if (tab === "Motion")
-        assert.equal(
-          await p.locator(".inspectscroll .tabs .current").innerText(),
-          tab,
-        );
+      assert.equal(await p.locator(".rail-tabs .current").innerText(), tab);
       assert.equal(
         await p.locator(".object .chosen").getAttribute("data-k"),
         k,

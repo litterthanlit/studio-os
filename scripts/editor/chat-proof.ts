@@ -241,7 +241,8 @@ async function small(browser: Browser, name: string, width: number, height: numb
 
 async function main() {
   if (evidence) mkdirSync(evidence, { recursive: true });
-  const browser = await chromium.launch();
+  // Take evidence with Playwright's own browser. Full Chrome draws a sandboxed frame at half width at 2x.
+  const browser = await chromium.launch({ executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined });
   try {
     const [took] = await Promise.all([desktop(browser), small(browser, "phone", 390, 844, "light"), small(browser, "phone-dark", 390, 844, "dark")]);
     console.log(`PASS · one full round · agent's edit on screen in ${took} ms · drag, stale edit, undo, lost connection, reload, phone, dark · simulated chat app · ${process.env.STUDIO_MCP_URL ? "running Studio over HTTP" : "Studio’s tools in memory"}`);

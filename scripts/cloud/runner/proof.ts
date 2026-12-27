@@ -8,6 +8,8 @@ import type { Sandbox } from "@vercel/sandbox";
 import { applyEdits, editable, exactEdits } from "../../../lib/cloud/edits";
 import { preparePlan } from "../../../lib/cloud/runner";
 import { previewRuntime } from "../../../lib/cloud/runner/plan";
+import { screenRoute } from "../../../lib/cloud/canvas";
+import { buildCaptureReferences } from "../../../lib/repo/setup-steps";
 import { runIsolated, sanitizeFrame } from "../../../lib/cloud/runner/sandbox";
 import { capture } from "../../../lib/cloud/runner/capture.mjs";
 import { launchBrowser } from "./browser";
@@ -240,12 +242,24 @@ async function longPage(input: RenderInput) {
 }
 
 async function basePaths() {
+  const [fresh] = buildCaptureReferences([
+    { path: "/pay", imageUrl: "https://images.invalid/pay.jpg", width: 1440, height: 900 },
+  ], "https://me.github.io/repo/");
+  // Older screens recorded only the public URL, which includes the mount point.
+  const older = { ...fresh };
+  delete older.captureSourceRoute;
+  const currentPage = screenRoute(fresh);
+  const olderPage = screenRoute(older);
+  assert.equal(currentPage, "/pay");
+  assert.equal(olderPage, "/repo/pay");
   for (const name of ["vite", "next"] as const) {
     // Both deployments exposed /repo/pay, but only one dev server mounts /repo.
     for (const configured of [false, true]) {
-      const frame = await renderPayScreen(name, configured);
+      const frame = await renderPayScreen(name, configured, currentPage);
       assert(frame.targets.some(t => t.label === "Pay"), name + " must open the payment screen");
     }
+    const legacy = await renderPayScreen(name, true, olderPage);
+    assert(legacy.targets.some(t => t.label === "Pay"), name + " must reopen an older payment screen");
     const { files } = await loadFixture(name);
     const nested = Object.fromEntries(Object.entries(files).map(([p, bytes]) => ["app/" + p, bytes]));
     const config = name === "vite" ? "vite.config.ts" : "next.config.mjs";
@@ -259,6 +273,14 @@ async function basePaths() {
       : 'module.exports = { "basePath": "/a/b" }';
     assert.equal(route(literal), "/a/b/pay");
     assert.equal(route(literal, "/"), "/a/b/");
+    assert.equal(route(literal, "/a/b"), "/a/b");
+    assert.equal(route(literal, "/a/b/pay"), "/a/b/pay");
+    assert.equal(route(literal, "/a/beta/pay"), "/a/b/a/beta/pay");
+    assert.equal(route('const ' + key + ' = "/repo"; export default { ' + key + ' }'), "/repo/pay");
+    if (name === "vite") {
+      assert.equal(route('export default defineConfig(({ mode }) => ({ base: "/repo/" }))'), "/repo/pay");
+      assert.equal(route('export default defineConfig(({ command }) => ({ base: command === "build" ? "/repo/" : "/" }))'), "/pay");
+    }
     assert.equal(route('const app = { ' + key + ': `/shop` } as const; export default app'), "/shop/pay");
     assert.throws(() => route(literal, "//foreign.invalid"), /local app route/);
     for (const source of [

@@ -111,7 +111,7 @@ export const fixtureRunner: CloudRunner = {
 };
 
 // Only these fixed fixture bytes can exercise a non-root page locally.
-export async function renderPayScreen(name: App, configured: boolean) {
+export async function renderPayScreen(name: App, configured: boolean, page: string) {
   const input = await loadFixture(name);
   const { files } = input;
   if (name === "vite") {
@@ -123,7 +123,7 @@ export async function renderPayScreen(name: App, configured: boolean) {
     files["pages/pay.jsx"] = Buffer.from('export default function Pay() { return <h1>Pay</h1> }');
     if (configured) files["next.config.mjs"] = Buffer.from('const config = { devIndicators: false, basePath: "/repo" }; export default config;');
   }
-  const { route } = previewRuntime(files, "", "/pay");
+  const { route } = previewRuntime(files, "", page);
   return renderFixture(name, { ...input, route });
 }
 

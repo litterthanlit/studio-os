@@ -100,6 +100,7 @@ function appBase(files: RenderInput["files"], prefix: string, next: boolean) {
       else if (value.type === "TSAsExpression" || value.type === "TSSatisfiesExpression") value = value.expression;
       else if (!next && value.type === "CallExpression" && value.callee.type === "Identifier" &&
           value.callee.name === "defineConfig") value = value.arguments[0];
+      else if (!next && value.type === "ArrowFunctionExpression" && value.body.type !== "BlockStatement") value = value.body;
       else break;
     }
     if (value?.type !== "ObjectExpression") return "";
@@ -109,8 +110,9 @@ function appBase(files: RenderInput["files"], prefix: string, next: boolean) {
       const key = prop.key.type === "Identifier" ? prop.key.name : prop.key.type === "StringLiteral" ? prop.key.value : "";
       if (key !== field) continue;
       if (prop.type !== "ObjectProperty") return "";
-      const literal = prop.value.type === "StringLiteral" ? prop.value.value :
-        prop.value.type === "TemplateLiteral" && !prop.value.expressions.length ? prop.value.quasis[0].value.cooked : null;
+      const node = prop.value.type === "Identifier" ? constants.get(prop.value.name) : prop.value;
+      const literal = node?.type === "StringLiteral" ? node.value :
+        node?.type === "TemplateLiteral" && !node.expressions.length ? node.quasis[0].value.cooked : null;
       if (!literal) return "";
       const base = literal.replace(/\/$/, "");
       if (base === "/_studio" || base.startsWith("/_studio/")) return "";
@@ -318,7 +320,9 @@ export function previewRuntime(files: RenderInput["files"], rootPath: string, ro
   // Keep the session and capture app-relative. Only the server URL needs the mount point.
   if (!route.startsWith("/") || route.startsWith("//")) throw new CloudError("Choose a local app route.");
   const app = prepare(files, rootPath);
-  return { kind: "app" as const, ...app, route: app.basePath + route };
+  // Screens captured before app-relative routes were stored still include the base.
+  const mounted = app.basePath && (route === app.basePath || route.startsWith(app.basePath + "/"));
+  return { kind: "app" as const, ...app, route: mounted ? route : app.basePath + route };
 }
 
 export function preparePlan(files: RenderInput["files"], rootPath: string, route = "/"): LaunchPlan {

@@ -46,11 +46,66 @@ export function readCloudSnapshot(value: unknown): Snapshot | null {
   };
 }
 
+type BuildReceipt = { repo: string; url: string; sha?: string; check?: string };
+
+// A pinned build is a private link. It has no editing session to inspect or refresh.
+export function readCloudCard(value: unknown): Snapshot | BuildReceipt | null {
+  const { kind, status, repo, sha, sessionUrl, approvalUrl, projectId, problems } = object(value);
+  if (kind !== "build") return readCloudSnapshot(value);
+  if (typeof repo !== "string" || !/^[a-z0-9-]+\/[a-z0-9._-]+$/.test(repo)) return null;
+  const url = status === "needs_project" ? approvalUrl : sessionUrl;
+  if (!isEditorUrl(url)) return null;
+  const parsed = new URL(url);
+  const origin = document.querySelector<HTMLMetaElement>('meta[name="studio-origin"]')?.content;
+  if (parsed.origin !== origin || parsed.hash) return null;
+  const params = parsed.searchParams;
+  if (status === "needs_project") {
+    if (parsed.pathname !== "/home" || params.size !== 1 || params.get("repo") !== "github.com/" + repo) return null;
+    return { repo, url };
+  }
+  const count = Array.isArray(problems) ? problems.length : 0;
+  const check = status === "ready" ? "Opened and checked" : status === "unchecked" ? "Not checked yet"
+    : status === "needs_fixes" && count ? count + (count === 1 ? " problem" : " problems") + " to fix" : undefined;
+  if (!check || typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha)
+    || parsed.pathname !== "/cloud/build" || params.size !== 2
+    || !/^[\w-]{1,128}$/.test(params.get("p") ?? "") || params.get("p") !== projectId
+    || !/^[\w-]{1,2400}$/.test(params.get("s") ?? "")) return null;
+  return { repo, url, sha, check };
+}
+
+function StudioLink({ app, url, label }: { app: App | null; url: string; label: string }) {
+  const [blocked, setBlocked] = useState(false);
+  if (!app?.getHostCapabilities()?.openLinks || blocked) {
+    return <a className="sos-btn sos-btn-primary" href={url} target="_blank" rel="noopener noreferrer">{label}</a>;
+  }
+  return <button className="sos-btn sos-btn-primary" onClick={async () => {
+    try {
+      const result = await app.openLink({ url });
+      if (result.isError) setBlocked(true);
+    } catch { setBlocked(true); }
+  }}>{label}</button>;
+}
+
+export function BuildSessionCard({ receipt, app }: { receipt: BuildReceipt; app: App | null }) {
+  const { repo, url, sha, check } = receipt;
+  return (
+    <section className="sos-cloud-session sos-build" aria-label="Studio preview">
+      <header><span className="sos-brand-dot" /><strong>Studio OS</strong><span>{repo}</span></header>
+      <div>
+        <strong>{sha ? "Private preview" : "Connect this repository"}</strong>
+        <p>{sha ? "Commit " + sha.slice(0, 8) + " · " + check : "The owner needs to add this project to Studio first."}</p>
+      </div>
+      <footer>
+        <StudioLink app={app} url={url} label={sha ? "Open in Studio" : "Review project access"} />
+      </footer>
+    </section>
+  );
+}
+
 export function CloudSessionCard({ initial, app }: { initial: Snapshot; app: App | null }) {
   const [snapshot, setSnapshot] = useState(initial);
   const sent = useRef(-1);
   const [failed, setFailed] = useState(false);
-  const [blocked, setBlocked] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const tools = app?.getHostCapabilities()?.serverTools !== undefined;
   useEffect(() => {
@@ -121,14 +176,7 @@ export function CloudSessionCard({ initial, app }: { initial: Snapshot; app: App
         </>}
       </div>
       <footer>
-        {app?.getHostCapabilities()?.openLinks && !blocked
-          ? <button className="sos-btn sos-btn-primary" onClick={async () => {
-              try {
-                const result = await app.openLink({ url: sessionUrl });
-                if (result.isError) setBlocked(true);
-              } catch { setBlocked(true); }
-            }}>Open in Studio</button>
-          : <a className="sos-btn sos-btn-primary" href={sessionUrl} target="_blank" rel="noopener noreferrer">Open in Studio</a>}
+        <StudioLink app={app} url={sessionUrl} label="Open in Studio" />
         {tools && <button className="sos-btn" onClick={() => setRefresh((i) => i + 1)}>Refresh</button>}
         {!failed && <span>Revision {revision}</span>}
       </footer>

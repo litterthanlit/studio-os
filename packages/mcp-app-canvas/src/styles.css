@@ -954,6 +954,8 @@ body,
   font-size: 12px;
 }
 
+.sos-build, .sos-build .sos-btn { font-size: 14px; }
+.sos-build .sos-btn { min-height: 44px; }
 #root:has(.sos-cloud-session) { background: var(--sos-surface); }
 .sos-cloud-session ul {
   display: flex;

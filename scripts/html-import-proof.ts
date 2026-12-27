@@ -20,6 +20,9 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import sharp from "sharp";
 import type { DesignNode } from "../lib/canvas/design-node";
 import { AUTHORING_SUBSET_RULES, authoringSubsetText } from "../lib/import/authoring-subset";
@@ -246,11 +249,23 @@ async function checkToolShape() {
     assert.equal(calls.at(-1)!.body.projectId, "project-1", "the bound project is used");
     assert.equal(written.tree, undefined, "tree is left out when write is true");
     assert.equal(written.artboardId, "artboard-1");
-    assert.equal(written.check.png, undefined, "check.png is left out unless includeImage");
-    const kept = JSON.parse((await tools.import_html({ html: "<div id=root></div>" }, {})).content[0]!.text);
-    assert.deepEqual(kept.tree, tree, "tree is returned when write is not set");
-    const withImage = JSON.parse((await tools.import_html({ html: "<div id=root></div>", includeImage: true }, {})).content[0]!.text);
-    assert.equal(withImage.check.png, "data:image/png;base64,AAAA", "check.png with includeImage");
+    assert.equal(written.check.png, undefined, "check.png stays out of text");
+    const compact = await tools.import_html({ html: "<div id=root></div>" }, {});
+    assert.equal(calls.at(-1)!.body.includeImage, true);
+    assert.equal(calls.at(-1)!.body.includeTree, false);
+    assert.equal(JSON.parse(compact.content[0]!.text).tree, undefined, "default import omits the tree even with older servers");
+    assert.doesNotMatch(compact.content[0]!.text, /AAAA|base64/);
+    assert.deepEqual(compact.content[1], { type: "image", data: "AAAA", mimeType: "image/png" });
+    for (const write of [true, false]) {
+      const kept = await tools.import_html({ html: "<div id=root></div>", write, includeTree: true, includeImage: false }, {});
+      assert.equal(calls.at(-1)!.body.includeTree, true);
+      assert.equal(calls.at(-1)!.body.includeImage, false);
+      assert.equal(kept.content.length, 1);
+      assert.deepEqual(JSON.parse(kept.content[0]!.text).tree, tree);
+      assert.doesNotMatch(kept.content[0]!.text, /AAAA|base64/);
+    }
+    const withImage = await tools.import_html({ html: "<div id=root></div>", includeImage: true }, {});
+    assert.deepEqual(withImage.content, compact.content, "explicit image requests also use image content");
 
     const losses = [{ kind: "svg", element: "<svg>", detail: "inline svg", box: { x: 1, y: 2, width: 3, height: 4 }, rule: 9 }];
     reply = { status: 200, body: { ok: false, reason: MISMATCH_REASON, losses, rules: "rules", check: { boxAgreement: 0.5, pixelShare: 0.4, unexplainedShare: 0.3 }, unexplainedRegions: [{ box: { x: 0, y: 0, width: 32, height: 32 }, element: "frame" }] } };
@@ -268,7 +283,7 @@ async function checkToolShape() {
   } finally {
     globalThis.fetch = originalFetch;
   }
-  log("13. tool: import_html registered; rulesOnly makes no HTTP call; tree left out when write is true; check.png only with includeImage; a refusal sent as 200 arrives with its losses and regions");
+  log("13. tool: import_html defaults to an image and compact metadata, includeTree opts in and refusals preserve losses and regions");
 }
 
 type RoutePost = (req: import("next/server").NextRequest) => Promise<Response>;
@@ -660,6 +675,44 @@ async function checkRouteWithBrowser() {
   assert.equal(again.status, 200, "the slot is released after an import");
   assert.match(String((again.body.check as { png?: string }).png), /^data:image\/png;base64,/, "includeImage returns the re-render");
   log("13. route with a browser: a refusal is HTTP 200 with losses and regions, no tree and no HTML; a second concurrent import from the same caller is 429; the slot is released");
+
+  const server = new McpServer({ name: "studio", version: "test" });
+  const client = new Client({ name: "html-proof", version: "test" });
+  const [host, tool] = InMemoryTransport.createLinkedPair();
+  registerStudioOsMcpTools(server, () => ({
+    apiBase: "http://proof.local", headers: {}, defaultProjectId: "project-1",
+    dispatch: async (path, init) => {
+      assert.equal(path, "/api/agent/import-html");
+      const input = JSON.parse(init.body!);
+      const { body, status } = await route.post(input);
+      assert.equal(status, 200);
+      assert.equal(Boolean(body.tree), input.includeTree);
+      return Response.json(body);
+    },
+  }));
+  try {
+    await server.connect(tool);
+    await client.connect(host);
+    const html = fixtures("subset")[0]!.html;
+    const preview = await client.callTool({ name: "import_html", arguments: { html } });
+    assert.ok(!preview.isError && Array.isArray(preview.content));
+    const [meta, image] = preview.content;
+    assert.equal(meta.type, "text");
+    assert.equal(JSON.parse(meta.text).fidelity, "exact");
+    assert.ok(meta.text.length < 2000, "short metadata for an exact render");
+    assert.doesNotMatch(meta.text, /"tree"|base64/);
+    assert.equal(image.type, "image");
+    assert.equal(image.mimeType, "image/png");
+    assert.equal((await sharp(Buffer.from(image.data, "base64")).metadata()).format, "png");
+    const full = await client.callTool({ name: "import_html", arguments: { html, includeImage: false, includeTree: true } });
+    assert.ok(!full.isError && Array.isArray(full.content));
+    assert.equal(full.content.length, 1);
+    assert.equal(JSON.parse(full.content[0].text).tree.type, "frame");
+    log(`13. MCP SDK and Chromium: ${meta.text.length} text characters, real PNG, tree on request`);
+  } finally {
+    await client.close();
+    await server.close();
+  }
 }
 
 // 14. Bug #21 HTML import fidelity: form controls, null/unconvertible root guard, and justifyContent on root-wrap

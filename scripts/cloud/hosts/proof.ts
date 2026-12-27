@@ -10,7 +10,7 @@ import { cloudSession, type CloudServices } from "../../../lib/cloud/session";
 import { CloudError } from "../../../lib/cloud/edits";
 import type { CloudOption, CloudPreference, CloudFrame } from "../../../lib/cloud/types";
 import type { CloudLink, CloudRecord } from "../../../lib/cloud/store";
-import { STUDIO_CANVAS_APP_HTML, STUDIO_CANVAS_APP_URI } from "../../../lib/mcp-apps/studio-canvas-app-html";
+import { STUDIO_CANVAS_APP_URI } from "../../../lib/mcp-apps/studio-canvas-app-html";
 import { verifyScreen } from "./screen-proof";
 
 const origin = "https://studio.invalid";
@@ -28,6 +28,7 @@ let preference: CloudPreference = "visual";
 let writes = 0;
 let launches = 0;
 let revoked = false;
+let buildProblems: string[] = [];
 const services: CloudServices = {
   origin, projectId, role: "agent",
   store: {
@@ -80,6 +81,11 @@ async function startHost(name: string, bound = true) {
         { id: "other", name: "Store", linkedRepo: { ...link, rootPath: "apps/admin" }, updatedAt: 999 },
         { id: "third", name: "Lab", linkedRepo: { ...link, repoKey: "github.com/test/lab", rootPath: "projects/store" } },
       ] });
+      if (route === "/api/agent/cloud/build") {
+        assert.deepEqual(JSON.parse(init.body!), { projectId, repo: "acme/shop", ref: "demo", path: "apps/store/dist" });
+        return Response.json({ projectId, repo: "acme/shop", sessionId: "pinned_123", sha: link.baseSha, entry: "apps/store/dist/index.html",
+          checked: true, problems: buildProblems, notes: [] });
+      }
       assert.equal(route, "/api/agent/cloud");
       try { return Response.json(await cloudSession(services, JSON.parse(init.body!))); }
       catch (error) {
@@ -107,7 +113,11 @@ async function startHost(name: string, bound = true) {
     const data = fails ? {} : JSON.parse(raw.content[0].text);
     return { raw, data };
   }
-  return { call, close: async () => { await client.close(); await server.close(); } };
+  const [canvas] = (await client.readResource({ uri: STUDIO_CANVAS_APP_URI })).contents;
+  assert.ok(canvas && "text" in canvas);
+  const html = canvas.text;
+  assert.ok(html.includes('name="studio-origin" content="' + origin + '"'));
+  return { call, html, close: async () => { await client.close(); await server.close(); } };
 }
 
 async function appProof(host: Awaited<ReturnType<typeof startHost>>, initial: object) {
@@ -121,7 +131,9 @@ async function appProof(host: Awaited<ReturnType<typeof startHost>>, initial: ob
     page.on("pageerror", e => errors.push(e.message));
     await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><body>" }));
     await page.goto("https://host.invalid");
+    let reads = 0;
     await page.exposeFunction("readStudio", async (name: string, args: Record<string, unknown>) => {
+      reads++;
       assert.equal(name, "inspect_cloud_session");
       return (await host.call(name, args, revoked)).raw;
     });
@@ -149,7 +161,7 @@ async function appProof(host: Awaited<ReturnType<typeof startHost>>, initial: ob
       });
       frame.srcdoc = html;
       document.body.appendChild(frame);
-    }, { html: STUDIO_CANVAS_APP_HTML, initial });
+    }, { html: host.html, initial });
     const card = page.frameLocator("iframe");
     await card.getByText("Checkout", { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => document.body.dataset.link), undefined);
@@ -173,6 +185,51 @@ async function appProof(host: Awaited<ReturnType<typeof startHost>>, initial: ob
     await card.getByText("Couldn’t confirm the latest edit.").waitFor();
     assert.equal(await card.getByText("Press 0.94").count(), 0);
     revoked = false;
+    const beforeBuild = reads;
+    const show = (cloudSession: object) => page.evaluate((cloudSession) => {
+      delete document.body.dataset.link;
+      document.querySelector("iframe")!.contentWindow!.postMessage({
+        jsonrpc: "2.0", method: "ui/notifications/tool-result",
+        params: { content: [], structuredContent: { cloudSession } },
+      }, "*");
+    }, cloudSession);
+    const sessionUrl = origin + "/cloud/build?p=shop&s=pinned_123";
+    const args = { repo: "acme/shop", ref: "demo", path: "apps/store/dist" };
+    const openBuild = async (repo: string) => {
+      const { raw, data } = await host.call("open_cloud_session", { ...args, repo });
+      assert.deepEqual(raw.structuredContent, { cloudSession: data });
+      return data;
+    };
+    const ready = await openBuild(args.repo);
+    await show(ready);
+    const preview = card.getByRole("region", { name: "Studio preview" });
+    await preview.getByText("Commit 11111111 · Opened and checked").waitFor();
+    assert.equal(await page.evaluate(() => document.body.dataset.link), undefined);
+    assert.equal(await preview.locator("button").count(), 1);
+    await preview.getByRole("button", { name: "Open in Studio" }).click();
+    await page.waitForFunction(url => document.body.dataset.link === url, sessionUrl);
+    await show({ ...ready, sessionUrl: sessionUrl.replace(origin, origin + ".other.invalid") });
+    await preview.waitFor({ state: "detached" });
+    buildProblems = ["app.js is missing from the build folder."];
+    const broken = await openBuild(args.repo);
+    assert.equal(broken.status, "needs_fixes");
+    assert.deepEqual(broken.problems, buildProblems);
+    await show(broken);
+    await preview.getByText("1 problem to fix").waitFor();
+    buildProblems = [];
+    const outside = await host.call("open_cloud_session", { ...args, path: "dist" }, true);
+    assert.match(JSON.stringify(outside.raw.content), /apps\/store\//);
+    const approvalUrl = origin + "/home?repo=github.com%2Facme%2Fnew";
+    const needs = await openBuild("acme/new");
+    await show(needs);
+    const review = preview.getByRole("button", { name: "Review project access" });
+    await review.waitFor();
+    assert.equal(await page.evaluate(() => document.body.dataset.link), undefined);
+    await review.click();
+    await page.waitForFunction(url => document.body.dataset.link === url, approvalUrl);
+    await show({ ...needs, repo: "acme/different" });
+    await preview.waitFor({ state: "detached" });
+    assert.equal(reads, beforeBuild, "build cards never inspect the editing session");
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 }

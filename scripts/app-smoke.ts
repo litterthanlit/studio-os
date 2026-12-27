@@ -191,8 +191,8 @@ async function main() {
   try {
     await until("An answer from the app", 30, async () => (await fetch(base)).ok);
     if (process.env.STUDIO_CLOUD_ENABLED !== "1") {
-      for (const path of ["/cloud?project=app-smoke", "/oauth/pair?request=0123456789abcdef",
-        "/api/cloud", "/api/agent/cloud", "/api/oauth/pair"]) {
+      for (const path of ["/cloud?project=app-smoke", "/cloud/build?p=app-smoke&s=example", "/oauth/pair?request=0123456789abcdef",
+        "/api/cloud", "/api/agent/cloud", "/api/cloud/build", "/api/agent/cloud/build", "/api/oauth/pair"]) {
         const method = path.startsWith("/api/") ? "POST" : "GET";
         const response = await fetch(base + path, { method, redirect: "manual" });
         assert.equal(response.status, 404, `${method} ${path} should be unavailable with cloud off`);

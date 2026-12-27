@@ -52,7 +52,7 @@ function LogoStackAnimation() {
 
 export function Preloader({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const isEmbed = pathname === "/embed" || pathname?.startsWith("/embed/");
+  const isEmbed = pathname === "/cloud/build" || pathname === "/embed" || pathname?.startsWith("/embed/");
   const [overlay, setOverlay] = React.useState<"visible" | "dismissed" | "skipped">("visible");
 
   React.useEffect(() => {

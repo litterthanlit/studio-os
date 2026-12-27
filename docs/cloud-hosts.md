@@ -21,6 +21,28 @@ Claude Code and Claude web have different integration surfaces. A connection in 
 
 For a remote Codex terminal, use [project pairing](cloud-editing.md#connect-codex-from-a-remote-terminal) when the browser callback would land on another computer. Verify the grant by opening the intended project. Tool discovery by itself does not test the handoff.
 
+## Open a built page from a branch
+
+For “open that in Studio” after building a static page, push the **built output** to a branch the owner has authorized. Keep it in a dedicated directory inside the linked app. Include the local CSS, fonts, scripts and images next to `index.html`. The chat needs GitHub access to push. Studio only reads the result through its GitHub App. No merge, paste, upload URL, dependency install or dev server is needed.
+
+Call `open_cloud_session` once with these arguments.
+
+```json
+{ "repo": "owner/repository", "ref": "preview/my-page", "path": "web/dist" }
+```
+
+- Use a branch or full commit SHA. Paths start at the repository root. The folder and its `index.html` are equivalent. Use `.` only for a repository dedicated to static output.
+- On `needs_project`, share `approvalUrl`. The owner selects the repo in Studio, grants read access, and authorizes this connector for the project. Retry with the same arguments. On `choose_project`, confirm the intended folder and include its `projectId`. Never substitute another project.
+- Studio opens the page once in a sandboxed browser with no network, at 390 pixels in light mode, before it answers. `ready` means the page loaded, showed something, found all its local assets and threw no script error. It does not cover later taps, dark mode or 1280 pixels.
+- On `needs_fixes`, read `problems`. Fix them, push and call again. A blocked web font or CDN script counts, because the owner would see the page without it. If one cannot be fixed, share `sessionUrl` and say what is missing. On `unchecked`, Studio could not run the check. Share the link and say so. `notes` lists limits that don't stop the page, such as links to a second page.
+- If the repository is linked but the build is outside the linked app folder, the call fails and names that folder. Push the build inside it. Linking the repository again does not help.
+- On `ready`, share `sessionUrl` once. It fits the current device. The four interactive `views` offer light and dark at 390 and 1280 CSS pixels. The returned `sha` stays pinned when the branch moves. Keep the commit accessible in GitHub. Each visit requires the signed-in project owner, an unchanged project link and current App access. Rotating the internal API secret invalidates old links.
+- A preview runs the page's client code in a sandbox with a unique opaque origin. Studio supplies local assets, never cookies or tokens. Use local event handlers for buttons and forms. External requests, server actions, workers, navigation and persistent browser storage are outside this preview. Switching themes reloads the page. A preview has no Play draft or publish action.
+- Supply up to 128 static files totaling 3 MB. Symlinks and submodules are refused. Keep source, secrets, metadata and unrelated files out of the folder. The browser resolves local references and literal module imports. Builds that construct URLs dynamically or depend on a particular host may need changes.
+- For an editable static canvas import, `import_html` returns the picture as an MCP image when rendered. Set `includeTree: true` only if you need the design tree, or `includeImage: false` for text alone.
+
+Run `npm run test:cloud:built` for the GitHub, authorization, MCP and viewer checks. These use simulated accounts. To check touch input with installed Playwright browsers, run `PREVIEW_TOUCH=webkit npx tsx scripts/cloud/built-viewer-proof.ts` or set `PREVIEW_TOUCH=chromium`.
+
 ## Conversation contract
 
 1. On visual intent, call `inspect_cloud_session` with trigger `visual`. Use `project` for an authorized activation event and `explicit` only for a request to show Studio. Omit the project on a bound connection. Otherwise use the exact repo and app root when known. A single named app can use `projectName`. Studio matches a whole app directory name such as `sky-map` for “Sky Map” and asks when several projects match. This read starts no runner or model call.

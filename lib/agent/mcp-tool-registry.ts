@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { z } from "zod";
 import { cloudInstructions, cloudMatches, cloudTools, registerCloudTools } from "./mcp-cloud-tools";
+import { editorInstructions, editorTools, registerEditorTools } from "./mcp-editor-tools";
 import {
   MAX_AGENT_DIRECTION_LABEL_CHARS,
   MAX_AGENT_DIRECTION_NOTE_CHARS,
@@ -42,9 +43,11 @@ export type StudioOsMcpContext = {
 };
 
 const cloudEnabled = process.env.STUDIO_CLOUD_ENABLED === "1";
+const editorEnabled = process.env.STUDIO_EDITOR_ENABLED === "1";
 
 export const STUDIO_OS_MCP_INSTRUCTIONS = [
   ...(cloudEnabled ? [cloudInstructions, "The following canvas workflow applies to canvas designs. Use the local verification helper only on explicit request."] : []),
+  ...(editorEnabled ? [editorInstructions] : []),
   "Studio OS is a shared web-native design canvas for co-editing with the designer.",
   "Follow this workflow:",
   "When the user asks to browse, use open_canvas(mode: 'gallery'). Use create_project only on explicit request and reuse its requestId for retries. Share canvasUrl when the host cannot show the interactive canvas.",
@@ -87,6 +90,7 @@ export const COMPACT_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
   "create_project",
   "get_workspace_context",
   ...(cloudEnabled ? cloudTools : []),
+  ...(editorEnabled ? editorTools : []),
   "get_canvas",
   "get_node",
   "get_code",
@@ -128,17 +132,18 @@ export const FULL_ONLY_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
   "submit_screenshot_for_review",
 ]);
 
-const cloudCount = cloudEnabled ? cloudTools.length : 0;
+const optionalCount = (cloudEnabled ? cloudTools.length : 0) + (editorEnabled ? editorTools.length : 0);
+const appOnlyCount = 3 + (editorEnabled ? 1 : 0);
 export const MCP_TOOL_COUNTS_BY_PROFILE = {
   compact: {
-    total: 29 + cloudCount,
-    modelFacing: 26 + cloudCount,
-    appOnly: 3,
+    total: 26 + appOnlyCount + optionalCount,
+    modelFacing: 26 + optionalCount,
+    appOnly: appOnlyCount,
   },
   full: {
-    total: 42 + cloudCount,
-    modelFacing: 39 + cloudCount,
-    appOnly: 3,
+    total: 39 + appOnlyCount + optionalCount,
+    modelFacing: 39 + optionalCount,
+    appOnly: appOnlyCount,
   },
 } as const;
 
@@ -1890,6 +1895,7 @@ export function registerStudioOsMcpTools(
   }
 
   if (cloudEnabled) registerCloudTools(server, { callStudioApi, resolveProjectId, withContext });
+  if (editorEnabled) registerEditorTools(server, { callStudioApi, resolveProjectId, withContext });
 
   registerStudioOsMcpAppTools(server, {
     callStudioApi,

@@ -1,0 +1,228 @@
+import { diff, patch, reach, touches, type Json, type Step } from "./patch";
+import type { EditorHost, EditorRemote, EditorSelection } from "./host";
+
+/**
+ * Holds one design for an editor that runs inside a conversation. The screen
+ * always changes first. Saving, retrying and picking up the agent's edits
+ * happen here, one request at a time.
+ */
+export type SyncReply = { revision: number; doc?: Json; note?: string };
+export type ChatLink = {
+  sync(args: { revision: number; steps?: Step[]; selection?: EditorSelection | null }): Promise<SyncReply>;
+  /** What the agent should know the next time the person writes. */
+  tell(text: string): void;
+  ask(text: string): Promise<boolean>;
+};
+export type ChatDocument<Doc> = {
+  designId: string;
+  title: string;
+  /** What is shared, and how to bring back what stays on this device. */
+  strip(doc: Doc): Doc;
+  fill(doc: Doc, mine?: Doc): Doc;
+  changes(doc: Doc): string[];
+  property(path: string[]): string[];
+};
+export type ChatStatus = "saved" | "saving" | "offline";
+export type ChatHost<Doc> = EditorHost<Doc> & {
+  /** What is on screen. Cards outside the editor use it. */
+  current(): Doc | undefined;
+  onStatus(listen: (status: ChatStatus) => void): () => void;
+  /** Someone is here, so look for changes often. */
+  wake(): void;
+  close(): void;
+};
+
+const ACTIVE = 1_500, QUIET = 5_000, IDLE = 15_000;
+const same = (a: unknown, b: unknown) => !diff(a as Json, b as Json).length;
+
+export function chatHost<Doc>(
+  { link, document: kind, start, dark }: {
+    link: ChatLink; document: ChatDocument<Doc>; start?: { doc: Doc; revision: number }; dark?: () => boolean;
+  },
+): ChatHost<Doc> {
+  // `base` is the last version the server and this panel agreed on. `mine` is on screen.
+  let revision = start?.revision ?? 0;
+  let base = start && kind.strip(start.doc);
+  let mine = start && kind.fill(start.doc);
+  let selection: EditorSelection | null = null;
+  let selectionSent = true;
+  let held: EditorRemote<Doc> | undefined;
+  let running: Promise<void> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let telling: ReturnType<typeof setTimeout> | undefined;
+  let told = "";
+  let awake = Date.now();
+  let failures = 0;
+  let closed = false;
+  let pressed = false;
+  let status: ChatStatus = "saved";
+  let seen = new Set(base ? kind.changes(base) : []);
+  const remotes = new Set<(update: EditorRemote<Doc>) => void>();
+  const statuses = new Set<(status: ChatStatus) => void>();
+  const setStatus = (next: ChatStatus) => {
+    if (next === status) return;
+    status = next;
+    for (const listen of statuses) listen(next);
+  };
+  const steps = () => (base && mine ? diff(base as Json, kind.strip(mine) as Json) : []);
+  const pending = () => !selectionSent || steps().length > 0;
+
+  function plan(delay?: number) {
+    clearTimeout(timer);
+    if (closed || held || pressed) return;
+    const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+    if (hidden && !pending()) return;
+    const quiet = Date.now() - awake;
+    const wait = failures ? Math.min(30_000, 1_000 * 2 ** failures) : quiet < 90_000 ? ACTIVE : quiet < 600_000 ? QUIET : IDLE;
+    timer = setTimeout(() => void sync(), failures ? Math.max(delay ?? 0, wait) : (delay ?? wait));
+  }
+
+  function sync(): Promise<void> {
+    if (closed || held) return Promise.resolve();
+    return (running ??= round().finally(() => { running = undefined; plan(pending() ? 0 : undefined); }));
+  }
+
+  async function round() {
+    const sent = mine && kind.strip(mine);
+    const change = steps();
+    const pick = selectionSent ? undefined : { selection };
+    if (change.length) setStatus(failures ? "offline" : "saving");
+    selectionSent = true;
+    let reply: SyncReply;
+    try {
+      reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...pick });
+    } catch {
+      if (pick) selectionSent = false;
+      failures = Math.min(failures + 1, 5);
+      // One dropped request is normal. Say so only when work is waiting or it happens again.
+      if (change.length || failures > 1) setStatus("offline");
+      return;
+    }
+    failures = 0;
+    if (reply.doc === undefined || (sent && same(reply.doc, sent))) {
+      revision = reply.revision;
+      base = sent;
+      if (!steps().length) setStatus("saved");
+      if (change.length || pick) tell();
+      return;
+    }
+    const theirs = reply.doc as Doc;
+    if (!mine || !sent) {
+      revision = reply.revision;
+      base = theirs;
+      mine = kind.fill(theirs);
+      seen = new Set(kind.changes(theirs));
+      return;
+    }
+    awake = Date.now();
+    held = {
+      note: reply.note ?? "Updated",
+      onto(now) {
+        // Whatever the person did after this request left stays on top.
+        const screen = kind.strip(now) as Json;
+        const hand = diff(sent as Json, screen).flatMap((step) => reach(sent as Json, step)).map(kind.property);
+        const incoming = diff(sent as Json, theirs as Json).filter((step) =>
+          !reach(sent as Json, step).map(kind.property).some((path) => hand.some((mine) => touches(mine, path))));
+        const next = patch(screen, incoming) as Doc;
+        revision = reply.revision;
+        base = theirs;
+        mine = kind.fill(next, now);
+        held = undefined;
+        seen = new Set(kind.changes(theirs));
+        setStatus(steps().length ? "saving" : "saved");
+        tell();
+        plan(pending() ? 0 : undefined);
+        return mine;
+      },
+    };
+    for (const listen of remotes) listen(held);
+  }
+
+  function tell() {
+    clearTimeout(telling);
+    telling = setTimeout(() => {
+      if (!base || closed) return;
+      const all = kind.changes(base);
+      const fresh = all.filter((line) => !seen.has(line));
+      const text = [
+        `The person has “${kind.title}” open in Studio (designId ${kind.designId}, revision ${revision}).`,
+        selection ? `Selected: ${selection.label} (part ${selection.id}).` : "Nothing is selected.",
+        fresh.length ? `Changed by hand since your last edit:\n${fresh.map((line) => `- ${line}`).join("\n")}` : "No new hand edits.",
+        ...(all.length > fresh.length ? [`Changed earlier:\n${all.filter((line) => seen.has(line)).map((line) => `- ${line}`).join("\n")}`] : []),
+        "To change this design in place, call edit_open_design with this designId and revision. Keep their hand edits unless they ask otherwise.",
+      ].join("\n");
+      if (text === told) return;
+      told = text;
+      link.tell(text);
+    }, 500);
+  }
+
+  const onVisible = () => { if (document.visibilityState === "visible") { awake = Date.now(); plan(0); } };
+  // Focus leaving the panel usually means someone is writing to their agent.
+  const wake = () => { const was = Date.now() - awake; awake = Date.now(); if (was > 90_000) plan(0); };
+  // Nothing is sent or received while a finger or button is down.
+  const press = () => { wake(); pressed = true; clearTimeout(timer); };
+  const lift = () => { if (pressed) { pressed = false; plan(pending() ? 0 : undefined); } };
+  const hover = (event: PointerEvent) => { if (!event.buttons) lift(); };
+  const leave = () => { lift(); wake(); };
+  const events: [string, (event: never) => void][] = [
+    ["pointerdown", press], ["pointerup", lift], ["pointercancel", lift], ["pointermove", hover], ["blur", leave], ["focus", wake],
+  ];
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisible);
+    for (const [name, on] of events) window.addEventListener(name, on as EventListener, true);
+  }
+  plan();
+
+  return {
+    kind: "chat",
+    async load() {
+      for (let attempt = 0; !mine; attempt++) {
+        await sync();
+        if (!mine && attempt >= 3) throw new Error("Couldn’t load the design.");
+        if (!mine) await new Promise((done) => setTimeout(done, 400 * 2 ** attempt));
+      }
+      return { doc: mine, revision, dark: dark?.() ?? false };
+    },
+    current: () => mine,
+    commit(doc) {
+      mine = doc;
+      if (!steps().length) return;
+      awake = Date.now();
+      setStatus(failures ? "offline" : "saving");
+      plan(0);
+    },
+    onRemote(listen) {
+      remotes.add(listen);
+      if (held) listen(held);
+      return () => remotes.delete(listen);
+    },
+    onStatus(listen) {
+      statuses.add(listen);
+      listen(status);
+      return () => statuses.delete(listen);
+    },
+    select(next) {
+      if (same(next, selection)) return;
+      selection = next;
+      selectionSent = false;
+      // Clicking around quickly should save once.
+      plan(400);
+    },
+    ask: (text) => link.ask(text),
+    async keep(doc) {
+      mine = doc;
+      await sync();
+    },
+    saved: () => status === "offline" ? "Not saved yet. Studio keeps trying." : "Work is saved to your Studio project.",
+    wake,
+    close() {
+      closed = true;
+      clearTimeout(timer);
+      clearTimeout(telling);
+      if (typeof document === "undefined") return;
+      document.removeEventListener("visibilitychange", onVisible);
+      for (const [name, on] of events) window.removeEventListener(name, on as EventListener, true);
+    },
+  };
+}

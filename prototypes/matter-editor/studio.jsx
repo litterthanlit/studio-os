@@ -930,7 +930,7 @@ function press(el, { depth, bounce }) {
   };
   el._pressFrame = requestAnimationFrame(draw);
 }
-function App({ host, initial, root, focused }) {
+function App({ host, initial, root, focused, startDark = false }) {
   const rail = useRailResize({
     side: "right",
     storageKey: "matter-inspector-width",
@@ -947,7 +947,7 @@ function App({ host, initial, root, focused }) {
     [repeat, link] = state(null),
     [tab, setTab] = state(startingTab),
     [forced, force] = state("Default");
-  const [dark, theme] = state(false),
+  const [dark, theme] = state(startDark),
     [folded, fold] = state(false),
     [zoom, scale] = state(1),
     [orig, hold] = state(false),
@@ -3415,8 +3415,8 @@ function App({ host, initial, root, focused }) {
   );
 }
 export async function mount(root, host) {
-  const { doc, focus } = await host.load();
+  const { doc, focus, dark } = await host.load();
   const view = createRoot(root);
-  view.render(<App host={host} initial={doc} root={root} focused={focus} />);
+  view.render(<App host={host} initial={doc} root={root} focused={focus} startDark={dark} />);
   return () => view.unmount();
 }

@@ -11,6 +11,8 @@ export type EditorLoad<Doc> = {
   focus?: string;
   /** One self-contained page for the component, when the document has one. */
   html?: string;
+  /** Match a dark chat when the editor opens. */
+  dark?: boolean;
 };
 
 /**

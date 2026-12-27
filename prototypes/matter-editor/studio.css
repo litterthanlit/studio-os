@@ -17,7 +17,7 @@ main {
   overflow: hidden;
 }
 body {
-  font-family: Geist, Arial, sans-serif;
+  font-family: Geist, system-ui, Arial, sans-serif;
   font-size: 14px;
   letter-spacing: -0.02em;
   color: #19191c;

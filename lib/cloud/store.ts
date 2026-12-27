@@ -12,6 +12,8 @@ export type Checkpoint = Pick<CloudSession, "activeId" | "draft" | "layout"> & {
   other?: { optionId: string; values: number[] };
 };
 export type CloudRecord = {
+  /** Only until the first plan can resolve the public pathname against the pinned config. */
+  legacyCapture?: true;
   /** Receipt for the last owner Play save, committed atomically with its values. */
   lastPlaySaveId?: string;
   // Signed, short-lived locator. Only the server can reopen the sandbox.

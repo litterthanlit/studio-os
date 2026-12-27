@@ -49,6 +49,7 @@ interface MapContext {
 
 interface KeyScopeEntry {
   mapDepth: number;
+  fnDepth: number;
   keyExprText: string | null;
 }
 
@@ -218,9 +219,11 @@ function getJsxAttributeName(attr: ts.JsxAttribute): string {
   return `${attr.name.namespace.text}:${attr.name.name.text}`;
 }
 
+const KEY_EXPR_PRINTER = ts.createPrinter({ removeComments: true });
+
 function extractStableKeyText(
   keyAttr: ts.JsxAttribute,
-  indexParamNames: ReadonlySet<string>,
+  unstableIdentifiers: ReadonlySet<string>,
   sourceFile: ts.SourceFile,
 ): string | null {
   const init = keyAttr.initializer;
@@ -231,11 +234,18 @@ function extractStableKeyText(
   }
 
   if (ts.isJsxExpression(init) && init.expression) {
-    if (!isStableKeyExpression(init.expression, indexParamNames)) {
+    if (!isStableKeyExpression(init.expression, unstableIdentifiers)) {
       return null;
     }
-    const raw = init.expression.getText(sourceFile).replace(/\s+/g, " ").trim();
-    return raw.length > 0 ? raw : null;
+    const printed = KEY_EXPR_PRINTER.printNode(
+      ts.EmitHint.Expression,
+      init.expression,
+      sourceFile,
+    ).trim();
+    if (printed.length === 0 || /[\r\n]/.test(printed)) {
+      return null;
+    }
+    return printed;
   }
 
   return null;
@@ -344,6 +354,7 @@ export function instrumentJsxSource(
   const componentStack: string[] = [];
   const mapStack: MapContext[] = [];
   const keyScopeStack: KeyScopeEntry[] = [];
+  let fnDepth = 0;
 
   function currentComponentName(): string | null {
     return componentStack.length > 0
@@ -351,7 +362,7 @@ export function instrumentJsxSource(
       : null;
   }
 
-  function currentIndexParamNames(): Set<string> {
+  function currentUnstableIdentifiers(): Set<string> {
     const out = new Set<string>();
     for (const ctx of mapStack) {
       for (const name of ctx.indexParamNames) {
@@ -364,7 +375,9 @@ export function instrumentJsxSource(
   function inheritedKeyForCurrentMap(): string | null {
     if (mapStack.length === 0 || keyScopeStack.length === 0) return null;
     const top = keyScopeStack[keyScopeStack.length - 1];
-    if (top.mapDepth !== mapStack.length) return null;
+    if (top.mapDepth !== mapStack.length || top.fnDepth !== fnDepth) {
+      return null;
+    }
     return top.keyExprText;
   }
 
@@ -404,15 +417,19 @@ export function instrumentJsxSource(
       inMap && keyAttribute
         ? extractStableKeyText(
             keyAttribute,
-            currentIndexParamNames(),
+            currentUnstableIdentifiers(),
             sourceFile,
           )
         : null;
 
+    const insertPos = node.typeArguments
+      ? node.attributes.pos
+      : tagName.getEnd();
+
     if (hasDangerouslySetInnerHTML) {
       if (isIntrinsic && !hasExistingDynamicAttr) {
         insertions.push({
-          pos: tagName.getEnd(),
+          pos: insertPos,
           text: ` ${dynamicHtmlAttr}="true"`,
         });
       }
@@ -440,11 +457,11 @@ export function instrumentJsxSource(
 
     let inserted = ` ${sourceAttr}=${JSON.stringify(sourceId)}`;
     if (effectiveKeyExpr !== null) {
-      inserted += ` ${keyAttr}={String(${effectiveKeyExpr})}`;
+      inserted += ` ${keyAttr}={((__k) => ((typeof __k === "string" && __k.length > 0) || (typeof __k === "number" && Number.isFinite(__k)) ? String(__k) : undefined))(${effectiveKeyExpr})}`;
     }
 
     insertions.push({
-      pos: tagName.getEnd(),
+      pos: insertPos,
       text: inserted,
     });
 
@@ -465,15 +482,27 @@ export function instrumentJsxSource(
   }
 
   function visit(node: ts.Node): void {
-    // 1. Track PascalCase component declarations.
-    if (
-      ts.isFunctionDeclaration(node) &&
-      node.name &&
-      PASCAL_CASE_RE.test(node.name.text)
-    ) {
-      componentStack.push(node.name.text);
+    // 1. Track PascalCase component declarations and function scope boundaries.
+    if (ts.isFunctionDeclaration(node)) {
+      const pushedComp = Boolean(
+        node.name && PASCAL_CASE_RE.test(node.name.text),
+      );
+      if (pushedComp && node.name) componentStack.push(node.name.text);
+      fnDepth += 1;
       ts.forEachChild(node, visit);
-      componentStack.pop();
+      fnDepth -= 1;
+      if (pushedComp) componentStack.pop();
+      return;
+    }
+
+    if (
+      ts.isArrowFunction(node) ||
+      ts.isFunctionExpression(node) ||
+      ts.isMethodDeclaration(node)
+    ) {
+      fnDepth += 1;
+      ts.forEachChild(node, visit);
+      fnDepth -= 1;
       return;
     }
 
@@ -488,16 +517,38 @@ export function instrumentJsxSource(
       return;
     }
 
-    if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      PASCAL_CASE_RE.test(node.name.text) &&
-      node.initializer &&
-      isFunctionLikeOrHoc(node.initializer)
-    ) {
-      componentStack.push(node.name.text);
+    if (ts.isVariableDeclaration(node)) {
+      if (mapStack.length > 0) {
+        const isConst = Boolean(
+          node.parent &&
+            ts.isVariableDeclarationList(node.parent) &&
+            (node.parent.flags & ts.NodeFlags.Const) !== 0,
+        );
+        const unstable =
+          !node.initializer ||
+          !isConst ||
+          !isStableKeyExpression(
+            node.initializer,
+            currentUnstableIdentifiers(),
+          );
+        if (unstable) {
+          collectBindingIdentifiers(
+            node.name,
+            mapStack[mapStack.length - 1].indexParamNames,
+          );
+        }
+      }
+      const pushedComp = Boolean(
+        ts.isIdentifier(node.name) &&
+          PASCAL_CASE_RE.test(node.name.text) &&
+          node.initializer &&
+          isFunctionLikeOrHoc(node.initializer),
+      );
+      if (pushedComp && ts.isIdentifier(node.name)) {
+        componentStack.push(node.name.text);
+      }
       ts.forEachChild(node, visit);
-      componentStack.pop();
+      if (pushedComp) componentStack.pop();
       return;
     }
 
@@ -517,11 +568,13 @@ export function instrumentJsxSource(
         }
 
         mapStack.push({ indexParamNames });
+        fnDepth += 1;
         // Visit parameter defaults (if any) and callback body inside the map context.
         for (const param of callback.parameters) {
           if (param.initializer) visit(param.initializer);
         }
         visit(callback.body);
+        fnDepth -= 1;
         mapStack.pop();
         return;
       }
@@ -539,6 +592,7 @@ export function instrumentJsxSource(
       if (pushedKeyScope) {
         keyScopeStack.push({
           mapDepth: mapStack.length,
+          fnDepth,
           keyExprText: resolvedOwnKey,
         });
       }

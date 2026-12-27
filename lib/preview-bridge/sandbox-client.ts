@@ -79,6 +79,11 @@ export function buildSandboxBridgeScript(
   var selectedSourceId = null;
   var selectedKey = null;
   var rafId = 0;
+  var editStyleEl = null;
+  var uiStyleEl = null;
+  var overlayEl = null;
+  var MAX_TWINS = 10000;
+  var MAX_TWIN_RECTS = 100;
 
   var COLOR_SCHEME_RE = /\\(\\s*prefers-color-scheme\\s*:\\s*(dark|light)\\s*\\)/gi;
   var hasWeakMap = typeof WeakMap === "function";
@@ -134,6 +139,7 @@ export function buildSandboxBridgeScript(
         var shouldTrack = listeners.length > 0 || typeof onchangeHandler === "function";
         if (shouldTrack && !tracked) {
           tracked = true;
+          lastMatches = computeMatches();
           trackedMediaLists.push(entry);
         } else if (!shouldTrack && tracked) {
           tracked = false;
@@ -230,7 +236,7 @@ export function buildSandboxBridgeScript(
     var styles = document.querySelectorAll("style");
     for (var s = 0; s < styles.length; s += 1) {
       var styleEl = styles[s];
-      if (styleEl.id === "__studio-bridge-edits" || styleEl.id === "__studio-bridge-ui") {
+      if (styleEl === editStyleEl || styleEl === uiStyleEl) {
         continue;
       }
       var cached = originalStyleText ? originalStyleText.get(styleEl) : null;
@@ -322,58 +328,68 @@ export function buildSandboxBridgeScript(
     };
   }
 
-  function findTwins(sourceId) {
+  function isInsideDynamicHtml(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (typeof el.closest === "function") {
+      try {
+        return Boolean(el.closest("[" + CFG.dynamicAttr + '="true"]'));
+      } catch (_) {}
+    }
+    var cur = el;
+    while (cur && cur.nodeType === 1) {
+      if (cur.getAttribute(CFG.dynamicAttr) === "true") return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function queryAllTwins(sourceId) {
     if (!sourceId) return [];
     try {
       var selector = "[" + CFG.sourceAttr + '="' + escapeAttr(sourceId) + '"]';
-      return Array.prototype.slice.call(document.querySelectorAll(selector), 0, 100);
+      return document.querySelectorAll(selector);
     } catch (_) {
       return [];
     }
   }
 
   function ensureStyleTag() {
-    var styleEl = document.getElementById("__studio-bridge-edits");
-    if (!styleEl) {
-      styleEl = document.createElement("style");
-      styleEl.id = "__studio-bridge-edits";
-      styleEl.setAttribute("data-studio-bridge-edits", "true");
-      (document.head || document.documentElement).appendChild(styleEl);
+    if (!editStyleEl || !editStyleEl.isConnected) {
+      editStyleEl = document.createElement("style");
+      editStyleEl.setAttribute("data-studio-bridge-edits", "true");
+      (document.head || document.documentElement).appendChild(editStyleEl);
     }
-    return styleEl;
+    return editStyleEl;
   }
 
   function ensureUiStyleTag() {
-    var uiStyle = document.getElementById("__studio-bridge-ui");
-    if (!uiStyle) {
-      uiStyle = document.createElement("style");
-      uiStyle.id = "__studio-bridge-ui";
-      uiStyle.setAttribute("data-studio-bridge-ui", "true");
+    if (!uiStyleEl || !uiStyleEl.isConnected) {
+      uiStyleEl = document.createElement("style");
+      uiStyleEl.setAttribute("data-studio-bridge-ui", "true");
       // Mobile WebKit / iOS Safari only dispatches synthetic click on non-interactive
       // elements when cursor is pointer (which also inherits cleanly into Shadow DOM).
-      uiStyle.textContent =
+      uiStyleEl.textContent =
         'html[data-studio-bridge-mode="edit"], html[data-studio-bridge-mode="edit"] * { cursor: pointer !important; }';
-      (document.head || document.documentElement).appendChild(uiStyle);
+      (document.head || document.documentElement).appendChild(uiStyleEl);
     }
-    return uiStyle;
+    return uiStyleEl;
   }
 
   function ensureOverlay() {
-    var overlay = document.getElementById("__studio-bridge-overlay");
-    if (!overlay) {
-      overlay = document.createElement("div");
-      overlay.id = "__studio-bridge-overlay";
-      overlay.setAttribute("data-studio-bridge-overlay", "true");
-      overlay.style.cssText =
+    if (!overlayEl || !overlayEl.isConnected) {
+      overlayEl = document.createElement("div");
+      overlayEl.setAttribute("data-studio-bridge-overlay", "true");
+      overlayEl.style.cssText =
         "position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;";
-      (document.body || document.documentElement).appendChild(overlay);
+      (document.body || document.documentElement).appendChild(overlayEl);
     }
-    return overlay;
+    return overlayEl;
   }
 
   function clearOverlay() {
-    var overlay = document.getElementById("__studio-bridge-overlay");
-    if (overlay) overlay.textContent = "";
+    if (overlayEl && overlayEl.isConnected) {
+      overlayEl.textContent = "";
+    }
   }
 
   function renderOverlayBox(overlay, rect, isPrimary) {
@@ -404,9 +420,10 @@ export function buildSandboxBridgeScript(
     var overlay = ensureOverlay();
     overlay.textContent = "";
     var targetRect = toRect(selectedEl);
-    var twins = selectedSourceId ? findTwins(selectedSourceId) : [];
+    var twins = selectedSourceId ? queryAllTwins(selectedSourceId) : [];
     var twinRects = [];
-    for (var i = 0; i < twins.length; i += 1) {
+    for (var i = 0; i < twins.length && twinRects.length < MAX_TWIN_RECTS; i += 1) {
+      if (isInsideDynamicHtml(twins[i])) continue;
       var r = toRect(twins[i]);
       twinRects.push(r);
       if (twins[i] !== selectedEl && highlightScope === "all") {
@@ -466,7 +483,7 @@ export function buildSandboxBridgeScript(
       rawEl = event.target;
     }
     if (!rawEl) return null;
-    if (rawEl.id === "__studio-bridge-overlay") return null;
+    if (overlayEl && (rawEl === overlayEl || overlayEl.contains(rawEl))) return null;
 
     var tag = rawEl.tagName.toLowerCase();
     var rawSourceAttr = rawEl.getAttribute(CFG.sourceAttr);
@@ -474,34 +491,30 @@ export function buildSandboxBridgeScript(
     var hasDynamic = rawEl.getAttribute(CFG.dynamicAttr) === "true";
     var decorativeTarget = Boolean(DECORATIVE_TAGS[tag]) && !isInteractiveEl(rawEl);
 
+    var hasDynamicAncestor = hasDynamic;
     var ancestors = [];
     var cur = rawEl.parentElement;
     var depth = 0;
-    while (cur && depth < 32) {
-      var ancTag = cur.tagName.toLowerCase();
+    while (cur) {
       var ancDynamic = cur.getAttribute(CFG.dynamicAttr) === "true";
-      ancestors.push({
-        tag: ancTag,
-        sourceAttr: cur.getAttribute(CFG.sourceAttr),
-        instanceKey: cur.getAttribute(CFG.keyAttr),
-        interactive: isInteractiveEl(cur),
-        hasDynamicHtml: ancDynamic
-      });
+      if (ancDynamic) hasDynamicAncestor = true;
+      if (depth < 32) {
+        var ancTag = cur.tagName.toLowerCase();
+        ancestors.push({
+          tag: ancTag,
+          sourceAttr: cur.getAttribute(CFG.sourceAttr),
+          instanceKey: cur.getAttribute(CFG.keyAttr),
+          interactive: isInteractiveEl(cur),
+          hasDynamicHtml: ancDynamic
+        });
+      }
       cur = cur.parentElement;
       depth += 1;
     }
 
-    // Check if an unmapped element sits inside a dynamic HTML island before any mapped owner.
-    var hasUnmappedInnerHtml = hasDynamic;
-    if (!rawSourceAttr && !hasUnmappedInnerHtml) {
-      for (var d = 0; d < ancestors.length; d += 1) {
-        if (ancestors[d].hasDynamicHtml) {
-          hasUnmappedInnerHtml = true;
-          break;
-        }
-        if (ancestors[d].sourceAttr) break;
-      }
-    }
+    // Fail-closed: any element at or inside a dynamic HTML island is always uneditable,
+    // even if a descendant carries a valid source attribute.
+    var hasUnmappedInnerHtml = hasDynamicAncestor;
 
     // Determine display element & twin metrics (parent resolver remains authoritative).
     var resolvedEl = rawEl;
@@ -530,12 +543,18 @@ export function buildSandboxBridgeScript(
       }
     }
 
-    var twins = !inShadowDom && resolvedSource ? findTwins(resolvedSource) : [];
+    var twinList = !inShadowDom && !hasUnmappedInnerHtml && resolvedSource ? queryAllTwins(resolvedSource) : [];
+    var totalTwins = 0;
     var twinRects = [];
     var matchingKeys = 0;
-    for (var i = 0; i < twins.length; i += 1) {
-      twinRects.push(toRect(twins[i]));
-      if (resolvedKey && twins[i].getAttribute(CFG.keyAttr) === resolvedKey) {
+    for (var i = 0; i < twinList.length && totalTwins < MAX_TWINS; i += 1) {
+      var twinEl = twinList[i];
+      if (isInsideDynamicHtml(twinEl)) continue;
+      totalTwins += 1;
+      if (twinRects.length < MAX_TWIN_RECTS) {
+        twinRects.push(toRect(twinEl));
+      }
+      if (resolvedKey && twinEl.getAttribute(CFG.keyAttr) === resolvedKey) {
         matchingKeys += 1;
       }
     }
@@ -553,7 +572,7 @@ export function buildSandboxBridgeScript(
       sourceAttr: resolvedSource,
       instanceKey: resolvedKey,
       duplicateKeyCount: duplicateKeyCount,
-      twinCount: twins.length,
+      twinCount: totalTwins,
       inShadowDom: inShadowDom,
       hasUnmappedInnerHtml: hasUnmappedInnerHtml,
       decorativeTarget: decorativeTarget,
@@ -725,6 +744,7 @@ export function buildSandboxBridgeScript(
   var port = null;
   if (window.__STUDIO_BRIDGE_PORT__ && typeof window.__STUDIO_BRIDGE_PORT__.postMessage === "function") {
     port = window.__STUDIO_BRIDGE_PORT__;
+    try { delete window.__STUDIO_BRIDGE_PORT__; } catch (_) { window.__STUDIO_BRIDGE_PORT__ = undefined; }
     port.onmessage = handleParentMessage;
     port.postMessage({
       type: "bridge-ready",

@@ -356,8 +356,12 @@ export function resolveSelectionToSource(
     };
   }
 
-  // 2. Dynamic raw HTML (dangerouslySetInnerHTML / innerHTML) is always read-only.
-  if (selection.hasUnmappedInnerHtml) {
+  // 2. Dynamic raw HTML (dangerouslySetInnerHTML / innerHTML) is always read-only,
+  //    even if a descendant inside the raw HTML island carries a valid source attr.
+  if (
+    selection.hasUnmappedInnerHtml ||
+    selection.ancestors.some((anc) => anc.hasDynamicHtml)
+  ) {
     return {
       editable: false,
       reason: "dynamic-html",

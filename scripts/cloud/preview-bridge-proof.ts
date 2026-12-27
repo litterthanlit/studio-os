@@ -292,14 +292,14 @@ function runUnitAndAstChecks(): void {
   assert.equal(liEntry.kind, "repeated");
   assert.equal(liEntry.componentName, "TransferList");
 
-  // Stable key on <li> AND propagated to child <div className="avatar">.
+  // Stable key on <li> AND propagated to child <div className="avatar"> with runtime undefined/null/NaN guard.
   assert.match(
     astResult.code,
-    /<li data-studio-source="src\/TransferList\.tsx:9:\d+" data-studio-key=\{String\(item\.id\)\}/,
+    /<li data-studio-source="src\/TransferList\.tsx:9:\d+" data-studio-key=\{\(\(__k\) => \(\(typeof __k === "string" && __k\.length > 0\) \|\| \(typeof __k === "number" && Number\.isFinite\(__k\)\) \? String\(__k\) : undefined\)\)\(item\.id\)\}/,
   );
   assert.match(
     astResult.code,
-    /<div data-studio-source="src\/TransferList\.tsx:10:\d+" data-studio-key=\{String\(item\.id\)\} className="avatar"/,
+    /<div data-studio-source="src\/TransferList\.tsx:10:\d+" data-studio-key=\{\(\(__k\) => \(\(typeof __k === "string" && __k\.length > 0\) \|\| \(typeof __k === "number" && Number\.isFinite\(__k\)\) \? String\(__k\) : undefined\)\)\(item\.id\)\} className="avatar"/,
   );
   // Nested inner .map() with index key must NOT inherit outer item.id!
   assert.match(
@@ -330,7 +330,7 @@ function runUnitAndAstChecks(): void {
   // Stable template key on <Fragment> propagates to <p className="frag-child">.
   assert.match(
     astResult.code,
-    /<p data-studio-source="src\/TransferList\.tsx:29:\d+" data-studio-key=\{String\(`frag-\$\{item\.id\}`\)\} className="frag-child"/,
+    /<p data-studio-source="src\/TransferList\.tsx:29:\d+" data-studio-key=\{\(\(__k\) => \(\(typeof __k === "string" && __k\.length > 0\) \|\| \(typeof __k === "number" && Number\.isFinite\(__k\)\) \? String\(__k\) : undefined\)\)\(`frag-\$\{item\.id\}`\)\} className="frag-child"/,
   );
   // dangerouslySetInnerHTML emits data-studio-dynamic-html="true" and is excluded from manifest.
   assert.match(
@@ -342,6 +342,60 @@ function runUnitAndAstChecks(): void {
     false,
     "dangerouslySetInnerHTML element must not be in manifest",
   );
+
+  // 3b. Hardening AST regression tests:
+  // - multiline // comment in key expression (stripped cleanly, valid TSX, 1:1 line count)
+  // - unstable local alias (`const k = idx`, `let m = item.id`) rejected
+  // - nested non-map render-prop callback does NOT inherit outer key
+  // - typeArguments offset does not corrupt TSX syntax
+  const edgeTsx = [
+    'import React from "react";',
+    "export function EdgeCases({ items, Box }: any) {",
+    "  return (",
+    "    <div>",
+    "      {items.map((item: any, idx: number) => {",
+    "        const aliasIdx = idx;",
+    "        let mutableKey = item.id;",
+    "        return (",
+    "          <section key={",
+    "            // stable id comment",
+    "            item.id // trailing line comment",
+    "          }>",
+    "            <div key={aliasIdx} className=\"alias-idx\" />",
+    "            <div key={mutableKey} className=\"mutable-key\" />",
+    "            <Box<string> renderContent={(item: any) => <span className=\"render-prop-child\">{item.label}</span>} />",
+    "            <p className=\"direct-child\">{item.name}</p>",
+    "          </section>",
+    "        );",
+    "      })}",
+    "      <div<string> className=\"generic-intrinsic\" />",
+    "    </div>",
+    "  );",
+    "}",
+  ].join("\n");
+  const edgeRes = instrumentJsxSource("src/EdgeCases.tsx", edgeTsx);
+  assert.equal(edgeRes.skipped, undefined);
+  assert.equal(
+    edgeRes.code.split("\n").length,
+    edgeTsx.split("\n").length,
+    "edge cases must preserve exact 1:1 line count",
+  );
+  // Verify instrumented output parses cleanly as TSX (no corrupted // comment or broken <T>!).
+  const edgeParse = esbuild.transformSync(edgeRes.code, {
+    loader: "tsx",
+    sourcefile: "src/EdgeCases.tsx",
+  });
+  assert.ok(edgeParse.code.length > 0);
+  // Commented key printed cleanly without // comment and propagated to direct child <p>.
+  assert.match(edgeRes.code, /<section data-studio-source="src\/EdgeCases\.tsx:9:\d+" data-studio-key=\{[^}]+\(item\.id\)\}/);
+  assert.match(edgeRes.code, /<p data-studio-source="src\/EdgeCases\.tsx:16:\d+" data-studio-key=\{[^}]+\(item\.id\)\} className="direct-child"/);
+  // Unstable local aliases (`const aliasIdx = idx`, `let mutableKey = item.id`) -> NO data-studio-key!
+  assert.doesNotMatch(edgeRes.code, /<div[^>]*data-studio-key[^>]*className="alias-idx"/);
+  assert.doesNotMatch(edgeRes.code, /<div[^>]*data-studio-key[^>]*className="mutable-key"/);
+  // Nested render-prop callback child must NOT inherit outer key!
+  assert.doesNotMatch(edgeRes.code, /<span[^>]*data-studio-key[^>]*className="render-prop-child"/);
+  // Generic intrinsic `typeArguments` attribute inserted AFTER `<string>`, not between `div` and `<string>`.
+  assert.match(edgeRes.code, /<div<string> data-studio-source="src\/EdgeCases\.tsx:20:\d+" className="generic-intrinsic"/);
 
   // Fail-closed path validation.
   for (const badPath of [
@@ -370,6 +424,30 @@ function runUnitAndAstChecks(): void {
     (e) => e.label === "TransferList · button",
   )!;
   assert.ok(buttonEntry);
+
+  // Descendant inside dangerouslySetInnerHTML carrying a VALID manifest data-studio-source MUST stay dynamic-html read-only!
+  const spoofedInDynamic = resolveSelectionToSource(
+    makeBaseSelection({
+      tag: "span",
+      rawSourceAttr: buttonEntry.sourceId,
+      sourceAttr: buttonEntry.sourceId,
+      hasUnmappedInnerHtml: false,
+      ancestors: [
+        {
+          tag: "div",
+          sourceAttr: null,
+          instanceKey: null,
+          interactive: false,
+          hasDynamicHtml: true,
+        },
+      ],
+    }),
+    manifest,
+  );
+  assert.equal(spoofedInDynamic.editable, false);
+  if (!spoofedInDynamic.editable) {
+    assert.equal(spoofedInDynamic.reason, "dynamic-html");
+  }
 
   // Decorative child inside mapped button bubbles cleanly.
   const bubbled = resolveSelectionToSource(
@@ -498,6 +576,20 @@ const INITIAL_TRANSFERS: TransferItem[] = [
 
 const STATUS_BADGES = ["Instant", "Zero fee", "Verified"];
 
+const RUNTIME_KEY_ITEMS: Array<{ id: string | undefined | null; label: string }> = [
+  { id: undefined, label: "missing-undef" },
+  { id: null, label: "missing-null" },
+  { id: "rk-valid", label: "valid-key" },
+];
+
+const MANY_TWINS: Array<{ id: string; idx: number }> = Array.from(
+  { length: 110 },
+  (_, idx) => ({
+    id: idx === 0 || idx === 105 ? "dup-105" : "twin-" + idx,
+    idx,
+  }),
+);
+
 // Uninstrumented helper (simulates external icon library) so clicking <path> inside
 // the mapped <button> exercises decorative-child bubbling cleanly.
 function SendIcon() {
@@ -580,6 +672,8 @@ export function TransferCard() {
     setTransfers((prev) => [prev[2], prev[0], prev[1]]);
   };
 
+  const validSpoofSource = (window as unknown as { __VALID_ROW_SOURCE__?: string }).__VALID_ROW_SOURCE__ ?? "";
+
   return (
     <main className="app-shell">
       <header className="app-header">
@@ -655,10 +749,43 @@ export function TransferCard() {
         </div>
       </section>
 
+      <section className="runtime-key-section">
+        <div className="badge-row">
+          {RUNTIME_KEY_ITEMS.map((item) => (
+            <span key={item.id ?? item.label} className="runtime-key-chip" data-test-rkey={item.label}>
+              {item.label}
+            </span>
+          ))}
+        </div>
+        <div className="badge-row">
+          {RUNTIME_KEY_ITEMS.map((item) => (
+            <span key={item.id as string} className="runtime-undef-chip" data-test-undef-key={item.label}>
+              {item.label}
+            </span>
+          ))}
+        </div>
+      </section>
+
+      <section className="many-twins-section">
+        <div className="many-twins-grid">
+          {MANY_TWINS.map((tw) => (
+            <span key={tw.id} className="many-twin-chip" data-test-twin={tw.idx}>
+              {tw.idx}
+            </span>
+          ))}
+        </div>
+      </section>
+
       <div
         id="dynamic-html-block"
         className="dynamic-block"
-        dangerouslySetInnerHTML={{ __html: "<p id='dynamic-html-inner'>Dynamic HTML receipt note</p>" }}
+        dangerouslySetInnerHTML={{
+          __html:
+            "<p id='dynamic-html-inner'>Dynamic HTML receipt note</p>" +
+            "<span id='dynamic-html-spoofed' data-studio-source='" +
+            validSpoofSource +
+            "'>Spoofed mapped child</span>",
+        }}
       />
 
       <div ref={thirdPartyRef} />
@@ -677,12 +804,15 @@ if (rootEl) {
 interface BuiltHarness {
   manifest: SourceManifest;
   iframeSrcdoc: string;
+  adoptedPortSrcdoc: string;
   hostBundleJs: string;
   sourceIds: {
     row: string;
     avatar: string;
     submitBtn: string;
     badge: string;
+    runtimeUndef: string;
+    manyTwin: string;
   };
 }
 
@@ -703,9 +833,9 @@ async function buildRealReactHarness(): Promise<BuiltHarness> {
     (e) =>
       e.label === "TransferCard · div" &&
       e.kind === "repeated" &&
-      instrumented.code.includes(
-        `data-studio-source="${e.sourceId}" data-studio-key={String(tx.id)} className="tx-avatar"`,
-      ),
+      new RegExp(
+        `data-studio-source="${e.sourceId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}" data-studio-key=\\{[^}]+\\(tx\\.id\\)\\} className="tx-avatar"`,
+      ).test(instrumented.code),
   );
   const submitBtnEntry = instrumented.manifest.find(
     (e) =>
@@ -722,11 +852,31 @@ async function buildRealReactHarness(): Promise<BuiltHarness> {
         `data-studio-source="${e.sourceId}" key={idx} className="status-badge"`,
       ),
   );
+  const runtimeUndefEntry = instrumented.manifest.find(
+    (e) =>
+      e.label === "TransferCard · span" &&
+      e.kind === "repeated" &&
+      instrumented.code.includes(`data-studio-source="${e.sourceId}"`) &&
+      instrumented.code
+        .split("\n")
+        [e.line - 1]?.includes('className="runtime-undef-chip"'),
+  );
+  const manyTwinEntry = instrumented.manifest.find(
+    (e) =>
+      e.label === "TransferCard · span" &&
+      e.kind === "repeated" &&
+      instrumented.code.includes(`data-studio-source="${e.sourceId}"`) &&
+      instrumented.code
+        .split("\n")
+        [e.line - 1]?.includes('className="many-twin-chip"'),
+  );
 
   assert.ok(rowEntry, "expected repeated row entry from AST");
   assert.ok(avatarEntry, "expected repeated avatar entry with propagated key from AST");
   assert.ok(submitBtnEntry, "expected submit button entry from AST");
   assert.ok(badgeEntry, "expected index-keyed badge entry from AST");
+  assert.ok(runtimeUndefEntry, "expected runtime-undef-chip entry from AST");
+  assert.ok(manyTwinEntry, "expected many-twin-chip entry from AST");
 
   // 2. Bundle the instrumented React/TSX app with esbuild + local React 19.
   const appBuild = await esbuild.build({
@@ -837,8 +987,10 @@ async function buildRealReactHarness(): Promise<BuiltHarness> {
   .tx-name { margin: 0; font-weight: 600; font-size: 14px; }
   .tx-amount { margin: 2px 0 0; font-size: 12px; opacity: 0.8; }
   .badge-row { display: flex; gap: 8px; flex-wrap: wrap; }
-  .status-badge { padding: 4px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: 12px; }
-  .dynamic-block { padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); font-size: 12px; }
+  .status-badge, .runtime-key-chip, .runtime-undef-chip { padding: 4px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: 12px; }
+  .many-twins-grid { display: flex; flex-wrap: wrap; gap: 3px; max-height: 54px; overflow: hidden; }
+  .many-twin-chip { padding: 2px 6px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); font-size: 11px; }
+  .dynamic-block { padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
 </style>
 <script>${bridgeScript}</script>
 </head>
@@ -846,6 +998,7 @@ async function buildRealReactHarness(): Promise<BuiltHarness> {
 <div id="root"></div>
 <script>
   window.__BOOT_TOKEN__ = "boot-" + Math.random().toString(36).slice(2);
+  window.__VALID_ROW_SOURCE__ = ${JSON.stringify(rowEntry.sourceId)};
   // Hostile sandbox escape probe: must fail inside opaque-origin sandbox.
   window.__HOSTILE_PROBE__ = (function () {
     var parentDomBlocked = false;
@@ -877,15 +1030,41 @@ async function buildRealReactHarness(): Promise<BuiltHarness> {
 </body>
 </html>`;
 
+  const adoptedPortSrcdoc = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<script>
+  (function () {
+    var ch = new MessageChannel();
+    window.__STUDIO_BRIDGE_PORT__ = ch.port1;
+    window.__ADOPTED_PEER_MESSAGES__ = [];
+    ch.port2.onmessage = function (ev) {
+      window.__ADOPTED_PEER_MESSAGES__.push(ev.data);
+    };
+  })();
+</script>
+<script>${bridgeScript}</script>
+<script>
+  window.__PORT_PROP_PRESENT_AFTER_ADOPT__ = "__STUDIO_BRIDGE_PORT__" in window;
+  window.__PORT_VALUE_AFTER_ADOPT__ = window.__STUDIO_BRIDGE_PORT__;
+</script>
+</head>
+<body>adopted-port-check</body>
+</html>`;
+
   return {
     manifest,
     iframeSrcdoc,
+    adoptedPortSrcdoc,
     hostBundleJs,
     sourceIds: {
       row: rowEntry.sourceId,
       avatar: avatarEntry.sourceId,
       submitBtn: submitBtnEntry.sourceId,
       badge: badgeEntry.sourceId,
+      runtimeUndef: runtimeUndefEntry.sourceId,
+      manyTwin: manyTwinEntry.sourceId,
     },
   };
 }
@@ -897,6 +1076,10 @@ function buildHostPageHtml(
   frameHeight: number,
 ): string {
   const safeSrcdoc = JSON.stringify(harness.iframeSrcdoc).replace(
+    /</g,
+    "\\u003c",
+  );
+  const safeAdoptedSrcdoc = JSON.stringify(harness.adoptedPortSrcdoc).replace(
     /</g,
     "\\u003c",
   );
@@ -928,6 +1111,14 @@ function buildHostPageHtml(
     border: 0;
     display: block;
   }
+  #adopted-port-iframe {
+    position: fixed;
+    left: -9999px;
+    top: -9999px;
+    width: 1px;
+    height: 1px;
+    border: 0;
+  }
   #host-overlay-box {
     position: fixed;
     pointer-events: none;
@@ -945,6 +1136,7 @@ function buildHostPageHtml(
     <iframe id="preview-iframe" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe>
   </div>
 </div>
+<iframe id="adopted-port-iframe" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
 <div id="host-overlay-box"></div>
 <script>
   document.cookie = "studio_secret=parent_only_cookie; path=/";
@@ -1016,6 +1208,7 @@ function buildHostPageHtml(
   };
 
   iframe.srcdoc = ${safeSrcdoc};
+  document.getElementById("adopted-port-iframe").srcdoc = ${safeAdoptedSrcdoc};
 </script>
 </body>
 </html>`;
@@ -1123,7 +1316,8 @@ async function runBrowserSuite(options: {
     const frame = page.frameLocator("#preview-iframe");
     await frame.locator("#recipient-input").waitFor({ state: "visible" });
 
-    // 1. Security checks: opaque origin, hostile probe blocked, forged postMessages rejected.
+    // 1. Security checks: opaque origin, hostile probe blocked, forged postMessages rejected,
+    //    and pre-established window.__STUDIO_BRIDGE_PORT__ deleted immediately after adoption.
     const readyAndProbe = await page.evaluate(() => {
       const p = (
         window as unknown as {
@@ -1149,8 +1343,45 @@ async function runBrowserSuite(options: {
       `${options.label}: expected forged window.postMessage attempts to be rejected`,
     );
 
-    const iframeFrame = page.frames().find((f) => f !== page.mainFrame());
-    assert.ok(iframeFrame, `${options.label}: expected iframe child frame`);
+    const previewHandle = await page.locator("#preview-iframe").elementHandle();
+    const iframeFrame = await previewHandle?.contentFrame();
+    assert.ok(iframeFrame, `${options.label}: expected #preview-iframe child frame`);
+
+    const adoptedHandle = await page
+      .locator("#adopted-port-iframe")
+      .elementHandle();
+    const adoptedFrame = await adoptedHandle?.contentFrame();
+    assert.ok(adoptedFrame, `${options.label}: expected #adopted-port-iframe child frame`);
+    await adoptedFrame.waitForFunction(
+      () =>
+        Array.isArray(
+          (window as unknown as { __ADOPTED_PEER_MESSAGES__?: unknown[] })
+            .__ADOPTED_PEER_MESSAGES__,
+        ) &&
+        ((window as unknown as { __ADOPTED_PEER_MESSAGES__: unknown[] })
+          .__ADOPTED_PEER_MESSAGES__.length >= 1),
+      { timeout: 10_000 },
+    );
+    const adoptedState = await adoptedFrame.evaluate(() => ({
+      propPresent: (
+        window as unknown as { __PORT_PROP_PRESENT_AFTER_ADOPT__: boolean }
+      ).__PORT_PROP_PRESENT_AFTER_ADOPT__,
+      propValue: (
+        window as unknown as { __PORT_VALUE_AFTER_ADOPT__: unknown }
+      ).__PORT_VALUE_AFTER_ADOPT__,
+      peerMessages: (
+        window as unknown as {
+          __ADOPTED_PEER_MESSAGES__: Array<{ type: string }>;
+        }
+      ).__ADOPTED_PEER_MESSAGES__,
+    }));
+    assert.equal(
+      adoptedState.propPresent,
+      false,
+      `${options.label}: window.__STUDIO_BRIDGE_PORT__ must be deleted immediately after adoption`,
+    );
+    assert.equal(adoptedState.propValue, undefined);
+    assert.equal(adoptedState.peerMessages[0]?.type, "bridge-ready");
 
     const probeResult = await iframeFrame.evaluate(() => {
       const w = window as unknown as {
@@ -1379,6 +1610,25 @@ async function runBrowserSuite(options: {
     assert.equal(cssResult.applied.length, 4);
     assert.equal(cssResult.rejected.length, 1);
 
+    // Wait deterministically for async MessageChannel CSS delivery & style recalc (avoids Mobile WebKit paint race).
+    await iframeFrame.waitForFunction(
+      () => {
+        const styleEl = document.querySelector("style[data-studio-bridge-edits]");
+        const r1 = document.querySelector('[data-test-row="tx-101"]');
+        const a2 = document.querySelector('[data-test-avatar="tx-102"]');
+        return Boolean(
+          styleEl &&
+            styleEl.textContent &&
+            r1 &&
+            a2 &&
+            getComputedStyle(r1).borderRadius === "18px" &&
+            getComputedStyle(a2).backgroundColor === "rgb(245, 158, 11)",
+        );
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
+
     const stylesBeforeReorder = await iframeFrame.evaluate(() => {
       const r1 = document.querySelector('[data-test-row="tx-101"]')!;
       const r2 = document.querySelector('[data-test-row="tx-102"]')!;
@@ -1418,7 +1668,82 @@ async function runBrowserSuite(options: {
       }
     }
 
-    // 8. Tap dangerouslySetInnerHTML block -> dynamic-html read-only!
+    // 7b. Runtime undefined/null key omitted from DOM (never "undefined"/"null") -> missing-stable-key read-only!
+    const runtimeKeyAttrs = await iframeFrame.evaluate(() => ({
+      undefAttr: document
+        .querySelector('[data-test-undef-key="missing-undef"]')
+        ?.getAttribute("data-studio-key"),
+      nullAttr: document
+        .querySelector('[data-test-undef-key="missing-null"]')
+        ?.getAttribute("data-studio-key"),
+      validAttr: document
+        .querySelector('[data-test-undef-key="valid-key"]')
+        ?.getAttribute("data-studio-key"),
+    }));
+    assert.equal(runtimeKeyAttrs.undefAttr, null);
+    assert.equal(runtimeKeyAttrs.nullAttr, null);
+    assert.equal(runtimeKeyAttrs.validAttr, "rk-valid");
+
+    await tapInsidePreview(
+      page,
+      iframeFrame,
+      '[data-test-undef-key="missing-undef"]',
+      options.scale,
+    );
+    selCount += 1;
+    const undefKeyResolved = await waitForSelectionCount(page, selCount);
+    assert.equal(undefKeyResolved.editable, true);
+    if (undefKeyResolved.editable) {
+      assert.equal(
+        undefKeyResolved.sourceId,
+        options.harness.sourceIds.runtimeUndef,
+      );
+      assert.equal(undefKeyResolved.scopes.all.allowed, true);
+      assert.equal(undefKeyResolved.scopes.onlyThis.allowed, false);
+      if (!undefKeyResolved.scopes.onlyThis.allowed) {
+        assert.equal(
+          undefKeyResolved.scopes.onlyThis.reason,
+          "missing-stable-key",
+        );
+      }
+    }
+
+    // 7c. >100 twins (110 total) with duplicate key at index 105 -> exact twinCount 110,
+    //     twinRects capped at 100, duplicateKeyCount === 1, Only this one locked duplicate-stable-key!
+    await tapInsidePreview(
+      page,
+      iframeFrame,
+      '[data-test-twin="0"]',
+      options.scale,
+    );
+    selCount += 1;
+    const manyTwinResolved = await waitForSelectionCount(page, selCount);
+    const manyTwinRaw = await page.evaluate(() => {
+      const list = (
+        window as unknown as {
+          __PROOF__: { selections: SelectionPayload[] };
+        }
+      ).__PROOF__.selections;
+      return list[list.length - 1];
+    });
+    assert.equal(manyTwinRaw.twinCount, 110);
+    assert.equal(manyTwinRaw.twinRects.length, 100);
+    assert.equal(manyTwinRaw.duplicateKeyCount, 1);
+    assert.equal(manyTwinResolved.editable, true);
+    if (manyTwinResolved.editable) {
+      assert.equal(manyTwinResolved.sourceId, options.harness.sourceIds.manyTwin);
+      assert.equal(manyTwinResolved.scopes.all.allowed, true);
+      assert.equal(manyTwinResolved.scopes.all.count, 110);
+      assert.equal(manyTwinResolved.scopes.onlyThis.allowed, false);
+      if (!manyTwinResolved.scopes.onlyThis.allowed) {
+        assert.equal(
+          manyTwinResolved.scopes.onlyThis.reason,
+          "duplicate-stable-key",
+        );
+      }
+    }
+
+    // 8. Tap dangerouslySetInnerHTML block AND a descendant carrying a valid manifest source -> BOTH dynamic-html read-only!
     await tapInsidePreview(
       page,
       iframeFrame,
@@ -1430,6 +1755,19 @@ async function runBrowserSuite(options: {
     assert.equal(dynResolved.editable, false);
     if (!dynResolved.editable) {
       assert.equal(dynResolved.reason, "dynamic-html");
+    }
+
+    await tapInsidePreview(
+      page,
+      iframeFrame,
+      "#dynamic-html-spoofed",
+      options.scale,
+    );
+    selCount += 1;
+    const dynSpoofedResolved = await waitForSelectionCount(page, selCount);
+    assert.equal(dynSpoofedResolved.editable, false);
+    if (!dynSpoofedResolved.editable) {
+      assert.equal(dynSpoofedResolved.reason, "dynamic-html");
     }
 
     // 9. Tap decorative <svg> inside mapped submit <button> -> bubbles cleanly to submit button!

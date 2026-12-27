@@ -1,0 +1,33 @@
+# Studio OS Play · Layout prototype
+
+Open Studio-Layout.html in your browser. The demo is self-contained and works offline. On a phone, use a browser that runs JavaScript. Some file preview apps show only a blank page.
+
+## Start with a task
+
+The default screen opens on Recipient in the Layout editor. Try dragging it above Amount, then switch to Phone. Interact lets you type a new amount or choose a recipient. Switch back to Edit and undo your layout change. The form keeps what you typed.
+
+Open the Matter menu and choose **Try an agent request**. Each sample opens the control that fits the request. You can also use the following query strings on a served copy.
+
+- `/?intent=layout&focus=person` opens the full layout editor on the recipient block.
+- `/?intent=style&focus=wallet` opens the balance card's appearance controls.
+- `/?intent=motion&focus=send` opens the send button's press and spring controls.
+
+The prototype accepts `card`, `wallet`, `activity`, `amount`, `person` and `send` as focus targets. You can add `&view=phone` or `&view=desktop` to choose a starting size. These parameters only set the initial selection. They never apply edits.
+
+## What moves
+
+Drag blocks on the screen or in the inspector. On touchscreens, use the grip in the inspector. The arrow buttons and Alt + Up or Down also work. Release outside the screen and list, or press Escape, to cancel. The send action always follows the other blocks.
+
+The screen renders elements in reading order. Desktop can split that order into two columns, while phone stacks it. The prototype renders 390 px and 816 px checks in the browser. It looks for block overlap, overflow and clipped amounts. A detected problem blocks Keep. This covers the sample layout and values currently on screen. It cannot certify every screen width, content state, or accessibility requirement.
+
+Hold Original to see the starting layout. Capture a named version or duplicate it to create a different direction. Keep opens the before and after review. The code preview shows the sample layout configuration and changed styles. It is not a patch for an existing repository.
+
+All work stays in browser storage when available. Use fictional information. Matter → Restart prototype clears the saved demo. Agent requests, payments, approvals and GitHub publishing are simulated. No live agent, remote service, bank or private repository is connected.
+
+## Source and checks
+
+Use Node.js 22 or later. Run `npm install` and then `npm run build` in this folder to rebuild the offline file. Run `npm run dev` to rebuild and serve it on port 3000. You can use `PORT=3172 npm run dev` to serve the URL expected by the tests.
+
+Run `npx playwright install chromium webkit` in a development environment with the browsers' system libraries installed. With the server running on port 3172, run `node arrangements.mjs` and `node arrangements.mjs webkit` to check all 24 reading orders at both widths. Run `node layout-test.mjs chrome` and `node layout-test.mjs mobile` for direct manipulation and recovery. The mobile Chromium test uses touch input. Run `node verify.mjs chrome` and `node verify.mjs mobile` for the wider editing flow.
+
+See licenses/ for React, React DOM, Geist and Lucide.

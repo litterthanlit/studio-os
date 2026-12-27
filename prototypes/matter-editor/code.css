@@ -128,3 +128,8 @@
 .rail-fit.code-where svg {
   color: var(--secondary);
 }
+
+/* What just happened stays readable while a dialog is open. */
+.toast:has(+ .scrim) {
+  z-index: 21;
+}

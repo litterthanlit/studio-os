@@ -46,7 +46,7 @@ import {
   same,
 } from "../../lib/editor/document";
 import { openFrame, shownIn } from "../../lib/editor/frame";
-import { B, Slider, clamp, download, ic } from "./controls";
+import { B, Slider, clamp, ic } from "./controls";
 import { FullInspector } from "./FullInspector.jsx";
 import { Segmented } from "./Segmented";
 import { changed, isUse, nodeOf, pick, scopesOf } from "./parts.mjs";
@@ -493,7 +493,8 @@ export function CodeEditor({ host, opened, root }) {
       await navigator.clipboard.writeText(kept.change.diff);
       note("Copied. Give it to your agent, or use git apply");
     } catch {
-      download(title + ".patch", kept.change.diff);
+      code(true);
+      note("This window blocks copying. Select the code to copy it");
     }
   };
   const goOn = async () => {

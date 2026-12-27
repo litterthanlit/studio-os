@@ -13,6 +13,8 @@ export type EditorLoad<Doc> = {
   html?: string;
   /** Match a dark chat when the editor opens. */
   dark?: boolean;
+  /** Something the person should know about what was opened. */
+  note?: string;
 };
 
 /**
@@ -31,7 +33,12 @@ export interface EditorHost<Doc, Kept = void> {
   select(selection: EditorSelection | null): void;
   /** Send words to the agent. Resolves false when this host has no agent to ask. */
   ask(text: string): Promise<boolean>;
-  keep(doc: Doc): Promise<Kept>;
+  /** `lost` names values that lost to another rule when the change was built, so they can be written more firmly. */
+  keep(doc: Doc, lost?: { part: string; property: string }[]): Promise<Kept>;
+  /** The owner's yes to exactly the change with this id. Nothing is written or published by it. */
+  approve?(id: string, reason: string): Promise<void>;
+  /** What this host can do with an approved change, such as writing it to the files on this computer. */
+  next?: { label: string; run(id: string): Promise<{ ok: true; note: string } | { ok: false; why: string }> };
   /** Where the work is saved, in words for the person. */
   saved(): string;
 }

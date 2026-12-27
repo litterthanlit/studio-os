@@ -149,6 +149,7 @@ jobs:
           # --strict fails the job when a check skips its browser part.
           npm run proof:all -- --strict \
             proof:instrument \
+            proof:editor-code \
             proof:canvas-provider \
             proof:cloud-gallery \
             proof:render-lockdown \

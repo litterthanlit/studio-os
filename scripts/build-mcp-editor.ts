@@ -9,8 +9,8 @@ const OUT = path.join(ROOT, "lib/mcp-apps/studio-editor-app-html.ts");
 const MAX_RAW = 1900 * 1024, MAX_GZIP = 550 * 1024;
 
 async function main() {
-  const { bundleEditor } = await import("../prototypes/matter-editor/bundle.mjs");
-  const { js, css, licenses } = bundleEditor(path.join(APP, "main.tsx"));
+  const { editorParts } = await import("../prototypes/matter-editor/page.mjs");
+  const { js, css, licenses } = await editorParts(path.join(APP, "main.tsx"));
   // The view loads the typeface itself, because a chat app may block fonts in styles.
   const styles = [...css.map((text) => text.replace(/@font-face\s*{[^}]*base64[^}]*}/, "")), readFileSync(path.join(APP, "chat.css"), "utf8")].map((text) => `<style>${text.replace(/<\/style/gi, "<\\/style")}</style>`);
   const html = readFileSync(path.join(APP, "index.html"), "utf8")

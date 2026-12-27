@@ -9,7 +9,7 @@ import { chromium, type Browser } from "playwright";
 import { cloudOptionSchema } from "../lib/cloud/schema";
 import { applyOps, type EditorDoc } from "../lib/editor/document";
 import type { Values } from "../lib/editor/frame";
-import type { FromPage } from "../lib/editor/page/protocol";
+import { fromPage, type FromPage } from "../lib/editor/page/protocol";
 import type { Checked } from "../lib/editor/check";
 import { editorPage } from "../prototypes/matter-editor/page.mjs";
 import { openComponent } from "../lib/editor/source/open";
@@ -96,8 +96,21 @@ function agrees(app: ReturnType<typeof copy>, doc: EditorDoc, change: Change) {
   }
 }
 
+/** The page runs other people's code, so what it says is checked before the editor believes it. */
+function outside() {
+  const box = { x: 0, y: 0, w: 10, h: 10 };
+  const selected = { type: "selected", part: "a", copy: 0, boxes: [box], look: { padding: { top: 1 }, fontSize: 12 }, text: "", drives: { size: true, ink: false } };
+  assert.ok(fromPage(selected) && fromPage({ type: "size", width: 1, height: 2 }) && fromPage({ type: "at", seq: 1, path: [{ part: "a", copy: 0, box }] }));
+  for (const bad of [
+    null, "size", { type: "toString" }, { type: "size", width: NaN, height: 1 }, { ...selected, copy: 4 }, { ...selected, look: {} },
+    { ...selected, boxes: Array(5001).fill(box) }, { type: "at", seq: 1, path: [{ part: "a", copy: 0, box: { ...box, w: Infinity } }] },
+    { type: "read", seq: 1, values: JSON.parse('{"__proto__":{"color":"red"}}') }, { type: "problem", message: "x".repeat(10_001) },
+  ]) assert.equal(fromPage(bad), undefined, JSON.stringify(bad)?.slice(0, 80));
+}
+
 /** What needs no browser: the component opens, an edit becomes its code, and the app still builds with it. */
 async function toTheCode() {
+  outside();
   for (const { name, file, part, says } of [
     { name: "plain", file: "src/Checkout.jsx", part: "src/Checkout.jsx#Checkout.h2.1", says: /fontSize: 28/ },
     { name: "tailwind", file: "src/Team.tsx", part: "src/Team.tsx#Team.h1.1", says: /text-\[28px\]/ },

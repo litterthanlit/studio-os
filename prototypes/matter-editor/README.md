@@ -30,6 +30,8 @@ Edits land in the class list, the element's own style, or a CSS rule that only t
 
 The engine is in `lib/editor`. `npm run proof:editor-code` runs the whole trip on two small apps.
 
+To use the same editor inside Claude Desktop, with Claude editing beside you, run `npm run editor:chat -- <app folder>`. [Studio inside a chat](../../docs/chat-editor.md) has the rest.
+
 Add `--save page.html` to get one page that works without a server. It holds the source of the files it draws, so share it only with people who may read them. Its Keep gives the change as a patch to copy, and says that nothing was built to check it.
 
 ## Resize recent transfers

@@ -1,64 +1,33 @@
 // The editor on this computer, over one component of one app. Keep works out a change and builds a copy to check it.
 // The person's files change only after an approval, and then only by exactly the change that was approved.
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join, relative } from "node:path";
-import { writeAll } from "@/packages/instrument/src/keep";
-import { parseDoc, type EditorDoc } from "../document";
-import { openComponent, type Opened, type Opening } from "./open";
-import { changedFiles, openChanged } from "./rebuild";
-import { changeFor, pathIn, type Change, type Files, type Kept, type Lost } from "./write";
+import { parseDoc } from "../document";
+import type { Built } from "../workshop";
+import { folderWorkshop } from "./folder";
+import type { Opening } from "./open";
+import type { Kept, Lost } from "./write";
 
 export type Serving = { url: string; close(): Promise<void> };
 const MOST = 8_000_000;
 
 export async function serveEditor(opening: Opening, page: () => string, { port = 0 } = {}): Promise<Serving> {
-  const folder = realpathSync(opening.folder);
-  const root = opening.root ?? "";
   const key = randomBytes(18).toString("base64url");
-  const kept = new Map<string, { change: Change; files: Files }>();
-  const approved = new Map<string, string>();
-  let open: Opened;
-
-  /** The files the component came from, as they are now. */
-  const filesNow = (): Files => Object.fromEntries(Object.keys(open.doc.source.files).filter((f) => existsSync(join(folder, f))).map((f) => [pathIn(root, f), readFileSync(join(folder, f))]));
+  const workshop = folderWorkshop({ ...opening, commit: () => opening.commit ?? null });
+  let open: Built | undefined;
 
   const actions: Record<string, (body: Record<string, unknown>) => Promise<unknown>> = {
-    async open() {
-      open = await openComponent({ ...opening, folder });
-      return { doc: open.doc, html: open.html };
-    },
+    open: async () => (open = await workshop.open(opening)),
     async keep({ doc: raw, lost }): Promise<Kept> {
       const theirs = parseDoc(raw);
       if (!theirs || !open) return { ok: false, why: "Open the component again." };
       // The page says what was edited. Where that goes comes from the code this server read.
-      const doc: EditorDoc = { ...theirs, source: open.doc.source, parts: open.doc.parts };
-      const files = filesNow();
-      const change = changeFor(doc, files, Array.isArray(lost) ? lost.filter((l): l is Lost => typeof l?.part === "string" && typeof l.property === "string") : []);
-      if (!change.ok || !change.edits.length) return change;
-      const { html } = await openChanged({ ...opening, folder }, files, change);
-      kept.set(change.id, { change, files });
-      return { ...change, html };
+      const { source, parts } = open.doc;
+      return workshop.keep({ ...theirs, source, parts }, Array.isArray(lost) ? lost.filter((l): l is Lost => typeof l?.part === "string" && typeof l.property === "string") : []);
     },
-    async approve({ id, reason }) {
-      if (typeof id !== "string" || !kept.has(id)) return { ok: false, why: "Keep this version again first." };
-      approved.set(id, typeof reason === "string" ? reason.slice(0, 2000) : "");
-      return { ok: true };
-    },
-    async write({ id }) {
-      const it = typeof id === "string" && approved.has(id) ? kept.get(id) : undefined;
-      if (!it) return { ok: false, why: "Approve this change first." };
-      const after = changedFiles(it.files, it.change, root);
-      const why = writeAll(folder, [...after].map(([path, text]) => {
-        const file = relative(root || ".", path);
-        return { file, path: join(folder, file), before: Buffer.from(it.files[path]).toString("utf8"), after: text };
-      }));
-      if (why) return { ok: false, why };
-      approved.delete(id as string);
-      return { ok: true, note: `Written to ${[...after.keys()].join(", ")}` };
-    },
+    approve: ({ id, reason }) => workshop.approve(String(id), String(reason ?? "").slice(0, 2000)),
+    write: ({ id }) => workshop.write(String(id)),
   };
 
   const server = createServer((request, response) => {

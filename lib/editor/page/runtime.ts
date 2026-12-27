@@ -28,6 +28,68 @@ export function start() {
     }
   }
 
+  /* Light and dark */
+
+  let theme: "light" | "dark" | undefined;
+  const SCHEME = /\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)/gi;
+  const themed = (query: string) => (theme ? query.replace(SCHEME, (_, s: string) => (s.toLowerCase() === theme ? "(min-width: 0px)" : "(max-width: 0px)")) : query);
+  const asks = window.matchMedia.bind(window);
+  const listening: (() => void)[] = [];
+  // Code that asks which theme it's in, and waits to hear of a change, gets both without a reload.
+  window.matchMedia = (query: string) => {
+    const real = asks(query);
+    if (!/prefers-color-scheme/i.test(query)) return real;
+    const list = Object.assign(new EventTarget(), {
+      media: real.media, onchange: null as ((e: Event) => void) | null,
+      addListener(hear: EventListener | null) { list.addEventListener("change", hear); },
+      removeListener(hear: EventListener | null) { list.removeEventListener("change", hear); },
+    });
+    const matches = () => asks(themed(query)).matches;
+    Object.defineProperty(list, "matches", { get: matches });
+    let was = matches();
+    const check = () => {
+      if (matches() === was) return;
+      was = !was;
+      const event = Object.assign(new Event("change"), { matches: was, media: real.media });
+      list.onchange?.(event);
+      list.dispatchEvent(event);
+    };
+    listening.push(check);
+    real.addEventListener("change", check);
+    return list as unknown as MediaQueryList;
+  };
+  const written = new WeakMap<CSSRule, string>();
+  function scheme(rules: CSSRuleList) {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule && (written.has(rule) || /prefers-color-scheme/i.test(rule.media.mediaText))) {
+        if (!written.has(rule)) written.set(rule, rule.media.mediaText);
+        const next = themed(written.get(rule)!);
+        if (rule.media.mediaText !== next) rule.media.mediaText = next;
+      }
+      const inner = (rule as CSSGroupingRule).cssRules;
+      if (inner?.length) scheme(inner);
+    }
+  }
+  const paint = () => {
+    for (const s of document.styleSheets) if (s.ownerNode !== sheet && s.ownerNode !== forced) scheme(s.cssRules);
+  };
+  // Styles an app adds while it runs follow the theme too.
+  const added = new MutationObserver(paint);
+  function dress(next: "light" | "dark") {
+    theme = next;
+    const root = document.documentElement;
+    root.style.colorScheme = next;
+    // The two ways an app without a media query usually hangs its dark styles.
+    root.classList.toggle("dark", next === "dark");
+    root.dataset.theme = next;
+    paint();
+    added.observe(document.head, { childList: true });
+    for (const check of listening) check();
+    forced.textContent = "";
+    force(holding);
+    look();
+  }
+
   const sheet = document.createElement("style");
   const forced = document.createElement("style");
   const quote = (id: string) => `"${id.replace(/["\\]/g, "\\$&")}"`;
@@ -178,7 +240,9 @@ export function start() {
   };
 
   /** The app's own hover and pressed looks, held on without a pointer. */
+  let holding: keyof typeof PSEUDO | null = null;
   function force(state: keyof typeof PSEUDO | null) {
+    holding = state;
     for (const e of document.querySelectorAll(`[${FORCE}]`)) e.removeAttribute(FORCE);
     if (!state || !selected) return;
     if (!forced.textContent)
@@ -195,6 +259,7 @@ export function start() {
       requestAnimationFrame(() => say({ type: "drawn", seq: drawn }));
     } else if (message.type === "at") say({ type: "at", seq: message.seq, path: at(message.x, message.y) });
     else if (message.type === "read") say({ type: "read", seq: message.seq, values: read(message.ask) });
+    else if (message.type === "theme") dress(message.theme);
     else {
       selected = message.spot;
       last = "";

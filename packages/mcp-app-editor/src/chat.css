@@ -17,7 +17,7 @@ main.chat-card { position: relative; height: auto; overflow: hidden; user-select
 .chat-card-stage .mini { max-width: 640px; margin: 0 auto; }
 .chat-card-wait { height: 250px; margin: 24px; border-radius: 16px; background: var(--hover); animation: chat-wait 1.6s ease-in-out infinite alternate; }
 .chat-card footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; background: var(--paper); }
-.chat-card footer h1 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 550; letter-spacing: -0.01em; }
+.chat-card footer h1 { margin: 0; color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 550; letter-spacing: -0.01em; }
 .chat-card footer p { margin: 0; font-size: 13px; line-height: 18px; color: var(--secondary); }
 .chat-card footer button {
   flex: none; min-width: 72px; height: 44px; padding: 0 20px; border: 0; border-radius: 10px;

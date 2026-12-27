@@ -6,6 +6,19 @@
   border-radius: 12px;
   box-shadow: 0 2px 4px #0001, 0 18px 50px #0000000d;
 }
+.code-frame[hidden] {
+  display: none;
+}
+.code-silent {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 48px;
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--secondary);
+  font-size: 28px;
+  line-height: 40px;
+}
 .code-hit,
 .code-hover,
 .code-copy {

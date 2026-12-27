@@ -18,7 +18,9 @@ export type ToPage =
   | { type: "at"; seq: number; x: number; y: number }
   /** How the browser draws these properties on the first copy of each part. */
   | { type: "read"; seq: number; ask: Record<PartId, string[]> }
-  | { type: "select"; spot: Spot | null; state: InteractionState | null };
+  | { type: "select"; spot: Spot | null; state: InteractionState | null }
+  /** Light or dark, without starting the component again. */
+  | { type: "theme"; theme: "light" | "dark" };
 
 export type FromPage =
   | { type: "ready"; protocol: number }
@@ -34,3 +36,33 @@ export type FromPage =
   | { type: "selected"; part: PartId; copy: number; boxes: Box[]; look: Style; text: string; drives: { size: boolean; ink: boolean } }
   | { type: "gone"; part: PartId }
   | { type: "problem"; message: string };
+
+/* The component is someone's running code, and everything it loads runs with it. What comes back is read as strictly as
+   anything from outside: the shapes above, finite numbers, and no more than a real page would send. */
+const LONG = 2_000, MANY = 5_000, NEVER = new Set(["__proto__", "constructor", "prototype"]);
+type Plain = Record<string, unknown>;
+const plain = (it: unknown): it is Plain => typeof it === "object" && it !== null && !Array.isArray(it) && Object.keys(it).every((k) => !NEVER.has(k));
+const short = (it: unknown, most = LONG): it is string => typeof it === "string" && it.length <= most;
+const count = (it: unknown): it is number => Number.isInteger(it) && (it as number) >= 0;
+const list = <T>(it: unknown, is: (one: unknown) => one is T): it is T[] => Array.isArray(it) && it.length <= MANY && it.every(is);
+const table = (it: unknown, is: (one: unknown) => boolean): it is Plain => plain(it) && Object.keys(it).length <= MANY && Object.entries(it).every(([k, v]) => k.length <= LONG && is(v));
+const isBox = (it: unknown): it is Box => plain(it) && [it.x, it.y, it.w, it.h].every(Number.isFinite);
+const isSpot = (it: unknown): it is Spot & { box: Box } => plain(it) && short(it.part) && Number.isInteger(it.copy) && isBox(it.box);
+const isLook = (it: unknown): boolean => table(it, (v) => short(v) || Number.isFinite(v) || table(v, (inner) => Number.isFinite(inner)));
+
+export function fromPage(it: unknown): FromPage | undefined {
+  if (!plain(it)) return;
+  const fine = {
+    ready: () => count(it.protocol),
+    drawn: () => count(it.seq),
+    size: () => Number.isFinite(it.width) && Number.isFinite(it.height),
+    at: () => count(it.seq) && list(it.path, isSpot),
+    read: () => count(it.seq) && table(it.values, (v) => table(v, (value) => short(value))),
+    selected: () => short(it.part) && list(it.boxes, isBox) && count(it.copy) && it.copy < it.boxes.length && isLook(it.look) && plain((it.look as Plain).padding)
+      && short(it.text, 100_000) && plain(it.drives) && typeof it.drives.size === "boolean" && typeof it.drives.ink === "boolean",
+    gone: () => short(it.part),
+    problem: () => short(it.message, 10_000),
+  } satisfies Record<FromPage["type"], () => boolean>;
+  if (typeof it.type !== "string" || !Object.hasOwn(fine, it.type) || !fine[it.type as FromPage["type"]]()) return;
+  return it as FromPage;
+}

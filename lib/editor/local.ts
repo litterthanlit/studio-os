@@ -2,7 +2,7 @@
 // opens the component, works out a change and writes it once it is approved.
 import { carry, parseDoc, type EditorDoc } from "./document";
 import { localHost, type EditorHost, type EditorLoad } from "./host";
-import type { Kept } from "./source/write";
+import type { Kept } from "./source/change";
 
 export type CodeHost = EditorHost<EditorDoc, Kept>;
 

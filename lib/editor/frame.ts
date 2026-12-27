@@ -1,7 +1,7 @@
 // The editor's end of the line to a running component. See page/protocol.ts for what is said on it.
 import { activeOf, type EditorDoc, type PartId } from "./document";
 import { cssOf, stateCss } from "./style";
-import { PROTOCOL, type FromPage, type Shown, type ToPage } from "./page/protocol";
+import { PROTOCOL, fromPage, type FromPage, type Shown, type ToPage } from "./page/protocol";
 
 export type Live = {
   send(message: ToPage): void;
@@ -17,6 +17,8 @@ type Path = Extract<FromPage, { type: "at" }>["path"];
 
 export const shownIn = (doc: EditorDoc): Shown[] =>
   Object.entries(activeOf(doc).edits).map(([part, { style, text }]) => ({ part, css: cssOf(style), states: stateCss(style), ...(text !== undefined ? { text } : {}) }));
+
+export const SILENT = "Your component didn’t start here. This app may block it, or its code may be waiting for something.";
 
 /** Runs the page in `frame` on an origin of its own. It can run its scripts and nothing else. */
 export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message: FromPage) => void): Live {
@@ -36,7 +38,9 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
     port.postMessage({ type: "show", seq: ++seq, ...next } satisfies ToPage);
     next = undefined;
   };
-  port.onmessage = ({ data }: MessageEvent<FromPage>) => {
+  port.onmessage = ({ data: raw }: MessageEvent<unknown>) => {
+    const data = fromPage(raw);
+    if (!data) return;
     if (data.type === "ready") {
       ready = true;
       flush();
@@ -55,6 +59,8 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
     }
     hear(data);
   };
+  // Some chat apps don't let a view run a page inside it. Without this it would only look empty.
+  const late = setTimeout(() => ready || hear({ type: "problem", message: SILENT }), 12_000);
   const greet = (event: MessageEvent) => {
     if (event.source !== frame.contentWindow || event.data?.studio !== "editable") return;
     window.removeEventListener("message", greet);
@@ -83,6 +89,7 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
         send({ type: "read", seq, ask });
       }),
     close() {
+      clearTimeout(late);
       window.removeEventListener("message", greet);
       port.close();
       for (const resolve of asked.values()) resolve([]);

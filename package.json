@@ -173,7 +173,9 @@
     "proof:repo-invariants": "npx tsx scripts/repo-invariants-proof.ts",
     "build:mcp-app": "npx tsx scripts/build-mcp-app.ts && npx tsx scripts/build-mcp-editor.ts",
     "proof:editor-session": "npx tsx --conditions=import scripts/editor/session-proof.ts",
-    "test:editor": "tsx --conditions=import scripts/editor/chat-proof.ts",
+    "test:editor": "tsx --conditions=import scripts/editor/chat-proof.ts && npm run test:editor-component",
+    "test:editor-component": "tsx --conditions=import scripts/editor/component-proof.ts",
+    "editor:chat": "tsx --conditions=import scripts/editor/local.ts",
     "demo:editor": "tsx scripts/editor/demo.ts",
     "ext:build": "node packages/ide-extension/build.mjs",
     "ext:package": "cd packages/ide-extension && npx @vscode/vsce package --no-dependencies --out dist/studio-os-canvas.vsix"

@@ -66,8 +66,13 @@ export function chatPage({ html, call, theme = "light", panel = false, suggestio
     if (method === "ui/request-display-mode") { mode = params.mode; post({ id, result: { mode } }); return changed(); }
     if (method === "tools/call") {
       state.calls.push(params.name);
-      if (params.name !== "app_sync_design") { state.refused.push(params.name); return post({ id, error: { code: -32601, message: "Not available to the view" } }); }
-      try { return post({ id, result: await call(params.name, params.arguments) }); }
+      if (!params.name.startsWith("app_")) { state.refused.push(params.name); return post({ id, error: { code: -32601, message: "Not available to the view" } }); }
+      try {
+        const answer = await call(params.name, params.arguments);
+        // Claude puts a longer reply in a file, and the view never sees it.
+        if (JSON.stringify(answer).length > 150_000) throw new Error("The reply is too long for the view.");
+        return post({ id, result: answer });
+      }
       catch (error) { return post({ id, error: { code: -32000, message: String(error) } }); }
     }
     if (method === "ui/update-model-context") { state.context = params.content?.[0]?.text ?? ""; state.contexts++; }

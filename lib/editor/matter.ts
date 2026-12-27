@@ -142,8 +142,8 @@ const line = (c: Change) => {
     : `${c.part}, ${label.toLowerCase()}: ${show(c.before)} to ${show(c.after)}`;
 };
 
-export const matter: DocumentKind<MatterDoc> = {
-  title: "Send money",
+export const matter: DocumentKind<MatterDoc> & { create(): MatterDoc } = {
+  title: () => "Send money",
   create: () => strip(start() as MatterDoc),
   parse(value) {
     const doc = value as MatterDoc;

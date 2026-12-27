@@ -17,7 +17,7 @@ const store: DesignStore = {
   async select(id, selection) { const it = designs.get(id); if (it) it.selection = selection; },
 };
 const run = (input: object) =>
-  designSession(store, designRequest.parse({ projectId: "demo", ...input }), () => "demo-" + Math.random().toString(36).slice(2, 12)) as Promise<Json>;
+  designSession(store, designRequest.parse({ projectId: "demo", ...input }), { id: () => "demo-" + Math.random().toString(36).slice(2, 12) }) as Promise<Json>;
 
 async function call(name: string, args: object) {
   await new Promise((done) => setTimeout(done, 90));

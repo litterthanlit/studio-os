@@ -138,7 +138,7 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
   const usedFiles = new Set(used.map((p) => p.file));
   const known = Object.fromEntries(Object.entries(files).filter(([f]) => usedFiles.has(f) || (f.endsWith(".css") && !look.tailwind)));
   const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent, ...(p.copy ? { words: true } : {}), ...(look.tailwind && p.classes.how === "code" ? { made: true } : {}) }]));
-  const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look }, table);
+  const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look, ...(example !== undefined ? { drawn: { example } } : Object.keys(props).length ? { drawn: { props } } : {}) }, table);
   return { doc, html: await htmlOf({ script, styles, page }) };
 }
 
@@ -189,9 +189,14 @@ function aliasesOf(folder: string) {
   return Object.entries(options.paths ?? {}).filter(([from]) => from.endsWith("/*")).map(([from, [to]]) => ({ find: new RegExp(`^${from.slice(0, -1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`), replacement: `${resolve(folder, options.baseUrl ?? ".", to.replace(/\*$/, ""))}/` }));
 }
 
+/** What a file exports that can be drawn. */
+export function componentsIn(source: string): string[] {
+  const names = [...source.matchAll(/^export\s+(?:async\s+)?(?:function|const|class)\s+([A-Z]\w*)/gm)].map(([, n]) => n).filter((n) => /[a-z]/.test(n));
+  return /^export\s+default\b/m.test(source) ? ["default", ...names] : names;
+}
+
 function exportOf(source: string, file: string) {
-  if (/^export\s+default\b/m.test(source)) return "default";
-  const names = [...source.matchAll(/^export\s+(?:async\s+)?(?:function|const|class)\s+([A-Z]\w*)/gm)].map(([, n]) => n);
-  if (names.length === 1) return names[0];
+  const names = componentsIn(source);
+  if (names[0] === "default" || names.length === 1) return names[0];
   throw new Error(names.length ? `${file} has more than one component. Say which one: ${names.join(", ")}.` : `${file} doesn't export a component.`);
 }

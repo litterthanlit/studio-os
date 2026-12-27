@@ -4,7 +4,7 @@ import { type EditorDoc, type PartId } from "./document";
 import { openFrame, shownIn, type Values } from "./frame";
 import type { Shown } from "./page/protocol";
 import { longhands } from "./properties";
-import type { Change, Lost, Unresolved } from "./source/write";
+import type { Change, Lost, Unresolved } from "./source/change";
 
 export type Checked = {
   /** New values that lost to another rule in the code. */

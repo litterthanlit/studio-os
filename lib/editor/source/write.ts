@@ -5,29 +5,12 @@ import type { CloudEdit, CloudOption } from "@/lib/cloud/types";
 import { activeOf, linesOf, type EditorDoc, type Look, type PartId } from "../document";
 import { longhands } from "../properties";
 import { cssOf, stateCss, type Declarations } from "../style";
+import type { Change, Files, Lost, NoChange, Unresolved } from "./change";
 import { hasRule, putInRule, type Put } from "./css";
 import { readFile, type ReadFile, type ReadPart, type Words } from "./read";
 import { classFor, gathered } from "./words";
 
-/** Whole files by their path in the repo. */
-export type Files = Record<string, string | Uint8Array>;
-export type Lost = { part: PartId; property: string };
-export type Unresolved = { part: PartId; name: string; field: string; why: string };
-export type Change = {
-  ok: true;
-  edits: CloudEdit[];
-  diff: string;
-  /** What the code can't say yet. These edits are still in the document. */
-  unresolved: Unresolved[];
-  /** Things worth knowing before approving, such as a rule that now covers every screen size. */
-  notes: string[];
-  lines: { path: string; line: number }[];
-  /** Names exactly this change, so a yes to it can't be used for another one. */
-  id: string;
-};
-export type NoChange = { ok: false; why: string };
-/** What Keep gives back. `html` is the component with the change built in, from a host that can build it. */
-export type Kept = (Change & { html?: string }) | NoChange;
+export type { Change, Files, Kept, Lost, NoChange, Unresolved } from "./change";
 
 export const pathIn = (root: string, file: string) => [root, file].filter(Boolean).join("/");
 export const hashOf = (file: string | Uint8Array) => createHash("sha256").update(file).digest("hex");

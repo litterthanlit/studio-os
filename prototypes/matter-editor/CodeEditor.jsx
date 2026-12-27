@@ -45,7 +45,7 @@ import {
   linesOf,
   same,
 } from "../../lib/editor/document";
-import { openFrame, shownIn } from "../../lib/editor/frame";
+import { openFrame, shownIn, SILENT } from "../../lib/editor/frame";
 import { B, Slider, clamp, ic } from "./controls";
 import { FullInspector } from "./FullInspector.jsx";
 import { Segmented } from "./Segmented";
@@ -69,13 +69,15 @@ const withActive = (doc, edits) => ({
 });
 
 /** The component itself, running in a page of its own. `line` is how the editor talks to it. */
-function Live({ html, shown, line, hear, width, height, title, inert }) {
+function Live({ html, shown, line, hear, width, height, title, inert, theme }) {
   const frame = ref(null);
   const own = ref(null);
   const on = useStable({ hear: hear ?? (() => {}) });
   const [tall, setTall] = state(700);
+  const [silent, setSilent] = state(false);
   effect(() => {
     const live = openFrame(frame.current, html, (message) => {
+      setSilent(message.type === "problem" && message.message === SILENT);
       if (message.type === "size") setTall(Math.max(24, message.height));
       on.hear(message);
     });
@@ -87,9 +89,15 @@ function Live({ html, shown, line, hear, width, height, title, inert }) {
     };
   }, [html, line, on]);
   effect(() => own.current?.show(shown, false), [shown, html]);
+  effect(() => {
+    if (theme) own.current?.send({ type: "theme", theme });
+  }, [theme, html]);
   return (
+    <>
+    {silent && <p className="code-silent" style={{ width }}>{SILENT}</p>}
     <iframe
       ref={frame}
+      hidden={silent}
       title={title}
       className="code-frame"
       tabIndex={inert ? -1 : undefined}
@@ -99,10 +107,11 @@ function Live({ html, shown, line, hear, width, height, title, inert }) {
         pointerEvents: inert ? "none" : "auto",
       }}
     />
+    </>
   );
 }
 
-function Small({ html, shown, width, title }) {
+function Small({ html, shown, width, title, theme }) {
   const holder = ref(null);
   const [scale, setScale] = state(0.4);
   const [tall, setTall] = state(500);
@@ -125,6 +134,7 @@ function Small({ html, shown, width, title }) {
           shown={shown}
           width={width}
           title={title}
+          theme={theme}
           inert
           hear={(m) => m.type === "size" && setTall(m.height)}
         />
@@ -156,7 +166,13 @@ export function CodeEditor({ host, opened, root }) {
   const [seen, setSeen] = state(null);
   const [size, setSize] = state(null);
   const [forced, force] = state("Default");
-  const [dark, theme] = state(false);
+  const [dark, theme] = state(!!opened.dark);
+  // The component keeps its own look until a dark chat or the person asks for another.
+  const [scheme, setScheme] = state(opened.dark ? "dark" : undefined);
+  const flip = () => {
+    theme(!dark);
+    setScheme(dark ? "light" : "dark");
+  };
   const [folded, fold] = state(false);
   const [zoom, scale] = state(1);
   const [offset, shift] = state([0, 0]);
@@ -311,7 +327,7 @@ export function CodeEditor({ host, opened, root }) {
   }, [spot, forced, html]);
   const hear = (message) => {
     if (message.type === "size") setSize(message);
-    else if (message.type === "selected") setSeen(message);
+    else if (message.type === "selected") setSeen(message.part === spot?.part ? message : null);
     else if (message.type === "gone") setSeen(null);
     else if (message.type === "problem") note(message.message);
   };
@@ -319,16 +335,19 @@ export function CodeEditor({ host, opened, root }) {
     (e.clientX - L - (G.X - (pageWidth * G.factor) / 2)) / G.factor,
     (e.clientY - T - G.top) / G.factor,
   ];
+  // The app's own code runs in that page, so a part it names has to be one the code really has.
+  const under = async (e) =>
+    (await line.current?.at(...pointAt(e)))?.filter((s) => Object.hasOwn(doc.parts, s.part));
   const over = async (e) => {
     if (asking.current || drag.current) return;
     asking.current = true;
-    const found = await line.current?.at(...pointAt(e));
+    const found = await under(e);
     asking.current = false;
     const next = found && pick(found, doc.parts, spot);
     setHover(next && next.part !== spot?.part ? next : null);
   };
   const click = async (e, deeper) => {
-    const found = await line.current?.at(...pointAt(e));
+    const found = await under(e);
     if (!found) return;
     const next = pick(found, doc.parts, spot, deeper);
     setHover(null);
@@ -466,7 +485,7 @@ export function CodeEditor({ host, opened, root }) {
     setBusy("Opening the code again");
     try {
       if (next) host.commit(next);
-      const fresh = await host.load();
+      const fresh = await host.load(true);
       past.current = [];
       future.current = [];
       current.current = fresh.doc;
@@ -583,7 +602,7 @@ export function CodeEditor({ host, opened, root }) {
       if (k === "o") hold(true);
       if (k === "e") choose("edit");
       if (k === "i") choose("play");
-      if (k === "t") theme(!dark);
+      if (k === "t") flip();
       if (k === "c") open("capture");
       if (k === "k") keep();
       if (k === "0") fitView();
@@ -747,7 +766,7 @@ export function CodeEditor({ host, opened, root }) {
                   )}
                 </div>
                 <div className="choose">
-                  <Version html={html} edits={v?.edits} width={pageWidth} title={v ? v.name : "In the code now"} />
+                  <Version html={html} edits={v?.edits} width={pageWidth} title={v ? v.name : "In the code now"} theme={scheme} />
                 </div>
                 {v && (
                   <B
@@ -776,7 +795,7 @@ export function CodeEditor({ host, opened, root }) {
               transform: "translateX(-50%) scale(" + G.factor + ")",
             }}
           >
-            <Live html={html} shown={shown} line={line} hear={hear} width={pageWidth} title={title} inert={edit} />
+            <Live html={html} shown={shown} line={line} hear={hear} width={pageWidth} title={title} inert={edit} theme={scheme} />
           </div>
           {!mobile && (
             <div
@@ -1024,7 +1043,7 @@ export function CodeEditor({ host, opened, root }) {
                 )}
               </div>
               <i />
-              <B i={dark ? Moon : Sun} label="Toggle theme (T)" onClick={() => theme(!dark)} />
+              <B i={dark ? Moon : Sun} label="Toggle theme (T)" onClick={flip} />
               <i />
               <B i={Copy} onClick={duplicate} label="Duplicate (⌘D)">
                 Duplicate
@@ -1138,6 +1157,7 @@ export function CodeEditor({ host, opened, root }) {
                 parts={doc.parts}
                 html={html}
                 width={pageWidth}
+                theme={scheme}
                 showcode={showcode}
                 code={code}
                 approved={approved}
@@ -1167,7 +1187,8 @@ export function CodeEditor({ host, opened, root }) {
   );
 }
 
-const Version = React.memo(function Version({ edits, ...rest }) {
+/** A small live picture of the component with some edits on it. */
+export const Version = React.memo(function Version({ edits, ...rest }) {
   const shown = React.useMemo(
     () => (edits ? shownIn({ variants: [{ id: "a", edits }], active: "a" }) : NONE),
     [edits],
@@ -1175,7 +1196,7 @@ const Version = React.memo(function Version({ edits, ...rest }) {
   return <Small shown={shown} {...rest} />;
 });
 
-function Review({ kept, parts, html, width, showcode, code, approved, why, reason, children }) {
+function Review({ kept, parts, html, width, theme, showcode, code, approved, why, reason, children }) {
   const { change, checked, unresolved } = kept;
   const files = new Set(change.edits.map((e) => e.path)).size;
   const no = new Set(unresolved.map((u) => u.part + " " + u.field));
@@ -1188,7 +1209,7 @@ function Review({ kept, parts, html, width, showcode, code, approved, why, reaso
     <>
       <div className={width === 390 ? "pair portrait-preview" : "pair"}>
         <div>
-          <Small html={html} shown={NONE} width={width} title="In the code now" />
+          <Small html={html} shown={NONE} width={width} title="In the code now" theme={theme} />
           <strong>In the code now</strong>
         </div>
         <div>
@@ -1196,6 +1217,7 @@ function Review({ kept, parts, html, width, showcode, code, approved, why, reaso
             edits={change.html ? undefined : kept.edits}
             html={change.html ?? html}
             width={width}
+            theme={theme}
             title={change.html ? "Built with the change" : "Your version"}
           />
           <strong>{change.html ? "Built with the change" : "Your version"}</strong>

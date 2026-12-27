@@ -27,6 +27,12 @@ export type ChatHost<Doc> = EditorHost<Doc> & {
   /** What is on screen. Cards outside the editor use it. */
   current(): Doc | undefined;
   onStatus(listen: (status: ChatStatus) => void): () => void;
+  /** Saves this and gives the revision it is saved in. Throws when it can't be saved now. */
+  settle(doc: Doc): Promise<number>;
+  /** Starts from what the server has now, for when it has read the code again. */
+  restart(doc: Doc, revision: number): void;
+  /** Something the agent should know from now on, such as that the change was written. */
+  mention(line: string): void;
   /** Someone is here, so look for changes often. */
   wake(): void;
   close(): void;
@@ -52,6 +58,8 @@ export function chatHost<Doc>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let telling: ReturnType<typeof setTimeout> | undefined;
   let told = "";
+  let mentioned = "";
+  let starts = 0;
   let awake = Date.now();
   let asked = Date.now();
   let failures = 0;
@@ -84,6 +92,7 @@ export function chatHost<Doc>(
   }
 
   async function round() {
+    const from = starts;
     const sent = mine && kind.strip(mine);
     const change = steps();
     const pick = selectionSent ? undefined : { selection };
@@ -93,6 +102,7 @@ export function chatHost<Doc>(
     try {
       reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...pick });
     } catch {
+      if (from !== starts) return;
       if (pick) selectionSent = false;
       failures = Math.min(failures + 1, 5);
       // One dropped request is normal. Say so only when work is waiting or it happens again.
@@ -100,6 +110,8 @@ export function chatHost<Doc>(
       return;
     }
     failures = 0;
+    // This answers for a document that is no longer the one on screen.
+    if (from !== starts) return;
     if (reply.doc === undefined || (sent && same(reply.doc, sent))) {
       revision = reply.revision;
       base = sent;
@@ -153,6 +165,7 @@ export function chatHost<Doc>(
         selection ? `Selected: ${selection.label} (part ${selection.id}).` : "Nothing is selected.",
         fresh.length ? `Changed by hand since your last edit:\n${fresh.map((line) => `- ${line}`).join("\n")}` : "No new hand edits.",
         ...(all.length > fresh.length ? [`Changed earlier:\n${all.filter((line) => seen.has(line)).map((line) => `- ${line}`).join("\n")}`] : []),
+        ...(mentioned ? [mentioned] : []),
         "To change this design in place, call edit_open_design with this designId and revision. Keep their hand edits unless they ask otherwise.",
       ].join("\n");
       if (text === told) return;
@@ -218,6 +231,23 @@ export function chatHost<Doc>(
       mine = doc;
       await sync();
     },
+    async settle(doc) {
+      mine = doc;
+      // A save that is already on its way may not have this in it.
+      for (let i = 0; i < 4 && (i === 0 || pending() || held); i++) await sync();
+      if (pending() || held || failures) throw new Error("This isn’t saved yet. Try again in a moment.");
+      return revision;
+    },
+    restart(doc, at) {
+      starts++;
+      revision = at;
+      base = kind.strip(doc);
+      mine = kind.fill(doc, mine);
+      held = undefined;
+      seen = new Set(kind.changes(base));
+      tell();
+    },
+    mention(line) { mentioned = line; tell(); },
     saved: () => status === "offline" ? "Not saved yet. Studio keeps trying." : "Work is saved to your Studio project.",
     wake,
     close() {

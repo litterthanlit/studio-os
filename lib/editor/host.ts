@@ -26,7 +26,8 @@ export type EditorRemote<Doc> = { onto: (mine: Doc) => Doc; note: string };
 
 export interface EditorHost<Doc, Kept = void> {
   kind: "local" | "chat";
-  load(): Promise<EditorLoad<Doc>>;
+  /** `again` reads the code as it is now, for a design that has code. */
+  load(again?: boolean): Promise<EditorLoad<Doc>>;
   /** After a gesture ends, never during one. The host saves, retries and reconciles. */
   commit(doc: Doc): void;
   onRemote(listen: (update: EditorRemote<Doc>) => void): () => void;

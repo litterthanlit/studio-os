@@ -1,8 +1,12 @@
 import { z } from "zod";
-import { opSchema, type DocumentKind } from "./kind";
+import { component } from "./component";
+import { carry, type EditorDoc } from "./document";
+import { MAX_PART, opSchema, type DocumentKind } from "./kind";
 import { matter } from "./matter";
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
 import type { EditorSelection } from "./host";
+import type { Kept } from "./source/change";
+import type { Pages, Workshop } from "./workshop";
 
 /**
  * One design, edited by a person in the panel and by their agent in the chat.
@@ -10,11 +14,11 @@ import type { EditorSelection } from "./host";
  * properties each side set and when, so an agent working from an older read
  * cannot undo the person's work.
  */
-const kinds = { matter };
+const kinds = { matter, component };
 export type KindName = keyof typeof kinds;
 const kindOf = (name: KindName) => kinds[name] as unknown as DocumentKind<Json>;
-function checked(kind: DocumentKind<Json>, doc: Json) {
-  try { return kind.parse(doc); } catch (error) { throw new DesignError((error as Error).message, 422); }
+function checked(kind: DocumentKind<Json>, doc: Json, current: Json) {
+  try { return kind.parse(kind.seal?.(doc, current) ?? doc); } catch (error) { throw new DesignError((error as Error).message, 422); }
 }
 
 export type DesignHead = { designId: string; kind: KindName; revision: number; selection: EditorSelection | null };
@@ -30,7 +34,8 @@ export type DesignState = {
 export type DesignRecord = DesignHead & DesignState;
 
 export interface DesignStore {
-  latest(): Promise<string | undefined>;
+  /** The design worked on last. A store that can look inside its designs finds the last one about this component. */
+  latest(about?: EditorDoc["source"]["entry"]): Promise<string | undefined>;
   head(designId: string): Promise<DesignHead | undefined>;
   read(designId: string): Promise<DesignRecord | undefined>;
   /** Resolves false when someone else saved first. `expected` is 0 for a new design. */
@@ -45,11 +50,17 @@ export class DesignError extends Error {
 const designId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 const revision = z.number().int().nonnegative();
 const json: z.ZodType<Json> = z.json() as z.ZodType<Json>;
-const stepSchema = z.object({ path: z.array(z.string().max(200)).min(1).max(12), value: json.optional() }).strict();
-const selection = z.object({ id: z.string().max(200), label: z.string().max(120) }).strict().nullable();
+const stepSchema = z.object({ path: z.array(z.string().max(MAX_PART)).min(1).max(12), value: json.optional() }).strict();
+const selection = z.object({ id: z.string().max(MAX_PART), label: z.string().max(120) }).strict().nullable();
+
+const wanted = z.object({
+  file: z.string().min(1).max(260), name: z.string().max(80).optional(),
+  props: z.record(z.string(), json).optional(), example: z.string().max(20_000).optional(),
+}).strict();
 
 export const designRequest = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("open"), projectId: z.string(), designId: designId.optional(), fresh: z.boolean().optional() }).strict(),
+  z.object({ action: z.literal("open"), projectId: z.string(), designId: designId.optional(), fresh: z.boolean().optional(), component: wanted.optional() }).strict(),
+  z.object({ action: z.literal("find"), projectId: z.string(), words: z.string().max(200).default("") }).strict(),
   z.object({ action: z.literal("read"), projectId: z.string(), designId: designId.optional() }).strict(),
   z.object({
     action: z.literal("edit"), projectId: z.string(), designId, revision,
@@ -59,20 +70,37 @@ export const designRequest = z.discriminatedUnion("action", [
     action: z.literal("sync"), projectId: z.string(), designId, revision,
     steps: z.array(stepSchema).max(400).optional(), selection: selection.optional(),
   }).strict(),
+  // The rest is for the panel, on a design that is a real component.
+  z.object({
+    action: z.literal("page"), projectId: z.string(), designId, again: z.boolean().optional().describe("Build from the code as it is now."),
+    page: z.string().max(64).optional(), at: z.number().int().nonnegative().default(0),
+  }).strict(),
+  z.object({
+    action: z.literal("keep"), projectId: z.string(), designId, revision,
+    lost: z.array(z.object({ part: z.string().max(MAX_PART), property: z.string().max(80) }).strict()).max(400).default([]),
+  }).strict(),
+  z.object({ action: z.literal("approve"), projectId: z.string(), designId, change: z.string().max(128), reason: z.string().max(2000).default("") }).strict(),
+  z.object({ action: z.literal("write"), projectId: z.string(), designId, change: z.string().max(128) }).strict(),
 ]);
 export type DesignRequest = z.infer<typeof designRequest>;
 
 const ATTEMPTS = 5;
 const MAX_PATHS = 800;
 
-export async function designSession(store: DesignStore, input: DesignRequest, id = () => crypto.randomUUID()) {
+/** `code` is where real components are opened. Without it, only the sample can be. */
+export type Bench = { workshop: Workshop; pages: Pages };
+
+export async function designSession(store: DesignStore, input: DesignRequest, { id = () => crypto.randomUUID(), code }: { id?: () => string; code?: Bench } = {}) {
+  if (input.action === "find") return { components: await bench(code).workshop.find(input.words) };
+  if (input.action === "page" || input.action === "keep" || input.action === "approve" || input.action === "write") return onCode(store, input, bench(code));
+  if (input.action === "open" && (input.component || code)) return openCode(store, input, id, bench(code));
   if (input.action === "open") {
     const wanted = input.designId ?? (input.fresh ? undefined : await store.latest());
     const found = wanted ? await store.read(wanted) : undefined;
     if (input.designId && !found) throw new DesignError("That design no longer exists. Open a new one.", 404);
     if (found) return snapshot(found);
     const record: DesignRecord = {
-      designId: id(), kind: "matter", revision: 1, selection: null, doc: kindOf("matter").create(), hand: {}, agent: {}, notes: [],
+      designId: id(), kind: "matter", revision: 1, selection: null, doc: matter.create() as unknown as Json, hand: {}, agent: {}, notes: [],
     };
     if (!await store.write(record, 0)) throw new DesignError("Couldn’t save the new design. Try again.", 409);
     return snapshot(record);
@@ -82,7 +110,9 @@ export async function designSession(store: DesignStore, input: DesignRequest, id
     const wanted = input.designId ?? await store.latest();
     const record = wanted ? await store.read(wanted) : undefined;
     if (!record) throw new DesignError("No design is open yet. Use open_design_editor first.", 404);
-    return { ...identity(record), design: kindOf(record.kind).describe(record.doc, record.selection) };
+    // An agent in a chat may have no other way to see the values it is about to change.
+    const source = record.kind === "component" && code ? short(await code.workshop.code(record.doc as unknown as EditorDoc)) : undefined;
+    return { ...identity(record), design: kindOf(record.kind).describe(record.doc, record.selection), ...(source ? { code: source } : {}) };
   }
 
   if (input.action === "edit") {
@@ -97,7 +127,7 @@ export async function designSession(store: DesignStore, input: DesignRequest, id
         reach(current.doc, step).map(kind.property).some((path) => unseen.some((mine) => touches(mine, path))));
       const used = steps.filter((step) => !held.includes(step));
       return {
-        doc: checked(kind, patch(current.doc, used)), hand: current.hand,
+        doc: checked(kind, patch(current.doc, used), current.doc), hand: current.hand,
         agent: mark(current.agent, used, current.revision + 1),
         notes: [...current.notes, { revision: current.revision + 1, note: input.note }].slice(-8),
         extra: { refused: result.refused, kept: [...new Set(held.map((step) => kind.name(current.doc, step.path)))] },
@@ -116,7 +146,7 @@ export async function designSession(store: DesignStore, input: DesignRequest, id
   if (!input.steps?.length) {
     const head = await store.head(input.designId);
     if (!head) throw new DesignError("That design no longer exists. Open a new one.", 404);
-    if (head.revision === input.revision) return { ...identity(head) };
+    if (head.revision === input.revision) return { designId: head.designId, kind: head.kind, revision: head.revision };
   }
   const steps = input.steps ?? [];
   const { record, changed } = await save(store, input.designId, (current) => {
@@ -126,7 +156,7 @@ export async function designSession(store: DesignStore, input: DesignRequest, id
     const covering = steps.filter((step) => step.value !== undefined).flatMap((step) => kind.hiding(step.path))
       .filter((path) => recent.some((theirs) => touches(path, theirs))).map((path) => ({ path }));
     return {
-      doc: steps.length ? checked(kind, patch(current.doc, [...covering, ...steps] as Step[])) : current.doc,
+      doc: steps.length ? checked(kind, patch(current.doc, [...covering, ...steps] as Step[]), current.doc) : current.doc,
       hand: mark(current.hand, steps, current.revision + 1), agent: current.agent, notes: current.notes,
       extra: { refused: [], kept: [] },
     };
@@ -135,6 +165,96 @@ export async function designSession(store: DesignStore, input: DesignRequest, id
   const behind = record.revision - (changed ? 1 : 0) > input.revision;
   const news = record.notes.filter((n) => n.revision > input.revision).at(-1);
   return { ...identity(record), ...(behind ? { doc: record.doc } : {}), ...(news ? { note: news.note } : {}) };
+}
+
+/* Real components */
+
+function bench(code: Bench | undefined): Bench {
+  if (!code) throw new DesignError("This copy of Studio can’t open a project’s own components in a chat yet. Run Studio on the computer that has the code.", 422);
+  return code;
+}
+const said = <T>(work: Promise<T>) => work.catch((error: Error) => { throw new DesignError(error.message, 422); });
+const partsOf = (record: DesignRecord) => {
+  if (record.kind !== "component") throw new DesignError("This design is a sample. It has no code.", 422);
+  return record.doc as unknown as EditorDoc;
+};
+
+const isSame = (a: EditorDoc["source"], b: EditorDoc["source"]) => a.entry.file === b.entry.file && a.entry.name === b.entry.name;
+
+async function openCode(store: DesignStore, input: Extract<DesignRequest, { action: "open" }>, id: () => string, { workshop, pages }: Bench) {
+  const asked = input.component;
+  let built = asked && await said(workshop.open(asked));
+  const last = input.designId ?? (input.fresh ? undefined : await store.latest(built?.doc.source.entry));
+  const found = last ? await store.read(last) : undefined;
+  if (input.designId && !found) throw new DesignError("That design no longer exists. Open a new one.", 404);
+  const saved = found?.kind === "component" ? partsOf(found).source : undefined;
+  if (!built && !saved) throw new DesignError("Say which component to open. find_component lists them.", 422);
+  // Asking for it by name alone means the way it was drawn before.
+  if (!built || (saved?.drawn && isSame(saved, built.doc.source) && !built.doc.source.drawn)) built = await said(workshop.open({ ...saved!.entry, ...saved!.drawn }));
+  // The same component keeps the work already done on it. Another one starts its own design.
+  if (found && saved && isSame(saved, built.doc.source)) {
+    const { record, left } = await refresh(store, found.designId, built.doc);
+    await pages.show(found.designId, { ...built, doc: partsOf(record) });
+    return { ...snapshot(record), ...(left.length ? { noLongerInTheCode: left } : {}) };
+  }
+  if (input.designId) throw new DesignError("That design is about another component. Open this one without a designId.", 409);
+  const record: DesignRecord = {
+    designId: id(), kind: "component", revision: 1, selection: null, doc: built.doc as unknown as Json, hand: {}, agent: {}, notes: [],
+  };
+  if (!await store.write(record, 0)) throw new DesignError("Couldn’t save the new design. Try again.", 409);
+  await pages.show(record.designId, built);
+  return snapshot(record);
+}
+
+/** Puts the saved edits on the code as it is now. */
+async function refresh(store: DesignStore, designId: string, fresh: EditorDoc) {
+  let left: string[] = [];
+  const { record } = await save(store, designId, (current) => {
+    const moved = carry(fresh, partsOf(current));
+    left = moved.left;
+    return { doc: moved.doc as unknown as Json, hand: current.hand, agent: current.agent, notes: current.notes, extra: { refused: [], kept: [] } };
+  });
+  return { record, left };
+}
+
+async function onCode(store: DesignStore, input: Extract<DesignRequest, { action: "page" | "keep" | "approve" | "write" }>, { workshop, pages }: Bench) {
+  if (input.action === "page" && input.page) {
+    const piece = pages.piece(input.page, input.at);
+    if (!piece) throw new DesignError("That page is gone. Load it again.", 410);
+    return piece;
+  }
+  let record = await store.read(input.designId);
+  if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
+  const doc = partsOf(record);
+
+  if (input.action === "page") {
+    let left: string[] = [];
+    if (input.again || !pages.shown(record.designId, doc)) {
+      const built = await said(workshop.open({ ...doc.source.entry, ...doc.source.drawn }));
+      ({ record, left } = await refresh(store, record.designId, built.doc));
+      await pages.show(record.designId, { ...built, doc: partsOf(record) });
+    }
+    return {
+      ...identity(record), doc: record.doc, ...pages.piece(pages.shown(record.designId, partsOf(record))!)!,
+      ...(left.length ? { note: `The code changed. Edits to ${left.join(", ")} no longer have a place in it.` } : {}),
+    };
+  }
+  if (input.action === "keep") {
+    // What is built has to be what the person was looking at when they pressed Keep.
+    if (record.revision !== input.revision) return { kept: { ok: false, why: "This just changed. Look at it, then keep it again." } };
+    const kept: Kept = await said(workshop.keep(doc, input.lost));
+    if (!kept.ok || !kept.html) return { kept };
+    const { html, ...change } = kept;
+    return { kept: change, ...pages.piece(await pages.put(html)) };
+  }
+  if (input.action === "approve") return workshop.approve(input.change, input.reason);
+  return workshop.write(input.change);
+}
+
+const MOST_CODE = 60_000;
+function short(files: Record<string, string>) {
+  let room = MOST_CODE;
+  return Object.fromEntries(Object.entries(files).filter(([, text]) => (room -= text.length) >= 0));
 }
 
 const since = (paths: Record<string, number>, revision: number) =>
@@ -170,7 +290,7 @@ async function save(
   throw new DesignError("The design is changing quickly. Read it again and retry.", 409);
 }
 
-const identity = ({ designId, kind, revision }: DesignHead) => ({ designId, kind, title: kindOf(kind).title, revision });
+const identity = ({ designId, kind, revision, doc }: DesignRecord) => ({ designId, kind, title: kindOf(kind).title(doc), revision });
 const snapshot = (record: DesignRecord) => ({
   ...identity(record), doc: record.doc, changed: kindOf(record.kind).changes(record.doc),
 });

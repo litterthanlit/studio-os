@@ -30,6 +30,7 @@ export type Look = {
   /** The properties each class name sets: always, from some screen size, or in some state. */
   classes: Record<string, { base?: string[]; screen?: string[]; state?: string[] }>;
 };
+export type Drawn = { props?: Record<string, unknown>; example?: string };
 export type Source = {
   repo: string | null;
   commit: string | null;
@@ -39,6 +40,8 @@ export type Source = {
   /** What each file with a part in it was when it was opened, as sha256. */
   files: Record<string, string>;
   look: Look;
+  /** What it is drawn with, so the same thing can be opened again. */
+  drawn?: Drawn;
 };
 export type EditorDoc = { version: 1; source: Source; parts: Record<PartId, Part>; variants: Variant[]; active: string; captures: Capture[] };
 
@@ -151,6 +154,8 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
   const words = (it: unknown) => plain(it) && Object.values(it).every((v) => typeof v === "string");
   if (!maybe(repo) || !maybe(commit) || typeof root !== "string" || !words(entry) || !words(files) || typeof (entry as Plain).file !== "string" || typeof (entry as Plain).name !== "string") return;
   const look = lookFrom(raw.source.look);
+  const { props, example } = plain(raw.source.drawn) ? raw.source.drawn : {};
+  const drawn: Drawn = { ...(plain(props) ? { props } : {}), ...(typeof example === "string" ? { example } : {}) };
   const parts: EditorDoc["parts"] = {};
   for (const [id, p] of Object.entries(raw.parts)) {
     if (!plain(p) || typeof p.name !== "string" || typeof p.tag !== "string" || typeof p.file !== "string" || typeof p.line !== "number" || !maybe(p.parent)) return;
@@ -170,7 +175,7 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
   if (!variants.length || new Set(variants.map((v) => v.id)).size !== variants.length) return;
   return {
     version: 1,
-    source: { repo: repo as string | null, commit: commit as string | null, root, entry: entry as Source["entry"], files: files as Source["files"], look },
+    source: { repo: repo as string | null, commit: commit as string | null, root, entry: entry as Source["entry"], files: files as Source["files"], look, ...(Object.keys(drawn).length ? { drawn } : {}) },
     parts,
     variants,
     active: variants.some((v) => v.id === raw.active) ? (raw.active as string) : variants[0].id,

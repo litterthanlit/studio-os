@@ -1,8 +1,13 @@
 import { App } from "@modelcontextprotocol/ext-apps/app-with-deps";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { chatHost, type ChatHost, type ChatStatus, type SyncReply } from "../../../lib/editor/chat";
+import { chatCodeHost } from "../../../lib/editor/chat-code";
+import { component } from "../../../lib/editor/component";
+import { activeOf, type Edits, type EditorDoc } from "../../../lib/editor/document";
+import type { DocumentKind } from "../../../lib/editor/kind";
 import { fill, matter, strip, type MatterDoc } from "../../../lib/editor/matter";
+import { Version as version } from "../../../prototypes/matter-editor/CodeEditor";
 import geist from "../../../prototypes/matter-editor/geist.woff2";
 import { Mini, mount } from "../../../prototypes/matter-editor/studio";
 
@@ -12,8 +17,12 @@ import { Mini, mount } from "../../../prototypes/matter-editor/studio";
  * same document, so nothing is reloaded or lost when it changes size.
  */
 type Context = NonNullable<ReturnType<App["getHostContext"]>>;
-type Opened = { projectId: string; designId: string; revision: number; title: string };
-type View = { context: Context; host?: ChatHost<MatterDoc>; opened?: Opened; status: ChatStatus; error?: string };
+type Opened = { projectId: string; designId: string; revision: number; title: string; kind: Shown["kind"] };
+type Shown = { kind: "matter"; doc: MatterDoc } | { kind: "component"; doc: EditorDoc; html?: string };
+type Doc = Shown["doc"];
+/** What a card and an editor need. A design's kind decides which document it is, and both sides of that agree. */
+type Host = Omit<ChatHost<Doc>, "keep">;
+type View = { context: Context; host?: Host; opened?: Opened; status: ChatStatus; error?: string };
 
 const app = new App(
   { name: "studio-editor", version: "1.0.0" },
@@ -39,27 +48,33 @@ app.ontoolresult = (result) => {
   if (view.opened?.designId === opened.designId) return;
   view.host?.close();
   const target = { projectId: opened.projectId, designId: opened.designId };
-  const doc = result._meta?.["studio-os/design"] as MatterDoc | undefined;
-  const host = chatHost<MatterDoc>({
-    ...(doc ? { start: { doc, revision: opened.revision } } : {}),
-    document: { designId: opened.designId, title: opened.title, strip, fill, changes: matter.changes, property: matter.property },
-    dark: () => view.context.theme === "dark",
-    link: {
-      async sync(args) {
-        const reply = await app.callServerTool({ name: "app_sync_design", arguments: { ...target, ...args } });
-        const data = reply.structuredContent as SyncReply | undefined;
-        if (reply.isError || typeof data?.revision !== "number") throw new Error("Not saved");
-        return data;
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const reply = await app.callServerTool({ name, arguments: { ...target, ...args } });
+    const text = reply.content?.find((item) => item.type === "text");
+    if (reply.isError || !reply.structuredContent) throw new Error(text?.type === "text" ? readable(text.text) : "Studio didn’t answer.");
+    return reply.structuredContent;
+  };
+  const hosted = <D,>(kind: DocumentKind<D>, more: { strip(doc: D): D; fill(doc: D, mine?: D): D }) => {
+    const doc = result._meta?.["studio-os/design"] as D | undefined;
+    return chatHost<D>({
+      ...(doc ? { start: { doc, revision: opened.revision } } : {}),
+      document: { designId: opened.designId, title: opened.title, changes: kind.changes, property: kind.property, ...more },
+      dark: () => view.context.theme === "dark",
+      link: {
+        sync: async (args) => await call("app_sync_design", args) as SyncReply,
+        tell(text) {
+          if (app.getHostCapabilities()?.updateModelContext) void app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => {});
+        },
+        async ask(text) {
+          const reply = await app.sendMessage({ role: "user", content: [{ type: "text", text }] }).catch(() => undefined);
+          return Boolean(reply && !reply.isError);
+        },
       },
-      tell(text) {
-        if (app.getHostCapabilities()?.updateModelContext) void app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => {});
-      },
-      async ask(text) {
-        const reply = await app.sendMessage({ role: "user", content: [{ type: "text", text }] }).catch(() => undefined);
-        return Boolean(reply && !reply.isError);
-      },
-    },
-  });
+    });
+  };
+  const host = (opened.kind === "component"
+    ? chatCodeHost(hosted(component, { strip: (doc) => doc, fill: (doc) => doc }), call, String(result._meta?.["studio-os/key"] ?? ""))
+    : hosted(matter, { strip, fill })) as unknown as Host;
   host.onStatus((status) => set({ status }));
   set({ host, opened, error: undefined });
 };
@@ -69,7 +84,7 @@ function readable(text: string) {
   try { return String((JSON.parse(text) as { error?: string }).error ?? text); } catch { return text; }
 }
 
-function Editor({ host }: { host: ChatHost<MatterDoc> }) {
+function Editor({ host }: { host: Host }) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -86,14 +101,22 @@ function Editor({ host }: { host: ChatHost<MatterDoc> }) {
   return <div ref={setRoot} className="editor-root" />;
 }
 
-function Card({ host, title }: { host: ChatHost<MatterDoc>; title: string }) {
+const Version = version as unknown as ComponentType<{ html: string; edits: Edits; width: number; title: string; theme?: "dark" }>;
+/** The design itself, small. A real component is running here too. */
+function Picture({ shown, dark, width }: { shown: Shown; dark: boolean; width: number }) {
+  if (shown.kind === "matter") return <Mini b={shown.doc.boards[shown.doc.index]} dark={dark} live={undefined} width={width} />;
+  return shown.html ? <Version html={shown.html} edits={activeOf(shown.doc).edits} width={width} title="" theme={dark ? "dark" : undefined} /> : null;
+}
+
+function Card({ host, title, kind }: { host: Host; title: string; kind: Opened["kind"] }) {
   const { context, status } = useView();
   const [doc, setDoc] = useState(host.current);
+  const [html, setHtml] = useState<string>();
   const [width, setWidth] = useState(document.documentElement.clientWidth);
   const [box, setBox] = useState<HTMLElement | null>(null);
   useEffect(() => {
     let gone = false;
-    void host.load().then((loaded) => { if (!gone) setDoc(loaded.doc); }, () => set({ error: "Studio couldn’t load this design. Ask to open it again." }));
+    void host.load().then((loaded) => { if (!gone) { setDoc(loaded.doc); setHtml(loaded.html); } }, () => set({ error: "Studio couldn’t load this design. Ask to open it again." }));
     const stop = host.onRemote((update) => {
       const next = update.onto(host.current()!);
       setDoc(next);
@@ -112,8 +135,8 @@ function Card({ host, title }: { host: ChatHost<MatterDoc>; title: string }) {
     return () => watch.disconnect();
   }, [box]);
 
-  const board = doc?.boards[doc.index];
-  const count = doc ? matter.changes(doc).length : 0;
+  const shown = doc && (kind === "matter" || html) ? { kind, doc, html } as Shown : undefined;
+  const count = !shown ? 0 : (shown.kind === "matter" ? matter.changes(shown.doc) : component.changes(shown.doc)).length;
   const canOpen = context.availableDisplayModes?.includes("fullscreen") ?? false;
   const open = async () => {
     host.wake();
@@ -123,7 +146,7 @@ function Card({ host, title }: { host: ChatHost<MatterDoc>; title: string }) {
   return (
     <main ref={setBox} className={"chat-card" + (context.theme === "dark" ? " dark" : "")}>
       <div className="chat-card-stage" aria-hidden="true">
-        {board ? <Mini b={board} dark={context.theme === "dark"} live={undefined} width={width < 560 ? 390 : 816} /> : <div className="chat-card-wait" />}
+        {shown ? <Picture shown={shown} dark={context.theme === "dark"} width={width < 560 ? 390 : 816} /> : <div className="chat-card-wait" />}
       </div>
       <footer>
         <div>
@@ -132,7 +155,7 @@ function Card({ host, title }: { host: ChatHost<MatterDoc>; title: string }) {
             {status === "offline" ? "Not saved yet. Trying again." : count ? `${count} ${count === 1 ? "change" : "changes"}` : "Original"}
           </p>
         </div>
-        {canOpen && <button type="button" onClick={() => void open()} disabled={!board}>Edit</button>}
+        {canOpen && <button type="button" onClick={() => void open()} disabled={!shown}>Edit</button>}
       </footer>
     </main>
   );
@@ -155,7 +178,7 @@ function Studio() {
   }, [large, error, host]);
   if (error) return <Message text={error} />;
   if (!host || !opened) return <main className="chat-card" aria-busy="true"><div className="chat-card-wait" /><span className="sr">Opening Studio</span></main>;
-  if (!large) return <Card host={host} title={opened.title} />;
+  if (!large) return <Card host={host} title={opened.title} kind={opened.kind} />;
   return (
     <div className="chat-editor" style={inset && { padding: `${inset.top}px ${inset.right}px ${inset.bottom}px ${inset.left}px` }}>
       <Editor host={host} />

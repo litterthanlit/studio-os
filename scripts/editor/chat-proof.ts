@@ -90,14 +90,14 @@ async function openChat(browser: Browser, studio: Awaited<ReturnType<typeof conn
   const open = (args = {}) => page.evaluate((args) => (window as unknown as Hosted).chat.open(args), args);
   const shot = async (name: string) => { if (evidence) await page.screenshot({ path: path.join(evidence, name + ".png") }); };
   const heard = async (pattern: RegExp) => {
-    await page.waitForFunction(([source]) => new RegExp(source!, "s").test((window as unknown as Hosted).chat.state.context), [pattern.source]);
+    await page.waitForFunction(([source]) => new RegExp(source!, "s").test((window as unknown as Hosted).chat.state.context), [pattern.source])
+      .catch(async () => { await shot("missing"); assert.fail(`The agent never heard ${pattern}. It heard: ${JSON.stringify(await state())}`); });
     return (await state()).context;
   };
   return { page, view, state, say, open, shot, heard, errors, requests, context };
 }
 
 const card = '.object [data-k="person"]';
-const label = (name: string) => `.editor-inspector input[aria-label="${name}"]`;
 
 /** Desktop: the card, the panel, a drag, the agent, a drop in the connection, a reload. */
 async function desktop(browser: Browser) {
@@ -126,6 +126,7 @@ async function desktop(browser: Browser) {
     assert.equal(await css(card, "background-color"), "rgb(227, 235, 255)", "going large keeps the same design");
 
     // Drag the corner by hand. Nothing is sent until the pointer lifts.
+    await view.locator(".rail-tabs").getByRole("button", { name: "Style", exact: true }).click();
     const handle = view.locator(".handle.east");
     const box = (await handle.boundingBox())!;
     const radius = await css(card, "border-radius");
@@ -147,14 +148,14 @@ async function desktop(browser: Browser) {
     await shows('.object [data-k="send"]', "background-color", "rgb(194, 65, 12)");
     assert.equal(await css(card, "border-radius"), dragged, "the agent's edit arrives and the drag stays");
 
-    const text = await heard(/Selected: Recipient.*radius: .* to /);
+    const text = await heard(/Selected: Recipient.*since your last edit:\n- Recipient, radius: .* to /);
     await chat.shot("2-beside-the-chat");
     const revision = Number(/revision (\d+)/.exec(text)![1]);
 
     // The person keeps going while the agent thinks. Same property, so theirs stays.
-    await view.locator(label("padding")).or(view.locator(label("Padding"))).first().fill("28");
+    await view.getByLabel("Padding value", { exact: true }).fill("22");
     await page.keyboard.press("Enter");
-    await heard(/padding: .*28/i);
+    await heard(/padding: 16px to 22px/);
     const start = Date.now();
     const reply = await studio.agent("edit_open_design", { designId, revision, note: "Calmer spacing", ops: [
       { op: "style", part: "person", set: { padding: 10 } }, { op: "layout", gap: 24 }, { op: "text", part: "heading", text: "Send to Maya" },
@@ -165,29 +166,29 @@ async function desktop(browser: Browser) {
     await view.getByText("Calmer spacing").waitFor();
     await page.waitForTimeout(450);
     await chat.shot("3-agent-replied");
-    assert.equal(await css(card, "padding-top"), "28px");
+    assert.equal(await css(card, "padding-top"), "22px");
     assert.equal((await chat.state()).loads, 1, "the view never reloads");
     assert.ok(took < 4000, `the edit took ${took} ms to appear`);
 
     // One undo takes back the agent's whole edit and nothing of the person's.
     await view.getByRole("button", { name: /^Undo/ }).click();
     await view.locator(".object .headline").getByText("Send money").waitFor();
-    assert.equal(await css(card, "padding-top"), "28px");
+    assert.equal(await css(card, "padding-top"), "22px");
 
     // The connection drops. Work stays on screen, says so, and saves when it is back.
     studio.net.down = true;
-    await view.locator(label("padding")).or(view.locator(label("Padding"))).first().fill("22");
+    await view.getByLabel("Padding value", { exact: true }).fill("19");
     await page.keyboard.press("Enter");
     await view.getByText("Not saved yet. Trying again.").waitFor();
     studio.net.down = false;
     await view.getByText("Not saved yet. Trying again.").waitFor({ state: "detached" });
     const after = await studio.agent("read_open_design", {});
-    assert.equal(after.design.parts.find((p: { id: string }) => p.id === "person").style.padding.top, 22);
+    assert.equal(after.design.parts.find((p: { id: string }) => p.id === "person").style.padding.top, 19);
 
     // The chat reloads the view. It comes back from the server, not from the old tool result.
     await page.evaluate(() => { const frame = document.querySelector("iframe")!; frame.srcdoc = frame.srcdoc + " "; });
     await view.locator(card).waitFor();
-    await shows(card, "padding-top", "22px");
+    await shows(card, "padding-top", "19px");
     const state = await chat.state();
     assert.deepEqual([state.refused, state.messages, chat.errors, chat.requests], [[], [], [], []]);
     return took;
@@ -211,11 +212,9 @@ async function small(browser: Browser, name: string, width: number, height: numb
     await view.locator(".object .transfer").waitFor();
     await page.waitForTimeout(400);
     await chat.shot(name + "-editor");
-    const bottom = await view.locator(".editor").evaluate((el) => {
-      const limit = el.getBoundingClientRect();
-      return [...el.querySelectorAll("main > *, main button")].filter((x) => { const r = x.getBoundingClientRect(); return r.height && getComputedStyle(x).visibility !== "hidden" && !x.closest("[inert]") && (x.matches("button") && r.bottom > limit.bottom + 1 && r.top < limit.bottom); }).length;
-    });
-    assert.equal(bottom, 0, "no button is cut off by the composer");
+    const [editor, fit] = await Promise.all([view.locator(".editor").boundingBox(), view.locator(".rail-fit").boundingBox()]);
+    assert.deepEqual([editor!.width, editor!.y + editor!.height], [width, height - 96], "the editor ends above the composer");
+    assert.ok(fit!.y + fit!.height <= height - 96);
     if (theme === "dark") assert.match(await view.locator(".editor main").getAttribute("class") ?? "", /dark/);
     assert.deepEqual(chat.errors, []);
   } finally { await chat.context.close(); await studio.close(); }

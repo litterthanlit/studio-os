@@ -1,6 +1,6 @@
 /* The card in the conversation, and the frame around the editor when it is large. */
 body::after { content: none; }
-.chat-editor { position: fixed; inset: 0; box-sizing: border-box; background: #f4f4f2; }
+.chat-editor { position: fixed; inset: 0; box-sizing: border-box; background: light-dark(#fff, #212125); }
 /* Fixed parts of the editor stay inside the area the chat leaves free. */
 .editor-root, .editor { position: relative; width: 100%; height: 100%; }
 .editor-root { overflow: hidden; transform: translateZ(0); }
@@ -10,6 +10,8 @@ body::after { content: none; }
 }
 
 [data-size="card"], [data-size="card"] body, [data-size="card"] #app { height: auto; overflow: visible; background: transparent; }
+/* The editor sizes itself from its container. These size themselves from what they hold. */
+main.chat-card, main.chat-message { container: none; }
 main.chat-card { position: relative; height: auto; overflow: hidden; user-select: auto; background: var(--canvas); }
 .chat-card-stage { max-height: 360px; overflow: hidden; padding: 24px 24px 0; mask-image: linear-gradient(#000 calc(100% - 56px), transparent); }
 .chat-card-stage .mini { max-width: 640px; margin: 0 auto; }

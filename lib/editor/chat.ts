@@ -115,6 +115,9 @@ export function chatHost<Doc>(
       return;
     }
     awake = Date.now();
+    // The agent hasn't heard about hand edits that crossed paths with its own.
+    const before = new Set(base ? kind.changes(base) : []);
+    const crossed = new Set(change.length ? kind.changes(sent).filter((line) => !before.has(line)) : []);
     held = {
       note: reply.note ?? "Updated",
       onto(now) {
@@ -128,7 +131,7 @@ export function chatHost<Doc>(
         base = theirs;
         mine = kind.fill(next, now);
         held = undefined;
-        seen = new Set(kind.changes(theirs));
+        seen = new Set(kind.changes(theirs).filter((line) => !crossed.has(line)));
         setStatus(steps().length ? "saving" : "saved");
         tell();
         plan(pending() ? 0 : undefined);

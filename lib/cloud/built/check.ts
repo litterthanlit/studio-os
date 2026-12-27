@@ -6,9 +6,9 @@ import { bootstrap, frameSandbox } from "./runtime";
 
 /**
  * `problems` change what the owner sees. `notes` are limits of the preview the owner may meet later.
- * `contrast` is the widest colour range on the first screen, from 0 (one flat colour) to 255.
+ * `drawn` counts the pixels on the first screen that stand out from its background.
  */
-export type BuildCheck = { problems: string[]; notes: string[]; contrast?: number };
+export type BuildCheck = { problems: string[]; notes: string[]; drawn?: number };
 
 const base = "https://build.invalid/";
 const shell = `<!doctype html><meta http-equiv="Content-Security-Policy" content="frame-src 'none'">
@@ -36,6 +36,21 @@ function describe({ kind, detail }: Report, files: BuiltFile[], omitted: string[
     : path + " is missing from the build folder.";
 }
 
+export const blankBelow = 8;
+
+/**
+ * Pixels of an RGB image that stand out from its most common colour in any one channel.
+ * Chrome can tint the edge of text that matches its background by up to 20 of 255. Nobody can read that.
+ */
+export function drawnPixels(rgb: Uint8Array) {
+  const counts = [0, 1, 2].map(() => new Uint32Array(256));
+  for (let i = 0; i < rgb.length; i++) counts[i % 3][rgb[i]]++;
+  return Math.max(...counts.map(count => {
+    const background = count.indexOf(Math.max(...count));
+    return count.reduce((sum, n, value) => Math.abs(value - background) > 24 ? sum + n : sum, 0);
+  }));
+}
+
 async function look(browser: Browser, files: BuiltFile[], omitted: string[]): Promise<BuildCheck> {
   const page = await browser.newPage();
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
@@ -61,20 +76,19 @@ async function look(browser: Browser, files: BuiltFile[], omitted: string[]): Pr
   }, bootstrap, { files: files.map(prepare), theme: "light", report: true });
 
   const notes: string[] = [], extra: string[] = [];
-  let contrast: number | undefined;
+  let drawn: number | undefined;
   if (!await Promise.race([load, wait(10_000).then(() => false)])) {
     extra.push("The page did not finish loading within 10 seconds.");
   } else {
     // Late chunks, images and entrance animations arrive after load.
     await wait(1_000);
     const { default: sharp } = await import("sharp");
-    const measure = async () => Math.max(...(await sharp(await page.screenshot()).stats()).channels.map(c => c.max - c.min));
-    contrast = await measure();
-    // Nobody can read differences this small, and text drawn in the background colour can leave them.
-    if (contrast <= 8) {
+    const measure = async () => drawnPixels(await sharp(await page.screenshot()).removeAlpha().raw().toBuffer());
+    drawn = await measure();
+    if (drawn < blankBelow) {
       await wait(2_000);
-      contrast = await measure();
-      if (contrast <= 8) extra.push("The page is blank on a phone.");
+      drawn = await measure();
+      if (drawn < blankBelow) extra.push("The page is blank on a phone.");
     }
     const frame = await (await page.$("iframe"))?.contentFrame();
     const links = await frame?.evaluate(() => [...document.querySelectorAll("a[href]")].map(a => a.getAttribute("href")!)) ?? [];
@@ -85,7 +99,7 @@ async function look(browser: Browser, files: BuiltFile[], omitted: string[]): Pr
     if (pages.size) notes.push("Links to other pages do nothing in the preview: " + [...pages].slice(0, 10).join(", "));
   }
   const problems = [...new Set([...extra, ...reports.map(report => describe(report, files, omitted))])].slice(0, 20);
-  return { problems, notes, contrast };
+  return { problems, notes, drawn };
 }
 
 let queue: Promise<unknown> = Promise.resolve();

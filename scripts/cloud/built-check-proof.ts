@@ -2,42 +2,19 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { checkBuild } from "../../lib/cloud/built/check";
+import { blankBelow, checkBuild, drawnPixels } from "../../lib/cloud/built/check";
 
 const build = (files: Record<string, string>) =>
   Object.entries(files).map(([path, value]) => ({ path, data: Buffer.from(value).toString("base64") }));
 const text = "<h1>Send money</h1>";
 
-async function diagnose() {
-  const { launchRenderBrowser } = await import("../../lib/render/browser");
-  const { default: sharp } = await import("sharp");
-  const browser = await launchRenderBrowser();
-  console.log("DIAG", await browser.version());
-  const h1 = '<h1 style="color:#fff;background:#fff">Hidden</h1>';
-  const wrap = (body: string) => `<style>*{margin:0}iframe{display:block;width:100vw;height:100vh;border:0;background:#fff}</style><iframe sandbox="allow-scripts" srcdoc='${body}'></iframe>`;
-  for (const [name, html, mobile] of [["frame", wrap(h1), true], ["top", h1, true], ["desktop", wrap(h1), false], ["no-bg", wrap('<h1 style="color:#fff">Hidden</h1>'), true],
-    ["div", wrap('<div style="color:#fff;background:#fff">Hidden</div>'), true], ["no-text", wrap('<h1 style="background:#fff;height:40px"></h1>'), true], ["visibility", wrap('<h1 style="visibility:hidden">Hidden</h1>'), true]] as const) {
-    const page = await browser.newPage();
-    await page.setViewport({ width: 390, height: 844, isMobile: mobile, hasTouch: mobile });
-    await page.setContent(html);
-    await new Promise(resolve => setTimeout(resolve, 900));
-    const { data, info } = await sharp(await page.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-    const colors = new Map<string, number>(); let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
-    for (let i = 0; i < data.length; i += info.channels) {
-      const c = [data[i], data[i + 1], data[i + 2]].join(",");
-      if (c === "255,255,255") continue;
-      colors.set(c, (colors.get(c) ?? 0) + 1);
-      const x = i / info.channels % info.width, y = Math.floor(i / info.channels / info.width);
-      x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
-    }
-    console.log("DIAG", name, "box", x1 < 0 ? "none" : [x0, y0, x1, y1].join(","), JSON.stringify([...colors].sort((a, b) => b[1] - a[1]).slice(0, 8)));
-    await page.close();
-  }
-  await browser.close();
-}
-
 async function proof() {
-  await diagnose();
+  // The exact pixels GitHub's Chrome left for one white heading on white.
+  const fringe = new Uint8Array(390 * 844 * 3).fill(255);
+  [[253, 253], [253, 253], [253, 253], [253, 253], [253, 253], [253, 253], [248, 248], [248, 248], [238, 246], [235, 244]]
+    .forEach(([r, g], i) => fringe.set([r, g], i * 3));
+  assert.ok(drawnPixels(fringe) < blankBelow);
+
   let hits = 0;
   const outside = http.createServer((_, res) => { hits++; res.end("window.reached = true"); });
   await new Promise<void>(resolve => outside.listen(0, "127.0.0.1", resolve));
@@ -68,6 +45,7 @@ async function proof() {
       { problems: [/^mark\.svg is in the build, but/] }],
     ["an empty page", { "index.html": '<div id="root"></div>' }, { problems: ["The page is blank on a phone."] }],
     ["white text on white", { "index.html": '<h1 style="color:#fff;background:#fff">Hidden</h1>' }, { problems: ["The page is blank on a phone."] }],
+    ["one short word", { "index.html": '<meta name="viewport" content="width=device-width"><p>Hi' }, {}],
     ["pale grey text on white", { "index.html": '<h1 style="color:#ddd;background:#fff">Pale</h1>' }, {}],
     ["a page that never finishes", { "index.html": `${text}<script>for (;;);</script>` },
       { problems: ["The page did not finish loading within 10 seconds."] }],
@@ -84,7 +62,7 @@ async function proof() {
       assert.equal(found.length, problems.length, message);
       problems.forEach((want, i) => typeof want === "string" ? assert.equal(found[i], want, message) : assert.match(found[i], want, message));
       if (notes) assert.match(result.notes.join("\n"), notes, message); else assert.deepEqual(result.notes, [], message);
-      console.log(`PASS · ${name} (${Date.now() - start} ms)`);
+      console.log(`PASS · ${name} (${Date.now() - start} ms, ${result.drawn ?? "no"} pixels drawn)`);
     }
     assert.equal(hits, 0, "the page must never reach the network");
 

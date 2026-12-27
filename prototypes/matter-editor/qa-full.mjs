@@ -53,6 +53,12 @@ const log = (...args) =>
         const btn = (name) => p.getByRole("button", { name, exact: true });
         const rail = (name) =>
           p.locator(".rail-tabs").getByRole("button", { name, exact: true });
+        const click = (loc) => (mob ? loc.tap() : loc.click());
+        const showAll = async () => {
+          await click(rail("Style"));
+          await click(btn("All properties"));
+          await p.locator(".editor-inspector").waitFor();
+        };
         const num = (label) =>
           p.locator('.editor-inspector input[aria-label="' + label + '"]');
         const set = async (label, n) => {
@@ -143,7 +149,13 @@ const log = (...args) =>
           await btn("Keep playing").click();
           return result;
         };
-        const click = (loc) => (mob ? loc.tap() : loc.click());
+        // The panel opens on Layout. The full inspector is one step into Style.
+        assert.equal(
+          await p.locator(".rail-tabs .current").innerText(),
+          "Layout",
+        );
+        assert.equal(await p.locator(".editor-inspector").count(), 0);
+        await showAll();
         await run({
           p,
           btn,
@@ -200,7 +212,7 @@ const log = (...args) =>
         inputLabels.join("|"),
       );
       assert.match(name, /Recipient/);
-      assert(await rail("Design").isVisible());
+      assert(await rail("Style").isVisible());
       assert(await num("Corner radius").isVisible());
       assert(await undo.isDisabled());
       for (const section of ["Size", "Layout", "Appearance", "Fill", "Border"])
@@ -307,7 +319,7 @@ const log = (...args) =>
       "linked-inspector",
       async ({ p, rows, rail, metric, btn, num, set, keep, radius }) => {
         await rows.first().click();
-        await rail("Design").click();
+        await rail("Style").click();
         log(
           "row controls",
           await p
@@ -364,7 +376,7 @@ const log = (...args) =>
         "20px",
       );
       await fit();
-      await rail("Design").click();
+      await rail("Style").click();
       assert(await p.locator(".editor-inspector").isVisible());
     });
     await check("interact", async ({ p, btn, r, set }) => {
@@ -510,10 +522,98 @@ const log = (...args) =>
       assert(!(await p.locator(".dialog.review").isVisible()));
       await undo.click();
     });
+    await check("drag-tracks", async ({ p, rows, btn }) => {
+      const card = p.locator(".object .transfer");
+      await rows.first().click();
+      await btn("Main controls").click();
+      await p.waitForTimeout(350);
+      const top = (await card.boundingBox()).y;
+      const grip = p.locator(".h-size");
+      const at = async () => {
+        const r = await grip.boundingBox();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+      };
+      const [x, y] = await at();
+      await p.mouse.move(x, y);
+      await p.mouse.down();
+      for (const dy of [30, 90, 60]) {
+        await p.mouse.move(x, y + dy, { steps: 4 });
+        await p.waitForTimeout(60);
+        assert(
+          Math.abs((await at())[1] - (y + dy)) <= 1.5,
+          "handle left the pointer",
+        );
+        assert.equal((await card.boundingBox()).y, top);
+      }
+      await p.mouse.up();
+    });
+    await check("canvas", async ({ p, btn }) => {
+      const card = p.locator(".object .transfer");
+      const a = await card.boundingBox();
+      const spot = [a.x + a.width * 0.25, a.y + a.height * 0.7];
+      await p.mouse.move(...spot);
+      await p.keyboard.down("Control");
+      for (let i = 0; i < 4; i++) await p.mouse.wheel(0, -30);
+      await p.keyboard.up("Control");
+      await p.waitForTimeout(80);
+      const z = await card.boundingBox();
+      assert(z.width > a.width * 1.5);
+      assert(Math.abs((spot[0] - z.x) / z.width - 0.25) < 0.004);
+      assert(Math.abs((spot[1] - z.y) / z.height - 0.7) < 0.004);
+      await p.mouse.wheel(40, 25);
+      await p.waitForTimeout(80);
+      const moved = await card.boundingBox();
+      assert(
+        Math.abs(z.x - moved.x - 40) < 1 && Math.abs(z.y - moved.y - 25) < 1,
+      );
+      await btn("Fit to view").click();
+      await p.waitForTimeout(400);
+      const back = await card.boundingBox();
+      assert(Math.abs(back.x - a.x) < 1 && Math.abs(back.width - a.width) < 1);
+    });
+    await check("side-panel", async ({ p, btn }) => {
+      for (const [width, height] of [
+        [560, 720],
+        [620, 800],
+        [760, 900],
+      ]) {
+        await p.setViewportSize({ width, height });
+        await p.waitForTimeout(400);
+        const box = async (s) => {
+          const r = await p.locator(s).first().boundingBox();
+          return { l: r.x, r: r.x + r.width, t: r.y, b: r.y + r.height };
+        };
+        const all = {
+          project: await box(".project"),
+          modes: await box("header .modes"),
+          actions: await box(".actions"),
+          screen: await box(".object .transfer"),
+          panel: await box(".inspector"),
+          zoom: await box(".zoom"),
+          tools: await box(".tools"),
+          helper: await box(".helper"),
+        };
+        const names = Object.keys(all);
+        for (const n of names) {
+          const o = all[n];
+          assert(o.l >= 0 && o.t >= 0 && o.r <= width && o.b <= height, n);
+          for (const m of names.slice(names.indexOf(n) + 1)) {
+            const q = all[m];
+            assert(
+              o.r <= q.l || q.r <= o.l || o.b <= q.t || q.b <= o.t,
+              `${n} covers ${m} at ${width}`,
+            );
+          }
+        }
+        const field = p.locator(".object .transfer");
+        assert((await field.boundingBox()).width > 200);
+        assert(await btn("Keep").isVisible());
+      }
+    });
     await check(
       "phone",
       async ({ p, rows, rail, metric, drag, undo, r, fit, set, click }) => {
-        assert(await rail("Design").isVisible());
+        assert(await rail("Style").isVisible());
         const panel = await p.locator(".inspector").boundingBox();
         log("phone panel", panel);
         assert(

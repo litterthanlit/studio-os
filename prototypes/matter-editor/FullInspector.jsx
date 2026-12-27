@@ -6,6 +6,7 @@ import {
   createInitialReducerState,
 } from "../../lib/canvas/canvas-reducer";
 import { createEmptyCanvas } from "../../lib/canvas/unified-canvas-state";
+import { useStable, useTrailing } from "./smooth.mjs";
 import { INTERACTION_STATE_LABELS } from "../../lib/canvas/interaction-states";
 
 const interactionStates = Object.fromEntries(
@@ -16,17 +17,35 @@ const interactionStates = Object.fromEntries(
 );
 
 // Remount the inspector's field drafts and history burst on selection changes.
-export function FullInspector(props) {
-  return <InspectorSession key={props.node.id} {...props} />;
+export function FullInspector({
+  node,
+  dragging,
+  onEdit,
+  force,
+  onScrub,
+  ...rest
+}) {
+  const on = useStable({ onEdit, force, onScrub });
+  // The host derives a new node on every render. Keep the old one while it
+  // says the same thing, and let the numbers follow a canvas drag between
+  // frames. Edits made in the panel itself always see the current node.
+  const [held, setHeld] = React.useState(node);
+  const equal = held === node || JSON.stringify(held) === JSON.stringify(node);
+  if (!equal) setHeld(node);
+  const current = equal ? held : node;
+  const late = useTrailing(current, dragging);
+  const shown = late.id === current.id ? late : current;
+  return <InspectorSession key={shown.id} node={shown} {...rest} {...on} />;
 }
 
-function InspectorSession({
+const InspectorSession = React.memo(function InspectorSession({
   node,
   variables,
   zoom,
   forced,
   force,
   onEdit,
+  onScrub,
   dark,
 }) {
   // The host owns the live DOM and undo stack. Project the selected part into
@@ -75,6 +94,7 @@ function InspectorSession({
   React.useEffect(() => {
     const end = (event) => {
       if (event.type === "blur" || gesture.current === event.pointerId) {
+        if (gesture.current !== null) onScrub(false);
         gesture.current = null;
       }
     };
@@ -82,11 +102,12 @@ function InspectorSession({
     window.addEventListener("pointercancel", end);
     window.addEventListener("blur", end);
     return () => {
+      if (gesture.current !== null) onScrub(false);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
       window.removeEventListener("blur", end);
     };
-  }, []);
+  }, [onScrub]);
   const live = React.useRef(null);
   React.useLayoutEffect(() => {
     live.current = { state, onEdit, force };
@@ -129,6 +150,7 @@ function InspectorSession({
           if (!e.isPrimary || e.button !== 0) return;
           gesture.current = e.pointerId;
           boundary.current = true;
+          onScrub(true);
         }}
       >
         <CanvasContext.Provider
@@ -149,4 +171,4 @@ function InspectorSession({
       </div>
     </div>
   );
-}
+});

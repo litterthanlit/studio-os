@@ -1,0 +1,56 @@
+/**
+ * The editor talks to whatever is holding it through this and nothing else.
+ * It never sees a network, a chat app or a database, so the same editor runs
+ * from a file, in Studio and inside a conversation.
+ */
+export type EditorSelection = { id: string; label: string };
+
+export type EditorLoad<Doc> = {
+  doc: Doc;
+  revision: number;
+  focus?: string;
+  /** One self-contained page for the component, when the document has one. */
+  html?: string;
+};
+
+/**
+ * The agent changed the design. Pass what is on screen now and get it back with
+ * the change applied. Edits made by hand since the last save win. The editor
+ * calls this when it is ready, so nothing moves under a drag.
+ */
+export type EditorRemote<Doc> = { onto: (mine: Doc) => Doc; note: string };
+
+export interface EditorHost<Doc, Kept = void> {
+  kind: "local" | "chat";
+  load(): Promise<EditorLoad<Doc>>;
+  /** After a gesture ends, never during one. The host saves, retries and reconciles. */
+  commit(doc: Doc): void;
+  onRemote(listen: (update: EditorRemote<Doc>) => void): () => void;
+  select(selection: EditorSelection | null): void;
+  /** Send words to the agent. Resolves false when this host has no agent to ask. */
+  ask(text: string): Promise<boolean>;
+  keep(doc: Doc): Promise<Kept>;
+  /** Where the work is saved, in words for the person. */
+  saved(): string;
+}
+
+/** Keeps the document on this device. The offline file uses it. */
+export function localHost<Doc>(key: string, read: (saved: unknown) => Doc): EditorHost<Doc> {
+  let blocked = false;
+  return {
+    kind: "local",
+    async load() {
+      let saved: unknown;
+      try { saved = JSON.parse(localStorage.getItem(key) ?? "null"); } catch { /* start fresh */ }
+      return { doc: read(saved), revision: 0 };
+    },
+    commit(doc) {
+      try { localStorage.setItem(key, JSON.stringify(doc)); } catch { blocked = true; }
+    },
+    onRemote: () => () => {},
+    select() {},
+    ask: async () => false,
+    keep: async () => {},
+    saved: () => (blocked ? "Storage unavailable." : "Work stays in this browser."),
+  };
+}

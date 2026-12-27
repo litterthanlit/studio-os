@@ -1,5 +1,6 @@
 import { chromium, webkit } from "playwright";
 import assert from "node:assert/strict";
+const baseUrl = `http://127.0.0.1:${Number(process.env.PORT || 3172)}/`;
 (async () => {
   const b = await (process.argv[2] === "webkit" ? webkit : chromium).launch({
     executablePath: (process.argv[2] === "webkit"
@@ -11,7 +12,7 @@ import assert from "node:assert/strict";
     const p = await b.newPage({ viewport: { width: 1380, height: 910 } });
     const errors = [];
     p.on("pageerror", (e) => errors.push(e.message));
-    await p.goto("http://127.0.0.1:3172/?intent=layout&focus=person");
+    await p.goto(baseUrl + "?intent=layout&focus=person");
     await p.waitForSelector(".object .chosen");
     await p.evaluate(() => document.fonts.ready);
     const count = await p.evaluate(async () => {

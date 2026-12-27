@@ -1,5 +1,6 @@
 import { chromium, webkit } from "playwright";
 import assert from "node:assert/strict";
+const baseUrl = `http://127.0.0.1:${Number(process.env.PORT || 3172)}/`;
 const mode = process.argv[2] || "chrome",
   mobile = mode !== "chrome";
 (async () => {
@@ -25,10 +26,7 @@ const mode = process.argv[2] || "chrome",
       console.error(e.message);
     });
     p.on("request", (req) => {
-      if (
-        !req.url().startsWith("data:") &&
-        !req.url().startsWith("http://127.0.0.1:3172/")
-      )
+      if (!req.url().startsWith("data:") && !req.url().startsWith(baseUrl))
         err.push(req.url());
     });
     p.setDefaultTimeout(7500);
@@ -77,7 +75,7 @@ const mode = process.argv[2] || "chrome",
     const original = "wallet activity amount person send",
       moved = "wallet activity person amount send";
     const input = q(".object .amount input");
-    const url = "http://127.0.0.1:3172/";
+    const url = baseUrl;
     await p.goto(url + "?intent=layout&focus=person");
     await q(".outline").waitFor();
     assert.equal(await order(), original);
@@ -156,12 +154,17 @@ const mode = process.argv[2] || "chrome",
     assert.equal(await order(), original);
     console.log("Phone + desktop + review + invalidation + reload OK");
     await p.goto(url + "?intent=motion&focus=send");
-    await q(".tabs .current").waitFor();
-    assert.equal(await q(".tabs .current").innerText(), "Motion");
+    await q(".inspectscroll .tabs .current").waitFor();
+    assert.equal(
+      await q(".inspectscroll .tabs .current").innerText(),
+      "Motion",
+    );
     assert.equal(await q(".object .chosen").getAttribute("data-k"), "send");
     await p.goto(url + "?intent=style&focus=amount");
-    await q(".tabs .current").waitFor();
-    assert.equal(await q(".tabs .current").innerText(), "Style");
+    await q(".rail-tabs .current").waitFor();
+    assert.equal(await q(".rail-tabs .current").innerText(), "Design");
+    await btn("Tune");
+    assert.equal(await q(".inspectscroll .tabs .current").innerText(), "Style");
     const set = async (name, v) => {
       const a = p.getByLabel(name + " value", { exact: true });
       await a.fill(String(v));

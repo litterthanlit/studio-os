@@ -10,20 +10,30 @@ import assert from "node:assert/strict";
     p.setDefaultTimeout(7500);
     p.on("pageerror", (e) => errors.push(e.message));
     await c.setOffline(true);
-    await p.goto(pathToFileURL(process.cwd() + "/Studio-Layout.html").href);
+    await p.goto(
+      pathToFileURL(process.cwd() + "/Studio-Full-Editor.html").href,
+    );
     await p.waitForSelector(".object .chosen");
     await p.evaluate(() => document.fonts.ready);
     await p.waitForTimeout(300);
-    await p.screenshot({ path: "Studio-Layout.png" });
+    await p.screenshot({ path: "Studio-Full-Editor.png" });
     for (const [tab, k] of [
       ["Motion", "send"],
-      ["Style", "wallet"],
+      ["Design", "wallet"],
       ["Layout", "person"],
     ]) {
       await p.getByRole("button", { name: "Studio OS · Project menu" }).click();
       await p.getByText("Try an agent request").click();
       await p.locator(".brief").filter({ hasText: tab }).first().click();
-      assert.equal(await p.locator(".tabs .current").innerText(), tab);
+      assert.equal(
+        await p.locator(".rail-tabs .current").innerText(),
+        tab === "Motion" ? "Tune" : tab,
+      );
+      if (tab === "Motion")
+        assert.equal(
+          await p.locator(".inspectscroll .tabs .current").innerText(),
+          tab,
+        );
       assert.equal(
         await p.locator(".object .chosen").getAttribute("data-k"),
         k,

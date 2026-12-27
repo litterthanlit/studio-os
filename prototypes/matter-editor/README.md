@@ -1,10 +1,10 @@
-# Studio OS Play · Layout prototype
+# Studio OS Play · Full inspector prototype
 
-Open Studio-Layout.html in your browser. The demo is self-contained and works offline. On a phone, use a browser that runs JavaScript. Some file preview apps show only a blank page.
+Open Studio-Full-Editor.html in your browser. The demo is self-contained and works offline. On a phone, use a browser that runs JavaScript. Some file preview apps show only a blank page.
 
 ## Start with a task
 
-The default screen opens on Recipient in the Layout editor. Try dragging it above Amount, then switch to Phone. Interact lets you type a new amount or choose a recipient. Switch back to Edit and undo your layout change. The form keeps what you typed.
+The default screen opens on Recipient in Design. Scroll for appearance, fills, borders, effects and motion. Click Recipient label for typography and content. Layout gives you reading order and columns. Tune has the quick controls for repeated parts and gestures. Try dragging it above Amount, then switch to Phone. Interact lets you type a new amount or choose a recipient. Switch back to Edit and undo your layout change. The form keeps what you typed.
 
 Open the Matter menu and choose **Try an agent request**. Each sample opens the control that fits the request. You can also use the following query strings on a served copy.
 
@@ -34,8 +34,8 @@ All work stays in browser storage when available. Use fictional information. Mat
 
 ## Source and checks
 
-Use Node.js 22 or later. Run `npm install` and then `npm run build` in this folder to rebuild the offline file. Run `npm run dev` to rebuild and serve it on port 3000. You can use `PORT=3172 npm run dev` to serve the URL expected by the tests.
+Use Node.js 22 or later. Run `npm ci` at Studio OS repository root, then `npm run build` in this folder to rebuild the offline file. Run `npm run dev` to rebuild and serve it on port 3000. You can use `PORT=3172 npm run dev` to serve the URL expected by the tests.
 
-Run `npx playwright install chromium webkit` in a development environment with the browsers' system libraries installed. Run `npm run test:linked` for the offline linked-edit checks in Chromium. Run `node linked-parts.mjs webkit` after building for WebKit. With the server running on port 3172, run `node arrangements.mjs` and `node arrangements.mjs webkit` to check all 24 reading orders at both widths. Run `node layout-test.mjs chrome` and `node layout-test.mjs mobile` for direct manipulation and recovery. The mobile Chromium test uses touch input. Run `node verify.mjs chrome` and `node verify.mjs mobile` for the wider editing flow.
+Run `npx playwright install chromium webkit` in a development environment with the browsers' system libraries installed. Run `node qa-full.mjs` and `node qa-full.mjs webkit` to test the full inspector. Run `npm run test:linked` for the offline linked-edit checks in Chromium. Run `node linked-parts.mjs webkit` after building for WebKit. With the server running on port 3172, run `node arrangements.mjs` and `node arrangements.mjs webkit` to check all 24 reading orders at both widths. Run `node layout-test.mjs chrome` and `node layout-test.mjs mobile` for direct manipulation and recovery. The mobile Chromium test uses touch input. Run `node verify.mjs chrome` and `node verify.mjs mobile` for the wider editing flow.
 
 See licenses/ for React, React DOM, Geist and Lucide.

@@ -1,6 +1,7 @@
 import { FullInspector } from "./FullInspector.jsx";
 import {
   nodeFor,
+  keyFor,
   editNode,
   deepChanges,
   deepSheet,
@@ -18,6 +19,27 @@ import React, {
   useEffect as effect,
   useLayoutEffect as layout,
 } from "react";
+import {
+  parts,
+  tones,
+  inks,
+  art,
+  darktones,
+  base,
+  labels,
+  unit,
+  units,
+  uid,
+  clone,
+  initialOrder,
+  initialLayout,
+  equalOrder,
+  make,
+  start,
+  tokenParts,
+  singleChanges,
+  changes,
+} from "./model.mjs";
 import { RepeatHandles } from "./RepeatHandles";
 import {
   transfers,
@@ -83,14 +105,6 @@ import {
   Square,
   SquareSplitHorizontal,
 } from "lucide-react";
-const parts = {
-  card: "Transfer screen",
-  activity: "Recent transfers",
-  wallet: "Balance card",
-  amount: "Amount field",
-  person: "Recipient",
-  send: "Send button",
-};
 const icons = {
   card: Component,
   activity: History,
@@ -98,28 +112,6 @@ const icons = {
   amount: TextCursorInput,
   person: UserRound,
   send: MousePointerClick,
-};
-const tones = ["#F3F4F6", "#E3EBFF", "#E2F3EA", "#FFF0D9", "#F1E7FF"];
-const inks = ["#19191E", "#4455DD", "#126456", "#8B4F28", "#6646AD"];
-const art = ["#364EE1", "#116B91", "#147465", "#BE5945", "#793DAD"];
-const darktones = ["#292A31", "#243259", "#203931", "#413325", "#3B2D4D"];
-const config = (radius, pad, font, fill, depth = 4, bounce = 32) => ({
-  radius,
-  pad,
-  font,
-  fill,
-  depth,
-  bounce,
-  opacity: 100,
-  shadow: 0,
-});
-const base = {
-  card: { ...config(24, 28, 22, "#FFFFFF"), shadow: 24 },
-  activity: config(16, 16, 15, "#FFFFFF"),
-  wallet: config(17, 19, 26, art[0]),
-  amount: config(16, 18, 34, tones[0]),
-  person: config(16, 16, 16, tones[0]),
-  send: config(16, 17, 16, inks[0], 6, 45),
 };
 const ranges = {
   activity: [
@@ -153,45 +145,12 @@ const ranges = {
     [12, 23],
   ],
 };
-const labels = {
-  gap: "Gap",
-  order: "Reading order",
-  columns: "Wide layout",
-  radius: "Radius",
-  pad: "Padding",
-  font: "Type size",
-  fill: "Fill",
-  depth: "Press depth",
-  bounce: "Bounce",
-  opacity: "Opacity",
-  shadow: "Shadow",
-};
-const prop = {
-  radius: "border-radius",
-  pad: "padding",
-  font: "font-size",
-  fill: "background-color",
-  depth: "--press-depth",
-  bounce: "--spring-return",
-  opacity: "opacity",
-  shadow: "--shadow",
-};
-const unit = (k) =>
-  ["fill", "order", "columns"].includes(k)
-    ? ""
-    : ["depth", "bounce", "opacity", "shadow"].includes(k)
-      ? "%"
-      : "px";
 const contacts = [
   ["Maya Chen", "@maya", "MC", "#FFD3BF"],
   ["Luis Rivera", "@luis", "LR", "#C6DFF7"],
   ["Ivy Stone", "@ivy", "IS", "#C5E5CC"],
 ];
 const usd = { USD: ["$", 1], EUR: ["€", 0.92], GBP: ["£", 0.78] };
-const uid = () => Math.random().toString(36).slice(2, 11),
-  clone = (o) => JSON.parse(JSON.stringify(o));
-const initialOrder = ["wallet", "activity", "amount", "person"];
-const initialLayout = { order: initialOrder, gap: 16, columns: 2 };
 const nodesFor = (b) => [...b.layout.order, "send"];
 const movable = (k) => initialOrder.includes(k);
 const brief = new URLSearchParams(location.search);
@@ -209,21 +168,11 @@ const startingPart = Object.keys(parts).includes(brief.get("focus"))
     : brief.get("intent") === "style"
       ? "amount"
       : "person";
-const equalOrder = (a, b) => a.join(",") === b.join(",");
 function moved(order, k, index) {
   const rest = order.filter((x) => x !== k);
   rest.splice(index, 0, k);
   return rest;
 }
-const make = () => ({
-  layout: clone(initialLayout),
-  id: uid(),
-  style: clone(base),
-  shared: false,
-  token: 16,
-  pins: [],
-  form: { text: "250.00", who: 0, cur: "USD", paid: false, account: 0 },
-});
 const money = (n, cur) =>
   usd[cur][0] +
   Number(n || 0).toLocaleString("en-US", {
@@ -231,64 +180,6 @@ const money = (n, cur) =>
     maximumFractionDigits: 2,
   });
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
-const units = (v, k) => String(v) + unit(k);
-const tokenParts = ["amount", "person", "send"];
-function singleChanges(b) {
-  const result = [];
-  if (!equalOrder(b.layout.order, initialOrder))
-    result.push({
-      part: "Screen",
-      target: "screen",
-      key: "order",
-      before: initialOrder,
-      after: b.layout.order,
-    });
-  if (b.layout.columns !== 2)
-    result.push({
-      part: "Screen",
-      target: "screen",
-      key: "columns",
-      before: "Columns",
-      after: "Stack",
-    });
-  if (b.layout.gap !== 16)
-    result.push({
-      part: "Screen",
-      target: "screen",
-      key: "gap",
-      attr: "--block-gap",
-      before: 16,
-      after: b.layout.gap,
-    });
-  if (b.token !== 16)
-    result.push({
-      part: "Shared token",
-      target: "root",
-      key: "radius",
-      before: 16,
-      after: b.token,
-      attr: "--radius-control",
-    });
-  for (const p of Object.keys(parts))
-    for (const k of Object.keys(base[p])) {
-      const before = base[p][k],
-        after = b.style[p][k],
-        bound = tokenParts.includes(p) && k === "radius";
-      if ((bound ? b.token : before) === after) continue;
-      result.push({
-        part: parts[p],
-        target: p,
-        key: k,
-        before: bound ? b.token : before,
-        after,
-        attr: prop[k],
-      });
-    }
-  return result;
-}
-function changes(b) {
-  return [...singleChanges(b), ...repeatChanges(b), ...deepChanges(b)];
-}
 function cssText(b) {
   return [singleCSS(b), repeatCSS(b), deepSheet(b)]
     .filter(Boolean)
@@ -994,16 +885,7 @@ function Curve({ s, change, finish, test }) {
     </div>
   );
 }
-const start = () => ({ boards: [make()], index: 0, captures: [], kept: null });
-const storage = "studio-matter-full-v1";
-function load() {
-  try {
-    const x = JSON.parse(localStorage.getItem(storage));
-    if (x?.boards?.length) return x;
-  } catch {}
-  return start();
-}
-function Mini({ b, dark, orig = false, live, width = 816 }) {
+export function Mini({ b, dark, orig = false, live, width = 816 }) {
   const box = ref();
   layout(() => {
     const el = box.current,
@@ -1048,7 +930,7 @@ function press(el, { depth, bounce }) {
   };
   el._pressFrame = requestAnimationFrame(draw);
 }
-function App() {
+function App({ host, initial, root, focused }) {
   const rail = useRailResize({
     side: "right",
     storageKey: "matter-inspector-width",
@@ -1058,10 +940,10 @@ function App() {
   });
   const [textLayer, setTextLayer] = state(null);
 
-  const [doc, save] = state(load),
+  const [doc, save] = state(initial),
     current = ref(doc),
     [mode, setMode] = state("edit"),
-    [part, pick] = state(startingPart),
+    [part, pick] = state(parts[focused] ? focused : startingPart),
     [repeat, link] = state(null),
     [tab, setTab] = state(startingTab),
     [forced, force] = state("Default");
@@ -1091,7 +973,8 @@ function App() {
     past = ref([]),
     future = ref([]),
     first = ref(null),
-    timer = ref(null);
+    timer = ref(null),
+    easing = ref(null);
   const [text, write] = state(""),
     [anchor, place] = state(),
     [why, reason] = state(""),
@@ -1100,10 +983,14 @@ function App() {
     [sliding, slide] = state(false);
   const [testOriginal, setTestOriginal] = state(null),
     [testId, test] = state(null);
-  const [win, resize] = state(() => [innerWidth, innerHeight]),
+  const area = () => {
+    const r = root.getBoundingClientRect();
+    return [r.width || innerWidth, r.height || innerHeight, r.left, r.top];
+  };
+  const [win, resize] = state(area),
     [offset, shift] = state([0, 0]),
-    [unsaved, temp] = state(false);
-  const [W, H] = win,
+    waiting = ref(null);
+  const [W, H, L, T] = win,
     mobile = W < 820,
     pageWidth = device || (mobile ? 390 : 816),
     edit = mode === "edit",
@@ -1119,7 +1006,8 @@ function App() {
     heading =
       textLayer?.title ?? (repeat ? sources[repeat.src].name : parts[part]),
     Icon = textLayer ? TypeIcon : icons[part],
-    delta = changes(b);
+    delta = changes(b),
+    selectedId = keyFor(part, repeat, textLayer);
   const bg =
     part === "wallet"
       ? art
@@ -1507,19 +1395,41 @@ function App() {
   };
   effect(() => {
     if (first.current) return;
-    let id = setTimeout(() => {
-      try {
-        localStorage.setItem(storage, JSON.stringify(doc));
-      } catch {
-        temp(true);
-      }
-    }, 180);
+    const id = setTimeout(() => host.commit(current.current), 180);
     return () => clearTimeout(id);
   }, [doc]);
   effect(() => {
+    host.select(edit ? { id: selectedId, label: heading } : null);
+  }, [edit, selectedId]);
+  const receive = (update) => {
+    // Never move the design under a drag. The change lands when the hand lifts.
+    if (first.current || mover.current) {
+      waiting.current = update;
+      return;
+    }
+    waiting.current = null;
+    apply(update.onto(current.current));
+    settle();
+    note(update.note);
+  };
+  // One short ease so a change from the chat reads as the same design moving.
+  const settle = () => {
+    const el = stage.current;
+    if (!el) return;
+    el.dataset.settling = "";
+    clearTimeout(easing.current);
+    easing.current = setTimeout(() => delete el.dataset.settling, 420);
+  };
+  const latest = ref(receive);
+  latest.current = receive;
+  effect(() => host.onRemote((update) => latest.current(update)), [host]);
+  effect(() => {
+    if (waiting.current) receive(waiting.current);
+  }, [doc, moving]);
+  effect(() => {
     const on = () => {
       cancelMove();
-      resize([innerWidth, innerHeight]);
+      resize(area());
       shift([0, 0]);
     };
     const outside = (e) => {
@@ -1531,10 +1441,13 @@ function App() {
       hold(false);
       finish();
     };
+    const sized = new ResizeObserver(on);
+    sized.observe(root);
     window.addEventListener("resize", on);
     window.addEventListener("pointerdown", outside);
     window.addEventListener("blur", blur);
     return () => {
+      sized.disconnect();
       window.removeEventListener("resize", on);
       window.removeEventListener("pointerdown", outside);
       window.removeEventListener("blur", blur);
@@ -1669,12 +1582,12 @@ function App() {
         Y,
         w: r.width,
         h: r.height,
-        x: box.left,
-        y: box.top,
-        r: box.right,
-        t: box.bottom,
-        cx: r.left,
-        cy: r.top,
+        x: box.left - L,
+        y: box.top - T,
+        r: box.right - L,
+        t: box.bottom - T,
+        cx: r.left - L,
+        cy: r.top - T,
       };
       setGeo((prev) => (JSON.stringify(prev) === JSON.stringify(g) ? prev : g));
     };
@@ -2433,8 +2346,8 @@ function App() {
         <div
           className="dragCaption"
           style={{
-            left: clamp(moving.x + 16, 8, W - 198),
-            top: clamp(moving.y - 52, 12, H - 54),
+            left: clamp(moving.x - L + 16, 8, W - 198),
+            top: clamp(moving.y - T - 52, 12, H - 54),
           }}
         >
           {ic(moving.inside ? GripVertical : X, 16)}
@@ -3290,9 +3203,7 @@ function App() {
                 ))}
                 <p>
                   Prototype · No payments, agent calls or GitHub writes.{" "}
-                  {unsaved
-                    ? "Storage unavailable."
-                    : "Work stays in this browser."}
+                  {host.saved()}
                 </p>
               </>
             )}
@@ -3503,4 +3414,9 @@ function App() {
     </main>
   );
 }
-createRoot(document.getElementById("app")).render(<App />);
+export async function mount(root, host) {
+  const { doc, focus } = await host.load();
+  const view = createRoot(root);
+  view.render(<App host={host} initial={doc} root={root} focused={focus} />);
+  return () => view.unmount();
+}

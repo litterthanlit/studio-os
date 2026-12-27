@@ -7,14 +7,15 @@ import path from "node:path";
 import { build } from "esbuild";
 import { chromium, type Browser } from "playwright";
 import { cloudOptionSchema } from "../lib/cloud/schema";
-import type { EditorDoc } from "../lib/editor/document";
+import { applyOps, type EditorDoc } from "../lib/editor/document";
 import type { Values } from "../lib/editor/frame";
 import type { FromPage } from "../lib/editor/page/protocol";
 import type { Checked } from "../lib/editor/check";
 import { editorPage } from "../prototypes/matter-editor/page.mjs";
+import { openComponent } from "../lib/editor/source/open";
 import { serveEditor } from "../lib/editor/source/serve";
-import { changedFiles } from "../lib/editor/source/rebuild";
-import { optionFor, type Change, type Kept } from "../lib/editor/source/write";
+import { changedFiles, openChanged } from "../lib/editor/source/rebuild";
+import { changeFor, optionFor, type Change, type Kept } from "../lib/editor/source/write";
 
 const root = process.cwd();
 const temporary: string[] = [];
@@ -92,6 +93,32 @@ function agrees(app: ReturnType<typeof copy>, doc: EditorDoc, change: Change) {
   for (const [file, text] of after) {
     assert.equal(readFileSync(path.join(app.repo, file), "utf8"), text, `git and Studio disagree about ${file}`);
     writeFileSync(path.join(app.repo, file), files[file]);
+  }
+}
+
+/** What needs no browser: the component opens, an edit becomes its code, and the app still builds with it. */
+async function toTheCode() {
+  for (const { name, file, part, says } of [
+    { name: "plain", file: "src/Checkout.jsx", part: "src/Checkout.jsx#Checkout.h2.1", says: /fontSize: 28/ },
+    { name: "tailwind", file: "src/Team.tsx", part: "src/Team.tsx#Team.h1.1", says: /text-\[28px\]/ },
+  ]) {
+    const app = copy(name);
+    const opening = { folder: app.folder, file, root: app.app };
+    const opened = await openComponent(opening);
+    const { doc, refused } = applyOps(opened.doc, [
+      { op: "style", part, set: { fontSize: 28 } },
+      { op: "text", part, text: "Changed by hand" },
+    ]);
+    assert.deepEqual(refused, []);
+    const files = Object.fromEntries(Object.keys(opened.doc.source.files).map((f) => [`${app.app}/${f}`, readFileSync(path.join(app.folder, f))]));
+    const change = ready(changeFor(doc, files));
+    assert.match(added(change.diff).join("\n"), says);
+    assert.deepEqual(change.unresolved, []);
+    agrees(app, doc, change);
+    assert.ok(!opened.html.includes("Changed by hand"));
+    assert.ok((await openChanged(opening, files, change)).html.includes("Changed by hand"));
+    const stale = Object.fromEntries(Object.entries(files).map(([f, text]) => [f, `// mine\n${text}`]));
+    assert.equal(changeFor(doc, stale).ok, false, "a file that changed since it was opened is refused");
   }
 }
 
@@ -267,8 +294,12 @@ async function byHand(browser: Browser) {
 }
 
 async function main() {
-  const browser = await chromium.launch();
+  let browser: Browser | undefined;
   try {
+    await toTheCode();
+    console.log("ok an edit becomes the code, and the app builds with it");
+    if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") return void console.log("skip the browser part (STUDIO_OS_DISABLE_SCREENSHOT is set)");
+    browser = await chromium.launch({ executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined });
     const code = await script();
     await plain(browser, code);
     console.log("ok plain CSS, CSS modules, inline styles and words");
@@ -277,7 +308,7 @@ async function main() {
     await byHand(browser);
     console.log("ok the editor, from a click to the file");
   } finally {
-    await browser.close();
+    await browser?.close();
     for (const at of temporary) rmSync(at, { recursive: true, force: true });
   }
 }

@@ -70,6 +70,22 @@ const files = [
   file("assets/calc.js", "export const double = amount => amount * 2;"),
 ];
 
+// A light-only page that uses what agents commonly write: saved settings, in-page links, innerHTML images and a plain form.
+const plainFiles = [
+  file("index.html", `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+    <h1>Invoice</h1><a href="#terms">Terms</a><form><input name="note"><button>Send</button></form>
+    <div id="slot"></div><p id="terms" style="margin-top:2000px">Terms</p>
+    <script>
+      localStorage.setItem("currency", "EUR");
+      slot.innerHTML = '<img id="mark" src="mark.svg">';
+      document.body.dataset.currency = localStorage.getItem("currency");
+    </script>`),
+  file("mark.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>'),
+];
+// Convex replaces the token on every visit and before it expires. Only the subject names the account.
+const jwt = (sub: string, iat: number) => ["{}", JSON.stringify({ sub, iat }), "sig"]
+  .map(part => Buffer.from(part).toString("base64url")).join(".");
+
 async function proof() {
   const html = await viewer();
   // CI uses its managed Chrome binary. Also exercise actual touch events in
@@ -82,7 +98,8 @@ async function proof() {
     page.setDefaultTimeout(20_000);
     const origin = "https://studio.test";
     const unexpected: string[] = [];
-    let reads = 0;
+    let reads = 0, served = files;
+    const owners = ["owner", jwt("alice", 1), jwt("alice", 2)].map(token => "Bearer " + token);
     await page.context().addCookies([{ url: origin, name: "session", value: "private-cookie" }]);
     await page.route("**/*", route => {
       const req = route.request();
@@ -103,9 +120,9 @@ async function proof() {
       assert.deepEqual(req.postDataJSON(), { projectId: "p123", sessionId: "s456" });
       assert.equal(req.headers().cookie, undefined);
       assert.equal(req.headers().referer, undefined);
-      if (req.headers().authorization !== "Bearer owner") return route.fulfill({ status: 403, body: "Forbidden" });
+      if (!owners.includes(req.headers().authorization)) return route.fulfill({ status: 403, body: "Forbidden" });
       if (reads === 1) return route.abort();
-      return route.fulfill({ json: { repo: "owner/private-build", sha: "ab".repeat(20), entry: "build/index.html", files } });
+      return route.fulfill({ json: { repo: "owner/private-build", sha: "ab".repeat(20), entry: "build/index.html", files: served } });
     });
     const path = "/cloud/build?p=p123&s=s456";
     await page.goto(origin + path);
@@ -119,6 +136,11 @@ async function proof() {
     const form = frame.locator("form[data-ready=yes]");
     async function check(width: number, theme: "light" | "dark") {
       await form.waitFor();
+      // Chrome runs the sandboxed frame in its own process, so a resize reaches it after the parent has laid out.
+      await form.evaluate(async (_, expected) => {
+        for (const end = Date.now() + 5_000; innerWidth !== expected && Date.now() < end;)
+          await new Promise(requestAnimationFrame);
+      }, width);
       const state = await form.evaluate(async el => {
         const doc = el.ownerDocument;
         await Promise.all([doc.fonts.ready, ...[...doc.images].map(image => image.decode())]);
@@ -169,10 +191,11 @@ async function proof() {
     assert.equal(await page.locator("iframe").count(), 0);
     await page.evaluate('window.show("owner", { width: 390, theme: "light" })');
     await check(390, "light");
+    // Chrome reports whichever policy stops the post first: the frame's form-action or the page's frame-src.
     // The failed document may unload before it can dispatch a violation
     // event. Observe the browser's own diagnostic and assert zero requests.
     const rejected = page.waitForEvent("console", {
-      predicate: message => /form-action/i.test(message.text()) &&
+      predicate: message => /form-action|frame-src/i.test(message.text()) &&
         /refused|violat|block/i.test(message.text()),
     });
     await form.evaluate(() => {
@@ -187,8 +210,37 @@ async function proof() {
     await signIn.waitFor();
     assert.equal(await page.locator("iframe").count(), 0);
     assert.equal(await page.getByText("private-build").count(), 0);
+
+    served = plainFiles;
+    const show = (token: string, view = {}) => page.evaluate(`window.show(${JSON.stringify(token)}, ${JSON.stringify(view)})`);
+    await show(jwt("alice", 1), { width: 390, theme: "dark" });
+    const title = frame.getByRole("heading", { name: "Invoice" });
+    await title.waitFor();
+    // Forcing dark on a page that never asked for it turned its text white on white.
+    assert.equal(await title.evaluate(el => getComputedStyle(el).color), "rgb(0, 0, 0)");
+    assert.equal(await page.locator("iframe").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(255, 255, 255)");
+    assert.equal(await frame.locator("body").getAttribute("data-currency"), "EUR");
+    await frame.locator("#mark").evaluate((el: HTMLImageElement) => el.decode());
+    const note = frame.locator("input[name=note]");
+    await note.fill("Paid in June");
+    await frame.getByRole("button", { name: "Send" }).click();
+    await frame.getByRole("link", { name: "Terms" }).click();
+    await frame.locator("#terms").evaluate(async el => {
+      for (const end = Date.now() + 5_000; el.getBoundingClientRect().top > innerHeight && Date.now() < end;)
+        await new Promise(requestAnimationFrame);
+      if (el.getBoundingClientRect().top > innerHeight) throw new Error("The in-page link did not scroll");
+    });
+    const before = reads;
+    await show(jwt("alice", 2), { width: 390, theme: "dark" });
+    await page.waitForTimeout(300);
+    assert.equal(await note.inputValue(), "Paid in June", "a refreshed sign-in must keep the open preview");
+    assert.equal(reads, before);
+    await show(jwt("bob", 3), { width: 390, theme: "dark" });
+    await page.getByText("View projects").waitFor();
+    assert.equal(await page.locator("iframe").count(), 0, "another account must never keep the preview");
+    assert.equal(reads, before + 1);
     assert.deepEqual(unexpected, []);
-    console.log("Built viewer passed: signed out, retry, private 1.8 MB fixture, isolated input, SVG, font, modules, four views and sign-out.");
+    console.log("Built viewer passed: signed out, retry, private 1.8 MB fixture, isolated input, SVG, font, modules, four views, sign-out, light-only page, storage, links, form, refreshed sign-in and account change.");
   } finally { await browser.close(); }
 }
 

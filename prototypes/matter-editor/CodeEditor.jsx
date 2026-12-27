@@ -60,6 +60,7 @@ const STATES = {
   Focus: "focus",
 };
 const uid = () => Math.random().toString(36).slice(2, 10);
+const moment = (name, edits) => ({ id: uid(), name, at: Date.now(), edits });
 const plural = (n, one) => n + " " + one + (n === 1 ? "" : "s");
 const withActive = (doc, edits) => ({
   ...doc,
@@ -256,7 +257,8 @@ export function CodeEditor({ host, opened, root }) {
     const next = from.current.pop();
     if (!next) return;
     to.current.push(current.current);
-    put(next, "quiet");
+    // Undo is for edits. A capture stays until someone removes it.
+    put({ ...next, captures: current.current.captures }, "quiet");
   };
   const reset = () => {
     const edits = { ...activeOf(current.current).edits };
@@ -336,13 +338,17 @@ export function CodeEditor({ host, opened, root }) {
 
   /* Where it is on screen */
 
-  const fit = size ?? { width: pageWidth, height: 500 };
+  const height = size?.height ?? 500;
+  // The view holds still under a drag, and makes room once the hand lets go.
+  const settled = ref(height);
+  if (!first.current) settled.current = height;
+  const fit = settled.current;
   const sheet = panelOn && mobile ? Math.min(324, H * 0.405) : 0;
   const beside = panelOn && !mobile;
   const factor =
     clamp(
       Math.min(
-        (mobile ? H - 154 - sheet : H - 252) / fit.height,
+        (mobile ? H - 154 - sheet : H - 252) / fit,
         (W - (mobile ? 34 : beside ? railWidth + (snug ? 56 : 112) : 160)) /
           pageWidth,
       ),
@@ -350,7 +356,7 @@ export function CodeEditor({ host, opened, root }) {
       mobile ? 0.3 : 0.5,
       1,
     ) * zoom;
-  const tall = fit.height * factor;
+  const tall = fit * factor;
   const room = mobile ? H - 154 - sheet : H - 252;
   const middle = mobile ? (H - sheet) / 2 + 60 : H / 2 + 2;
   const G = useGlide(
@@ -359,7 +365,7 @@ export function CodeEditor({ host, opened, root }) {
       X: (W - (beside ? railWidth + (snug ? 10 : -16) : 0)) / 2 + offset[0],
       top: middle + offset[1] - Math.min(tall, room) / 2,
     },
-    [panelOn, steps].join(),
+    [panelOn, steps, fit].join(),
   );
   const panTo = (x, y, z = zoom) => {
     const spareX = Math.max(0, pageWidth * factor - W * 0.6) / 2;
@@ -518,7 +524,7 @@ export function CodeEditor({ host, opened, root }) {
       ...current.current,
       captures: [
         ...current.current.captures,
-        { id: uid(), name: text.trim(), at: Date.now(), edits: variant.edits },
+        moment(text.trim(), variant.edits),
       ],
     };
     put(next, "quiet");
@@ -798,7 +804,7 @@ export function CodeEditor({ host, opened, root }) {
           {edit && (
             <div
               className="code-hit"
-              style={place({ x: 0, y: 0, w: pageWidth, h: fit.height })}
+              style={place({ x: 0, y: 0, w: pageWidth, h: height })}
               onPointerMove={over}
               onPointerLeave={() => setHover(null)}
               onClick={(e) => click(e, false)}

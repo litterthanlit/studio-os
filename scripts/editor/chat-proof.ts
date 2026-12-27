@@ -19,16 +19,24 @@ process.env.STUDIO_EDITOR_ENABLED = "1";
 const evidence = process.env.STUDIO_EDITOR_EVIDENCE;
 type Hosted = Window & { chat: ChatPage };
 
-async function connect() {
+/** Studio itself, when STUDIO_MCP_URL and STUDIO_MCP_TOKEN point at a running copy. */
+async function liveStudio() {
+  const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+  const client = new Client({ name: "simulated-chat", version: "test" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(process.env.STUDIO_MCP_URL!), {
+    requestInit: { headers: { Authorization: `Bearer ${process.env.STUDIO_MCP_TOKEN}` } },
+  }));
+  return { client, projectId: process.env.STUDIO_MCP_PROJECT, close: () => client.close() };
+}
+
+async function localStudio() {
   const { store, projectId } = await testDesigns();
-  const { registerStudioOsMcpTools, STUDIO_OS_MCP_INSTRUCTIONS, MCP_TOOL_COUNTS } = await import("../../lib/agent/mcp-tool-registry");
-  const net = { down: false };
+  const { registerStudioOsMcpTools, STUDIO_OS_MCP_INSTRUCTIONS } = await import("../../lib/agent/mcp-tool-registry");
   const server = new McpServer({ name: "studio-os", version: "test" }, { instructions: STUDIO_OS_MCP_INSTRUCTIONS });
   registerStudioOsMcpTools(server, () => ({
     apiBase: "https://studio.invalid", defaultProjectId: projectId, headers: {},
     dispatch: async (route, init) => {
       assert.equal(route, "/api/agent/editor");
-      if (net.down) return Response.json({ error: "Down" }, { status: 503 });
       try { return Response.json(await designSession(store, designRequest.parse(JSON.parse(init.body!)))); }
       catch (error) {
         if (error instanceof DesignError) return Response.json({ error: error.message }, { status: error.status });
@@ -40,6 +48,13 @@ async function connect() {
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a);
   await client.connect(b);
+  return { client, projectId: undefined, close: async () => { await client.close(); await server.close(); } };
+}
+
+async function connect() {
+  const { MCP_TOOL_COUNTS } = await import("../../lib/agent/mcp-tool-registry");
+  const { client, projectId, close } = await (process.env.STUDIO_MCP_URL ? liveStudio() : localStudio());
+  const net = { down: false };
   const tools = (await client.listTools()).tools;
   assert.equal(tools.length, MCP_TOOL_COUNTS.total);
   const ui = (name: string) => tools.find((tool) => tool.name === name)?._meta?.ui as { resourceUri?: string; visibility?: string[] } | undefined;
@@ -50,14 +65,17 @@ async function connect() {
   assert.deepEqual(ui("app_sync_design")?.visibility, ["app"]);
   const { contents: [page] } = await client.readResource({ uri: ui("open_design_editor")!.resourceUri! });
   assert.equal((page!._meta?.ui as { preferredDisplayMode?: string }).preferredDisplayMode, "fullscreen");
-  const call = async (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+  const call = async (name: string, args: Record<string, unknown>) => {
+    if (net.down) throw new Error("No connection");
+    return client.callTool({ name, arguments: { ...(projectId ? { projectId } : {}), ...args } });
+  };
   const agent = async (name: string, args: Record<string, unknown>) => {
     const raw = await call(name, args);
     const text = (raw.content as { text: string }[])[0]!.text;
     assert.ok(!raw.isError, text);
     return JSON.parse(text);
   };
-  return { html: (page as { text: string }).text, call, agent, net, close: async () => { await client.close(); await server.close(); } };
+  return { html: (page as { text: string }).text, call, agent, net, close };
 }
 
 async function openChat(browser: Browser, studio: Awaited<ReturnType<typeof connect>>, options: { width: number; height: number; theme?: string; panel?: boolean; video?: string }) {
@@ -87,7 +105,7 @@ async function openChat(browser: Browser, studio: Awaited<ReturnType<typeof conn
   const view = page.frameLocator("iframe");
   const state = () => page.evaluate(() => (window as unknown as Hosted).chat.state);
   const say = (who: string, text: string) => page.evaluate(([who, text]) => (window as unknown as Hosted).chat.say(who as "you", text!), [who, text]);
-  const open = (args = {}) => page.evaluate((args) => (window as unknown as Hosted).chat.open(args), args);
+  const open = (args = { fresh: true }) => page.evaluate((args) => (window as unknown as Hosted).chat.open(args), args);
   const shot = async (name: string) => { if (evidence) await page.screenshot({ path: path.join(evidence, name + ".png") }); };
   const heard = async (pattern: RegExp) => {
     await page.waitForFunction(([source]) => new RegExp(source!, "s").test((window as unknown as Hosted).chat.state.context), [pattern.source])
@@ -156,6 +174,7 @@ async function desktop(browser: Browser) {
     await view.getByLabel("Padding value", { exact: true }).fill("22");
     await page.keyboard.press("Enter");
     await heard(/padding: 16px to 22px/);
+    await page.getByLabel("Message").click();
     const start = Date.now();
     const reply = await studio.agent("edit_open_design", { designId, revision, note: "Calmer spacing", ops: [
       { op: "style", part: "person", set: { padding: 10 } }, { op: "layout", gap: 24 }, { op: "text", part: "heading", text: "Send to Maya" },
@@ -225,7 +244,7 @@ async function main() {
   const browser = await chromium.launch();
   try {
     const [took] = await Promise.all([desktop(browser), small(browser, "phone", 390, 844, "light"), small(browser, "phone-dark", 390, 844, "dark")]);
-    console.log(`PASS · one full round · agent's edit on screen in ${took} ms · drag, stale edit, undo, lost connection, reload, phone, dark · simulated chat app`);
+    console.log(`PASS · one full round · agent's edit on screen in ${took} ms · drag, stale edit, undo, lost connection, reload, phone, dark · simulated chat app · ${process.env.STUDIO_MCP_URL ? "running Studio over HTTP" : "Studio’s tools in memory"}`);
   } finally { await browser.close(); }
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

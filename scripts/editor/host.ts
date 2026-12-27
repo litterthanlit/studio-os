@@ -3,7 +3,8 @@
  * runs in an opaque sandbox with no network and only sees host messages. It is
  * not Claude or ChatGPT, and passing here does not prove either one.
  */
-type Json = Record<string, any>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Json = Record<string, any>;
 export type ChatPage = ReturnType<typeof chatPage>;
 
 const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'";
@@ -14,7 +15,7 @@ export function chatPage({ html, call, theme = "light", panel = false, suggestio
 }) {
   document.documentElement.dataset.theme = theme;
   document.body.innerHTML = `<section class="chat"><header>Simulated chat</header><div class="log" role="log"></div>
-    <form><div class="chips"></div><input aria-label="Message" placeholder="Pick a message above" ${onSay ? "" : "disabled"}/></form></section>`;
+    <form><div class="chips"></div><input aria-label="Message" placeholder="${onSay ? "Pick a message above" : "Reply"}"/></form></section>`;
   const $ = <T extends Element>(selector: string) => document.querySelector<T>(selector)!;
   const log = $<HTMLDivElement>(".log");
   const frame = document.createElement("iframe");

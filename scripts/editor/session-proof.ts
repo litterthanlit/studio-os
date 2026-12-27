@@ -34,11 +34,15 @@ function patches() {
   assert.deepEqual(poisoned, { a: 1 });
 }
 
+// Replies are read loosely here, the way an agent would.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Reply = Record<string, any>;
+
 async function main() {
   patches();
   const { store, as, ownerId, otherId, projectId } = await testDesigns();
   const run = async (input: Record<string, unknown>) =>
-    designSession(store, designRequest.parse({ projectId, ...input }) as DesignRequest) as Promise<Record<string, any>>;
+    designSession(store, designRequest.parse({ projectId, ...input }) as DesignRequest) as Promise<Reply>;
 
   const opened = await run({ action: "open" });
   const { designId } = opened;
@@ -62,15 +66,15 @@ async function main() {
   assert.deepEqual(mixed.keptHandEdits, ["Recipient padding"]);
   assert.equal(mixed.refused.length, 2, "one bad op leaves the good ones standing");
   assert.equal(mixed.design.selected.id, "person", "the agent can read what is selected");
-  let person = await described("person");
+  const person = await described("person");
   assert.deepEqual([person.style.padding, person.style.background], [pad(30), "#E3EBFF"]);
   assert.equal((await described("send-label")).text, "Send it");
 
   // After seeing it, the agent may change it. The person then drags without having seen that yet. The person wins.
   const before = mixed.revision;
-  const seen = await run({ action: "edit", designId, revision: before, note: "Tighter", ops: [{ op: "style", part: "person", set: { padding: 12 } }] });
+  const seen = await run({ action: "edit", designId, revision: before, note: "Tighter", ops: [{ op: "style", part: "person", set: { padding: { left: 12 } } }] });
   assert.equal(seen.keptHandEdits, undefined);
-  assert.deepEqual((await described("person")).style.padding, pad(12));
+  assert.deepEqual((await described("person")).style.padding, { ...pad(30), left: 12 });
   const late = await run({ action: "sync", designId, revision: before, steps: [{ path: ["boards", id, "style", "person", "pad"], value: 26 }] });
   assert.ok(late.doc, "the panel hears about the agent's edit in the same reply");
   assert.equal(late.note, "Tighter");
@@ -108,7 +112,7 @@ async function main() {
 }
 
 /** The panel's side, against the same server, with replies that arrive late or never. */
-async function panel(run: (input: Record<string, unknown>) => Promise<Record<string, any>>, designId: string, id: string) {
+async function panel(run: (input: Record<string, unknown>) => Promise<Reply>, designId: string, id: string) {
   let fail = 0, gate: Promise<void> | undefined, calls = 0;
   const told: string[] = [];
   const heard: EditorRemote<MatterDoc>[] = [];

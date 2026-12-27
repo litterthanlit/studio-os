@@ -32,7 +32,8 @@ export type ChatHost<Doc> = EditorHost<Doc> & {
   close(): void;
 };
 
-const ACTIVE = 1_500, QUIET = 5_000, IDLE = 15_000;
+// Fast while an agent is likely to answer, slower while the person edits, slowest when nobody is here.
+const ANSWER = 1_500, EDITING = 4_000, IDLE = 15_000;
 const same = (a: unknown, b: unknown) => !diff(a as Json, b as Json).length;
 
 export function chatHost<Doc>(
@@ -52,6 +53,7 @@ export function chatHost<Doc>(
   let telling: ReturnType<typeof setTimeout> | undefined;
   let told = "";
   let awake = Date.now();
+  let asked = Date.now();
   let failures = 0;
   let closed = false;
   let pressed = false;
@@ -72,8 +74,7 @@ export function chatHost<Doc>(
     if (closed || held || pressed) return;
     const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
     if (hidden && !pending()) return;
-    const quiet = Date.now() - awake;
-    const wait = failures ? Math.min(30_000, 1_000 * 2 ** failures) : quiet < 90_000 ? ACTIVE : quiet < 600_000 ? QUIET : IDLE;
+    const wait = failures ? Math.min(30_000, 1_000 * 2 ** failures) : Date.now() - asked < 120_000 ? ANSWER : Date.now() - awake < 600_000 ? EDITING : IDLE;
     timer = setTimeout(() => void sync(), failures ? Math.max(delay ?? 0, wait) : (delay ?? wait));
   }
 
@@ -114,7 +115,7 @@ export function chatHost<Doc>(
       seen = new Set(kind.changes(theirs));
       return;
     }
-    awake = Date.now();
+    awake = asked = Date.now();
     // The agent hasn't heard about hand edits that crossed paths with its own.
     const before = new Set(base ? kind.changes(base) : []);
     const crossed = new Set(change.length ? kind.changes(sent).filter((line) => !before.has(line)) : []);
@@ -160,14 +161,14 @@ export function chatHost<Doc>(
     }, 500);
   }
 
-  const onVisible = () => { if (document.visibilityState === "visible") { awake = Date.now(); plan(0); } };
-  // Focus leaving the panel usually means someone is writing to their agent.
-  const wake = () => { const was = Date.now() - awake; awake = Date.now(); if (was > 90_000) plan(0); };
+  const onVisible = () => { if (document.visibilityState === "visible") { awake = asked = Date.now(); plan(0); } };
+  const wake = () => { const away = Date.now() - awake; awake = Date.now(); if (away > 600_000) plan(0); };
   // Nothing is sent or received while a finger or button is down.
   const press = () => { wake(); pressed = true; clearTimeout(timer); };
   const lift = () => { if (pressed) { pressed = false; plan(pending() ? 0 : undefined); } };
   const hover = (event: PointerEvent) => { if (!event.buttons) lift(); };
-  const leave = () => { lift(); wake(); };
+  // Focus leaving the panel usually means someone is writing to their agent.
+  const leave = () => { lift(); awake = asked = Date.now(); plan(); };
   const events: [string, (event: never) => void][] = [
     ["pointerdown", press], ["pointerup", lift], ["pointercancel", lift], ["pointermove", hover], ["blur", leave], ["focus", wake],
   ];
@@ -212,7 +213,7 @@ export function chatHost<Doc>(
       // Clicking around quickly should save once.
       plan(400);
     },
-    ask: (text) => link.ask(text),
+    ask: (text) => { asked = Date.now(); return link.ask(text); },
     async keep(doc) {
       mine = doc;
       await sync();

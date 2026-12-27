@@ -77,6 +77,13 @@ function setStyle(board: Board, op: Extract<Op, { op: "style" }>) {
   const original = styleOf(make() as Board, t);
   const style: Style = { ...before.style };
   for (const [field, raw] of Object.entries(op.set)) {
+    // One padding for every side belongs to the slider, where the person can see and drag it.
+    if (field === "padding" && typeof raw === "number" && !t.text && !t.repeat && fields.gap!(raw)) {
+      clearDetail(board, t.part, null, null, [field]);
+      board.style[t.part]!.pad = raw;
+      before.style.padding = style.padding = styleOf(board, t).padding;
+      continue;
+    }
     const check = fields[field] ?? fail(`${field} can’t be changed here. Use ${Object.keys(fields).join(", ")}.`);
     if (raw === null) {
       clearDetail(board, t.part, t.repeat, t.text, [field]);

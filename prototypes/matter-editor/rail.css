@@ -2,12 +2,10 @@
    the tabs inherit the V3 inspector's own editor theme. */
 .wide .full-rail {
   right: 20px;
-  top: 84px;
-  bottom: 84px;
-  max-height: none;
+  max-height: calc(100% - 168px);
   width: var(--rail-width, 320px);
   transform: none;
-  border-radius: 16px;
+  border-radius: 18px;
 }
 .full-rail .rail-resize {
   position: absolute;
@@ -24,22 +22,12 @@
   background: var(--accent);
   border-radius: 2px;
 }
-.full-rail .inshead {
+.full-rail :is(.inshead, .under) {
   flex: none;
-  padding: 8px 10px 6px;
-}
-.full-rail .inshead .selector > .b {
-  font-size: 14px;
-  font-weight: 580;
 }
 .full-rail .rail-tabs {
   flex: none;
-  margin: 0 10px 8px;
-  position: static;
-  border-radius: 9px;
-}
-.full-rail .rail-tabs .b {
-  border-radius: 6px;
+  margin: 0 20px 10px;
 }
 .full-rail .inspectscroll {
   flex: 1;
@@ -48,41 +36,18 @@
   scroll-padding: 8px;
   scrollbar-color: var(--darkline) transparent;
 }
-.full-rail .full-scroll {
-  display: block;
-  padding: 0 4px 4px;
+/* The inspector indents its own sections by 18px. */
+.full-rail .full-scroll .editor-shell {
+  margin-inline: -18px;
 }
-.full-rail .scope-bar {
-  margin-bottom: 4px;
-}
-.full-rail .full-scroll :is(.scope-bar, .layer-entry, .warning) {
-  margin-inline: 6px;
-}
-.full-rail .scope-bar .tabs {
-  position: static;
-}
-.full-rail .scope-bar .repeat-info {
-  padding: 8px;
-}
-.full-rail .layer-entry .b {
-  padding-inline: 8px;
-  font-size: 13px;
-  min-height: 30px;
-  color: var(--secondary);
-}
-.full-rail .layer-entry .b:not(:has(.lucide-arrow-left))::after {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-top: 1px solid;
-  border-right: 1px solid;
-  transform: rotate(45deg);
-}
-.full-rail .layer-entry .b:hover {
-  color: var(--accent);
+.full-rail .editor-inspector [data-field-leading][aria-label^="Pick"] {
+  border-color: var(--darkline);
 }
 .full-rail .editor-shell[data-editor-theme] {
   color: var(--ed-text);
+  /* One white sheet. Fields carry the gray, so sections need no boxes. */
+  --ed-group: transparent;
+  --ed-field: var(--faint);
   --accent: inherit;
   --accent-text: var(--accent);
   --ed-text-muted: var(--muted);
@@ -142,42 +107,54 @@
 .full-rail [data-inspector-section="Position"] .grid > :only-child {
   grid-column: 1 / -1;
 }
-.wide .full-rail .under {
-  border-top: 1px solid var(--line);
-  padding: 8px 10px 10px;
-}
 .full-rail .rail-fit {
   display: flex;
-  gap: 7px;
+  gap: 8px;
   align-items: center;
-  justify-content: center;
-  min-height: 24px;
+  min-height: 34px;
   color: var(--secondary);
   font-size: 13px;
 }
-.full-rail .rail-fit .lucide-circle-check {
+.full-rail .rail-fit svg {
   color: #198755;
 }
-.dark .full-rail .rail-fit .lucide-circle-check {
+.dark .full-rail .rail-fit svg {
   color: #75d6a5;
 }
-.full-rail:has(.warning) .rail-fit {
+.full-rail .rail-fit button {
+  text-align: left;
+  white-space: normal;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 3px;
+}
+.full-rail .rail-fit.issue,
+.full-rail .rail-fit.issue svg {
   color: #984b0c;
 }
-.dark .full-rail:has(.warning) .rail-fit {
+.dark .full-rail .rail-fit.issue,
+.dark .full-rail .rail-fit.issue svg {
   color: #ffc078;
 }
-.wide .full-rail .rail-fit {
-  margin-bottom: 6px;
+/* More to scroll fades out above the footer instead of being cut. */
+.wide .full-rail .under::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 100%;
+  height: 22px;
+  background: linear-gradient(transparent, var(--paper));
+  pointer-events: none;
 }
-.full-rail .under .hold {
-  border-radius: 8px;
-  font-size: 13px;
+.wide .full-rail .under {
+  position: relative;
+  padding: 4px 20px 18px;
 }
-@media (max-height: 750px) {
+.wide .full-rail .under .hold {
+  margin-top: 4px;
+}
+@container studio (max-height: 750px) {
   .wide .full-rail {
-    top: 70px;
-    bottom: 70px;
+    max-height: calc(100% - 140px);
   }
 }
 .mobile .full-rail .rail-resize {
@@ -205,7 +182,7 @@
   display: block;
 }
 .mobile .full-rail .rail-fit {
-  padding: 3px 4px;
+  padding: 3px 18px;
   border-top: 1px solid var(--line);
 }
 .mobile .full-rail .editor-inspector :is(input, select, textarea) {
@@ -225,7 +202,7 @@
   :is(input:not([type="checkbox"], [type="color"]), select),
 .mobile .full-rail [data-inspector-segmented] button:not([data-override-reset]),
 .mobile .full-rail [data-inspector-section] > :first-child button,
-.mobile .full-rail .layer-entry .b {
+.mobile .full-rail .drill .b {
   min-height: 44px;
 }
 .mobile .full-rail [data-inspector-section] > :first-child button {

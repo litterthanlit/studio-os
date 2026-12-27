@@ -4,7 +4,7 @@ Open Studio-Full-Editor.html in your browser. The demo is self-contained and wor
 
 ## Start with a task
 
-The default screen opens on Recipient in Design. Scroll for appearance, fills, borders, effects and motion. Click Recipient label for typography and content. Layout gives you reading order and columns. Tune has the quick controls for repeated parts and gestures. Try dragging it above Amount, then switch to Phone. Interact lets you type a new amount or choose a recipient. Switch back to Edit and undo your layout change. The form keeps what you typed.
+The default screen opens on Recipient in Layout, with reading order, columns and gap. Style has the few controls people reach for first. Choose **All properties** there for size, padding per side, fills, borders, effects, states and entrance motion. The panel remembers that choice. Click Recipient label for typography and content. Motion has the press and spring controls. Try dragging Recipient above Amount, then switch to Phone. Interact lets you type a new amount or choose a recipient. Switch back to Edit and undo your layout change. The form keeps what you typed.
 
 Open the Matter menu and choose **Try an agent request**. Each sample opens the control that fits the request. You can also use the following query strings on a served copy.
 
@@ -21,6 +21,12 @@ In Edit, select a transfer row or its avatar. **All 2** links both copies of tha
 Drag the bottom handle vertically for size, the left handle horizontally for padding, or the upper-right dot horizontally for corner radius. Tab to a handle and use the arrow keys, Shift + arrow for four pixels, Home or End. You can also type a number in the inspector and press Enter. One drag makes one undo step. Choose **Recent transfers** in the inspector to return to the layout controls.
 
 **Keep** saves a local source draft. A linked resize writes one CSS rule. An individual resize adds the record ID to its selector, so moving a row also moves its edit. **View CSS** and **Download CSS** show the result. The sample does not write to GitHub.
+
+## Canvas
+
+Two-finger scroll pans. Pinch, or hold Ctrl or ⌘ and scroll, to zoom at the cursor. Press 0 to fit. While you resize something the top of the screen stays still, so the handle stays under your pointer. The view makes room afterwards if the screen no longer fits.
+
+Below 820 px wide, such as a chat side panel, the panel stays beside the screen with icon-only toolbars. Below 560 px it becomes a bottom sheet. The editor measures its own container, not the window.
 
 ## What moves
 

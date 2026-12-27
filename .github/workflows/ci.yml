@@ -135,6 +135,8 @@ jobs:
           fi
           echo "PUPPETEER_EXECUTABLE_PATH=$BIN" >> "$GITHUB_ENV"
           echo "Using Playwright Chromium: $BIN"
+      - name: Resize repeated parts in the Matter editor
+        run: npm --prefix prototypes/matter-editor run test:linked
       - name: Render, layout, and lockdown proofs (real Chromium)
         run: |
           set -euo pipefail

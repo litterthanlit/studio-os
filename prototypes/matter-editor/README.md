@@ -14,6 +14,14 @@ Open the Matter menu and choose **Try an agent request**. Each sample opens the 
 
 The prototype accepts `card`, `wallet`, `activity`, `amount`, `person` and `send` as focus targets. You can add `&view=phone` or `&view=desktop` to choose a starting size. These parameters only set the initial selection. They never apply edits.
 
+## Resize recent transfers
+
+In Edit, select a transfer row or its avatar. **All 2** links both copies of that part. A dashed outline identifies the other copy. Choose **Only this one** to change a specific transfer. The two selectors use separate source IDs for rows and avatars and a stable transfer ID for individual edits. These IDs are set at the two rendering sites in this example.
+
+Drag the bottom handle vertically for size, the left handle horizontally for padding, or the upper-right dot horizontally for corner radius. Tab to a handle and use the arrow keys, Shift + arrow for four pixels, Home or End. You can also type a number in the inspector and press Enter. One drag makes one undo step. Choose **Recent transfers** in the inspector to return to the layout controls.
+
+**Keep** saves a local source draft. A linked resize writes one CSS rule. An individual resize adds the record ID to its selector, so moving a row also moves its edit. **View CSS** and **Download CSS** show the result. The sample does not write to GitHub.
+
 ## What moves
 
 Drag blocks on the screen or in the inspector. On touchscreens, use the grip in the inspector. The arrow buttons and Alt + Up or Down also work. Release outside the screen and list, or press Escape, to cancel. The send action always follows the other blocks.
@@ -28,6 +36,6 @@ All work stays in browser storage when available. Use fictional information. Mat
 
 Use Node.js 22 or later. Run `npm install` and then `npm run build` in this folder to rebuild the offline file. Run `npm run dev` to rebuild and serve it on port 3000. You can use `PORT=3172 npm run dev` to serve the URL expected by the tests.
 
-Run `npx playwright install chromium webkit` in a development environment with the browsers' system libraries installed. With the server running on port 3172, run `node arrangements.mjs` and `node arrangements.mjs webkit` to check all 24 reading orders at both widths. Run `node layout-test.mjs chrome` and `node layout-test.mjs mobile` for direct manipulation and recovery. The mobile Chromium test uses touch input. Run `node verify.mjs chrome` and `node verify.mjs mobile` for the wider editing flow.
+Run `npx playwright install chromium webkit` in a development environment with the browsers' system libraries installed. Run `npm run test:linked` for the offline linked-edit checks in Chromium. Run `node linked-parts.mjs webkit` after building for WebKit. With the server running on port 3172, run `node arrangements.mjs` and `node arrangements.mjs webkit` to check all 24 reading orders at both widths. Run `node layout-test.mjs chrome` and `node layout-test.mjs mobile` for direct manipulation and recovery. The mobile Chromium test uses touch input. Run `node verify.mjs chrome` and `node verify.mjs mobile` for the wider editing flow.
 
 See licenses/ for React, React DOM, Geist and Lucide.

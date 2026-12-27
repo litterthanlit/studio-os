@@ -1,0 +1,45 @@
+// The editor's host when Studio runs on this computer. Drafts stay in this browser, and the server next to the code
+// opens the component, works out a change and writes it once it is approved.
+import { carry, parseDoc, type EditorDoc } from "./document";
+import { localHost, type EditorHost, type EditorLoad } from "./host";
+import type { Kept } from "./source/change";
+
+export type CodeHost = EditorHost<EditorDoc, Kept>;
+
+export function serverHost(key: string): CodeHost {
+  const ask = async (name: string, body: object = {}) => {
+    let response: Response;
+    try {
+      response = await fetch(`/${name}`, { method: "POST", headers: { "content-type": "application/json", "x-studio-key": key }, body: JSON.stringify(body) });
+    } catch {
+      throw new Error("Studio stopped running on this computer. Start it again. Your edits are saved in this browser.");
+    }
+    const it = await response.json();
+    if (!response.ok) throw new Error(it.why ?? "Studio couldn't do that.");
+    return it;
+  };
+  let drafts: EditorHost<EditorDoc | undefined>;
+  return {
+    kind: "local",
+    async load(): Promise<EditorLoad<EditorDoc>> {
+      const { doc: fresh, html } = (await ask("open")) as { doc: EditorDoc; html: string };
+      const { repo, root, entry } = fresh.source;
+      drafts = localHost(`studio-editor:${[repo, root, entry.file, entry.name].join(":")}`, parseDoc);
+      const { doc: saved } = await drafts.load();
+      if (!saved) return { doc: fresh, revision: 0, html };
+      const { doc, left } = carry(fresh, saved);
+      return { doc, revision: 0, html, ...(left.length ? { note: `The code changed. Edits to ${left.join(", ")} no longer have a place in it.` } : {}) };
+    },
+    commit: (doc) => drafts.commit(doc),
+    onRemote: () => () => {},
+    select() {},
+    ask: async () => false,
+    keep: (doc, lost = []) => ask("keep", { doc, lost }),
+    async approve(id, reason) {
+      const it = await ask("approve", { id, reason });
+      if (!it.ok) throw new Error(it.why);
+    },
+    next: { label: "Write to my files", run: (id) => ask("write", { id }) },
+    saved: () => drafts?.saved() ?? "",
+  };
+}

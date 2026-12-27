@@ -22,6 +22,7 @@ import type * as cloudSessions from "../cloudSessions.js";
 import type * as crons from "../crons.js";
 import type * as designMemory from "../designMemory.js";
 import type * as designState from "../designState.js";
+import type * as editorDesigns from "../editorDesigns.js";
 import type * as embedSessions from "../embedSessions.js";
 import type * as evals from "../evals.js";
 import type * as generationRuns from "../generationRuns.js";
@@ -62,6 +63,7 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   designMemory: typeof designMemory;
   designState: typeof designState;
+  editorDesigns: typeof editorDesigns;
   embedSessions: typeof embedSessions;
   evals: typeof evals;
   generationRuns: typeof generationRuns;

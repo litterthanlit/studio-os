@@ -1,0 +1,1287 @@
+import React, {
+  useEffect as effect,
+  useRef as ref,
+  useState as state,
+} from "react";
+import {
+  ArrowLeft,
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  Code2,
+  Columns2,
+  Component,
+  Copy,
+  FileCode2,
+  Focus,
+  Layers,
+  Link2,
+  Minus,
+  Monitor,
+  Moon,
+  MousePointer2,
+  PanelRightClose,
+  PanelRightOpen,
+  Play,
+  Plus,
+  Redo2,
+  RotateCcw,
+  SlidersHorizontal,
+  Smartphone,
+  SquareSplitHorizontal,
+  Sun,
+  Trash2,
+  TriangleAlert,
+  Undo2,
+  X,
+} from "lucide-react";
+import { useRailResize } from "../../app/canvas-v1/hooks/useRailResize";
+import { checkChange, unresolvedFrom } from "../../lib/editor/check";
+import {
+  activeOf,
+  applyOps,
+  linesOf,
+  same,
+} from "../../lib/editor/document";
+import { openFrame, shownIn, SILENT } from "../../lib/editor/frame";
+import { B, Slider, clamp, ic } from "./controls";
+import { FullInspector } from "./FullInspector.jsx";
+import { Segmented } from "./Segmented";
+import { changed, isUse, nodeOf, pick, scopesOf } from "./parts.mjs";
+import { useGlide, useSelectionGlide, useStable } from "./smooth.mjs";
+
+const STATES = {
+  Default: null,
+  Hover: "hover",
+  Pressed: "active",
+  Focus: "focus",
+};
+const uid = () => Math.random().toString(36).slice(2, 10);
+const moment = (name, edits) => ({ id: uid(), name, at: Date.now(), edits });
+const plural = (n, one) => n + " " + one + (n === 1 ? "" : "s");
+const withActive = (doc, edits) => ({
+  ...doc,
+  variants: doc.variants.map((v) =>
+    v.id === activeOf(doc).id ? { ...v, edits } : v,
+  ),
+});
+
+/** The component itself, running in a page of its own. `line` is how the editor talks to it. */
+function Live({ html, shown, line, hear, width, height, title, inert, theme }) {
+  const frame = ref(null);
+  const own = ref(null);
+  const on = useStable({ hear: hear ?? (() => {}) });
+  const [tall, setTall] = state(700);
+  const [silent, setSilent] = state(false);
+  effect(() => {
+    const live = openFrame(frame.current, html, (message) => {
+      setSilent(message.type === "problem" && message.message === SILENT);
+      if (message.type === "size") setTall(Math.max(24, message.height));
+      on.hear(message);
+    });
+    own.current = live;
+    if (line) line.current = live;
+    return () => {
+      live.close();
+      if (line?.current === live) line.current = null;
+    };
+  }, [html, line, on]);
+  effect(() => own.current?.show(shown, false), [shown, html]);
+  effect(() => {
+    if (theme) own.current?.send({ type: "theme", theme });
+  }, [theme, html]);
+  return (
+    <>
+    {silent && <p className="code-silent" style={{ width }}>{SILENT}</p>}
+    <iframe
+      ref={frame}
+      hidden={silent}
+      title={title}
+      className="code-frame"
+      tabIndex={inert ? -1 : undefined}
+      style={{
+        width,
+        height: height ?? tall,
+        pointerEvents: inert ? "none" : "auto",
+      }}
+    />
+    </>
+  );
+}
+
+function Small({ html, shown, width, title, theme }) {
+  const holder = ref(null);
+  const [scale, setScale] = state(0.4);
+  const [tall, setTall] = state(500);
+  effect(() => {
+    const watch = new ResizeObserver(([it]) =>
+      setScale(it.contentRect.width / width),
+    );
+    watch.observe(holder.current);
+    return () => watch.disconnect();
+  }, [width]);
+  return (
+    <div
+      ref={holder}
+      className="code-small"
+      style={{ height: Math.min(tall * scale, 520) }}
+    >
+      <div style={{ transform: `scale(${scale})`, transformOrigin: "0 0" }}>
+        <Live
+          html={html}
+          shown={shown}
+          width={width}
+          title={title}
+          theme={theme}
+          inert
+          hear={(m) => m.type === "size" && setTall(m.height)}
+        />
+      </div>
+    </div>
+  );
+}
+
+const NONE = [];
+
+export function CodeEditor({ host, opened, root }) {
+  const rail = useRailResize({
+    side: "right",
+    storageKey: "matter-inspector-width",
+    defaultWidth: 320,
+    minWidth: 272,
+    maxWidth: 392,
+  });
+  const [html, setHtml] = state(opened.html);
+  const [doc, save] = state(opened.doc);
+  const current = ref(doc);
+  const past = ref([]);
+  const future = ref([]);
+  const first = ref(null);
+  const [mode, setMode] = state("edit");
+  const [spot, setSpot] = state(null);
+  const [path, setPath] = state(NONE);
+  const [hover, setHover] = state(null);
+  const [seen, setSeen] = state(null);
+  const [size, setSize] = state(null);
+  const [forced, force] = state("Default");
+  const [dark, theme] = state(!!opened.dark);
+  // The component keeps its own look until a dark chat or the person asks for another.
+  const [scheme, setScheme] = state(opened.dark ? "dark" : undefined);
+  const flip = () => {
+    theme(!dark);
+    setScheme(dark ? "light" : "dark");
+  };
+  const [folded, fold] = state(false);
+  const [zoom, scale] = state(1);
+  const [offset, shift] = state([0, 0]);
+  const [steps, step] = React.useReducer((n) => n + 1, 0);
+  const [orig, hold] = state(false);
+  const [popup, pop] = state(null);
+  const [notice, announce] = state(opened.note ?? "");
+  const [modal, show] = state("");
+  const [full, setFull] = state(false);
+  const [scrubbing, setScrubbing] = state(false);
+  const [rounding, setRounding] = state(false);
+  const [device, setDevice] = state(null);
+  const [text, write] = state("");
+  const [why, reason] = state("");
+  const [kept, setKept] = state(null);
+  const [busy, setBusy] = state("");
+  const [trouble, setTrouble] = state("");
+  const [showcode, code] = state(false);
+  const [approved, approve] = state(false);
+  const line = ref(null);
+  const stage = ref(null);
+  const frameRef = ref(null);
+  const timer = ref(null);
+  const drag = ref(null);
+  const asking = ref(false);
+  const area = () => {
+    const r = root.getBoundingClientRect();
+    return [r.width || innerWidth, r.height || innerHeight, r.left, r.top];
+  };
+  const [[W, H, L, T], resize] = state(area);
+
+  const mobile = W < 560;
+  const snug = !mobile && W < 820;
+  const railWidth = snug ? 272 : rail.width;
+  const pageWidth = device ?? (W < 820 ? 390 : 816);
+  const edit = mode === "edit";
+  const compare = mode === "compare";
+  const panelOn = edit && !folded && !!spot;
+  const variant = activeOf(doc);
+  const entry = doc.source.entry.name;
+  const title = entry === "default" ? doc.source.entry.file.split("/").pop().replace(/\.\w+$/, "") : entry;
+  const shown = React.useMemo(() => (orig ? NONE : shownIn(doc)), [doc, orig]);
+  const hasdraft = !!kept && same(kept.edits, variant.edits);
+  const count = Object.keys(variant.edits).length;
+  const part = spot && doc.parts[spot.part];
+  const mine = spot ? variant.edits[spot.part] : undefined;
+  const scopes = spot && scopesOf(path, spot.part);
+
+  const note = (words) => {
+    announce(words);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => announce(""), 3600);
+  };
+  effect(() => {
+    if (opened.note) note(opened.note);
+    return () => clearTimeout(timer.current);
+  }, [opened.note]);
+
+  /* The document and its history */
+
+  const put = (next, how) => {
+    if (how === "drag") first.current ??= current.current;
+    else if (how === "add") {
+      past.current.push(current.current);
+      if (past.current.length > 80) past.current.shift();
+      future.current = [];
+    }
+    current.current = next;
+    // Before React hears of it, so the component keeps up with the hand.
+    line.current?.show(shownIn(next), how === "drag");
+    save(next);
+    if (how !== "drag") host.commit(next);
+  };
+  const finish = () => {
+    setRounding(false);
+    if (!first.current) return;
+    const before = first.current;
+    first.current = null;
+    if (!same(before, current.current)) {
+      past.current.push(before);
+      future.current = [];
+      host.commit(current.current);
+    }
+    line.current?.show(shownIn(current.current), false);
+    save({ ...current.current });
+  };
+  const change = (ops, how = "add") => {
+    const { doc: next, refused } = applyOps(current.current, ops);
+    if (refused.length) note(refused[0].why);
+    if (next !== current.current) put(next, how);
+  };
+  const adjust = (set) =>
+    change({ op: "style", part: spot.part, set }, "drag");
+  const restore = (back) => {
+    finish();
+    const [from, to] = back ? [past, future] : [future, past];
+    const next = from.current.pop();
+    if (!next) return;
+    to.current.push(current.current);
+    // Undo is for edits. A capture stays until someone removes it.
+    put({ ...next, captures: current.current.captures }, "quiet");
+  };
+  const reset = () => {
+    const edits = { ...activeOf(current.current).edits };
+    if (!edits[spot.part]) return note("This part is as the code has it");
+    delete edits[spot.part];
+    put(withActive(current.current, edits), "add");
+  };
+  const duplicate = () => {
+    const names = current.current.variants.map((v) => v.name);
+    const letter = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].find(
+      (l) => !names.includes("Version " + l),
+    );
+    const id = uid();
+    const { doc: next, refused } = applyOps(current.current, {
+      op: "variant",
+      id,
+      name: "Version " + letter,
+    });
+    if (refused.length) return note(refused[0].why);
+    put({ ...next, active: id }, "add");
+    note("Version " + letter + " is a copy. The other one stays as it was.");
+  };
+  const removeVersion = (id) => {
+    const variants = doc.variants.filter((v) => v.id !== id);
+    put(
+      { ...doc, variants, active: id === variant.id ? variants[0].id : doc.active },
+      "add",
+    );
+  };
+
+  /* What is selected */
+
+  const choose = (next) => {
+    finish();
+    pop(null);
+    setHover(null);
+    setMode(next);
+  };
+  const select = (next, along = path) => {
+    finish();
+    setSeen(null);
+    setSpot(next && { part: next.part, copy: next.copy });
+    setPath(along);
+    force("Default");
+    pop(null);
+    if (next) fold(false);
+    host.select(next && { id: next.part, label: doc.parts[next.part].name });
+  };
+  effect(() => {
+    line.current?.send({ type: "select", spot, state: STATES[forced] });
+  }, [spot, forced, html]);
+  const hear = (message) => {
+    if (message.type === "size") setSize(message);
+    else if (message.type === "selected") setSeen(message.part === spot?.part ? message : null);
+    else if (message.type === "gone") setSeen(null);
+    else if (message.type === "problem") note(message.message);
+  };
+  const pointAt = (e) => [
+    (e.clientX - L - (G.X - (pageWidth * G.factor) / 2)) / G.factor,
+    (e.clientY - T - G.top) / G.factor,
+  ];
+  // The app's own code runs in that page, so a part it names has to be one the code really has.
+  const under = async (e) =>
+    (await line.current?.at(...pointAt(e)))?.filter((s) => Object.hasOwn(doc.parts, s.part));
+  const over = async (e) => {
+    if (asking.current || drag.current) return;
+    asking.current = true;
+    const found = await under(e);
+    asking.current = false;
+    const next = found && pick(found, doc.parts, spot);
+    setHover(next && next.part !== spot?.part ? next : null);
+  };
+  const click = async (e, deeper) => {
+    const found = await under(e);
+    if (!found) return;
+    const next = pick(found, doc.parts, spot, deeper);
+    setHover(null);
+    select(next, found);
+  };
+
+  /* Where it is on screen */
+
+  const height = size?.height ?? 500;
+  // The view holds still under a drag, and makes room once the hand lets go.
+  const settled = ref(height);
+  if (!first.current) settled.current = height;
+  const fit = settled.current;
+  const sheet = panelOn && mobile ? Math.min(324, H * 0.405) : 0;
+  const beside = panelOn && !mobile;
+  const factor =
+    clamp(
+      Math.min(
+        (mobile ? H - 154 - sheet : H - 252) / fit,
+        (W - (mobile ? 34 : beside ? railWidth + (snug ? 56 : 112) : 160)) /
+          pageWidth,
+      ),
+      // A long page stays readable and is scrolled instead.
+      mobile ? 0.3 : 0.5,
+      1,
+    ) * zoom;
+  const tall = fit * factor;
+  const room = mobile ? H - 154 - sheet : H - 252;
+  const middle = mobile ? (H - sheet) / 2 + 60 : H / 2 + 2;
+  const G = useGlide(
+    {
+      factor,
+      X: (W - (beside ? railWidth + (snug ? 10 : -16) : 0)) / 2 + offset[0],
+      top: middle + offset[1] - Math.min(tall, room) / 2,
+    },
+    [panelOn, steps, fit].join(),
+  );
+  const panTo = (x, y, z = zoom) => {
+    const spareX = Math.max(0, pageWidth * factor - W * 0.6) / 2;
+    shift([
+      clamp(x, -W * 0.28 - spareX, W * 0.28 + spareX),
+      clamp(y, -Math.max(H * 0.32, tall - room * 0.6), H * 0.32),
+    ]);
+    scale(z);
+  };
+  const zoomBy = (ratio) => {
+    step();
+    panTo(offset[0], offset[1], clamp(zoom * ratio, 0.5, 3));
+  };
+  const fitView = () => {
+    step();
+    scale(1);
+    shift([0, 0]);
+  };
+  const { wheel } = useStable({
+    wheel: (e) => {
+      if (first.current) return;
+      e.preventDefault();
+      const px = e.deltaMode === 1 ? 16 : 1;
+      if (e.ctrlKey || e.metaKey)
+        panTo(
+          offset[0],
+          offset[1],
+          clamp(
+            zoom * Math.exp(-clamp(e.deltaY * px, -60, 60) * 0.008),
+            0.5,
+            3,
+          ),
+        );
+      else panTo(offset[0] - e.deltaX * px, offset[1] - e.deltaY * px);
+    },
+  });
+  effect(() => {
+    const el = stage.current;
+    el?.addEventListener("wheel", wheel, { passive: false });
+    return () => el?.removeEventListener("wheel", wheel);
+  }, [compare, wheel]);
+  const place = (box, by = 0) => ({
+    left: G.X - (pageWidth * G.factor) / 2 + box.x * G.factor - by,
+    top: G.top + box.y * G.factor - by,
+    width: box.w * G.factor + by * 2,
+    height: box.h * G.factor + by * 2,
+  });
+  useSelectionGlide(frameRef, seen && [seen.part, seen.copy].join());
+
+  /* Keep, approve, and what comes after */
+
+  const keep = async () => {
+    if (busy) return;
+    finish();
+    if (hasdraft) return open("review");
+    if (!count) return note("Change something first, then keep it");
+    const mineNow = current.current;
+    const { edits } = activeOf(mineNow);
+    setTrouble("");
+    setBusy("Building the change");
+    try {
+      let result = await host.keep(mineNow);
+      let checked = null;
+      if (result.ok && result.html) {
+        const look = (it) => checkChange(mineNow, it, html, it.html, pageWidth);
+        checked = await look(result);
+        if (checked.lost.length) {
+          const again = await host.keep(mineNow, checked.lost);
+          if (again.ok && again.html) {
+            result = again;
+            checked = await look(again);
+          }
+        }
+      }
+      if (!result.ok) {
+        setTrouble(result.why);
+        return open("moved");
+      }
+      setKept({
+        edits,
+        change: result,
+        checked,
+        unresolved: [
+          ...result.unresolved,
+          ...(checked ? unresolvedFrom(mineNow, checked.lost) : []),
+        ],
+      });
+      approve(false);
+      reason("");
+      code(false);
+      open("review");
+    } catch (error) {
+      note(error.message);
+    } finally {
+      setBusy("");
+    }
+  };
+  const again = async (next) => {
+    setBusy("Opening the code again");
+    try {
+      if (next) host.commit(next);
+      const fresh = await host.load(true);
+      past.current = [];
+      future.current = [];
+      current.current = fresh.doc;
+      save(fresh.doc);
+      setHtml(fresh.html);
+      select(null, NONE);
+      setKept(null);
+      show("");
+      return fresh.note;
+    } finally {
+      setBusy("");
+    }
+  };
+  const sayYes = async () => {
+    try {
+      await host.approve(kept.change.id, why);
+      approve(true);
+    } catch (error) {
+      note(error.message);
+    }
+  };
+  const copyPatch = async () => {
+    try {
+      await navigator.clipboard.writeText(kept.change.diff);
+      note("Copied. Give it to your agent, or use git apply");
+    } catch {
+      code(true);
+      note("This window blocks copying. Select the code to copy it");
+    }
+  };
+  const goOn = async () => {
+    setBusy(host.next.label);
+    try {
+      const it = await host.next.run(kept.change.id);
+      if (!it.ok) {
+        setTrouble(it.why);
+        return open("moved");
+      }
+      // The code says it now. What it couldn't say stays an edit.
+      const left = new Set(kept.unresolved.map((u) => u.part));
+      const edits = Object.fromEntries(
+        Object.entries(kept.edits).filter(([id]) => left.has(id)),
+      );
+      const said = await again(withActive(current.current, edits));
+      note(said ?? it.note);
+    } catch (error) {
+      note(error.message);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  /* Around the edges */
+
+  function open(name) {
+    finish();
+    pop(null);
+    write(name === "capture" ? "Capture " + (doc.captures.length + 1) : "");
+    show(name);
+  }
+  const capture = () => {
+    const next = {
+      ...current.current,
+      captures: [
+        ...current.current.captures,
+        moment(text.trim(), variant.edits),
+      ],
+    };
+    put(next, "quiet");
+    show("");
+    note("Captured “" + text.trim() + "”");
+  };
+  const menu = (name) => pop(popup === name ? null : name);
+
+  const receive = useStable({
+    remote: ({ onto, note: words }) => {
+      finish();
+      put(onto(current.current), "add");
+      note(words);
+    },
+  }).remote;
+  effect(() => host.onRemote(receive), [host, receive]);
+  effect(() => {
+    const on = () => resize(area());
+    const outside = (e) => e.target.closest?.("[data-menu]") || pop(null);
+    const blur = () => hold(false);
+    const watch = new ResizeObserver(on);
+    watch.observe(root);
+    window.addEventListener("pointerdown", outside);
+    window.addEventListener("blur", blur);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener("pointerdown", outside);
+      window.removeEventListener("blur", blur);
+    };
+  }, []);
+  const keys = useStable({
+    down: (e) => {
+      const k = e.key.toLowerCase();
+      if (k === "escape") {
+        if (modal) return show("");
+        if (popup) return pop(null);
+        if (!edit) return choose("edit");
+        const at = path.findIndex((s) => s.part === spot?.part);
+        return select(at >= 0 ? (path[at + 1] ?? null) : null);
+      }
+      if (modal || e.altKey || e.target.closest?.("input,textarea,select,[contenteditable=true]")) return;
+      if (e.metaKey || e.ctrlKey) {
+        if (k === "z") (e.preventDefault(), restore(!e.shiftKey));
+        if (k === "d") (e.preventDefault(), duplicate());
+        return;
+      }
+      if (e.repeat) return;
+      if (k === "o") hold(true);
+      if (k === "e") choose("edit");
+      if (k === "i") choose("play");
+      if (k === "t") flip();
+      if (k === "c") open("capture");
+      if (k === "k") keep();
+      if (k === "0") fitView();
+      if (k === "[") fold(!folded);
+      if (k === "?") open("help");
+    },
+    up: (e) => e.key.toLowerCase() === "o" && hold(false),
+  });
+  effect(() => {
+    document.addEventListener("keydown", keys.down);
+    document.addEventListener("keyup", keys.up);
+    return () => {
+      document.removeEventListener("keydown", keys.down);
+      document.removeEventListener("keyup", keys.up);
+    };
+  }, [keys]);
+  const dialog = ref(null);
+  effect(() => {
+    if (!modal) return;
+    const back = document.activeElement;
+    dialog.current?.querySelector(".field, .title button")?.focus();
+    return () => back?.focus?.();
+  }, [modal]);
+  const trap = (e) => {
+    if (e.key !== "Tab") return;
+    const all = [...dialog.current.querySelectorAll("button:not(:disabled), input")];
+    const end = e.shiftKey ? all[0] : all.at(-1);
+    if (document.activeElement !== end) return;
+    e.preventDefault();
+    (e.shiftKey ? all.at(-1) : all[0]).focus();
+  };
+
+  /* The panel's few controls */
+
+  const look = seen && { ...seen.look, ...mine?.style, padding: { ...seen.look.padding, ...mine?.style.padding } };
+  const sides = look ? Object.values(look.padding) : [];
+  const words = part?.words && (seen?.text || mine?.text !== undefined);
+  const slide = (id, label, value, max, set, more) => (
+    <Slider
+      key={spot.part + id}
+      id={id}
+      label={label}
+      min={id === "font" ? 8 : 0}
+      max={max}
+      value={value}
+      change={(v) => adjust(set(v))}
+      finish={finish}
+      {...more}
+    />
+  );
+  const paint = (label, field) => (
+    <div className="fillrow">
+      <span>{label}</span>
+      <span className="code-paint">
+        <code>{look[field] ?? "None"}</code>
+        <label className="code-swatch" style={{ "--swatch": look[field] ?? "transparent" }}>
+          <input
+            type="color"
+            aria-label={label}
+            value={(look[field] ?? "#FFFFFF").slice(0, 7)}
+            onChange={(e) => adjust({ [field]: e.target.value.toUpperCase() })}
+            onBlur={finish}
+          />
+        </label>
+      </span>
+    </div>
+  );
+  const originalProps = {
+    onPointerDown: (e) => {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      hold(true);
+    },
+    onLostPointerCapture: () => hold(false),
+    onKeyDown: (e) => [" ", "Enter"].includes(e.key) && hold(true),
+    onKeyUp: () => hold(false),
+    onContextMenu: (e) => e.preventDefault(),
+  };
+  const modes = (
+    <div className="pod modes">
+      <B i={MousePointer2} className={edit ? "on" : ""} onClick={() => choose("edit")} label="Edit (E)">
+        Edit
+      </B>
+      <B i={Play} className={mode === "play" ? "on" : ""} onClick={() => choose("play")} label="Interact (I)">
+        Interact
+      </B>
+    </div>
+  );
+  const undo = (
+    <>
+      <B i={Undo2} disabled={!past.current.length} label="Undo (⌘Z)" onClick={() => restore(true)} />
+      <B i={Redo2} disabled={!future.current.length} label="Redo (⇧⌘Z)" onClick={() => restore(false)} />
+    </>
+  );
+  const states = Object.keys(STATES).map((k) => (
+    <B key={k} className={modal === "state" ? "full" : ""} onClick={() => (force(k), pop(null), show(""))}>
+      {k}
+      {k === forced && ic(Check, 15)}
+    </B>
+  ));
+
+  return (
+    <main
+      className={
+        (mobile ? "mobile" : snug ? "wide snug" : "wide") +
+        (dark ? " dark" : "") +
+        (compare ? " comparing" : "") +
+        (panelOn ? " opened" : "")
+      }
+      data-mode={mode}
+      data-code=""
+    >
+      <div className="grid" style={{ backgroundPosition: offset[0] + "px " + offset[1] + "px" }} />
+      <header>
+        <div data-menu="" className="pod project">
+          <B className="brand" label="Studio OS · Project menu" onClick={() => menu("project")}>
+            <img alt="" src={LOGO} />
+            <span>{title}</span>
+            {ic(ChevronDown, 14)}
+          </B>
+          {popup === "project" && (
+            <div className="menu left">
+              <small>{doc.source.entry.file}</small>
+              <B i={Camera} onClick={() => open("saved")}>
+                Captures ({doc.captures.length})
+              </B>
+              <B i={RotateCcw} disabled={!!busy} onClick={() => again().then((said) => note(said ?? "Opened the code as it is now"), (e) => note(e.message))}>
+                Open the code again
+              </B>
+              <B i={CircleHelp} onClick={() => open("help")}>
+                How it works
+              </B>
+            </div>
+          )}
+        </div>
+        {!mobile && modes}
+        <div className="pod actions">
+          {undo}
+          <i />
+          <B i={Camera} label="Capture (C)" onClick={() => open("capture")}>
+            {!mobile ? "Capture" : null}
+          </B>
+          <B className="ink" i={hasdraft ? Code2 : Check} disabled={!!busy} onClick={keep}>
+            {busy ? "Checking" : hasdraft ? "Review" : "Keep"}
+          </B>
+        </div>
+      </header>
+
+      {compare ? (
+        <section className="compare">
+          <div className="compareintro">
+            <h2>Compare</h2>
+            <p>Pick the version you want to keep working on.</p>
+          </div>
+          <div className="comparegrid">
+            {[null, ...doc.variants].map((v) => (
+              <div key={v?.id ?? "code"} className={"version" + (v?.id === variant.id ? " current" : "")}>
+                <div>
+                  <b>{v ? v.name : "In the code now"}</b>
+                  {v && doc.variants.length > 1 && (
+                    <B i={Trash2} label={"Remove " + v.name} onClick={() => removeVersion(v.id)} />
+                  )}
+                </div>
+                <div className="choose">
+                  <Version html={html} edits={v?.edits} width={pageWidth} title={v ? v.name : "In the code now"} theme={scheme} />
+                </div>
+                {v && (
+                  <B
+                    className="editchoice"
+                    i={MousePointer2}
+                    onClick={() => {
+                      put({ ...current.current, active: v.id }, "add");
+                      choose("edit");
+                    }}
+                  >
+                    Edit {v.name}
+                  </B>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : (
+        <div className="space" ref={stage}>
+          <div
+            className="object"
+            style={{
+              width: pageWidth,
+              left: G.X,
+              top: G.top,
+              transform: "translateX(-50%) scale(" + G.factor + ")",
+            }}
+          >
+            <Live html={html} shown={shown} line={line} hear={hear} width={pageWidth} title={title} inert={edit} theme={scheme} />
+          </div>
+          {!mobile && (
+            <div
+              className="canvaslabel"
+              style={{ left: G.X - (pageWidth * G.factor) / 2, top: G.top - 39, width: pageWidth * G.factor }}
+            >
+              <B i={Component} size={16} onClick={() => select(null, NONE)}>
+                {title}
+                {doc.variants.length > 1 ? " · " + variant.name : ""}
+              </B>
+              <div className="width-switch" aria-label="Screen width">
+                {[
+                  [816, Monitor, "Desktop"],
+                  [390, Smartphone, "Phone"],
+                ].map(([width, icon, label]) => (
+                  <B
+                    key={width}
+                    i={icon}
+                    aria-pressed={pageWidth === width}
+                    label={label + " · " + width + " px"}
+                    onClick={() => (step(), setDevice(width))}
+                  >
+                    {label}
+                  </B>
+                ))}
+              </div>
+              <span className="live">
+                <em />
+                {orig ? "Original" : "Live"}
+              </span>
+            </div>
+          )}
+          {edit && (
+            <div
+              className="code-hit"
+              style={place({ x: 0, y: 0, w: pageWidth, h: height })}
+              onPointerMove={over}
+              onPointerLeave={() => setHover(null)}
+              onClick={(e) => click(e, false)}
+              onDoubleClick={(e) => click(e, true)}
+            />
+          )}
+          {edit && hover && <div className="code-hover" style={place(hover.box, 3)} />}
+          {edit && !orig && seen && (
+            <>
+              {seen.boxes.map(
+                (box, i) => i !== seen.copy && <div key={i} className="code-copy" style={place(box, 2)} />,
+              )}
+              <div ref={frameRef} aria-hidden="true" className="selection-frame" style={place(seen.boxes[seen.copy], 4)} />
+              <div className="selection" style={place(seen.boxes[seen.copy], 4)}>
+                {seen.boxes[seen.copy].w * G.factor > 56 && (
+                  <button
+                    tabIndex={-1}
+                    className="handle west"
+                    aria-label="Drag to change radius"
+                    title="Drag inward to round the corners"
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      drag.current = { x: e.clientX, from: look.borderRadius ?? 0 };
+                      setRounding(true);
+                    }}
+                    onPointerMove={(e) => {
+                      if (!drag.current) return;
+                      const most = Math.round(Math.min(seen.boxes[seen.copy].w, seen.boxes[seen.copy].h) / 2);
+                      const next = drag.current.from + (e.clientX - drag.current.x) / G.factor;
+                      adjust({ borderRadius: clamp(Math.round(next), 0, most) });
+                    }}
+                    onLostPointerCapture={() => {
+                      drag.current = null;
+                      finish();
+                    }}
+                  />
+                )}
+                {rounding && <span className="measurement">Corner {look.borderRadius}</span>}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {panelOn && !compare && (
+        <aside
+          className="inspector full-rail"
+          style={{ "--rail-width": railWidth + "px", top: mobile ? undefined : H <= 750 ? 70 : 84 }}
+        >
+          {!mobile && !snug && <div {...rail.handleProps} aria-label="Resize inspector panel" className="rail-resize" />}
+          <div className="inshead">
+            <div className="selector" data-menu="">
+              <B i={isUse(spot.part) ? Component : Layers} onClick={() => menu("part")} label="Select part">
+                {part.name}
+                {ic(ChevronDown, 14)}
+              </B>
+              {popup === "part" && (
+                <div className="menu left code-path">
+                  <small>From the outside in</small>
+                  {[...path].reverse().map((s) => (
+                    <B key={s.part} onClick={() => select(s)}>
+                      {doc.parts[s.part].name}
+                      {s.part === spot.part && ic(Check, 15)}
+                    </B>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="short">
+              <B i={RotateCcw} label="Reset selected part" onClick={reset} />
+              <B i={mobile ? ChevronDown : PanelRightClose} label="Collapse inspector ([)" onClick={() => fold(true)} />
+            </div>
+          </div>
+          <div className={"inspectscroll" + (full ? " full-scroll" : "")}>
+            {scopes && (
+              <div className="scope-bar">
+                <Segmented
+                  label="Change scope"
+                  value={isUse(spot.part)}
+                  onChange={(use) => select(use ? scopes.use : scopes.own)}
+                  options={[
+                    { value: true, text: seen?.boxes.length > 1 ? "Used here" : "Only this one" },
+                    { value: false, icon: Link2, text: "Every " + doc.parts[scopes.use.part].tag },
+                  ]}
+                />
+              </div>
+            )}
+            {!look ? (
+              <p className="hint">This part isn’t on screen right now.</p>
+            ) : full ? (
+              <>
+                <div className="drill back">
+                  <B i={ArrowLeft} size={16} onClick={() => setFull(false)}>
+                    Main controls
+                  </B>
+                </div>
+                <FullInspector
+                  key={variant.id + spot.part}
+                  node={nodeOf(spot.part, part.name, seen.look, mine, words ? seen.text : "")}
+                  zoom={G.factor}
+                  dragging={!!first.current && !scrubbing}
+                  onScrub={(on) => {
+                    setScrubbing(on);
+                    if (!on) host.commit(current.current);
+                  }}
+                  dark={dark}
+                  forced={forced}
+                  force={force}
+                  onEdit={(before, after, _variables, firstEdit) => {
+                    const set = changed(before.style, after.style);
+                    const ops = [];
+                    if (Object.keys(set).length) ops.push({ op: "style", part: spot.part, set });
+                    if (before.content?.text !== after.content?.text) ops.push({ op: "text", part: spot.part, text: after.content.text });
+                    if (ops.length) change(ops, firstEdit ? "add" : "quiet");
+                  }}
+                />
+              </>
+            ) : (
+              <>
+                {part.made && (
+                  <p className="hint">
+                    The code puts these styles together while it runs, so Keep can’t write most of them.
+                    {scopes && !isUse(spot.part) ? " Change only this one, or ask your agent." : " Your agent can."}
+                  </p>
+                )}
+                {words && (
+                  <input
+                    className="field code-words"
+                    aria-label="Words"
+                    key={spot.part + spot.copy}
+                    defaultValue={mine?.text ?? seen.text}
+                    onChange={(e) => change({ op: "text", part: spot.part, text: e.target.value }, "drag")}
+                    onBlur={finish}
+                    onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                  />
+                )}
+                {paint("Fill", "background")}
+                {seen.drives.ink && paint("Ink", "foreground")}
+                <div className="sliders">
+                  {slide("radius", "Radius", look.borderRadius ?? 0, Math.max(48, look.borderRadius ?? 0), (v) => ({ borderRadius: v }))}
+                  {slide("pad", "Padding", Math.round(Math.max(...sides)), Math.max(64, ...sides), (v) => ({ padding: { top: v, right: v, bottom: v, left: v } }), { mixed: new Set(sides).size > 1 })}
+                  {look.display && slide("gap", "Gap", parseFloat(look.gap) || 0, Math.max(64, parseFloat(look.gap) || 0), (v) => ({ gap: v }))}
+                  {seen.drives.size && slide("font", "Type size", Math.round(look.fontSize), Math.max(72, look.fontSize), (v) => ({ fontSize: v }))}
+                  {slide("opacity", "Opacity", Math.round((look.opacity ?? 1) * 100), 100, (v) => ({ opacity: v / 100 }))}
+                </div>
+                <div className="drill">
+                  <B i={SlidersHorizontal} size={16} onClick={() => setFull(true)}>
+                    All properties
+                    {ic(ChevronRight, 15)}
+                  </B>
+                </div>
+              </>
+            )}
+          </div>
+          <div className="under">
+            <div className="rail-fit code-where" title={part.file + ":" + part.line}>
+              {ic(FileCode2, 16)}
+              <span>
+                {part.file.split("/").pop()}:{part.line}
+                {seen?.boxes.length > 1 ? " · changes all " + seen.boxes.length : ""}
+              </span>
+            </div>
+            <B label="Hold original (O)" i={SquareSplitHorizontal} className={"full soft hold" + (orig ? " on" : "")} {...originalProps}>
+              {orig ? "Showing original" : "Hold original"} <kbd>O</kbd>
+            </B>
+          </div>
+        </aside>
+      )}
+
+      {!mobile && !compare && (
+        <div className="pod zoom">
+          <B i={Minus} label="Zoom out" disabled={zoom <= 0.5} onClick={() => zoomBy(1 / 1.15)} />
+          <B className="percentage" label="Reset zoom and position (0)" onClick={fitView}>
+            {Math.round(G.factor * 100)}%
+          </B>
+          <B i={Plus} label="Zoom in" disabled={zoom >= 3} onClick={() => zoomBy(1.15)} />
+          <i />
+          <B i={Focus} label="Fit to view" onClick={fitView} />
+        </div>
+      )}
+      {mobile && !compare && (
+        <div className="mobiletools">
+          {modes}
+          <div className="pod">
+            <B i={Layers} label="Preview state" onClick={() => open("state")} />
+            <B i={Copy} label="Duplicate" onClick={duplicate} />
+            <B i={Columns2} label="Compare" onClick={() => choose("compare")} />
+          </div>
+        </div>
+      )}
+      {(!mobile || compare) && (
+        <div className="pod tools" data-menu="">
+          {compare ? (
+            <B i={ArrowLeft} onClick={() => choose("edit")}>
+              Back to editing
+            </B>
+          ) : (
+            <>
+              <div className="selector">
+                <B i={Layers} disabled={!spot} onClick={() => menu("state")}>
+                  {forced}
+                  {ic(ChevronDown, 14)}
+                </B>
+                {popup === "state" && (
+                  <div className="menu up left">
+                    <small>Preview state</small>
+                    {states}
+                  </div>
+                )}
+              </div>
+              <i />
+              <B i={dark ? Moon : Sun} label="Toggle theme (T)" onClick={flip} />
+              <i />
+              <B i={Copy} onClick={duplicate} label="Duplicate (⌘D)">
+                Duplicate
+              </B>
+              <B i={Columns2} label="Compare versions" onClick={() => choose("compare")}>
+                Compare{doc.variants.length > 1 ? " · " + doc.variants.length : ""}
+              </B>
+              {edit && folded && spot && (
+                <>
+                  <i />
+                  <B i={PanelRightOpen} label="Open inspector" onClick={() => fold(false)} />
+                </>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {(busy || notice) && (
+        <div className="toast" role="status">
+          {busy ? busy + "…" : notice}
+        </div>
+      )}
+
+      {modal && (
+        <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && show("")}>
+          <div ref={dialog} className={"dialog " + modal} role="dialog" aria-modal="true" aria-labelledby="modal-title" onKeyDown={trap}>
+            <div className="title">
+              <h2 id="modal-title">
+                {{
+                  review: approved ? "Approved" : "Review the change",
+                  moved: "The code moved on",
+                  capture: "Capture this moment",
+                  saved: "Captures",
+                  state: "Preview state",
+                  help: "How it works",
+                }[modal]}
+              </h2>
+              <B i={X} label="Close" onClick={() => show("")} />
+            </div>
+            {modal === "capture" && (
+              <form onSubmit={(e) => (e.preventDefault(), capture())}>
+                <p>A capture holds {variant.name}’s edits. It doesn’t change any code.</p>
+                <input className="field" aria-label="Capture name" value={text} maxLength={60} onFocus={(e) => e.target.select()} onChange={(e) => write(e.target.value)} />
+                <div className="foot">
+                  <B onClick={() => show("")}>Cancel</B>
+                  <button type="submit" className="b ink" disabled={!text.trim()}>
+                    Capture
+                  </button>
+                </div>
+              </form>
+            )}
+            {modal === "saved" && (
+              <>
+                <p>{doc.captures.length ? "Restoring one replaces the edits in " + variant.name + ". You can undo it." : "Capture a version to come back to it here."}</p>
+                {doc.captures.map((c) => (
+                  <div className="item" key={c.id}>
+                    <Camera size={17} />
+                    <span>{c.name}</span>
+                    <B
+                      className="soft"
+                      onClick={() => {
+                        put(withActive(current.current, c.edits), "add");
+                        show("");
+                        note("Restored “" + c.name + "”");
+                      }}
+                    >
+                      Restore
+                    </B>
+                  </div>
+                ))}
+              </>
+            )}
+            {modal === "state" && states}
+            {modal === "help" && (
+              <>
+                <p>
+                  This is your own component, running. Click a part to change it, and click again to go further in. Keep
+                  works out the change to your code and builds a copy to check it. Approving it is a separate step.
+                </p>
+                {[
+                  ["Edit / Interact", "E / I"],
+                  ["Select what is around it", "Esc"],
+                  ["Hold original", "O"],
+                  ["Capture moment", "C"],
+                  ["Duplicate", "⌘ D"],
+                  ["Keep", "K"],
+                  ["Recenter", "0"],
+                ].map(([a, k]) => (
+                  <div className="helpRow" key={k}>
+                    {a}
+                    <kbd>{k}</kbd>
+                  </div>
+                ))}
+                <p>{host.saved()}</p>
+              </>
+            )}
+            {modal === "moved" && (
+              <>
+                <p>{trouble}</p>
+                <div className="foot">
+                  <B onClick={() => show("")}>Not now</B>
+                  <B className="ink" i={RotateCcw} disabled={!!busy} onClick={() => again().then((said) => said && note(said), (e) => note(e.message))}>
+                    Open it again
+                  </B>
+                </div>
+              </>
+            )}
+            {modal === "review" && kept && (
+              <Review
+                kept={kept}
+                parts={doc.parts}
+                html={html}
+                width={pageWidth}
+                theme={scheme}
+                showcode={showcode}
+                code={code}
+                approved={approved}
+                why={why}
+                reason={reason}
+              >
+                <B onClick={() => show("")}>Keep editing</B>
+                {approved && host.next ? (
+                  <B className="ink" i={FileCode2} disabled={!!busy} onClick={goOn}>
+                    {host.next.label}
+                  </B>
+                ) : approved || !host.approve ? (
+                  <B className="ink" i={Copy} disabled={!kept.change.diff} onClick={copyPatch}>
+                    Copy the patch
+                  </B>
+                ) : (
+                  <B className="ink" i={Check} disabled={!hasdraft || !kept.change.edits.length} onClick={sayYes}>
+                    Approve
+                  </B>
+                )}
+              </Review>
+            )}
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
+
+/** A small live picture of the component with some edits on it. */
+export const Version = React.memo(function Version({ edits, ...rest }) {
+  const shown = React.useMemo(
+    () => (edits ? shownIn({ variants: [{ id: "a", edits }], active: "a" }) : NONE),
+    [edits],
+  );
+  return <Small shown={shown} {...rest} />;
+});
+
+function Review({ kept, parts, html, width, theme, showcode, code, approved, why, reason, children }) {
+  const { change, checked, unresolved } = kept;
+  const files = new Set(change.edits.map((e) => e.path)).size;
+  const no = new Set(unresolved.map((u) => u.part + " " + u.field));
+  const rows = Object.entries(kept.edits).flatMap(([id, edit]) =>
+    linesOf(edit)
+      .filter((l) => !no.has(id + " everything") && !no.has(id + " " + l.split(":")[0]))
+      .map((l) => [id, l]),
+  );
+  return (
+    <>
+      <div className={width === 390 ? "pair portrait-preview" : "pair"}>
+        <div>
+          <Small html={html} shown={NONE} width={width} title="In the code now" theme={theme} />
+          <strong>In the code now</strong>
+        </div>
+        <div>
+          <Version
+            edits={change.html ? undefined : kept.edits}
+            html={change.html ?? html}
+            width={width}
+            theme={theme}
+            title={change.html ? "Built with the change" : "Your version"}
+          />
+          <strong>{change.html ? "Built with the change" : "Your version"}</strong>
+        </div>
+      </div>
+      <div className="diffhead">
+        <h3>
+          {plural(rows.length, "change")} in {plural(files, "file")}
+        </h3>
+        {change.diff && (
+          <B i={Code2} onClick={() => code(!showcode)}>
+            {showcode ? "Summary" : "View code"}
+          </B>
+        )}
+      </div>
+      {showcode ? (
+        <pre className="code-diff" tabIndex={0}>
+          {change.diff.split("\n").map((l, i) => (
+            <span key={i} data-line={/^(\+\+\+|---)/.test(l) ? "file" : { "+": "in", "-": "out", "@": "at" }[l[0]]}>
+              {l + "\n"}
+            </span>
+          ))}
+        </pre>
+      ) : (
+        <div className="diff">
+          {rows.map(([id, l]) => (
+            <div className="diffrow" key={id + l}>
+              <span>{parts[id]?.name}</span>
+              <b>{l}</b>
+            </div>
+          ))}
+        </div>
+      )}
+      {!!unresolved.length && (
+        <div className="code-left">
+          <h3>{ic(TriangleAlert, 16)} Not in this change</h3>
+          {unresolved.map((u) => (
+            <p key={u.part + u.field}>
+              <b>
+                {u.name}, {u.field}.
+              </b>{" "}
+              {u.why}
+            </p>
+          ))}
+        </div>
+      )}
+      {change.notes.map((n) => (
+        <p className="minor" key={n}>
+          {n}
+        </p>
+      ))}
+      {!approved && (
+        <input className="field" value={why} onChange={(e) => reason(e.target.value)} placeholder="Why this version? (optional)" aria-label="Reason" />
+      )}
+      <p className="minor">
+        {approved
+          ? "Approved. Your code hasn’t changed yet, and nothing was published."
+          : checked
+            ? checked.unseen.length
+              ? "Built and compared with what you made. " + plural(checked.unseen.length, "part") + " only shows after a click, so look at it yourself."
+              : "Built and compared with what you made. Hover and pressed looks aren’t compared."
+            : "This hasn’t been built yet."}
+      </p>
+      <div className="foot">{children}</div>
+    </>
+  );
+}

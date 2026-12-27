@@ -519,6 +519,8 @@ async function main() {
       (file) =>
         /\.(ts|tsx)$/.test(file) &&
         file !== "lib/canvas/canvas-store.tsx" &&
+        // Built pages contain React itself, which defines these names.
+        !file.startsWith("lib/mcp-apps/") &&
         existsSync(join(root, file)),
     );
   const inEditorDirs = (file: string) => file.startsWith("app/canvas-v1/") || file.startsWith("lib/canvas/");

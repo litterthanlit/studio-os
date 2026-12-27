@@ -170,6 +170,15 @@ export default defineSchema({
     projectId: v.id("projects"), ownerId: v.id("users"),
     preference: v.union(v.literal("visual"),v.literal("always"),v.literal("manual")),
   }).index("by_project", ["projectId"]),
+  // A design open in a chat. Polling reads this small row and leaves the document alone.
+  editorDesigns: defineTable({
+    projectId: v.id("projects"), designId: v.string(), kind: v.string(), revision: v.number(),
+    selection: v.union(v.null(), v.object({ id: v.string(), label: v.string() })), updatedAt: v.number(),
+  }).index("by_project_and_design", ["projectId", "designId"])
+    .index("by_project_and_updated", ["projectId", "updatedAt"]),
+  editorDesignStates: defineTable({
+    projectId: v.id("projects"), designId: v.string(), state: v.string(),
+  }).index("by_project_and_design", ["projectId", "designId"]),
   cloudUsage: defineTable({
     ownerId: v.id("users"), hour: v.number(), starts: v.number(),
   }).index("by_owner", ["ownerId"]),

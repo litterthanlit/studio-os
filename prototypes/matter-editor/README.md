@@ -14,6 +14,26 @@ Open the Matter menu and choose **Try an agent request**. Each sample opens the 
 
 The prototype accepts `card`, `wallet`, `activity`, `amount`, `person` and `send` as focus targets. You can add `&view=phone` or `&view=desktop` to choose a starting size. These parameters only set the initial selection. They never apply edits.
 
+## Edit your own component
+
+`npm run editor:open -- <app folder> <component file> [export]`, from the root of this repository, opens a React component from an app on this computer in the same editor. It prints an address to open. Try `npm run editor:open -- . components/marketing-collab/dark-cards.tsx`.
+
+The app's own Vite, plugins and styles build the component. An app without Vite, such as a Next one, uses Studio's. The component runs in a sandboxed frame with no network. Click a part to select it. A shared component is selected where it is used first, and **Every Button** changes the code all of them share. Edits are drawn over the running component, and nothing is written while you work.
+
+1. **Keep** works out the change to the source and builds a copy of the app with it. It compares every edited value with what you made, and shows the diff, what changed and what it couldn't write.
+2. **Approve** records a yes to exactly that change. No file changes.
+3. **Write to my files** writes the approved change, and only if those files still say what they said when you kept it.
+
+No draft pull request is opened from here. The change has the shape a cloud session already checks and publishes, but that step isn't connected and cloud stays off.
+
+Edits land in the class list, the element's own style, or a CSS rule that only this element uses. The editor says so when it can't write one: words that come from data, a class that a condition chooses, and classes put together while the app runs. A change to one row of a list needs your agent, because the code draws every row from the same line. Hover and pressed looks are written but not compared with the built copy. A component that needs data takes `--props` or an `--example` file. An app with a setup step, such as generated styles, needs that step run first.
+
+The engine is in `lib/editor`. `npm run proof:editor-code` runs the whole trip on two small apps.
+
+To use the same editor inside Claude Desktop, with Claude editing beside you, run `npm run editor:chat -- <app folder>`. [Studio inside a chat](../../docs/chat-editor.md) has the rest.
+
+Add `--save page.html` to get one page that works without a server. It holds the source of the files it draws, so share it only with people who may read them. Its Keep gives the change as a patch to copy, and says that nothing was built to check it.
+
 ## Resize recent transfers
 
 In Edit, select a transfer row or its avatar. **All 2** links both copies of that part. A dashed outline identifies the other copy. Choose **Only this one** to change a specific transfer. The two selectors use separate source IDs for rows and avatars and a stable transfer ID for individual edits. These IDs are set at the two rendering sites in this example.

@@ -58,7 +58,7 @@ jobs:
         if: steps.scope.outputs.mode == 'full'
       - name: Check embedded canvas bundle
         if: steps.scope.outputs.mode == 'full'
-        run: npm run build:mcp-app && git diff --exit-code --stat -- lib/mcp-apps/studio-canvas-app-html.ts
+        run: npm run build:mcp-app && git diff --exit-code --stat -- lib/mcp-apps/
       - name: Proof scripts
         if: steps.scope.outputs.mode == 'full'
         run: npm run proof:all
@@ -137,6 +137,8 @@ jobs:
           echo "Using Playwright Chromium: $BIN"
       - name: Resize repeated parts in the Matter editor
         run: npm --prefix prototypes/matter-editor run test:linked
+      - name: Design editor inside a simulated chat
+        run: npm run test:editor
       - name: Render, layout, and lockdown proofs (real Chromium)
         run: |
           set -euo pipefail
@@ -147,6 +149,7 @@ jobs:
           # --strict fails the job when a check skips its browser part.
           npm run proof:all -- --strict \
             proof:instrument \
+            proof:editor-code \
             proof:canvas-provider \
             proof:cloud-gallery \
             proof:render-lockdown \

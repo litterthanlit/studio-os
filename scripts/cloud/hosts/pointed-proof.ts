@@ -74,9 +74,30 @@ async function proof() {
     const captured = await owner({ action: "capture", name: "First pass", focus });
     assert.deepEqual(captured.session.playFocus, focus);
     assert.deepEqual(captured.captures?.[0].focus, focus);
-    // The next host only has the name. It can read all shared settings as soon as the owner saves.
+    // Push the saved moment beyond both the four suggestions and the first database page.
+    for (let i = 0; i < 9; i++) {
+      await first.call(open, { projectId, trigger: "explicit", taskId: "newer-" + i,
+        route: "/other", intent: "Try a different layout " + i });
+    }
+    const history = { trigger: "explicit", resume: true };
+    const suggestions = (await second.call(inspect, history)).data;
+    assert.equal(suggestions.recent.length, 4);
+    assert(!suggestions.recent.some((s: { sessionId: string }) => s.sessionId === sessionId));
+    const others = (await second.call(inspect, { ...history, route: "/other" })).data;
+    assert.equal(others.reason, "choose_session");
+    assert.equal(others.recent.length, 4);
+    assert.equal((await second.call(inspect, { ...history, route })).data.resumeArgs.sessionId, sessionId);
+    await first.call(open, { ...request, taskId: "same-route", projectId });
+    const ambiguous = (await second.call(inspect, { ...history, route })).data;
+    assert.equal(ambiguous.reason, "choose_session");
+    assert.equal(ambiguous.recent.length, 2);
+    const wrong = await second.call(inspect, { ...history, route: "/other", captureName: "First pass" });
+    assert.equal(wrong.data.reason, "no_recent_match");
+    // The next host only has the name. Discovery must not restore the moment or change its revision.
     const resume = { trigger: "explicit", resume: true, captureName: "First pass" };
     const recent = (await second.call(inspect, resume)).data;
+    const filtered = (await second.call(inspect, { ...resume, route, captureName: "FIRST PASS" })).data;
+    assert.deepEqual(filtered.resumeArgs, recent.resumeArgs);
     assert.equal(recent.shouldOpen, true);
     assert.deepEqual(recent.resumeArgs, { projectId, sessionId, trigger: "explicit" });
     const immediate = (await second.call(open, recent.resumeArgs)).data;

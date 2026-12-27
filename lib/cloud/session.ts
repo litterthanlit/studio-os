@@ -5,7 +5,7 @@ import { composeOption, guideVariation } from "./composition";
 import { changeLayout } from "./layout";
 import { visibleSiblings } from "./scope";
 import {
-  addPin, currentRequests, markedScreen, pinNotes, pointedBindings, resolveSubmittedPins, sharesSelection, validatePin,
+  addPin, currentRequests, markedScreen, pinNotes, pointedBindings, resolveSubmittedPins, validatePin,
   withSharedPins, withoutRecipes,
 } from "./annotations";
 import { validPlayFocus } from "./mark";
@@ -19,6 +19,8 @@ import { captureLimit, capturedMoments, restoreMoment, saveMoment, setRuntime, s
 import { cloudOptionSchema } from "./schema";
 import {
   sameLink,
+  sharesSelection,
+  type SessionSummary,
   type Checkpoint,
   type CloudLink,
   type CloudRecord,
@@ -207,10 +209,21 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     }));
     return { preference, points: matches.flat() };
   }
-  if (req.action === "discover")
+  if (req.action === "discover") {
+    let recent: SessionSummary[] | undefined;
+    if (req.resume && (req.route || req.captureName) && store.matching) {
+      recent = [];
+      let cursor: string | null = null;
+      do {
+        services.signal?.throwIfAborted();
+        const page = await store.matching({ route: req.route, captureName: req.captureName, cursor, link });
+        recent.push(...page.matches.slice(0, 4 - recent.length));
+        cursor = page.cursor;
+      } while (cursor !== null && recent.length < 4);
+    } else if (req.resume) recent = await store.recent?.() ?? [];
     return {
       preference,
-      ...(req.resume ? { recent: (await store.recent?.()) ?? [] } : {}),
+      ...(recent ? { recent } : {}),
       ...(saved
         ? {
             session: {
@@ -221,6 +234,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
           }
         : {}),
     };
+  }
   if (
     req.action === "open" &&
     agent &&

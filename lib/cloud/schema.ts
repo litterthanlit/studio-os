@@ -86,6 +86,7 @@ const schema = z.discriminatedUnion("action", [
   }),
   z.strictObject({
     ...base, action: z.literal("discover"), taskId: id, resume: z.boolean().optional(),
+    route, captureName: z.string().trim().min(1).max(64).optional(),
     pointed: z.strictObject({ route, pinNumber: z.number().int().positive().optional() }).optional(),
   }),
   z.strictObject({ ...base, action: z.literal("status"), observedError: z.boolean().optional() }),

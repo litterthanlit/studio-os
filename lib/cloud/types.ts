@@ -211,7 +211,8 @@ export type CloudResponse = {
 };
 export type CloudAction =
   | { action: "open"; taskId: string; intent: string; route?: string; visual?: boolean; explicit?: boolean }
-  | { action: "discover"; taskId: string; resume?: boolean; pointed?: { route?: string; pinNumber?: number } }
+  | { action: "discover"; taskId: string; resume?: boolean; route?: string; captureName?: string;
+      pointed?: { route?: string; pinNumber?: number } }
   | { action: "note"; text: string }
   | ({ action: "annotate"; section?: string } & PlayAnnotation)
   | { action: "pin_status"; id: string; state: "open" | "resolved" | "remove" }

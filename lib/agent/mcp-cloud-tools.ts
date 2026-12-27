@@ -247,7 +247,8 @@ export function registerCloudTools(
       if (args.sessionId) return request(ctx, { action: "status", projectId, sessionId: args.sessionId }, args.optionIds);
       const taskId = args.taskId ?? crypto.randomUUID();
       const result = await callStudioApi<Discovery>(ctx, endpoint, {
-        projectId, action: "discover", taskId, ...(args.resume ? { resume: true } : {}),
+        projectId, action: "discover", taskId,
+        ...(args.resume ? { resume: true, route: args.route, captureName: args.captureName } : {}),
         ...(args.pointed ? { pointed: { route: args.route, pinNumber: args.pinNumber } } : {}),
       });
       if (args.pointed) {

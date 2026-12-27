@@ -42,6 +42,12 @@ export async function verifyHttp(link: CloudLink, confirmed: { record: CloudReco
     assert.equal(args.projectId, "shop");
     if (name === "projects:assertProjectAccessForUserAgent") return { slug: "example" };
     if (name === "cloudSessions:recent") return [{ sessionId, revision, intent: confirmed.record.session.intent }];
+    if (name === "cloudSessions:matching") {
+      assert.deepEqual(args.link, link);
+      assert.equal(args.route, "/catalog");
+      assert.equal(args.cursor, null);
+      return { matches: [{ sessionId, revision, intent: confirmed.record.session.intent }], cursor: null };
+    }
     if (name === "cloudSessions:read") {
       if (args.key === sessionId) {
         assert.equal(args.byTask, false);
@@ -88,6 +94,8 @@ export async function verifyHttp(link: CloudLink, confirmed: { record: CloudReco
     const outside = (await (await inspect({ ...resume, appName: "other" })).json()).result;
     assert.equal(JSON.parse(outside.content[0].text).reason, "no_match");
     assert.ok(!calls.includes("cloudSessions:recent"));
+    assert.ok(!calls.includes("cloudSessions:matching"));
+    await inspect({ trigger: "explicit", resume: true });
     const found = (await (await inspect(resume)).json()).result;
     assert.deepEqual(JSON.parse(found.content[0].text).resumeArgs, { projectId: "shop", sessionId, trigger: "explicit" });
     assert.doesNotMatch(JSON.stringify(found), /base64|installationId|feed.css/);
@@ -107,6 +115,7 @@ export async function verifyHttp(link: CloudLink, confirmed: { record: CloudReco
     assert.equal((await inspect(screenRead)).status, 401);
     assert.equal((await inspect(resume)).status, 401);
     assert.equal(calls.filter(n => n === "cloudSessions:recent").length, 1);
+    assert.equal(calls.filter(n => n === "cloudSessions:matching").length, 1);
     // Use the SDK's actual initialize, notification and tool-call transport.
     // Only the HTTP fetch boundary, the credential and DB are synthetic.
     expired = false;

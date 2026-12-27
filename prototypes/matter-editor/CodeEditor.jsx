@@ -1192,7 +1192,12 @@ function Review({ kept, parts, html, width, showcode, code, approved, why, reaso
           <strong>In the code now</strong>
         </div>
         <div>
-          <Small html={change.html ?? html} shown={NONE} width={width} title="Built with the change" />
+          <Version
+            edits={change.html ? undefined : kept.edits}
+            html={change.html ?? html}
+            width={width}
+            title={change.html ? "Built with the change" : "Your version"}
+          />
           <strong>{change.html ? "Built with the change" : "Your version"}</strong>
         </div>
       </div>

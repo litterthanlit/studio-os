@@ -11,11 +11,15 @@ const browser = await (safari
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.setDefaultTimeout(7500);
 const url = "http://matter.test/";
+const singleUrl = "http://single.matter.test/";
 const errors = [];
 const external = [];
 page.on("pageerror", (error) => errors.push(error.message));
 await page.route("**/*", (route) => {
-  if (route.request().url() === url && route.request().isNavigationRequest())
+  if (
+    [url, singleUrl].includes(route.request().url()) &&
+    route.request().isNavigationRequest()
+  )
     return route.fulfill({
       path: resolve("Studio-Full-Editor.html"),
       contentType: "text/html",
@@ -152,8 +156,11 @@ try {
     "Linked drag, undo, original, compare, one saved rule and reload passed",
   );
 
-  await page.evaluate(() => localStorage.clear());
-  await page.reload();
+  // Isolate storage from the previous page's pending autosave. Each case
+  // still reloads on its own origin to check the actual persisted draft.
+  await page.goto(singleUrl);
+  await rows.last().waitFor();
+  await checkRows([44, 44]);
   await rows.last().click();
   await btn("Only this one").click();
   assert.equal(await page.locator("[data-twin]").count(), 0);

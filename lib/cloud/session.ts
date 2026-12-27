@@ -5,7 +5,7 @@ import { composeOption, guideVariation } from "./composition";
 import { changeLayout } from "./layout";
 import { visibleSiblings } from "./scope";
 import {
-  addPin, currentRequests, markedScreen, pinNotes, pointedBindings, resolveSubmittedPins, sharesSelection, validatePin,
+  addPin, currentRequests, markedScreen, pinNotes, pointedBindings, resolveSubmittedPins, validatePin,
   withSharedPins, withoutRecipes,
 } from "./annotations";
 import { validPlayFocus } from "./mark";
@@ -20,6 +20,8 @@ import { cloudOptionSchema } from "./schema";
 import { liveRoute } from "./canvas";
 import {
   sameLink,
+  sharesSelection,
+  type SessionSummary,
   type Checkpoint,
   type CloudLink,
   type CloudRecord,
@@ -171,6 +173,9 @@ const agentAllowed = new Set([
   "source",
 ]);
 const readOnly = new Set(["status", "resume"]);
+// Each matching query reads up to eight large session records. Bound the
+// total work for a resume request, including searches that never match.
+const resumePageLimit = 6;
 export async function cloudSession(services: CloudServices, body: unknown) {
   const req = parseCloudRequest(body);
   const agent = services.role === "agent";
@@ -208,10 +213,25 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     }));
     return { preference, points: matches.flat() };
   }
-  if (req.action === "discover")
+  if (req.action === "discover") {
+    let recent: SessionSummary[] | undefined;
+    let historyLimited = false;
+    if (req.resume && (req.route || req.captureName) && store.matching) {
+      recent = [];
+      let cursor: string | null = null;
+      for (let pages = 0; pages < resumePageLimit; pages++) {
+        services.signal?.throwIfAborted();
+        const page = await store.matching({ route: req.route, captureName: req.captureName, cursor, link });
+        recent.push(...page.matches.slice(0, 4 - recent.length));
+        cursor = page.cursor;
+        if (cursor === null || recent.length === 4) break;
+      }
+      historyLimited = cursor !== null;
+    } else if (req.resume) recent = await store.recent?.() ?? [];
     return {
       preference,
-      ...(req.resume ? { recent: (await store.recent?.()) ?? [] } : {}),
+      ...(recent ? { recent } : {}),
+      ...(historyLimited ? { historyLimited } : {}),
       ...(saved
         ? {
             session: {
@@ -222,6 +242,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
           }
         : {}),
     };
+  }
   if (
     req.action === "open" &&
     agent &&

@@ -209,9 +209,11 @@ export type CloudResponse = {
   frame?: CloudFrame;
   sessionUrl: string;
 };
+export type SessionFilters = { route?: string; captureName?: string };
 export type CloudAction =
   | { action: "open"; taskId: string; intent: string; route?: string; legacyCapture?: true; visual?: boolean; explicit?: boolean }
   | { action: "discover"; taskId: string; resume?: boolean; pointed?: { route?: string; pinNumber?: number } }
+    & SessionFilters
   | { action: "note"; text: string }
   | ({ action: "annotate"; section?: string } & PlayAnnotation)
   | { action: "pin_status"; id: string; state: "open" | "resolved" | "remove" }

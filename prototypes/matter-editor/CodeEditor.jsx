@@ -14,7 +14,6 @@ import {
   Columns2,
   Component,
   Copy,
-  Download,
   FileCode2,
   Focus,
   Layers,
@@ -487,6 +486,14 @@ export function CodeEditor({ host, opened, root }) {
       approve(true);
     } catch (error) {
       note(error.message);
+    }
+  };
+  const copyPatch = async () => {
+    try {
+      await navigator.clipboard.writeText(kept.change.diff);
+      note("Copied. Give it to your agent, or use git apply");
+    } catch {
+      download(title + ".patch", kept.change.diff);
     }
   };
   const goOn = async () => {
@@ -1142,8 +1149,8 @@ export function CodeEditor({ host, opened, root }) {
                     {host.next.label}
                   </B>
                 ) : approved || !host.approve ? (
-                  <B className="ink" i={Download} onClick={() => download(title + ".patch", kept.change.diff)}>
-                    Download the patch
+                  <B className="ink" i={Copy} disabled={!kept.change.diff} onClick={copyPatch}>
+                    Copy the patch
                   </B>
                 ) : (
                   <B className="ink" i={Check} disabled={!hasdraft || !kept.change.edits.length} onClick={sayYes}>

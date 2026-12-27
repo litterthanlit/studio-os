@@ -30,6 +30,8 @@ Edits land in the class list, the element's own style, or a CSS rule that only t
 
 The engine is in `lib/editor`. `npm run proof:editor-code` runs the whole trip on two small apps.
 
+Add `--save page.html` to get one page that works without a server. It holds the source of the files it draws, so share it only with people who may read them. Its Keep gives the change as a patch to copy, and says that nothing was built to check it.
+
 ## Resize recent transfers
 
 In Edit, select a transfer row or its avatar. **All 2** links both copies of that part. A dashed outline identifies the other copy. Choose **Only this one** to change a specific transfer. The two selectors use separate source IDs for rows and avatars and a stable transfer ID for individual edits. These IDs are set at the two rendering sites in this example.

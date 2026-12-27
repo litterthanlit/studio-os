@@ -1,6 +1,5 @@
 // Reads one JSX file into the parts a hand can take hold of, and marks each element with the part that draws it.
 // The file on disk is never touched, and no line moves, so an error still points at the builder's own code.
-import { posix } from "node:path";
 import { parse, type ParserPlugin } from "@babel/parser";
 import type { Part, PartId } from "../document";
 
@@ -116,13 +115,23 @@ function modulesIn(program: Node, file: string) {
     if (s.type !== "ImportDeclaration") continue;
     const from = String((s.source as Node).value);
     if (!/\.module\.css$/.test(from)) continue;
-    const at = from.startsWith(".") ? posix.join(posix.dirname(file), from) : from;
+    const at = from.startsWith(".") ? beside(file, from) : from;
     for (const it of s.specifiers as Node[]) if (it.type !== "ImportSpecifier") found.set(String((it.local as Node).name), at);
   }
   return found;
 }
 
 /** The value of an attribute, `null` when it isn't there, `undefined` when a spread after it could replace it. */
+/** `../a.css` as seen from `src/B.tsx`, without Node, so a page can read code too. */
+function beside(file: string, from: string) {
+  const path = file.split("/").slice(0, -1);
+  for (const step of from.split("/")) {
+    if (step === "..") path.pop();
+    else if (step !== ".") path.push(step);
+  }
+  return path.join("/");
+}
+
 const attributeNode = (attributes: Node[], name: string) => attributes.find((a) => a.type === "JSXAttribute" && (a.name as Node).name === name);
 function attribute(attributes: Node[], name: string): Node | null {
   const it = attributeNode(attributes, name);

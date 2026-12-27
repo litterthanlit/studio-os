@@ -1650,6 +1650,10 @@ kbd {
   gap: 10px;
   width: 100%;
   min-height: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 8px;
+  background: #8585950a;
   font-size: 0.96em;
   text-align: left;
 }
@@ -2182,4 +2186,181 @@ body .version .mini {
 .wide .pair.portrait-preview .mini {
   max-width: clamp(128px, 22dvh, 220px);
   margin: 0 auto;
+}
+
+/* These selectors belong to the two repeated call sites in Recent transfers. */
+.recent-avatar {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  width: 32px;
+  flex: none;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #89899824;
+}
+.recent .recent-avatar .portrait {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  border-radius: inherit;
+}
+[data-mode="edit"] .object .activity [data-src],
+[data-mode="edit"] .object .activity [data-src] * {
+  cursor: pointer;
+}
+[data-mode="edit"] .object .activity:has([data-src]:hover) {
+  outline: none !important;
+}
+.object [data-twin] {
+  outline: 1.5px dashed color-mix(in srgb, var(--accent) 52%, transparent);
+  outline-offset: 2px;
+}
+.repeat-pane .tabs .b.current,
+.repeat-info {
+  color: var(--accent);
+}
+.repeat-info,
+.repeat-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.repeat-info {
+  padding: 14px 0;
+}
+.repeat-pane .checks {
+  margin-top: 16px;
+}
+.repeat-nav {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  margin: 16px 0 -12px;
+  padding-top: 6px;
+}
+.repeat-nav .b {
+  padding: 0 6px;
+  font-size: 13px;
+  gap: 6px;
+}
+.repeat-summary {
+  display: block;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.repeat-outline {
+  border-radius: 6px;
+}
+.repeat-handle {
+  pointer-events: auto;
+  position: absolute;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  transform: translate(-50%, -50%);
+}
+.repeat-handle:after {
+  content: "";
+  background: var(--paper);
+  border: 1.5px solid var(--accent);
+  border-radius: 3px;
+  width: 9px;
+  height: 9px;
+  box-shadow: 0 0 0 1px var(--paper);
+}
+.repeat-handle:hover:after,
+.repeat-handle:active:after,
+.repeat-handle:focus-visible:after {
+  background: var(--accent);
+}
+.h-size {
+  bottom: -36px;
+  left: 50%;
+  cursor: ns-resize;
+}
+.h-size:after {
+  width: 20px;
+  height: 7px;
+  background: var(--accent);
+}
+.h-pad {
+  top: 50%;
+  left: 0;
+  cursor: ew-resize;
+}
+.h-pad:after {
+  width: 6px;
+  height: 14px;
+}
+.h-radius {
+  top: 0;
+  left: 100%;
+  cursor: ew-resize;
+}
+.h-radius:after {
+  border-radius: 50%;
+}
+.repeat-outline .measurement {
+  bottom: calc(100% + 15px);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.mobile .repeat-handle {
+  width: 44px;
+  height: 44px;
+}
+.mobile .h-size {
+  bottom: -44px;
+}
+.mobile .repeat-pane .tabs {
+  position: static;
+}
+.mobile .repeat-info {
+  padding: 8px 0;
+}
+.mobile .repeat-nav .b {
+  padding: 0 3px;
+}
+
+/* Keep the three touch targets clear of the center of a small avatar. */
+.small-part .h-pad {
+  left: -12px;
+}
+.small-part .h-radius {
+  top: -8px;
+  left: calc(100% + 10px);
+}
+.small-part .h-size {
+  top: calc(100% + 12px);
+  bottom: auto;
+}
+.mobile .repeat-outline:not(.small-part) .h-pad {
+  left: -14px;
+}
+.repeat-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  border-radius: 8px;
+}
+/* A scaled row can be shorter than a touch target. Leave both row centers
+   and the avatars free for switching selection on a phone. */
+.mobile .repeat-outline:not(.small-part) .h-size {
+  left: 72%;
+}
+.mobile .small-part .h-size,
+.mobile .small-part .h-radius {
+  left: calc(100% + 15px);
+}
+.mobile .small-part .h-size {
+  top: calc(100% + 15px);
+}
+.mobile .small-part .h-radius {
+  top: -15px;
+}
+.mobile .small-part .h-pad {
+  left: -16px;
 }

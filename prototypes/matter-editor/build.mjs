@@ -7,7 +7,7 @@ const url = (f, type) =>
   "data:" + type + ";base64," + fs.readFileSync(f).toString("base64");
 const js = esbuild.buildSync({
   alias: { "@": path.resolve("../..") },
-  entryPoints: ["studio.jsx"],
+  entryPoints: ["main.jsx"],
   jsx: "automatic",
   target: "safari16",
   bundle: true,

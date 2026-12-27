@@ -4,8 +4,11 @@ import { closeBrowserForcefully, launchRenderBrowser } from "@/lib/render/browse
 import { prepare, type BuiltFile } from "./prepare";
 import { bootstrap, frameSandbox } from "./runtime";
 
-/** `problems` change what the owner sees. `notes` are limits of the preview the owner may meet later. */
-export type BuildCheck = { problems: string[]; notes: string[] };
+/**
+ * `problems` change what the owner sees. `notes` are limits of the preview the owner may meet later.
+ * `contrast` is the widest colour range on the first screen, from 0 (one flat colour) to 255.
+ */
+export type BuildCheck = { problems: string[]; notes: string[]; contrast?: number };
 
 const base = "https://build.invalid/";
 const shell = `<!doctype html><meta http-equiv="Content-Security-Policy" content="frame-src 'none'">
@@ -58,16 +61,20 @@ async function look(browser: Browser, files: BuiltFile[], omitted: string[]): Pr
   }, bootstrap, { files: files.map(prepare), theme: "light", report: true });
 
   const notes: string[] = [], extra: string[] = [];
+  let contrast: number | undefined;
   if (!await Promise.race([load, wait(10_000).then(() => false)])) {
     extra.push("The page did not finish loading within 10 seconds.");
   } else {
     // Late chunks, images and entrance animations arrive after load.
     await wait(1_000);
     const { default: sharp } = await import("sharp");
-    const blank = async () => (await sharp(await page.screenshot()).stats()).channels.every(c => c.min === c.max);
-    if (await blank()) {
+    const measure = async () => Math.max(...(await sharp(await page.screenshot()).stats()).channels.map(c => c.max - c.min));
+    contrast = await measure();
+    // Nobody can read differences this small, and text drawn in the background colour can leave them.
+    if (contrast <= 8) {
       await wait(2_000);
-      if (await blank()) extra.push("The page is blank on a phone.");
+      contrast = await measure();
+      if (contrast <= 8) extra.push("The page is blank on a phone.");
     }
     const frame = await (await page.$("iframe"))?.contentFrame();
     const links = await frame?.evaluate(() => [...document.querySelectorAll("a[href]")].map(a => a.getAttribute("href")!)) ?? [];
@@ -78,7 +85,7 @@ async function look(browser: Browser, files: BuiltFile[], omitted: string[]): Pr
     if (pages.size) notes.push("Links to other pages do nothing in the preview: " + [...pages].slice(0, 10).join(", "));
   }
   const problems = [...new Set([...extra, ...reports.map(report => describe(report, files, omitted))])].slice(0, 20);
-  return { problems, notes };
+  return { problems, notes, contrast };
 }
 
 let queue: Promise<unknown> = Promise.resolve();

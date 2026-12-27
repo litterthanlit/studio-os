@@ -39,6 +39,7 @@ async function proof() {
       { problems: [/^mark\.svg is in the build, but/] }],
     ["an empty page", { "index.html": '<div id="root"></div>' }, { problems: ["The page is blank on a phone."] }],
     ["white text on white", { "index.html": '<h1 style="color:#fff;background:#fff">Hidden</h1>' }, { problems: ["The page is blank on a phone."] }],
+    ["pale grey text on white", { "index.html": '<h1 style="color:#ddd;background:#fff">Pale</h1>' }, {}],
     ["a page that never finishes", { "index.html": `${text}<script>for (;;);</script>` },
       { problems: ["The page did not finish loading within 10 seconds."] }],
     ["a second page", { "index.html": `${text}<a href="about.html">About</a><a href="https://example.com/">Elsewhere</a>` },
@@ -62,7 +63,7 @@ async function proof() {
     const together = await Promise.all([checkBuild(page), checkBuild(page), checkBuild(page)]);
     assert.ok(together.every(result => result?.problems.length === 0));
     assert.equal(await checkBuild(page, [], 1), undefined);
-    assert.deepEqual(await checkBuild(page), { problems: [], notes: [] });
+    assert.deepEqual((await checkBuild(page))?.problems, []);
     console.log("PASS · parallel calls queue, a missed deadline says nothing about the page, and the next call still works");
   } finally { outside.close(); }
 }

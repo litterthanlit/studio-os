@@ -28,6 +28,7 @@ let preference: CloudPreference = "visual";
 let writes = 0;
 let launches = 0;
 let revoked = false;
+let buildProblems: string[] = [];
 const services: CloudServices = {
   origin, projectId, role: "agent",
   store: {
@@ -82,7 +83,8 @@ async function startHost(name: string, bound = true) {
       ] });
       if (route === "/api/agent/cloud/build") {
         assert.deepEqual(JSON.parse(init.body!), { projectId, repo: "acme/shop", ref: "demo", path: "apps/store/dist" });
-        return Response.json({ projectId, repo: "acme/shop", sessionId: "pinned_123", sha: link.baseSha, entry: "apps/store/dist/index.html" });
+        return Response.json({ projectId, repo: "acme/shop", sessionId: "pinned_123", sha: link.baseSha, entry: "apps/store/dist/index.html",
+          checked: true, problems: buildProblems, notes: [] });
       }
       assert.equal(route, "/api/agent/cloud");
       try { return Response.json(await cloudSession(services, JSON.parse(init.body!))); }
@@ -201,13 +203,22 @@ async function appProof(host: Awaited<ReturnType<typeof startHost>>, initial: ob
     const ready = await openBuild(args.repo);
     await show(ready);
     const preview = card.getByRole("region", { name: "Studio preview" });
-    await preview.getByText("Commit 11111111").waitFor();
+    await preview.getByText("Commit 11111111 · Opened and checked").waitFor();
     assert.equal(await page.evaluate(() => document.body.dataset.link), undefined);
     assert.equal(await preview.locator("button").count(), 1);
     await preview.getByRole("button", { name: "Open in Studio" }).click();
     await page.waitForFunction(url => document.body.dataset.link === url, sessionUrl);
     await show({ ...ready, sessionUrl: sessionUrl.replace(origin, origin + ".other.invalid") });
     await preview.waitFor({ state: "detached" });
+    buildProblems = ["app.js is missing from the build folder."];
+    const broken = await openBuild(args.repo);
+    assert.equal(broken.status, "needs_fixes");
+    assert.deepEqual(broken.problems, buildProblems);
+    await show(broken);
+    await preview.getByText("1 problem to fix").waitFor();
+    buildProblems = [];
+    const outside = await host.call("open_cloud_session", { ...args, path: "dist" }, true);
+    assert.match(JSON.stringify(outside.raw.content), /apps\/store\//);
     const approvalUrl = origin + "/home?repo=github.com%2Facme%2Fnew";
     const needs = await openBuild("acme/new");
     await show(needs);

@@ -81,7 +81,7 @@ async function proof() {
     await assert.rejects(() => readBuild(link, ref, entry), /pinned/);
     assert.equal(requests.length, 0);
     const pinned = await pinBuild(link, ref, "./web/dist");
-    assert.deepEqual(pinned, { sha: commit, entry });
+    assert.deepEqual(pinned, { sha: commit, entry, omitted: excluded.map(file => file.path) });
     assert.ok(!requests.some(r => r.includes("/blobs/")));
     responses.delete("/git/ref/heads/" + ref); // The branch no longer exists.
     requests.length = 0;

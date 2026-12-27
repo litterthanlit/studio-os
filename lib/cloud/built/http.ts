@@ -8,6 +8,7 @@ import { getConvexErrorCode } from "@/lib/convex/convex-error";
 import { getConvexClient, getConvexInternalApiSecret } from "@/lib/convex/server";
 import { readGuardedJson } from "@/lib/security/api-guard";
 import { CloudError } from "../edits";
+import { checkBuild } from "./check";
 import { pinBuild, readBuild, type BuiltLink } from "./github";
 
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
@@ -48,6 +49,11 @@ function sessionCodec(secret: string, user: string, project: string, link: Built
   };
 }
 
+async function readFiles(link: BuiltLink, pin: { sha: string; entry: string }) {
+  return (await readBuild(link, pin.sha, pin.entry))
+    .map(({ path, data }) => ({ path, data: data.toString("base64") }));
+}
+
 export async function builtRoute(req: NextRequest, role: "owner" | "agent") {
   if (process.env.STUDIO_CLOUD_ENABLED !== "1") return fail("Cloud editing is disabled.", 404);
   try {
@@ -58,7 +64,11 @@ export async function builtRoute(req: NextRequest, role: "owner" | "agent") {
       return fail("Sign in to Studio as the project owner.", 403);
     const guarded = await readGuardedJson<unknown>(req, {
       requireAuth: false, maxBytes: 8192,
-      rateLimit: { namespace: "cloud-build", subjectKey: "user:" + auth.userId, limit: 300, windowMs: 3600_000 },
+      // Each agent call opens a browser. An owner's visit only reads the build.
+      rateLimit: {
+        namespace: role === "agent" ? "cloud-build-open" : "cloud-build", subjectKey: "user:" + auth.userId,
+        limit: role === "agent" ? 60 : 300, windowMs: 3600_000,
+      },
     });
     if (!guarded.ok) {
       guarded.response.headers.set("Cache-Control", headers["Cache-Control"]);
@@ -81,13 +91,15 @@ export async function builtRoute(req: NextRequest, role: "owner" | "agent") {
     const repo = link.repoKey;
     if ("ref" in body) {
       if (body.repo.toLowerCase() !== repo) return fail("This project is linked to a different repository.", 409);
-      const pin = await pinBuild(link, body.ref, body.path);
-      const sessionId = codec.seal(pin);
-      return NextResponse.json({ projectId: body.projectId, sessionId, repo, ...pin }, { headers });
+      const { omitted, ...pin } = await pinBuild(link, body.ref, body.path);
+      const check = await checkBuild(await readFiles(link, pin), omitted);
+      return NextResponse.json({
+        projectId: body.projectId, sessionId: codec.seal(pin), repo, ...pin,
+        checked: !!check, problems: check?.problems ?? [], notes: check?.notes ?? [],
+      }, { headers });
     }
     const pin = codec.unseal(body.sessionId);
-    const files = (await readBuild(link, pin.sha, pin.entry))
-      .map(({ path, data }) => ({ path, data: data.toString("base64") }));
+    const files = await readFiles(link, pin);
     return NextResponse.json({ repo, ...pin, files }, { headers });
   } catch (error) {
     if (error instanceof CloudError) return fail(error.message, error.status);

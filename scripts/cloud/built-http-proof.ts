@@ -28,7 +28,7 @@ async function proof() {
   Object.assign(process.env, config);
   const projectId = "cards", repo = "test-owner/cards", entry = "index.html", ref = "review/v1";
   const sha = "a".repeat(40), tree = "b".repeat(40);
-  const source = Buffer.from("<input><button>Press</button>"), blob = computeGitBlobSha(source);
+  let source = Buffer.from("<input><button>Press</button>"), blob = computeGitBlobSha(source);
   const linked = { repoKey: repo, repoId: 47, installationId: 65, rootPath: "", baseSha: "c".repeat(40), branch: "main" };
   let duplicate = false;
   let link = linked, userId = "alice", scoped = false, revoked = false, limited = false, fetches = 0;
@@ -145,10 +145,11 @@ async function proof() {
     assert.equal(fetches, 0);
     const response = await preview({ repo, ref, path });
     const details = receipt(response) as {
-      projectId: string; repo: string; sha: string; entry: string; sessionUrl: string;
+      projectId: string; repo: string; sha: string; entry: string; sessionUrl: string; status: string;
       views: { width: number; theme: string; url: string }[];
     };
     assert.deepEqual([details.projectId, details.repo, details.sha, details.entry], [projectId, repo, sha, entry]);
+    assert.equal(details.status, "ready");
     for (const value of [agent, owner, secret, "fake-installation", "installationId", "base64"])
       assert.ok(!JSON.stringify(response).includes(value));
     const sessionId = new URL(details.sessionUrl).searchParams.get("s")!;
@@ -158,6 +159,23 @@ async function proof() {
     }))));
     const bySha = await preview({ repo, ref: sha, path: entry });
     assert.equal((receipt(bySha) as { sha: string }).sha, sha);
+    // A real browser opened both builds above. This one asks for a script nobody pushed.
+    const good = source;
+    source = Buffer.from('<h1>Card</h1><script src="app.js"></script>');
+    blob = computeGitBlobSha(source);
+    const broken = receipt(await preview({ repo, ref, path })) as { status: string; problems: string[]; sessionUrl: string };
+    assert.equal(broken.status, "needs_fixes");
+    assert.deepEqual(broken.problems, ["app.js is missing from the build folder."]);
+    assert.ok(broken.sessionUrl);
+    source = good;
+    blob = computeGitBlobSha(source);
+    // The repo is linked to another folder. Asking the owner to link it again would go nowhere.
+    link = { ...linked, rootPath: "web" };
+    const outside = await preview({ repo, ref, path: "dist" });
+    assert.ok(outside.isError);
+    assert.match(JSON.stringify(outside.content), /web\/\. Push the build inside/);
+    link = linked;
+    assert.equal((receipt(await preview({ repo, ref, path: "/index.html" })) as { status: string }).status, "ready");
     await client.close();
     await server.close();
     console.log("PASS · real SDK + in-process routes, no fallback, branch and SHA, one private URL plus four live views");

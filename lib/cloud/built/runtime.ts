@@ -7,12 +7,14 @@ const policy = [
   "connect-src blob: data:", "worker-src 'none'", "frame-src 'none'",
 ].join("; ");
 
+export const frameSandbox = "allow-scripts allow-forms";
+
 export const bootstrap = String.raw`<!doctype html>
 <meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="referrer" content="no-referrer">
 <script>
 const channel = new MessageChannel();
-channel.port1.onmessage = ({ data: { files, theme } }) => {
+channel.port1.onmessage = ({ data: { files, theme, report } }) => {
   channel.port1.close();
   const base = "https://build.invalid/";
   const types = {
@@ -25,19 +27,22 @@ channel.port1.onmessage = ({ data: { files, theme } }) => {
   const assets = new Map(), styles = new Map(), imports = Object.create(null);
   const text = bytes => new TextDecoder().decode(bytes);
   const url = (data, type) => URL.createObjectURL(new Blob([data], { type }));
-  let html;
+  let html, sheets = "";
   for (const file of files) {
     const key = new URL(file.path, base).href;
     const bytes = file.code ?? Uint8Array.from(atob(file.data), c => c.charCodeAt(0));
     const ext = file.path.split(".").pop().toLowerCase();
     if (file.path === "index.html") html = text(bytes);
-    else if (ext === "css") styles.set(key, text(bytes));
+    else if (ext === "css") { styles.set(key, text(bytes)); sheets += styles.get(key); }
     else if (!["html","htm"].includes(ext)) {
       assets.set(key, url(bytes, types[ext] || "application/octet-stream"));
       if (ext === "js" || ext === "mjs") imports[key] = assets.get(key);
     }
   }
 
+  // Files the observer below mapped just after the browser refused the first request.
+  const rescued = new Set();
+  let rescuing = false;
   function local(value, from = base) {
     if (!value || /^(#|blob:|data:)/i.test(value)) return value;
     try {
@@ -48,6 +53,7 @@ channel.port1.onmessage = ({ data: { files, theme } }) => {
         styles.delete(key);
         assets.set(key, url(css(source, key), "text/css"));
       }
+      if (rescuing) rescued.add(key);
       if (assets.has(key)) return assets.get(key) + resolved.hash;
     } catch {}
     return value;
@@ -86,9 +92,21 @@ channel.port1.onmessage = ({ data: { files, theme } }) => {
   root.href = base;
   doc.head.prepend(root);
   for (const el of [...document.querySelectorAll("meta")].reverse()) doc.head.prepend(el.cloneNode(true));
-  doc.documentElement.style.colorScheme = theme;
+  // Only a page that opts in to dark follows the theme. Forcing it turns a light-only page's text white on white.
+  if (/(?<!prefers-)color-scheme[^;}>]*\bdark\b/i.test(html + sheets)) doc.documentElement.style.colorScheme = theme;
 
   document.open();
+  // Only the server check asks for this. document.open() drops earlier window listeners.
+  if (report) {
+    const tell = (kind, detail) => parent.postMessage({ kind, detail: String(detail ?? "").slice(0, 300) }, "*");
+    window.addEventListener("securitypolicyviolation", event => {
+      const uri = event.blockedURI.replace(/[?#].*/, "");
+      if (!assets.has(uri) || !rescued.has(uri)) tell("blocked", event.blockedURI);
+    });
+    window.addEventListener("error", event => tell("error", event.message));
+    window.addEventListener("unhandledrejection", event => tell("error", event.reason?.message ?? event.reason));
+    window.addEventListener("load", () => tell("loaded"));
+  }
   const match = window.matchMedia.bind(window);
   window.matchMedia = query => match(media(String(query)));
   // Frameworks often create images or lazy chunk links after the HTML parser
@@ -109,6 +127,41 @@ channel.port1.onmessage = ({ data: { files, theme } }) => {
   Element.prototype.setAttribute = function(name, value) {
     return set.call(this, name, dynamic[this.localName] === name ? local(String(value)) : value);
   };
+  // innerHTML and element.style skip the setters above.
+  new MutationObserver(records => {
+    rescuing = true;
+    for (const { target, addedNodes } of records)
+      for (const root of [target, ...addedNodes]) if (root.nodeType === 1)
+        for (const el of root === target ? [root] : [root, ...root.querySelectorAll("*")]) {
+          const attr = dynamic[el.localName];
+          for (const name of attr ? [attr, "style"] : ["style"]) {
+            const value = el.getAttribute(name);
+            const mapped = value && (name === "style" ? css(value.replaceAll("&quot;", '"')) : local(value));
+            if (mapped && mapped !== value) set.call(el, name, mapped);
+          }
+        }
+    rescuing = false;
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["style"] });
+  // The frame has no URL of its own. Following a link or posting a form would replace the design with an error page.
+  window.addEventListener("click", event => {
+    const link = event.target.closest?.("a[href]");
+    if (!link || event.defaultPrevented) return;
+    event.preventDefault();
+    const href = link.getAttribute("href");
+    if (href.startsWith("#")) location.hash = href;
+  });
+  window.addEventListener("submit", event => event.preventDefault());
+  // An opaque origin throws on storage. Keep values for this visit so a page that reads settings still starts.
+  for (const name of ["localStorage", "sessionStorage"]) {
+    try { window[name]; } catch {
+      const values = new Map();
+      Object.defineProperty(window, name, { value: {
+        get length() { return values.size; }, key: i => [...values.keys()][i] ?? null, clear: () => values.clear(),
+        getItem: k => values.get(String(k)) ?? null, setItem: (k, v) => { values.set(String(k), String(v)); },
+        removeItem: k => { values.delete(String(k)); },
+      } });
+    }
+  }
   const read = window.fetch.bind(window);
   window.fetch = (input, init) => read(typeof input === "string" || input instanceof URL
     ? local(String(input)) : input, init);

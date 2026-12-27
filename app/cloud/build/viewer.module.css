@@ -91,6 +91,9 @@
   width: 100%;
   height: 100%;
   border: none;
+  /* A page that sets no background is white in a browser. */
+  color-scheme: light;
+  background: #fff;
 }
 
 .notice {

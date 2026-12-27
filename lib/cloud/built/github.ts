@@ -133,7 +133,7 @@ async function filesAt(get: Get, sha: string, entry: string) {
   }
   const folder = await get("/git/trees/" + tree + "?recursive=1", treeSchema, 5_000_000);
   if (folder.sha !== tree) invalid();
-  const files = [];
+  const files = [], omitted: string[] = [];
   let total = 0;
   const seen = new Set<string>();
   for (const item of folder.tree) {
@@ -142,7 +142,7 @@ async function filesAt(get: Get, sha: string, entry: string) {
     if (item.type === "tree" && item.mode === "040000") continue;
     if (item.type !== "blob" || !["100644", "100755"].includes(item.mode) || item.size === undefined)
       throw new CloudError("Built folders must contain regular files, without links or submodules.");
-    if (!staticAsset(item.path)) continue;
+    if (!staticAsset(item.path)) { omitted.push(item.path); continue; }
     total += item.size;
     if (files.length >= maxFiles || total > maxBytes)
       throw new CloudError("Choose a built folder up to 3 MB and 128 files.", 413);
@@ -150,7 +150,7 @@ async function filesAt(get: Get, sha: string, entry: string) {
   }
   if (!files.some(f => f.path === "index.html" && f.size > 0))
     throw new CloudError("The built folder needs a nonempty index.html on this commit.", 404);
-  return files;
+  return { files, omitted };
 }
 
 export async function pinBuild(link: BuiltLink, ref: string, path: string) {
@@ -164,14 +164,14 @@ export async function pinBuild(link: BuiltLink, ref: string, path: string) {
     if (result.ref !== "refs/heads/" + branch) invalid();
     sha = result.object.sha;
   }
-  await filesAt(get, sha, entry);
-  return { sha, entry };
+  const { omitted } = await filesAt(get, sha, entry);
+  return { sha, entry, omitted };
 }
 
 export async function readBuild(link: BuiltLink, sha: string, entry: string) {
   if (!oid.safeParse(sha).success) throw new CloudError("The preview needs a pinned commit.");
   const get = await github(link, entry);
-  const files = await filesAt(get, sha, entry);
+  const { files } = await filesAt(get, sha, entry);
   const result: Array<{ path: string; data: Buffer }> = [];
   const blobSchema = z.object({ sha: oid, size: z.number(), encoding: z.literal("base64"), content: z.string() });
   for (let i = 0; i < files.length; i += 6) {

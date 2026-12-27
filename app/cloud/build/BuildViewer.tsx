@@ -34,29 +34,38 @@ function SignIn({ projectId, sessionId, theme, width }: View) {
   </Notice>;
 }
 
+// Convex replaces the token on every visit and every hour. Only a different account should reset the preview.
+function account(token: string) {
+  try { return String(JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sub); }
+  catch { return token; }
+}
+
 export function BuildViewer(view: View) {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const token = useAuthToken();
   if (isLoading) return <Notice>Checking access…</Notice>;
   if (!isAuthenticated || !token) return <SignIn {...view} />;
-  // Drop both the iframe and its bytes on sign-out, credential or locator changes.
-  return <OwnerPreview key={JSON.stringify([view.projectId, view.sessionId, token])} {...view} token={token} />;
+  // Drop both the iframe and its bytes on sign-out, account or locator changes.
+  return <OwnerPreview key={JSON.stringify([view.projectId, view.sessionId, account(token)])} {...view} token={token} />;
 }
 
 function OwnerPreview({ token, ...view }: View & { token: string }) {
   const { projectId, sessionId } = view;
-  const [result, setResult] = useState<Build | "signin" | "unavailable" | "failed">();
+  const [result, setResult] = useState<Build | { refused: string } | "unavailable" | "failed">();
   const [attempt, setAttempt] = useState(0);
+  const latest = useRef(token);
+  useEffect(() => { latest.current = token; }, [token]);
   useEffect(() => {
     const controller = new AbortController();
+    const used = latest.current;
     async function read() {
       const response = await fetch("/api/cloud/build", {
         method: "POST", cache: "no-store", credentials: "omit", redirect: "error",
         referrerPolicy: "no-referrer", signal: controller.signal,
-        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        headers: { Authorization: "Bearer " + used, "Content-Type": "application/json" },
         body: JSON.stringify({ projectId, sessionId }),
       });
-      if (response.status === 401) return "signin";
+      if (response.status === 401) return { refused: used };
       if ([403, 404, 409, 422].includes(response.status)) return "unavailable";
       if (!response.ok) return "failed";
       const build: Build = await response.json();
@@ -68,10 +77,17 @@ function OwnerPreview({ token, ...view }: View & { token: string }) {
       if (!controller.signal.aborted) setResult("failed");
     });
     return () => controller.abort();
-  }, [projectId, sessionId, token, attempt]);
+  }, [projectId, sessionId, attempt]);
+
+  const refused = typeof result === "object" && "refused" in result;
+  // The token expired in flight. Convex has since replaced it, so the owner is still signed in.
+  if (refused && result.refused !== token) {
+    setResult(undefined);
+    setAttempt(n => n + 1);
+  }
 
   if (!result) return <Notice>Opening your preview…</Notice>;
-  if (result === "signin") return <SignIn {...view} />;
+  if (refused) return <SignIn {...view} />;
   if (result === "unavailable") return <Notice>
     This preview isn’t available to this account. Check the project and GitHub connection.
     <a href="/home">View projects</a>

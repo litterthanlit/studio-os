@@ -46,11 +46,11 @@ export function readCloudSnapshot(value: unknown): Snapshot | null {
   };
 }
 
-type BuildReceipt = { repo: string; url: string; sha?: string };
+type BuildReceipt = { repo: string; url: string; sha?: string; check?: string };
 
 // A pinned build is a private link. It has no editing session to inspect or refresh.
 export function readCloudCard(value: unknown): Snapshot | BuildReceipt | null {
-  const { kind, status, repo, sha, sessionUrl, approvalUrl, projectId } = object(value);
+  const { kind, status, repo, sha, sessionUrl, approvalUrl, projectId, problems } = object(value);
   if (kind !== "build") return readCloudSnapshot(value);
   if (typeof repo !== "string" || !/^[a-z0-9-]+\/[a-z0-9._-]+$/.test(repo)) return null;
   const url = status === "needs_project" ? approvalUrl : sessionUrl;
@@ -63,11 +63,14 @@ export function readCloudCard(value: unknown): Snapshot | BuildReceipt | null {
     if (parsed.pathname !== "/home" || params.size !== 1 || params.get("repo") !== "github.com/" + repo) return null;
     return { repo, url };
   }
-  if (status !== "ready" || typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha)
+  const count = Array.isArray(problems) ? problems.length : 0;
+  const check = status === "ready" ? "Opened and checked" : status === "unchecked" ? "Not checked yet"
+    : status === "needs_fixes" && count ? count + (count === 1 ? " problem" : " problems") + " to fix" : undefined;
+  if (!check || typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha)
     || parsed.pathname !== "/cloud/build" || params.size !== 2
     || !/^[\w-]{1,128}$/.test(params.get("p") ?? "") || params.get("p") !== projectId
     || !/^[\w-]{1,2400}$/.test(params.get("s") ?? "")) return null;
-  return { repo, url, sha };
+  return { repo, url, sha, check };
 }
 
 function StudioLink({ app, url, label }: { app: App | null; url: string; label: string }) {
@@ -84,13 +87,13 @@ function StudioLink({ app, url, label }: { app: App | null; url: string; label: 
 }
 
 export function BuildSessionCard({ receipt, app }: { receipt: BuildReceipt; app: App | null }) {
-  const { repo, url, sha } = receipt;
+  const { repo, url, sha, check } = receipt;
   return (
     <section className="sos-cloud-session sos-build" aria-label="Studio preview">
       <header><span className="sos-brand-dot" /><strong>Studio OS</strong><span>{repo}</span></header>
       <div>
         <strong>{sha ? "Private preview" : "Connect this repository"}</strong>
-        <p>{sha ? "Commit " + sha.slice(0, 8) : "The owner needs to add this project to Studio first."}</p>
+        <p>{sha ? "Commit " + sha.slice(0, 8) + " · " + check : "The owner needs to add this project to Studio first."}</p>
       </div>
       <footer>
         <StudioLink app={app} url={url} label={sha ? "Open in Studio" : "Review project access"} />

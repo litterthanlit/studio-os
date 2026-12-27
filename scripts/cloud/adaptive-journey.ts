@@ -98,6 +98,10 @@ async function main() {
         ...action,
       }) as Promise<CloudResponse>;
     const plan = await send({ action: "plan" });
+    assert.equal(plan.session.suggestedDrawing, "src/field.js");
+    assert.equal((await send({ action: "resume" }, agent)).session.suggestedDrawing, undefined);
+    assert.deepEqual(plan.session.paths, []);
+    assert.equal(stills.length, 0);
     await assert.rejects(send({ action: "discover_controls" }), CloudError);
     const rendered = await send({ action: "consent", digest: plan.session.plan!.digest });
     assert.equal(rendered.session.suggestedDrawing, "src/field.js");

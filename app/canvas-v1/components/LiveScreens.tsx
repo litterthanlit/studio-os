@@ -27,6 +27,7 @@ type Bridge = {
   focus: () => void;
 };
 const Context = createContext<Bridge | undefined>(undefined);
+const Setup = createContext<string | undefined>(undefined);
 
 export function LiveScreens({ projectId, children }: { projectId: string; children: ReactNode }) {
   const { signedIn, projects } = useStudioProjects();
@@ -34,10 +35,12 @@ export function LiveScreens({ projectId, children }: { projectId: string; childr
   const token = useAuthToken();
   const id = signedIn && token && project?.cloudEligible && project.source === "convex"
     ? project.convexProjectId : undefined;
+  const setup = !id && signedIn && token && project?.source === "convex" && project.linkedRepo?.source === "github"
+    ? project.convexProjectId : undefined;
   // Resolving eligibility must not remount the canvas underneath a local edit.
   return (
     <BridgeProvider key={projectId} id={id ?? ""} name={project?.name ?? ""} token={token ?? ""}>
-      {children}
+      <Setup.Provider value={setup}>{children}</Setup.Provider>
     </BridgeProvider>
   );
 }
@@ -230,6 +233,17 @@ function BridgeProvider({ id, name, token, children }: { id: string; name: strin
  * can still have a saved live screen, which takes precedence over this cue. */
 export function LiveCanvasStart({ children, localHint }: { children: ReactNode; localHint?: ReactNode }) {
   const live = useContext(Context);
+  const setup = useContext(Setup);
+  if (!live && setup) return <>
+    <p className="text-[13px] text-text-secondary">
+      Connect your personal GitHub repository to try this app in Play. No public deployment needed.
+    </p>
+    <a className="mt-3 flex min-h-11 items-center gap-2 rounded-[8px] bg-[var(--ed-ink)] px-4 text-[13px] font-medium text-[var(--ed-ink-text)]"
+      href={"/cloud?projectId=" + encodeURIComponent(setup)}>
+      <Play size={14} aria-hidden="true" /> Set up Play
+    </a>
+    {children}
+  </>;
   if (!live) return <>{localHint}{children}</>;
   if (live.latest && screenStrip(live.latest, [])) return null;
   const session = live.latest?.session;

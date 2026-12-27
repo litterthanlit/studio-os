@@ -176,7 +176,6 @@ try {
   await fit([44, 58]);
   console.log("Only this one, drag back, reordered source and reload passed");
 
-  await btn("Tune").click();
   for (const [src, elements, specs] of [
     [
       "row",

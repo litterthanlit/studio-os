@@ -41,6 +41,16 @@ import {
   changes,
 } from "./model.mjs";
 import { RepeatHandles } from "./RepeatHandles";
+import { Segmented } from "./Segmented.jsx";
+import {
+  boxWithin,
+  useGlide,
+  useReorder,
+  useSelectionGlide,
+  useSmoothHeight,
+  useStable,
+  useTrailing,
+} from "./smooth.mjs";
 import {
   transfers,
   sources,
@@ -64,7 +74,6 @@ import {
   TriangleAlert,
   LayoutList,
   ChevronDown,
-  ChevronUp,
   ChevronRight,
   Sun,
   Moon,
@@ -83,6 +92,7 @@ import {
   History,
   Layers,
   Settings2,
+  SlidersHorizontal,
   PanelRightClose,
   PanelRightOpen,
   RotateCcw,
@@ -154,18 +164,14 @@ const usd = { USD: ["$", 1], EUR: ["€", 0.92], GBP: ["£", 0.78] };
 const nodesFor = (b) => [...b.layout.order, "send"];
 const movable = (k) => initialOrder.includes(k);
 const brief = new URLSearchParams(location.search);
-const startingTab = !brief.get("intent")
-  ? "Design"
-  : { design: "Design", style: "Design", motion: "Motion", layout: "Layout" }[
-      ["style", "motion", "layout", "design"].find(
-        (key) => key === brief.get("intent"),
-      ) || "layout"
-    ];
+const intent = brief.get("intent");
+const startingTab =
+  { design: "Style", style: "Style", motion: "Motion" }[intent] ?? "Layout";
 const startingPart = Object.keys(parts).includes(brief.get("focus"))
   ? brief.get("focus")
   : startingTab === "Motion"
     ? "send"
-    : brief.get("intent") === "style"
+    : intent === "style"
       ? "amount"
       : "person";
 function moved(order, k, index) {
@@ -173,12 +179,11 @@ function moved(order, k, index) {
   rest.splice(index, 0, k);
   return rest;
 }
-const money = (n, cur) =>
-  usd[cur][0] +
-  Number(n || 0).toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+const cents = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const money = (n, cur) => usd[cur][0] + cents.format(Number(n || 0));
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 function cssText(b) {
   return [singleCSS(b), repeatCSS(b), deepSheet(b)]
@@ -436,7 +441,16 @@ function Photo({ who, square = false }) {
     </svg>
   );
 }
-function Card({
+const repeatStyle = (board, src, id) =>
+  Object.fromEntries(
+    Object.entries(board.repeats?.[src] ? sources[src].fields : {}).map(
+      ([key, field]) => [
+        field.css.replace(/-(.)/g, (_, c) => c.toUpperCase()),
+        readField(board, { src, id }, key),
+      ],
+    ),
+  );
+const Card = React.memo(function Card({
   board,
   original = false,
   dark = false,
@@ -454,9 +468,10 @@ function Card({
   textLayer,
 }) {
   const frame = React.useId();
-  const sheet = original
-    ? ""
-    : [repeatCSS(board, frame), deepSheet(board, frame)].join("\n").trim();
+  const root = ref(null);
+  // Linked sizes go on the parts themselves. Rewriting a stylesheet on every
+  // frame of a drag would restyle the whole page.
+  const sheet = original ? "" : deepSheet(board, frame);
   const extra = (key, copy) => (original ? {} : extraStyle(board, key, copy));
   function label(key, tag, cl) {
     const Tag = tag,
@@ -501,10 +516,17 @@ function Card({
         repeat?.src === src && repeat.id === id && !repeat.all
           ? src + "/" + id
           : src,
-      style: extra(src, id),
+      style: original
+        ? {}
+        : { ...repeatStyle(board, src, id), ...extra(src, id) },
     };
   }
   const structure = original ? initialLayout : board.layout;
+  useReorder(
+    root,
+    "data-k",
+    mode === "edit" ? [structure.order, width].join() : undefined,
+  );
   const model = original ? base : board.style,
     form = board.form;
   const edit = mode === "edit",
@@ -735,6 +757,7 @@ function Card({
   return (
     <div
       {...screen}
+      ref={root}
       data-frame={frame}
       data-id={board.id}
       style={{
@@ -769,9 +792,83 @@ function Card({
         )}
     </div>
   );
+});
+
+function fitProblems(box) {
+  const found = [];
+  for (const screen of box.querySelectorAll(".transfer")) {
+    const width = screen.parentElement.offsetWidth;
+    if (
+      screen.offsetWidth > width + 1 ||
+      screen.scrollWidth > screen.clientWidth + 2 ||
+      screen.scrollHeight > screen.clientHeight + 2
+    )
+      found.push({ part: "card", width, reason: "overflows" });
+    const bounds = screen.getBoundingClientRect();
+    const blocks = Array.from(screen.querySelectorAll(".flow .part"));
+    blocks.forEach((node, i) => {
+      const r = node.getBoundingClientRect();
+      const overflow =
+        r.left < bounds.left - 1 ||
+        r.right > bounds.right + 1 ||
+        r.top < bounds.top - 1 ||
+        r.bottom > bounds.bottom + 1 ||
+        node.scrollHeight > node.clientHeight + 2 ||
+        [
+          node,
+          ...node.querySelectorAll(
+            "input, .figure, .recent, .bankbottom,.recipient strong",
+          ),
+        ].some((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 2);
+      const overlap = blocks.slice(0, i).some((other) => {
+        const q = other.getBoundingClientRect();
+        return (
+          Math.min(r.right, q.right) > Math.max(r.left, q.left) + 1 &&
+          Math.min(r.bottom, q.bottom) > Math.max(r.top, q.top) + 1
+        );
+      });
+      if (overflow || overlap)
+        found.push({
+          part: node.dataset.k,
+          width,
+          reason: overflow ? "overflows" : "overlaps",
+        });
+    });
+  }
+  return found;
 }
 
-function Slider({ id, label, min, max, value, change, finish }) {
+// Both widths render out of sight to catch overlaps. During a drag they catch
+// up between frames. Any other edit, and the end of a drag, checks at once.
+const FitChecks = React.memo(function FitChecks({
+  board,
+  dark,
+  dragging,
+  report,
+}) {
+  const box = ref(null);
+  const shown = useTrailing(board, dragging);
+  layout(() => {
+    let live = true;
+    const check = () => live && report(fitProblems(box.current));
+    check();
+    document.fonts.ready.then(check);
+    return () => {
+      live = false;
+    };
+  }, [shown, dark, report]);
+  return (
+    <div inert aria-hidden="true" ref={box} className="probes">
+      {[390, 816].map((width) => (
+        <div key={width} style={{ width, position: "relative" }}>
+          <Card board={shown} width={width} dark={dark} />
+        </div>
+      ))}
+    </div>
+  );
+});
+
+function Slider({ id, label, min, max, value, change, finish, mixed }) {
   const [typing, setTyping] = state(null);
   const commit = (str) => {
     if (str !== "" && Number.isFinite(+str)) {
@@ -800,7 +897,8 @@ function Slider({ id, label, min, max, value, change, finish }) {
         <input
           aria-label={(label || labels[id]) + " value"}
           inputMode="numeric"
-          value={typing ?? value}
+          value={typing ?? (mixed ? "–" : value)}
+          title={mixed ? "Mixed. Type a number to set every side." : undefined}
           onFocus={(e) => {
             setTyping(String(value));
             e.target.select();
@@ -809,6 +907,14 @@ function Slider({ id, label, min, max, value, change, finish }) {
           onChange={(e) => setTyping(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") e.target.blur();
+            if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+              e.preventDefault();
+              const by = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 4 : 1);
+              const next = clamp((Number(typing) || value) + by, min, max);
+              setTyping(String(next));
+              change(next);
+              finish();
+            }
             if (e.key === "Escape") {
               e.target.value = value;
               e.target.blur();
@@ -953,8 +1059,25 @@ function App({ host, initial, root, focused, startDark = false }) {
     [orig, hold] = state(false),
     [popup, pop] = state(null),
     [notice, announce] = state(""),
-    [modal, show] = state(""),
-    [advanced, more] = state(false);
+    [modal, show] = state("");
+  // The short panel is the default. Opening every property is remembered.
+  const [wantsAll, setWantsAll] = state(() => {
+    try {
+      return (
+        intent === "design" || localStorage.getItem("matter-all-props") === "1"
+      );
+    } catch {
+      return false;
+    }
+  });
+  const showAll = (on) => {
+    setWantsAll(on);
+    try {
+      localStorage.setItem("matter-all-props", on ? "1" : "0");
+    } catch {
+      // The choice still holds for this visit.
+    }
+  };
   const [device, setDevice] = state(
     brief.get("view") === "phone"
       ? 390
@@ -963,9 +1086,18 @@ function App({ host, initial, root, focused, startDark = false }) {
         : null,
   );
   const [moving, setMoving] = state(null),
-    mover = ref(null),
-    measures = ref();
-  const [problems, report] = state([]);
+    mover = ref(null);
+  const [problems, setProblems] = state([]);
+  const report = React.useCallback(
+    (found) =>
+      setProblems((p) =>
+        JSON.stringify(p) === JSON.stringify(found) ? p : found,
+      ),
+    [],
+  );
+  const [scrubbing, setScrubbing] = state(false),
+    [steps, step] = React.useReducer((n) => n + 1, 0),
+    [fits, refit] = React.useReducer((n) => n + 1, 0);
   const [geometry, setGeo] = state(null),
     stage = ref(),
     panel = ref(),
@@ -991,18 +1123,26 @@ function App({ host, initial, root, focused, startDark = false }) {
     [offset, shift] = state([0, 0]),
     waiting = ref(null);
   const [W, H, L, T] = win,
-    mobile = W < 820,
-    pageWidth = device || (mobile ? 390 : 816),
+    mobile = W < 560,
+    // A chat side panel. Controls stay beside the screen, in a tighter form.
+    snug = !mobile && W < 820,
+    railWidth = snug ? 272 : rail.width,
+    pageWidth = device || (W < 820 ? 390 : 816),
     edit = mode === "edit",
     active = doc.index,
     b = doc.boards[active],
-    visual = moving?.inside
-      ? { ...b, layout: { ...b.layout, order: moving.order } }
-      : b,
+    order = moving?.inside ? moving.order : b.layout.order,
+    visual = React.useMemo(
+      () =>
+        order === b.layout.order ? b : { ...b, layout: { ...b.layout, order } },
+      [b, order],
+    ),
     s = b.style[part],
     length = doc.boards.length,
     compare = mode === "compare",
     panelOn = edit && !folded,
+    full = tab === "Style" && (wantsAll || !!textLayer),
+    dragging = !!first.current || sliding || scrubbing || !!moving,
     heading =
       textLayer?.title ?? (repeat ? sources[repeat.src].name : parts[part]),
     Icon = textLayer ? TypeIcon : icons[part],
@@ -1138,13 +1278,11 @@ function App({ host, initial, root, focused, startDark = false }) {
     }, "quiet");
   const focus = (p, selection = null, text = null) => {
     setTextLayer(text);
-    if (text) setTab("Design");
     link(selection);
-    if (selection) setTab(tab === "Style" ? "Style" : "Design");
+    if (text || selection) setTab("Style");
     pick(p);
     force("Default");
     pop(null);
-    more(false);
     fold(false);
     if (p === "card" && tab === "Motion") setTab("Style");
   };
@@ -1176,19 +1314,25 @@ function App({ host, initial, root, focused, startDark = false }) {
     note(back ? "Undone" : "Redone");
     pop(null);
   };
+  const fitView = () => {
+    scale(1);
+    shift([0, 0]);
+    step();
+    refit();
+  };
   const duplicate = () => {
     if (length >= 5)
       return note("Five variants already · Remove one to make space");
     const copy = { ...clone(b), id: uid(), pins: [] };
     apply({ ...doc, boards: [...doc.boards, copy], index: length });
     choose("edit");
-    shift([0, 0]);
+    fitView();
     note("Created variant " + String.fromCharCode(65 + length));
   };
   const selectBoard = (i, m = "edit") => {
     apply({ ...doc, index: i }, "quiet");
     choose(m);
-    shift([0, 0]);
+    fitView();
   };
   const removeBoard = (i) => {
     const boards = doc.boards.filter((_, k) => k !== i);
@@ -1252,8 +1396,7 @@ function App({ host, initial, root, focused, startDark = false }) {
   }
   function switchWidth(w) {
     setDevice(w);
-    scale(1);
-    shift([0, 0]);
+    fitView();
     pop(null);
   }
   function reflow(k, order) {
@@ -1272,8 +1415,6 @@ function App({ host, initial, root, focused, startDark = false }) {
     if (repeat) return;
     if (!movable(part)) return note("Send stays after the fields");
     const i = b.layout.order.indexOf(part);
-    setTab("Layout");
-    fold(false);
     reflow(part, moved(b.layout.order, part, clamp(i + delta, 0, 3)));
   }
   function cancelMove() {
@@ -1287,7 +1428,7 @@ function App({ host, initial, root, focused, startDark = false }) {
     }
     if (problems.length) {
       choose("edit");
-      if (tab !== "Design") setTab("Layout");
+      setTab("Style");
       focus(problems[0].part);
       switchWidth(problems[0].width);
       note("Fix the layout warning before keeping");
@@ -1518,8 +1659,7 @@ function App({ host, initial, root, focused, startDark = false }) {
       if (k === "r" && hasdraft) open("review");
       if (k === "l") togglePin();
       if (k === "0") {
-        scale(1);
-        shift([0, 0]);
+        fitView();
       }
       if (k === "[") fold(!folded);
       if (k === "?" || k === "h") open("help");
@@ -1553,43 +1693,33 @@ function App({ host, initial, root, focused, startDark = false }) {
       owner ??
       card;
     const calc = () => {
-      let r = card.getBoundingClientRect(),
-        box = currentPart.getBoundingClientRect();
-      const maxHeight = mobile
-        ? H - 154 - (panelOn ? Math.min(324, H * 0.405) : 0)
-        : H - 236;
-      const maxWidth = W - (mobile ? 34 : panelOn ? rail.width + 112 : 160);
-      const factor =
-        Math.max(
-          0.13,
-          Math.min(
-            1,
-            maxHeight / card.offsetHeight,
-            maxWidth / card.offsetWidth,
-          ),
-        ) * zoom;
-      const X =
-          (W - (panelOn && !mobile ? rail.width + 16 : 0)) / 2 +
-          offset[0] +
-          (panelOn && !mobile ? 16 : 0),
-        Y =
-          (mobile
-            ? (H - (panelOn ? Math.min(324, H * 0.405) : 0)) / 2 + 60
-            : H / 2 - 5) + offset[1];
-      const g = {
-        factor,
-        X,
-        Y,
-        w: r.width,
-        h: r.height,
-        x: box.left - L,
-        y: box.top - T,
-        r: box.right - L,
-        t: box.bottom - T,
-        cx: r.left - L,
-        cy: r.top - T,
+      const next = {
+        w: card.offsetWidth,
+        h: card.offsetHeight,
+        box: boxWithin(currentPart, card),
+        key: [part, repeat?.src, repeat?.id, textLayer?.id].join(),
+        slots: [order, pageWidth, b.layout.columns].join(),
+        fitKey: [pageWidth, b.id, fits, W, H].join(),
       };
-      setGeo((prev) => (JSON.stringify(prev) === JSON.stringify(g) ? prev : g));
+      setGeo((prev) => {
+        next.fit = prev?.fit;
+        next.refits = prev?.refits ?? 0;
+        if (prev?.fitKey !== next.fitKey) next.fit = { w: next.w, h: next.h };
+        else if (!dragging && !orig && zoom === 1 && !offset.some(Boolean)) {
+          // The top edge holds still during a drag. Afterwards, make room if
+          // the screen ran past the toolbar, or grow back once it is short.
+          const v = viewFor(prev.fit);
+          const past = v.top + next.h * v.factor > H - (mobile ? 20 : 84);
+          if (
+            (past && next.h > prev.fit.h) ||
+            (v.factor < 1 && next.h < prev.fit.h * 0.85)
+          ) {
+            next.fit = { w: next.w, h: next.h };
+            next.refits++;
+          }
+        }
+        return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+      });
     };
     calc();
     const ro = new ResizeObserver(calc);
@@ -1599,26 +1729,122 @@ function App({ host, initial, root, focused, startDark = false }) {
   }, [
     part,
     textLayer,
-    rail.width,
     repeat,
     mode,
-    doc,
-    folded,
+    visual,
+    dragging,
     W,
     H,
+    fits,
     zoom,
     offset,
     orig,
     pageWidth,
-    moving?.order,
-    geometry?.factor,
-    geometry?.X,
-    geometry?.Y,
-    dark,
-    tab,
   ]);
-  const G = geometry || { factor: 1, X: W / 2, Y: H / 2, w: 410, h: 494 },
-    ui = mobile ? "mobile" : "wide";
+  // Screen positions all come from this view and the measured geometry, which
+  // is in the screen's own unscaled pixels.
+  function viewFor(fit) {
+    const sheet = panelOn && mobile ? Math.min(324, H * 0.405) : 0;
+    const beside = panelOn && !mobile;
+    const factor =
+      Math.max(
+        0.13,
+        Math.min(
+          1,
+          (mobile ? H - 154 - sheet : H - 252) / fit.h,
+          (W - (mobile ? 34 : beside ? railWidth + (snug ? 56 : 112) : 160)) /
+            fit.w,
+        ),
+      ) * zoom;
+    const middle = mobile ? (H - sheet) / 2 + 60 : H / 2 + 2;
+    return {
+      factor,
+      X: (W - (beside ? railWidth + (snug ? 10 : -16) : 0)) / 2 + offset[0],
+      top: middle + offset[1] - (fit.h * factor) / 2,
+    };
+  }
+  const view = useGlide(
+    viewFor(geometry?.fit ?? { w: pageWidth, h: 494 }),
+    [panelOn, steps, geometry?.refits ?? 0].join(),
+  );
+  const G = { ...view, w: 0, h: 0, x: 0, y: 0, r: 0, t: 0 };
+  if (geometry) {
+    const { w, h, box } = geometry,
+      f = view.factor;
+    G.w = w * f;
+    G.h = h * f;
+    G.x = view.X - G.w / 2 + box.x * f;
+    G.y = view.top + box.y * f;
+    G.r = G.x + box.w * f;
+    G.t = G.y + box.h * f;
+  }
+  const railTop = H <= 750 ? 70 : 84,
+    ui = mobile ? "mobile" : snug ? "wide snug" : "wide";
+  function panTo(x, y, z = zoom) {
+    const spareX = Math.max(0, G.w - W * 0.6) / 2,
+      spareY = Math.max(0, G.h - H * 0.6) / 2;
+    shift([
+      clamp(x, -W * 0.28 - spareX, W * 0.28 + spareX),
+      clamp(y, -H * 0.32 - spareY, H * 0.32 + spareY),
+    ]);
+    scale(z);
+  }
+  function zoomBy(ratio, at) {
+    const next = clamp(zoom * ratio, 0.5, 3),
+      k = next / zoom - 1;
+    if (!at) {
+      step();
+      panTo(offset[0], offset[1], next);
+      return;
+    }
+    // Keep the point under the cursor where it is.
+    const middle = G.top + ((geometry?.fit.h ?? 0) * G.factor) / 2;
+    panTo(
+      offset[0] - (at[0] - G.X) * k,
+      offset[1] - (at[1] - middle) * k,
+      next,
+    );
+  }
+  const onWheel = useStable({
+    wheel: (e) => {
+      if (mobile || mover.current || first.current) return;
+      e.preventDefault();
+      const px = e.deltaMode === 1 ? 16 : 1;
+      if (e.ctrlKey || e.metaKey)
+        zoomBy(Math.exp(-clamp(e.deltaY * px, -60, 60) * 0.008), [
+          e.clientX - L,
+          e.clientY - T,
+        ]);
+      else panTo(offset[0] - e.deltaX * px, offset[1] - e.deltaY * px);
+    },
+  }).wheel;
+  effect(() => {
+    const el = stage.current;
+    el?.addEventListener("wheel", onWheel, { passive: false });
+    return () => el?.removeEventListener("wheel", onWheel);
+  }, [compare, onWheel]);
+  const frameRef = ref(null),
+    layers = ref(null);
+  useSelectionGlide(
+    frameRef,
+    geometry && [geometry.key, geometry.slots].join("|"),
+  );
+  const railHeight = useSmoothHeight(
+    panel,
+    [tab, full, part, repeat?.src, textLayer?.id].join(),
+    panelOn && !mobile,
+  );
+  const cardOn = useStable({
+    select: focus,
+    setForm: form,
+    openForm: modalForm,
+    onPin: pinAt,
+    viewNote: (i) => {
+      place({ ...b.pins[i], index: i });
+      open("viewnote");
+    },
+    animate: playMotion,
+  });
   const handle = (e, n) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1670,6 +1896,16 @@ function App({ host, initial, root, focused, startDark = false }) {
       min={r[0]}
       max={r[1]}
       value={s[k]}
+      mixed={
+        b.deep?.[part]?.style[
+          {
+            pad: "padding",
+            radius: "borderRadius",
+            font: "fontSize",
+            shadow: "effects",
+          }[k]
+        ] !== undefined
+      }
       change={(v) => adjust(k, v)}
       finish={finish}
     />
@@ -1724,7 +1960,6 @@ function App({ host, initial, root, focused, startDark = false }) {
       if (!d.started) {
         d.started = true;
         focus(d.k);
-        if (tab !== "Layout") setTab("Layout");
       }
       const within = (r) =>
         r &&
@@ -1781,78 +2016,33 @@ function App({ host, initial, root, focused, startDark = false }) {
       window.removeEventListener("pointercancel", done, true);
     };
   });
-  layout(() => {
-    let live = true;
-    const check = () => {
-      if (!live || !measures.current) return;
-      const found = [];
-      for (const screen of measures.current.querySelectorAll(".transfer")) {
-        const width = screen.parentElement.offsetWidth;
-        if (
-          screen.offsetWidth > width + 1 ||
-          screen.scrollWidth > screen.clientWidth + 2 ||
-          screen.scrollHeight > screen.clientHeight + 2
-        )
-          found.push({ part: "card", width, reason: "overflows" });
-        const bounds = screen.getBoundingClientRect();
-        const blocks = Array.from(screen.querySelectorAll(".flow .part"));
-        blocks.forEach((node, i) => {
-          const r = node.getBoundingClientRect();
-          const overflow =
-            r.left < bounds.left - 1 ||
-            r.right > bounds.right + 1 ||
-            r.top < bounds.top - 1 ||
-            r.bottom > bounds.bottom + 1 ||
-            node.scrollHeight > node.clientHeight + 2 ||
-            [
-              node,
-              ...node.querySelectorAll(
-                "input, .figure, .recent, .bankbottom,.recipient strong",
-              ),
-            ].some(
-              (el) => el.clientWidth && el.scrollWidth > el.clientWidth + 2,
-            );
-          const overlap = blocks.slice(0, i).some((other) => {
-            const q = other.getBoundingClientRect();
-            return (
-              Math.min(r.right, q.right) > Math.max(r.left, q.left) + 1 &&
-              Math.min(r.bottom, q.bottom) > Math.max(r.top, q.top) + 1
-            );
-          });
-          if (overflow || overlap)
-            found.push({
-              part: node.dataset.k,
-              width,
-              reason: overflow ? "overflows" : "overlaps",
-            });
-        });
-      }
-      report((p) => (JSON.stringify(p) === JSON.stringify(found) ? p : found));
-    };
-    check();
-    document.fonts.ready.then(check);
-    return () => {
-      live = false;
-    };
-  }, [b, dark, moving?.order]);
   const watchIssue = problems[0];
+  const showIssue = () => {
+    switchWidth(watchIssue.width);
+    focus(watchIssue.part);
+    setTab("Style");
+  };
   const widthSwitch = (
-    <div className="width-switch" aria-label="Screen width">
-      {[
-        [816, Monitor, "Desktop"],
-        [390, Smartphone, "Phone"],
-      ].map(([width, icon, label]) => (
-        <B
-          key={width}
-          i={icon}
-          aria-pressed={pageWidth === width}
-          label={label + " · " + width + " px"}
-          onClick={() => switchWidth(width)}
-        >
-          {label}
-        </B>
-      ))}
-    </div>
+    <Segmented
+      className="width-switch"
+      label="Screen width"
+      value={pageWidth}
+      onChange={switchWidth}
+      options={[
+        {
+          value: 816,
+          icon: Monitor,
+          text: "Desktop",
+          title: "Desktop · 816 px",
+        },
+        {
+          value: 390,
+          icon: Smartphone,
+          text: "Phone",
+          title: "Phone · 390 px",
+        },
+      ]}
+    />
   );
   const layoutPane = (
     <div className="arrange">
@@ -1871,7 +2061,7 @@ function App({ host, initial, root, focused, startDark = false }) {
           <span>{pageWidth} px</span>
         )}
       </div>
-      <div className="layers">
+      <div className="layers" ref={layers}>
         {nodesFor(visual).map((k, index) => (
           <div
             key={k}
@@ -1918,32 +2108,24 @@ function App({ host, initial, root, focused, startDark = false }) {
       </div>
       <div className="movenote">
         {part === "send"
-          ? "Send stays after the fields. You can still change its style and motion."
-          : "Drag a block here or on the screen. Send stays last."}
+          ? "Send always comes last."
+          : "Drag to reorder, here or on the screen."}
       </div>
       <div className="layoutoptions">
         <div className="layouth">
           <label>Desktop</label>
-          <div className="switchgroup">
-            {[
-              [2, Columns2, "Columns"],
-              [1, Rows2, "Stack"],
-            ].map(([n, icon, title]) => (
-              <B
-                i={icon}
-                size={15}
-                key={n}
-                aria-pressed={b.layout.columns === n}
-                onClick={() => {
-                  if (n !== b.layout.columns)
-                    patch((a) => (a.layout.columns = n));
-                  switchWidth(816);
-                }}
-              >
-                {title}
-              </B>
-            ))}
-          </div>
+          <Segmented
+            label="Desktop layout"
+            value={b.layout.columns}
+            onChange={(n) => {
+              if (n !== b.layout.columns) patch((a) => (a.layout.columns = n));
+              switchWidth(816);
+            }}
+            options={[
+              { value: 2, icon: Columns2, text: "Columns" },
+              { value: 1, icon: Rows2, text: "Stack" },
+            ]}
+          />
         </div>
         <Slider
           id="gap"
@@ -1955,39 +2137,76 @@ function App({ host, initial, root, focused, startDark = false }) {
         />
       </div>
       {mobile && widthSwitch}
-      <div
-        className={"checks" + (problems.length ? " issue" : "")}
-        aria-live="polite"
-      >
-        {problems.length ? (
-          <>
-            {ic(TriangleAlert, 16)}
-            <button
-              onClick={() => {
-                switchWidth(problems[0].width);
-                focus(problems[0].part);
-                setTab("Style");
-              }}
-            >
-              {parts[problems[0].part]} {problems[0].reason} at{" "}
-              {problems[0].width}px. Adjust style ↗
-            </button>
-          </>
-        ) : (
-          <>
-            {ic(CheckCircle2, 16)}
-            <span>Fits at 390 and 816 px</span>
-          </>
-        )}
-      </div>
     </div>
   );
   layout(() => {
     if (panelOn && panel.current)
       panel.current.querySelector(".inspectscroll").scrollTop = 0;
-  }, [tab, panelOn, part, textLayer, repeat?.src]);
-  const [shx, shy] = [G.r, G.y + (G.t - G.y) / 2],
-    endX = W - rail.width - 20;
+  }, [tab, full, panelOn, part, textLayer, repeat?.src]);
+  useReorder(layers, "data-layer", tab === "Layout" ? order.join() : undefined);
+  const frameBox = {
+    left: G.x - 4,
+    top: G.y - 4,
+    width: G.r - G.x + 8,
+    height: G.t - G.y + 8,
+  };
+  const wireY = G.y + (G.t - G.y) / 2,
+    endX = W - railWidth - (snug ? 10 : 20),
+    endY = railTop + railHeight / 2;
+  // A part at the screen's edge connects directly. From further in, the wire
+  // runs behind the screen, so it never crosses what is being edited.
+  const atEdge = G.X + G.w / 2 - G.r < 60;
+  const wire = edit &&
+    !orig &&
+    geometry &&
+    panelOn &&
+    !mobile &&
+    !moving &&
+    railHeight > 0 &&
+    G.X + G.w / 2 < endX - 24 && (
+      <svg
+        className={"wire" + (atEdge ? " over" : "")}
+        width={W}
+        height={H}
+        aria-hidden="true"
+      >
+        <path
+          d={`M ${G.r + 4} ${wireY} C ${G.r + (endX - G.r) * 0.5} ${wireY} ${endX - (endX - G.r) * 0.4} ${endY} ${endX} ${endY}`}
+        />
+        <circle cx={endX} cy={endY} r={3.5} />
+      </svg>
+    );
+  const sendable =
+    !b.form.paid &&
+    +b.form.text > 0 &&
+    +b.form.text <= (b.form.account ? 2480 : 8420) * usd[b.form.cur][1];
+  const repeatOwner =
+    repeat && contacts[transfers.find((t) => t.id === repeat.id).who][0];
+  // The part one step further in: the avatar inside a row, or a block's text.
+  const innerPart = repeat
+    ? repeat.src === "recent-row"
+      ? { icon: UserRound, text: "Avatar", src: "recent-avatar" }
+      : { icon: Rows2, text: "Row", src: "recent-row" }
+    : !textLayer &&
+      textNodes[part] &&
+      (part !== "send" || sendable) && {
+        icon: TypeIcon,
+        text: textNodes[part].title,
+      };
+  const inner = innerPart && (
+    <B
+      i={innerPart.icon}
+      size={16}
+      onClick={() =>
+        repeat
+          ? link({ ...repeat, src: innerPart.src })
+          : focus(part, null, textNodes[part])
+      }
+    >
+      {innerPart.text}
+      {ic(ChevronRight, 15)}
+    </B>
+  );
   const modes = (
     <div className="pod modes">
       <B
@@ -2025,18 +2244,18 @@ function App({ host, initial, root, focused, startDark = false }) {
         (moving ? " moving" : "")
       }
       data-mode={mode}
+      data-dragging={dragging || undefined}
     >
       <div
         className="grid"
         style={{ backgroundPosition: offset[0] + "px " + offset[1] + "px" }}
       />
-      <div inert aria-hidden="true" ref={measures} className="probes">
-        {[390, 816].map((width) => (
-          <div key={width} style={{ width, position: "relative" }}>
-            <Card board={visual} width={width} dark={dark} />
-          </div>
-        ))}
-      </div>
+      <FitChecks
+        board={visual}
+        dark={dark}
+        dragging={dragging}
+        report={report}
+      />
       <header>
         <div data-menu="" className="pod project">
           <B
@@ -2179,15 +2398,13 @@ function App({ host, initial, root, focused, startDark = false }) {
               a = offset;
             e.currentTarget.setPointerCapture(e.pointerId);
             e.currentTarget.onpointermove = (ev) =>
-              shift([
-                clamp(a[0] + ev.clientX - x, -W * 0.28, W * 0.28),
-                clamp(a[1] + ev.clientY - y, -H * 0.32, H * 0.32),
-              ]);
+              panTo(a[0] + ev.clientX - x, a[1] + ev.clientY - y);
             e.currentTarget.onlostpointercapture = () => {
               e.currentTarget.onpointermove = null;
             };
           }}
         >
+          {wire}
           <div
             className="object"
             data-canvas-item-id="matter"
@@ -2199,8 +2416,8 @@ function App({ host, initial, root, focused, startDark = false }) {
               width: pageWidth,
               "--phone-scale": Math.min(1, (W - 16) / pageWidth),
               left: G.X,
-              top: G.Y,
-              transform: "translate(-50%,-50%) scale(" + G.factor + ")",
+              top: G.top,
+              transform: "translateX(-50%) scale(" + G.factor + ")",
             }}
           >
             <Card
@@ -2210,18 +2427,10 @@ function App({ host, initial, root, focused, startDark = false }) {
               part={part}
               original={orig}
               dark={dark}
-              select={focus}
               repeat={repeat}
               textLayer={textLayer}
-              setForm={form}
-              openForm={modalForm}
-              onPin={pinAt}
-              viewNote={(i) => {
-                place({ ...b.pins[i], index: i });
-                open("viewnote");
-              }}
               forced={forced}
-              animate={playMotion}
+              {...cardOn}
             />
           </div>
           {!mobile && (
@@ -2229,7 +2438,7 @@ function App({ host, initial, root, focused, startDark = false }) {
               className="canvaslabel"
               style={{
                 left: G.X - G.w / 2,
-                top: G.Y - G.h / 2 - 39,
+                top: G.top - 39,
                 width: G.w,
               }}
             >
@@ -2254,18 +2463,20 @@ function App({ host, initial, root, focused, startDark = false }) {
           {edit && !orig && geometry && (
             <>
               <div
+                ref={frameRef}
+                aria-hidden="true"
+                className={"selection-frame" + (repeat ? " repeated" : "")}
+                style={frameBox}
+              />
+              <div
                 className={
-                  "outline" +
+                  "selection" +
                   (repeat ? " repeat-outline" : "") +
                   (repeat?.src === "recent-avatar" ? " small-part" : "")
                 }
-                style={{
-                  left: G.x - 4,
-                  top: G.y - 4,
-                  width: G.r - G.x + 8,
-                  height: G.t - G.y + 8,
-                }}
+                style={frameBox}
               >
+                {!mobile && atEdge && <span className="port" />}
                 {repeat && (
                   <RepeatHandles
                     target={repeat}
@@ -2310,34 +2521,10 @@ function App({ host, initial, root, focused, startDark = false }) {
                     <span className="corner se" />
                   </>
                 )}
-                {sliding && <span className="measurement">{s.radius} px</span>}
+                {sliding && (
+                  <span className="measurement">Corner {s.radius}</span>
+                )}
               </div>
-              {panelOn && !mobile && !moving && shx < endX - 44 && (
-                <svg className="wire" width={W} height={H}>
-                  <path
-                    d={
-                      "M " +
-                      (shx + 4) +
-                      " " +
-                      shy +
-                      " C " +
-                      (shx + (endX - shx) * 0.47) +
-                      " " +
-                      shy +
-                      " " +
-                      (endX - (endX - shx) * 0.37) +
-                      " " +
-                      H / 2 +
-                      " " +
-                      endX +
-                      " " +
-                      H / 2
-                    }
-                  />
-                  <circle cx={shx + 4} cy={shy} r={3.5} />
-                  <circle cx={endX} cy={H / 2} r={3.5} />
-                </svg>
-              )}
             </>
           )}
         </div>
@@ -2381,9 +2568,12 @@ function App({ host, initial, root, focused, startDark = false }) {
         <aside
           ref={panel}
           className="inspector full-rail"
-          style={{ "--rail-width": rail.width + "px" }}
+          style={{
+            "--rail-width": railWidth + "px",
+            top: mobile ? undefined : railTop,
+          }}
         >
-          {!mobile && (
+          {!mobile && !snug && (
             <div
               {...rail.handleProps}
               aria-label="Resize inspector panel"
@@ -2422,127 +2612,56 @@ function App({ host, initial, root, focused, startDark = false }) {
               />
             </div>
           </div>
-          <div className="rail-tabs tabs">
-            {["Design", "Layout", "Tune"].map((t) => (
-              <B
-                key={t}
-                aria-pressed={
-                  tab === t ||
-                  (t === "Tune" && ["Style", "Motion"].includes(tab))
-                }
-                className={
-                  tab === t ||
-                  (t === "Tune" && ["Style", "Motion"].includes(tab))
-                    ? "current"
-                    : ""
-                }
-                onClick={() => {
-                  if (t !== "Design") setTextLayer(null);
-                  if (t === "Layout") link(null);
-                  setTab(t === "Tune" ? "Style" : t);
-                }}
-              >
-                {t}
-              </B>
-            ))}
-          </div>
-          <div
-            className={
-              "inspectscroll" + (tab === "Design" ? " full-scroll" : "")
-            }
-          >
-            {!repeat && ["Style", "Motion"].includes(tab) && (
-              <div className="tabs">
-                {["Style", "Motion"].map((t) => (
-                  <B
-                    key={t}
-                    onClick={() => setTab(t)}
-                    className={tab === t ? "current" : ""}
-                  >
-                    {t}
-                  </B>
-                ))}
-              </div>
-            )}
-            {tab !== "Layout" && watchIssue && (
-              <div className="warning" role="status">
-                {ic(TriangleAlert, 17)}
-                <span>
-                  {parts[watchIssue.part]} {watchIssue.reason} at{" "}
-                  {watchIssue.width}px.
-                </span>
-                <B onClick={() => switchWidth(watchIssue.width)}>Show</B>
-              </div>
-            )}
+          <Segmented
+            className="rail-tabs"
+            label="Controls"
+            value={tab}
+            onChange={(t) => {
+              if (t !== "Style") {
+                setTextLayer(null);
+                link(null);
+              }
+              setTab(t);
+            }}
+            options={["Layout", "Style", "Motion"]
+              .filter((t) => t !== "Motion" || part !== "card")
+              .map((t) => ({ value: t, text: t }))}
+          />
+          <div className={"inspectscroll" + (full ? " full-scroll" : "")}>
             {repeat && (
-              <div className="scope-bar repeat-pane">
-                <div className="tabs" role="group" aria-label="Change scope">
-                  {[
-                    [true, "All " + transfers.length],
-                    [false, "Only this one"],
-                  ].map(([all, label]) => (
-                    <B
-                      key={label}
-                      aria-pressed={repeat.all === all}
-                      className={repeat.all === all ? "current" : ""}
-                      onClick={() => link({ ...repeat, all })}
-                    >
-                      {label}
-                    </B>
-                  ))}
-                </div>
-                <div className="repeat-info" role="status">
-                  {ic(repeat.all ? Link2 : MousePointer2, 16)}
+              <div className="scope-bar">
+                <Segmented
+                  label="Change scope"
+                  value={repeat.all}
+                  onChange={(all) => link({ ...repeat, all })}
+                  options={[
+                    {
+                      value: true,
+                      icon: Link2,
+                      text: "All " + transfers.length,
+                    },
+                    { value: false, text: "Only this one" },
+                  ]}
+                />
+                <span className="sr-only" role="status">
                   {repeat.all
                     ? "All " + transfers.length + " change together"
-                    : "Only " +
-                      contacts[
-                        transfers.find((t) => t.id === repeat.id).who
-                      ][0] +
-                      " changes"}
-                </div>
+                    : "Only " + repeatOwner + " changes"}
+                </span>
               </div>
             )}
-            {tab === "Design" ? (
+            {full ? (
               <>
-                {((textNodes[part] &&
-                  (part !== "send" ||
-                    (!b.form.paid &&
-                      +b.form.text > 0 &&
-                      +b.form.text <=
-                        (b.form.account === 0 ? 8420 : 2480) *
-                          usd[b.form.cur][1]))) ||
-                  repeat) && (
-                  <div className="layer-entry">
-                    {repeat ? (
-                      <B
-                        i={repeat.src === "recent-row" ? UserRound : Rows2}
-                        onClick={() =>
-                          link({
-                            ...repeat,
-                            src:
-                              repeat.src === "recent-row"
-                                ? "recent-avatar"
-                                : "recent-row",
-                          })
-                        }
-                      >
-                        {repeat.src === "recent-row" ? "Avatar" : "Row"}
-                      </B>
-                    ) : textLayer ? (
-                      <B i={ArrowLeft} onClick={() => focus(part)}>
-                        {parts[part]}
-                      </B>
-                    ) : (
-                      <B
-                        i={TypeIcon}
-                        onClick={() => focus(part, null, textNodes[part])}
-                      >
-                        {textNodes[part].title}
-                      </B>
-                    )}
-                  </div>
-                )}
+                <div className="drill back">
+                  <B
+                    i={ArrowLeft}
+                    size={16}
+                    onClick={() => (textLayer ? focus(part) : showAll(false))}
+                  >
+                    {textLayer ? parts[part] : "Main controls"}
+                  </B>
+                  {inner}
+                </div>
                 <FullInspector
                   key={[
                     b.id,
@@ -2555,6 +2674,8 @@ function App({ host, initial, root, focused, startDark = false }) {
                   node={nodeFor(b, part, repeat, textLayer, heading)}
                   variables={b.variables}
                   zoom={G.factor}
+                  dragging={dragging && !scrubbing}
+                  onScrub={setScrubbing}
                   dark={dark}
                   forced={forced}
                   force={force}
@@ -2575,135 +2696,9 @@ function App({ host, initial, root, focused, startDark = false }) {
                   }
                 />
               </>
-            ) : repeat ? (
-              <div className="repeat-pane">
-                <div className="sliders">
-                  {Object.entries(sources[repeat.src].fields).map(
-                    ([key, field]) => (
-                      <Slider
-                        key={repeat.src + repeat.id + key}
-                        id={key}
-                        label={field.label}
-                        min={field.min}
-                        max={field.max}
-                        value={readField(b, repeat, key)}
-                        change={(v) => changeRepeat(key, v)}
-                        finish={finish}
-                      />
-                    ),
-                  )}
-                </div>
-                <div className="checks">
-                  {!problems.length && (
-                    <>
-                      {ic(CheckCircle2, 16)}
-                      <span>Fits at 390 and 816 px</span>
-                    </>
-                  )}
-                </div>
-                <div className="repeat-nav">
-                  <B
-                    i={ArrowLeft}
-                    onClick={() => {
-                      focus("activity");
-                      setTab("Layout");
-                    }}
-                  >
-                    Recent transfers
-                  </B>
-                  <B
-                    i={repeat.src === "recent-row" ? UserRound : Rows2}
-                    onClick={() =>
-                      link({
-                        ...repeat,
-                        src:
-                          repeat.src === "recent-row"
-                            ? "recent-avatar"
-                            : "recent-row",
-                      })
-                    }
-                  >
-                    {repeat.src === "recent-row" ? "Avatar" : "Row"}
-                  </B>
-                </div>
-              </div>
             ) : tab === "Layout" ? (
               layoutPane
-            ) : tab === "Style" ? (
-              <>
-                <div className="fillrow">
-                  <span>Fill</span>
-                  <button
-                    className="hex"
-                    onClick={() =>
-                      panel.current.querySelector(".custom").click()
-                    }
-                  >
-                    {s.fill}
-                  </button>
-                </div>
-                <div className="palette">
-                  {bg.map((x) => (
-                    <button
-                      key={x}
-                      aria-pressed={x === s.fill}
-                      aria-label={"Fill " + x}
-                      style={{ "--swatch": x }}
-                      onClick={() => adjust("fill", x, true)}
-                    >
-                      <span>{x === s.fill && ic(Check, 15)}</span>
-                    </button>
-                  ))}
-                  <label className="picker" title="Custom color">
-                    <input
-                      className="custom"
-                      aria-label="Custom fill"
-                      type="color"
-                      value={s.fill}
-                      onChange={(e) => {
-                        adjust("fill", e.target.value.toUpperCase());
-                        finish();
-                      }}
-                    />
-                  </label>
-                </div>
-                <div className="sliders">
-                  {slider("radius", ranges[part][0])}
-                  {slider("pad", ranges[part][1])}
-                  {slider("font", ranges[part][2])}
-                  {advanced && (
-                    <>
-                      {slider("opacity", [30, 100])}
-                      {slider("shadow", [0, 80])}
-                    </>
-                  )}
-                </div>
-                <B
-                  i={advanced ? ChevronUp : ChevronDown}
-                  size={14}
-                  onClick={() => more(!advanced)}
-                  className="more"
-                >
-                  {advanced ? "Fewer controls" : "More controls"}
-                </B>
-                {tokenParts.includes(part) && (
-                  <div className="binding">
-                    <button
-                      onClick={() => open("scope")}
-                      className="scope"
-                      title="Link the corner radius across three parts"
-                    >
-                      {ic(Link2, 16)}
-                      <span>
-                        <b>{b.shared ? "Shared token" : "This component"}</b>
-                        <code>--radius-control</code>
-                      </span>
-                      {ic(ChevronRight, 16)}
-                    </button>
-                  </div>
-                )}
-              </>
-            ) : (
+            ) : tab === "Motion" ? (
               <>
                 <div className="fillrow">
                   <span>Spring return</span>
@@ -2728,6 +2723,111 @@ function App({ host, initial, root, focused, startDark = false }) {
                 </B>
                 <p className="hint">Plays the movement only. No action runs.</p>
               </>
+            ) : (
+              <>
+                {repeat ? (
+                  <div className="sliders">
+                    {Object.entries(sources[repeat.src].fields).map(
+                      ([key, field]) => (
+                        <Slider
+                          key={repeat.src + repeat.id + key}
+                          id={key}
+                          label={field.label}
+                          min={field.min}
+                          max={field.max}
+                          value={readField(b, repeat, key)}
+                          change={(v) => changeRepeat(key, v)}
+                          finish={finish}
+                        />
+                      ),
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="fillrow">
+                      <span>Fill</span>
+                      <button
+                        className="hex"
+                        onClick={() =>
+                          panel.current.querySelector(".custom").click()
+                        }
+                      >
+                        {s.fill}
+                      </button>
+                    </div>
+                    <div className="palette">
+                      {bg.map((x) => (
+                        <button
+                          key={x}
+                          aria-pressed={x === s.fill}
+                          aria-label={"Fill " + x}
+                          style={{ "--swatch": x }}
+                          onClick={() => adjust("fill", x, true)}
+                        >
+                          <span>{x === s.fill && ic(Check, 15)}</span>
+                        </button>
+                      ))}
+                      <label className="picker" title="Custom color">
+                        <input
+                          className="custom"
+                          aria-label="Custom fill"
+                          type="color"
+                          value={s.fill}
+                          onChange={(e) => {
+                            adjust("fill", e.target.value.toUpperCase());
+                            finish();
+                          }}
+                        />
+                      </label>
+                    </div>
+                    <div className="sliders">
+                      {slider("radius", ranges[part][0])}
+                      {slider("pad", ranges[part][1])}
+                      {slider("font", ranges[part][2])}
+                      {slider("opacity", [30, 100])}
+                      {slider("shadow", [0, 80])}
+                    </div>
+                  </>
+                )}
+                <div className="drill">
+                  {!repeat && tokenParts.includes(part) && (
+                    <B
+                      i={Link2}
+                      size={16}
+                      className="scope"
+                      onClick={() => open("scope")}
+                      aria-label={
+                        "Corner token, " +
+                        (b.shared ? "shared token" : "this component")
+                      }
+                    >
+                      Corner token
+                      <small>
+                        {b.shared ? "Shared token" : "This component"}
+                      </small>
+                      {ic(ChevronRight, 15)}
+                    </B>
+                  )}
+                  {repeat && (
+                    <B
+                      i={ArrowLeft}
+                      size={16}
+                      onClick={() => focus("activity")}
+                    >
+                      Recent transfers
+                    </B>
+                  )}
+                  {inner}
+                  <B
+                    i={SlidersHorizontal}
+                    size={16}
+                    onClick={() => showAll(true)}
+                  >
+                    All properties
+                    {ic(ChevronRight, 15)}
+                  </B>
+                </div>
+              </>
             )}
             {mobile && (
               <div className="mobilemore">
@@ -2744,19 +2844,20 @@ function App({ host, initial, root, focused, startDark = false }) {
             )}
           </div>
           <div className="under">
-            {tab === "Design" && (
-              <div className="rail-fit">
-                {watchIssue ? (
-                  <>
-                    {ic(TriangleAlert, 15)}
-                    {parts[watchIssue.part]} {watchIssue.reason} at{" "}
-                    {watchIssue.width}px
-                  </>
-                ) : (
-                  <>{ic(CheckCircle2, 15)} Fits at 390 and 816 px</>
-                )}
-              </div>
-            )}
+            <div
+              className={"rail-fit" + (watchIssue ? " issue" : "")}
+              role="status"
+            >
+              {ic(watchIssue ? TriangleAlert : CheckCircle2, 16)}
+              {watchIssue ? (
+                <button type="button" onClick={showIssue}>
+                  {parts[watchIssue.part]} {watchIssue.reason} at{" "}
+                  {watchIssue.width}px
+                </button>
+              ) : (
+                "Fits at 390 and 816 px"
+              )}
+            </div>
             <B
               label="Hold original (O)"
               i={SquareSplitHorizontal}
@@ -2773,15 +2874,14 @@ function App({ host, initial, root, focused, startDark = false }) {
           <B
             i={Minus}
             label="Zoom out"
-            disabled={zoom <= 0.6}
-            onClick={() => scale(Math.max(0.6, zoom - 0.1))}
+            disabled={zoom <= 0.5}
+            onClick={() => zoomBy(1 / 1.15)}
           />
           <B
             className="percentage"
             label="Reset zoom and position (0)"
             onClick={() => {
-              scale(1);
-              shift([0, 0]);
+              fitView();
             }}
           >
             {Math.round(zoom * 100)}%
@@ -2789,16 +2889,15 @@ function App({ host, initial, root, focused, startDark = false }) {
           <B
             i={Plus}
             label="Zoom in"
-            disabled={zoom >= 1.55}
-            onClick={() => scale(Math.min(1.6, zoom + 0.1))}
+            disabled={zoom >= 3}
+            onClick={() => zoomBy(1.15)}
           />
           <i />
           <B
             i={Focus}
             label="Fit to view"
             onClick={() => {
-              scale(1);
-              shift([0, 0]);
+              fitView();
             }}
           />
         </div>
@@ -3147,7 +3246,7 @@ function App({ host, initial, root, focused, startDark = false }) {
                 {[
                   ["Layout", "person", "Let me rearrange the transfer form."],
                   ["Motion", "send", "I want to tune the feel of Send."],
-                  ["Design", "wallet", "Let me restyle the balance card."],
+                  ["Style", "wallet", "Let me restyle the balance card."],
                 ].map(([t, k, prompt]) => (
                   <button
                     type="button"
@@ -3157,8 +3256,7 @@ function App({ host, initial, root, focused, startDark = false }) {
                       choose("edit");
                       focus(k);
                       setTab(t);
-                      scale(1);
-                      shift([0, 0]);
+                      fitView();
                       show("");
                     }}
                   >
@@ -3258,8 +3356,7 @@ function App({ host, initial, root, focused, startDark = false }) {
                       theme(false);
                       setTab(startingTab);
                       setDevice(null);
-                      scale(1);
-                      shift([0, 0]);
+                      fitView();
                       show("");
                     }}
                   >

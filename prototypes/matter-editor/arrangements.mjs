@@ -79,7 +79,7 @@ const baseUrl = `http://127.0.0.1:${Number(process.env.PORT || 3172)}/`;
           }
           if (root.querySelector("input").value !== "250.00")
             throw Error("amount lost " + actual);
-          if (document.querySelector(".checks.issue"))
+          if (document.querySelector(".rail-fit.issue"))
             throw Error("unexpected warning " + actual);
           count++;
         }

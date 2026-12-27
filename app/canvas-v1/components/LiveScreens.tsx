@@ -9,18 +9,18 @@ import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { capturablePaths, needsRouteValues } from "@/lib/repo/capture-paths";
 import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
 import { useCanvas } from "@/lib/canvas/canvas-context";
-import { liveRoute, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
+import { liveRoute, screenLaunch, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
 import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
 
 const Editor = dynamic(() => import("@/app/cloud/Account").then((m) => m.Account));
-type Launch = { sessionId?: string; initialRoute?: string; initialIntent?: string; initialCompare?: boolean };
+type Launch = { sessionId?: string; initialRoute?: string; legacyCapture?: true; initialIntent?: string; initialCompare?: boolean };
 type Recent = { sessionId: string; intent: string };
 type ArrangeAction = { action: "arrange"; change: LayoutChange } | { action: "undo" | "redo" };
 type Bridge = {
   projectId: string;
   name: string;
   checking: boolean;
-  route?: string;
+  screen: ReturnType<typeof screenLaunch>;
   recent: Recent[];
   latest?: CloudResponse;
   layoutBusy: boolean;
@@ -72,7 +72,7 @@ function BridgeProvider({ id, name, token, children }: { id: string; name: strin
   );
   const initialFocus = useRef(Boolean(canvasKey));
   const selected = state.items.find((item) => item.id === state.selection.activeItemId);
-  const route = screenRoute(selected);
+  const screen = screenLaunch(selected);
   const request = useCallback(
     async (body: object, signal?: AbortSignal) =>
       fetch("/api/cloud", {
@@ -215,7 +215,7 @@ function BridgeProvider({ id, name, token, children }: { id: string; name: strin
         arrange,
         layoutBusy,
         layoutError,
-        route,
+        screen,
         recent,
         focus,
         start(request) {
@@ -261,7 +261,7 @@ export function LiveCanvasStart({ children, localHint }: { children: ReactNode; 
   );
 }
 
-export function RedesignScreen({ route }: { route?: string }) {
+export function RedesignScreen({ route, legacyCapture }: { route?: string; legacyCapture?: true }) {
   const live = useContext(Context);
   if (!live || !route) return null;
   return (
@@ -271,7 +271,7 @@ export function RedesignScreen({ route }: { route?: string }) {
       data-testid="redesign-selected-screen"
       onClick={(event) => {
         event.stopPropagation();
-        live.start({ initialRoute: route, initialIntent: "Redesign " + route });
+        live.start({ initialRoute: route, legacyCapture, initialIntent: "Redesign " + route });
       }}
     >
       <PanelsTopLeft size={14} />
@@ -404,12 +404,13 @@ export function ScreenMenu() {
             data-testid="canvas-live-new"
             onClick={() =>
               live.start({
-                initialRoute: live.route,
-                initialIntent: live.route ? "Redesign " + live.route : "Redesign this screen",
+                initialRoute: live.screen?.route,
+                legacyCapture: live.screen?.legacyCapture,
+                initialIntent: live.screen ? "Redesign " + live.screen.route : "Redesign this screen",
               })
             }
           >
-            Redesign {live.route || "a screen"}
+            Redesign {live.screen?.route || "a screen"}
           </button>
           <OpenPath projectId={live.projectId} start={live.start} />
           {live.latest?.previews?.length ? (

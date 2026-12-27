@@ -26,7 +26,7 @@ export function liveRoute(kind: LiveEntry, input: string) {
   return value;
 }
 
-/** Never navigate to an imported URL. Only use a local, application-relative path. */
+/** Never navigate to an imported URL. Only use a validated local path. */
 export function screenRoute(item?: CanvasItem) {
   if (!item) return;
   let route: string | undefined;
@@ -45,6 +45,15 @@ export function screenRoute(item?: CanvasItem) {
   }
   if (item.kind === "artboard") route = item.captureSourceRoute;
   if (route) return liveRoute("screen", route);
+}
+
+// A public pathname on a pre-route capture may include the server mount.
+// Keep that provenance through launch without sending the URL or its query.
+export function screenLaunch(item?: CanvasItem) {
+  const route = screenRoute(item);
+  if (!route) return;
+  const legacy = item?.kind === "reference" && item.captureSourceRoute === undefined && item.sourceUrl;
+  return { route, ...(legacy ? { legacyCapture: true as const } : {}) };
 }
 
 // Only layout belongs here. Keep private captures, edits and approval in the

@@ -81,6 +81,7 @@ const schema = z.discriminatedUnion("action", [
     taskId: id,
     intent: text,
     route,
+    legacyCapture: z.literal(true).optional(),
     explicit: z.boolean().optional(),
     visual: z.boolean().optional(),
   }),

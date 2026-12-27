@@ -8,7 +8,7 @@ import { prepareScene } from "./scene";
 import { staticEntry, staticPreview } from "./static";
 import { sharedImports } from "./shared";
 
-export type LaunchPlan = { command: string; install: string; digest: string; editablePaths?: string[]; fixedFrame?: true };
+export type LaunchPlan = { command: string; install: string; digest: string; basePath?: string; editablePaths?: string[]; fixedFrame?: true };
 export const port = 4137;
 export const installArgs = [
   "ci",
@@ -320,14 +320,12 @@ export function previewRuntime(files: RenderInput["files"], rootPath: string, ro
   // Keep the session and capture app-relative. Only the server URL needs the mount point.
   if (!route.startsWith("/") || route.startsWith("//")) throw new CloudError("Choose a local app route.");
   const app = prepare(files, rootPath);
-  // Screens captured before app-relative routes were stored still include the base.
-  const mounted = app.basePath && (route === app.basePath || route.startsWith(app.basePath + "/"));
-  return { kind: "app" as const, ...app, route: mounted ? route : app.basePath + route };
+  return { kind: "app" as const, ...app, route: app.basePath + route };
 }
 
 export function preparePlan(files: RenderInput["files"], rootPath: string, route = "/"): LaunchPlan {
   const runtime = previewRuntime(files, rootPath, route);
   if (runtime.kind === "scene") return { ...runtime.plan, editablePaths: runtime.scene.paths };
   if (runtime.kind === "static") return { ...runtime.plan, editablePaths: [runtime.path] };
-  return runtime.plan;
+  return runtime.basePath ? { ...runtime.plan, basePath: runtime.basePath } : runtime.plan;
 }

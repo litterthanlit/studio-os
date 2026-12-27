@@ -7,6 +7,7 @@ export type EditorProps = {
   sessionId?: string;
   token?: string;
   initialRoute?: string;
+  legacyCapture?: true;
   initialCompare?: boolean;
   initialIntent?: string;
   onExit?: () => void;
@@ -68,10 +69,11 @@ export async function savedPicture(token: string | undefined, projectId: string,
 
 // Never replay a mutation on top of a newly read revision. A late poll can't
 // replace a response from an edit, even if the request completes out of order.
-export function useCloudSession({ projectId, sessionId, token, initialRoute, initialIntent, onExit, onSession }: EditorProps) {
+export function useCloudSession({ projectId, sessionId, token, initialRoute, legacyCapture, initialIntent, onExit, onSession }: EditorProps) {
   // Pin opening context for this mount. Canvas updates must never start new work.
   const [opening] = useState(() => ({
     route: initialRoute,
+    legacyCapture,
     intent: initialIntent?.trim() || "Explore this app",
     embedded: Boolean(onExit),
   }));
@@ -117,6 +119,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
       if (!id) task.current ||= crypto.randomUUID();
       const firstAction = action ?? (before ? { action: "status" } : id ? { action: "resume" } : {
         action: "open", taskId: task.current, explicit: true, intent: opening.intent, route: opening.route,
+        legacyCapture: opening.legacyCapture,
       });
       const saveId = firstAction.action === "capture" || firstAction.action === "tune_many"
         ? firstAction.saveId : undefined;

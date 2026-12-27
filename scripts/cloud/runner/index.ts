@@ -111,19 +111,27 @@ export const fixtureRunner: CloudRunner = {
 };
 
 // Only these fixed fixture bytes can exercise a non-root page locally.
-export async function renderPayScreen(name: App, configured: boolean, page: string) {
+export async function paymentFixture(name: App, configured: boolean) {
   const input = await loadFixture(name);
   const { files } = input;
   if (name === "vite") {
     files["index.html"] = Buffer.from(`<!doctype html><h1></h1><script type="module">
-      document.querySelector("h1").textContent = location.pathname === import.meta.env.BASE_URL + "pay" ? "Pay" : "Home"
+      const base = import.meta.env.BASE_URL
+      document.querySelector("h1").textContent = location.pathname === base + "pay" ? "Pay"
+        : location.pathname === base + "repo/pay" ? "Nested payment" : "Home"
     </script>`);
     if (configured) files["vite.config.mjs"] = Buffer.from('import { defineConfig } from "vite"; export default defineConfig({ base: "/repo/" });');
   } else {
     files["pages/pay.jsx"] = Buffer.from('export default function Pay() { return <h1>Pay</h1> }');
+    files["pages/repo/pay.jsx"] = Buffer.from('export default function Nested() { return <h1>Nested payment</h1> }');
     if (configured) files["next.config.mjs"] = Buffer.from('const config = { devIndicators: false, basePath: "/repo" }; export default config;');
   }
-  const { route } = previewRuntime(files, "", page);
+  return input;
+}
+
+export async function renderPayScreen(name: App, configured: boolean, page: string) {
+  const input = await paymentFixture(name, configured);
+  const { route } = previewRuntime(input.files, "", page);
   return renderFixture(name, { ...input, route });
 }
 

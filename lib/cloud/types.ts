@@ -209,7 +209,7 @@ export type CloudResponse = {
   sessionUrl: string;
 };
 export type CloudAction =
-  | { action: "open"; taskId: string; intent: string; route?: string; visual?: boolean; explicit?: boolean }
+  | { action: "open"; taskId: string; intent: string; route?: string; legacyCapture?: true; visual?: boolean; explicit?: boolean }
   | { action: "discover"; taskId: string; resume?: boolean; pointed?: { route?: string; pinNumber?: number } }
   | { action: "note"; text: string }
   | ({ action: "annotate"; section?: string } & PlayAnnotation)

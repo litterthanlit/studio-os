@@ -8,13 +8,15 @@ import type { Sandbox } from "@vercel/sandbox";
 import { applyEdits, editable, exactEdits } from "../../../lib/cloud/edits";
 import { preparePlan } from "../../../lib/cloud/runner";
 import { previewRuntime } from "../../../lib/cloud/runner/plan";
-import { screenRoute } from "../../../lib/cloud/canvas";
+import { screenLaunch, screenRoute } from "../../../lib/cloud/canvas";
+import { cloudSession, type CloudServices } from "../../../lib/cloud/session";
+import type { CloudRecord } from "../../../lib/cloud/store";
 import { buildCaptureReferences } from "../../../lib/repo/setup-steps";
 import { runIsolated, sanitizeFrame } from "../../../lib/cloud/runner/sandbox";
 import { capture } from "../../../lib/cloud/runner/capture.mjs";
 import { launchBrowser } from "./browser";
 import type { CloudFrame, RenderInput } from "../../../lib/cloud/types";
-import { fixtureRunner, loadFixture, renderPayScreen, sampleOptions, sampleRefinement } from "./index";
+import { fixtureRunner, loadFixture, paymentFixture, renderPayScreen, sampleOptions, sampleRefinement } from "./index";
 import { verifyWarmRunner } from "./warm";
 
 async function transport(input: RenderInput, fixture: CloudFrame) {
@@ -241,6 +243,33 @@ async function longPage(input: RenderInput) {
   }
 }
 
+// Exercise the real open → plan boundary with an in-memory session. The
+// runner must see the same app route if the owner reviews startup twice.
+async function plannedRoute(files: RenderInput["files"], launch: NonNullable<ReturnType<typeof screenLaunch>>) {
+  const link = { repoKey: "sample/checkout", baseSha: "a".repeat(40), repoId: 7, branch: "main", installationId: 1, rootPath: "" };
+  let saved: CloudRecord | undefined;
+  const services: CloudServices = {
+    projectId: "project", role: "owner", origin: "https://studio.invalid",
+    store: {
+      async read() { return { record: saved, link, preference: "manual" }; },
+      async write({ record }) { saved = structuredClone(record); },
+    },
+    source: async () => files, head: async () => link.baseSha, plan: preparePlan,
+    runner: { render: async () => { throw new Error("Cannot render before consent"); } },
+  };
+  await cloudSession(services, { action: "open", projectId: "project", taskId: "charge", intent: "Checkout",
+    ...launch });
+  const plan = async () => {
+    const { sessionId, revision } = saved!.session;
+    await cloudSession(services, { action: "plan", projectId: "project", sessionId, revision });
+    assert.equal(saved!.session.status, "consent");
+    return saved!.session.route;
+  };
+  const path = await plan();
+  assert.equal(await plan(), path);
+  return path;
+}
+
 async function basePaths() {
   const [fresh] = buildCaptureReferences([
     { path: "/pay", imageUrl: "https://images.invalid/pay.jpg", width: 1440, height: 900 },
@@ -252,14 +281,32 @@ async function basePaths() {
   const olderPage = screenRoute(older);
   assert.equal(currentPage, "/pay");
   assert.equal(olderPage, "/repo/pay");
+  assert.deepEqual(screenLaunch(older), { route: "/repo/pay", legacyCapture: true });
+  assert.deepEqual(screenLaunch({ ...older, sourceUrl: undefined, title: "/repo/pay" }), { route: "/repo/pay" });
   for (const name of ["vite", "next"] as const) {
     // Both deployments exposed /repo/pay, but only one dev server mounts /repo.
     for (const configured of [false, true]) {
       const frame = await renderPayScreen(name, configured, currentPage);
       assert(frame.targets.some(t => t.label === "Pay"), name + " must open the payment screen");
     }
-    const legacy = await renderPayScreen(name, true, olderPage);
+    const mounted = (await paymentFixture(name, true)).files;
+    // The very same pathname has different meanings depending on its origin.
+    const normalized = await plannedRoute(mounted, screenLaunch(older)!);
+    assert.equal(normalized, "/pay");
+    const legacy = await renderPayScreen(name, true, normalized);
     assert(legacy.targets.some(t => t.label === "Pay"), name + " must reopen an older payment screen");
+    const [repeated] = buildCaptureReferences([
+      { path: "/repo/pay", imageUrl: fresh.imageUrl, width: 1440, height: 900 },
+    ], "https://me.github.io/repo/");
+    const nestedPage = await plannedRoute(mounted, screenLaunch(repeated)!);
+    assert.equal(nestedPage, olderPage);
+    const repeatedFrame = await renderPayScreen(name, true, nestedPage);
+    assert(repeatedFrame.targets.some(t => t.label === "Nested payment"), name + " must keep the app's own /repo");
+    assert.equal(await plannedRoute(mounted, { route: "/repo" }), "/repo");
+    assert.equal(await plannedRoute(mounted, { route: "/repo", legacyCapture: true }), "/");
+    assert.equal(await plannedRoute(mounted, { route: "/repo/repo/pay", legacyCapture: true }), "/repo/pay");
+    assert.equal(await plannedRoute(mounted, { route: "/repository/pay", legacyCapture: true }), "/repository/pay");
+    await assert.rejects(plannedRoute(mounted, { route: "/repo/_studio/scene/halo", legacyCapture: true }), /local app route/);
     const { files } = await loadFixture(name);
     const nested = Object.fromEntries(Object.entries(files).map(([p, bytes]) => ["app/" + p, bytes]));
     const config = name === "vite" ? "vite.config.ts" : "next.config.mjs";
@@ -273,8 +320,8 @@ async function basePaths() {
       : 'module.exports = { "basePath": "/a/b" }';
     assert.equal(route(literal), "/a/b/pay");
     assert.equal(route(literal, "/"), "/a/b/");
-    assert.equal(route(literal, "/a/b"), "/a/b");
-    assert.equal(route(literal, "/a/b/pay"), "/a/b/pay");
+    assert.equal(route(literal, "/a/b"), "/a/b/a/b");
+    assert.equal(route(literal, "/a/b/pay"), "/a/b/a/b/pay");
     assert.equal(route(literal, "/a/beta/pay"), "/a/b/a/beta/pay");
     assert.equal(route('const ' + key + ' = "/repo"; export default { ' + key + ' }'), "/repo/pay");
     if (name === "vite") {

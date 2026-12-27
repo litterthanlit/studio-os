@@ -16,6 +16,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { CloudError, applyEdits, digest, editable, exactEdits, parseCloudRequest } from "./edits";
 import { captureLimit, capturedMoments, restoreMoment, saveMoment, setRuntime, setValues } from "./moments";
 import { cloudOptionSchema } from "./schema";
+import { liveRoute } from "./canvas";
 import {
   sameLink,
   type Checkpoint,
@@ -34,7 +35,7 @@ export type CloudServices = {
   origin: string;
   store: CloudStore;
   source: (link: CloudLink, route: string) => Promise<Files>;
-  plan: (files: Files, rootPath: string, route: string) => NonNullable<CloudSession["plan"]> & { editablePaths?: string[] };
+  plan: (files: Files, rootPath: string, route: string) => NonNullable<CloudSession["plan"]> & { editablePaths?: string[]; basePath?: string };
   runner: CloudRunner;
   suggestInstrument?: (files: Files, session: CloudSession) => CloudOption | null | Promise<CloudOption | null>;
   head: (link: CloudLink) => Promise<string>;
@@ -232,6 +233,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     ? structuredClone(saved)
     : {
         link,
+        ...(req.action === "open" && req.legacyCapture && !agent ? { legacyCapture: true as const } : {}),
         undo: [],
         redo: [],
         session: {
@@ -510,7 +512,17 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   }
   if (req.action === "plan") {
     const files = await services.source(link, s.route);
-    const { editablePaths, ...plan } = services.plan(files, s.rootPath, s.route);
+    const { editablePaths, basePath, ...plan } = services.plan(files, s.rootPath, s.route);
+    // Only the URL fallback on old captures includes the deployment prefix.
+    // Normalize once so replanning, rendering and approval all use the same route.
+    if (record.legacyCapture) {
+      if (basePath && (s.route === basePath || s.route.startsWith(basePath + "/"))) {
+        const relative = s.route.slice(basePath.length) || "/";
+        if (!liveRoute("screen", relative)) throw new CloudError("Choose a local app route.");
+        s.route = relative;
+      }
+      delete record.legacyCapture;
+    }
     if (s.plan?.digest !== plan.digest) {
       s.consented = false;
       if (plan.fixedFrame) s.reducedMotion = true;

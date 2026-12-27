@@ -36,7 +36,7 @@ export function lookOf(css: string, names: Iterable<string>): Look {
         continue;
       }
       const own = FIRST_CLASS.exec(selector);
-      if (!own || selector.includes(",")) return;
+      if (!own || /[^\\],/.test(selector)) return;
       name = unescape(own[1]);
       const rest = selector.slice(own[0].length);
       if (/^\s*[>+~]|^\s/.test(rest) || /^:(?:where|is)\(&/.test(rest)) return;

@@ -4,7 +4,17 @@ import { cssOf, stateCss, whyNot, type Style } from "./style";
 
 /** The JSX element that draws a part: file, component, tag and which one of those. Every copy it draws has this id. */
 export type PartId = string;
-export type Part = { name: string; tag: string; file: string; line: number; parent: PartId | null };
+export type Part = {
+  name: string;
+  tag: string;
+  file: string;
+  line: number;
+  parent: PartId | null;
+  /** Its words are written out in the code. */
+  words?: true;
+  /** Its classes are put together while the app runs, so a style can't be written there. */
+  made?: true;
+};
 export type PartEdit = { style: Style; text?: string };
 export type Edits = Record<PartId, PartEdit>;
 export type Variant = { id: string; name: string; edits: Edits };
@@ -144,7 +154,7 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
   const parts: EditorDoc["parts"] = {};
   for (const [id, p] of Object.entries(raw.parts)) {
     if (!plain(p) || typeof p.name !== "string" || typeof p.tag !== "string" || typeof p.file !== "string" || typeof p.line !== "number" || !maybe(p.parent)) return;
-    parts[id] = { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent as string | null };
+    parts[id] = { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent as string | null, ...(p.words === true ? { words: true } : {}), ...(p.made === true ? { made: true } : {}) };
   }
   const clean = (edits: unknown): Edits => {
     let next: Edits = {};

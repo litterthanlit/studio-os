@@ -137,7 +137,7 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
   const look = lookOf(styles, names);
   const usedFiles = new Set(used.map((p) => p.file));
   const known = Object.fromEntries(Object.entries(files).filter(([f]) => usedFiles.has(f) || (f.endsWith(".css") && !look.tailwind)));
-  const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent }]));
+  const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent, ...(p.copy ? { words: true } : {}), ...(look.tailwind && p.classes.how === "code" ? { made: true } : {}) }]));
   const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look }, table);
   return { doc, html: await htmlOf({ script, styles, page }) };
 }

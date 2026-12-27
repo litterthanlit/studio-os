@@ -29,7 +29,8 @@ export type FromPage =
   | { type: "at"; seq: number; path: (Spot & { box: Box })[] }
   /** A part that isn't on screen is left out. */
   | { type: "read"; seq: number; values: Record<PartId, Record<string, string>> }
-  /** Where the selected part's copies are, and how the browser draws the selected one. Comes again whenever it changes. */
-  | { type: "selected"; part: PartId; copy: number; boxes: Box[]; look: Style; text: string }
+  /** Where the selected part's copies are, and how the browser draws the selected one. Comes again whenever
+   *  it changes. `drives` is whether any words inside take their size and color from it. */
+  | { type: "selected"; part: PartId; copy: number; boxes: Box[]; look: Style; text: string; drives: { size: boolean; ink: boolean } }
   | { type: "gone"; part: PartId }
   | { type: "problem"; message: string };

@@ -14,7 +14,7 @@ import { changeFor, pathIn, type Change, type Files, type Kept, type Lost } from
 export type Serving = { url: string; close(): Promise<void> };
 const MOST = 8_000_000;
 
-export async function serveEditor(opening: Opening, page: (key: string) => string, { port = 0 } = {}): Promise<Serving> {
+export async function serveEditor(opening: Opening, page: () => string, { port = 0 } = {}): Promise<Serving> {
   const folder = realpathSync(opening.folder);
   const root = opening.root ?? "";
   const key = randomBytes(18).toString("base64url");
@@ -71,7 +71,7 @@ export async function serveEditor(opening: Opening, page: (key: string) => strin
     if (!/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(host)) return answer(403, { ok: false, why: "Not here." });
     if (request.method === "GET" && url.pathname === "/") {
       if (url.searchParams.get("key") !== key) return answer(403, { ok: false, why: "Open the address Studio printed." });
-      return void response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(page(key));
+      return void response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(page());
     }
     const name = url.pathname.slice(1);
     if (request.method !== "POST" || !Object.hasOwn(actions, name)) return answer(404, { ok: false, why: "Nothing here." });

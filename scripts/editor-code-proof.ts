@@ -11,6 +11,7 @@ import type { EditorDoc } from "../lib/editor/document";
 import type { Values } from "../lib/editor/frame";
 import type { FromPage } from "../lib/editor/page/protocol";
 import type { Checked } from "../lib/editor/check";
+import { editorPage } from "../prototypes/matter-editor/page.mjs";
 import { serveEditor } from "../lib/editor/source/serve";
 import { changedFiles } from "../lib/editor/source/rebuild";
 import { optionFor, type Change, type Kept } from "../lib/editor/source/write";
@@ -41,7 +42,7 @@ async function script() {
 }
 
 async function trip(browser: Browser, code: string, app: ReturnType<typeof copy>, file: string, ops: Op[]) {
-  const server = await serveEditor({ folder: app.folder, file, root: app.app }, (key) => `<!doctype html><body><script>${code};window.host=Editor.serverHost(${JSON.stringify(key)})</script>`);
+  const server = await serveEditor({ folder: app.folder, file, root: app.app }, () => `<!doctype html><body><script>${code};window.host=Editor.serverHost(new URLSearchParams(location.search).get("key"))</script>`);
   const page = await browser.newPage({ viewport: { width: 1000, height: 1000 } });
   await page.goto(server.url);
   await page.evaluate("window.__name = (it) => it");
@@ -176,6 +177,95 @@ async function tailwind(browser: Browser, code: string) {
   await t.close();
 }
 
+/** The same trip by hand, in the editor someone opens. */
+async function byHand(browser: Browser) {
+  const app = copy("tailwind");
+  const html = await editorPage({ entry: "code.jsx", title: "Team", connect: "'self'" });
+  const server = await serveEditor({ folder: app.folder, file: "src/Team.tsx", root: app.app }, () => html);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const problems: string[] = [];
+  page.on("pageerror", (e) => problems.push(e.message));
+  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+  await page.goto(server.url);
+  const hit = page.locator(".code-hit");
+  await hit.waitFor();
+  const inside = () => page.frames()[1];
+  await inside().getByText("Export").waitFor();
+  const point = async (selector: string) => {
+    await page.waitForTimeout(350);
+    const box = (await hit.boundingBox())!;
+    const at = await inside().locator(selector).first().evaluate((e) => (({ x, y, width, height }) => [x + width / 2, y + height / 2])(e.getBoundingClientRect()));
+    return [box.x + at[0] * (box.width / 816), box.y + at[1] * (box.width / 816)] as const;
+  };
+  const value = (selector: string, property: string) => inside().locator(selector).first().evaluate((e, p) => getComputedStyle(e).getPropertyValue(p), property);
+  const selected = async (name: RegExp) => {
+    await page.waitForFunction(([s, f]) => new RegExp(s, f).test(document.querySelector(".inshead .selector > .b")?.textContent ?? ""), [name.source, name.flags]);
+  };
+
+  // A button on a screen is that button first, and the code all of them share second.
+  await page.mouse.click(...(await point("button:has-text('Export')")));
+  await selected(/Button.*Export/);
+  assert.equal(await page.locator(".code-copy").count(), 0);
+  await page.getByRole("button", { name: "Every Button" }).click();
+  await page.locator(".code-copy").waitFor();
+  assert.equal(await page.locator(".code-copy").count(), 1, "the other button is shown to change too");
+  await page.getByRole("button", { name: "Used here" }).or(page.getByRole("button", { name: "Only this one" })).click();
+  await selected(/Button.*Export/);
+  await page.keyboard.press("Escape");
+  await selected(/^(?!.*Export)/);
+
+  await page.mouse.click(...(await point("h1")));
+  await selected(/Team/);
+  await page.getByLabel("Words", { exact: true }).fill("People");
+  const size = page.locator("#s-font");
+  const track = (await size.boundingBox())!;
+  const y = track.y + track.height / 2;
+  await page.mouse.move(track.x + track.width * 0.2, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i += 1) await page.mouse.move(track.x + track.width * (0.2 + i * 0.03), y);
+  await page.mouse.up();
+  const shown = await size.inputValue();
+  assert.ok(Number(shown) > 25);
+  assert.equal(await value("h1", "font-size"), `${shown}px`);
+  assert.equal(await inside().locator("h1").innerText(), "People");
+  await page.getByRole("button", { name: "Undo (⌘Z)" }).click();
+  await page.waitForTimeout(150);
+  assert.equal(await value("h1", "font-size"), "20px", "one drag is one step");
+  await page.getByRole("button", { name: "Redo (⇧⌘Z)" }).click();
+
+  // The full inspector edits the same document.
+  await page.getByRole("button", { name: "All properties" }).click();
+  await page.locator(".editor-inspector").waitFor();
+  await page.getByRole("button", { name: "Main controls" }).click();
+
+  // A reload brings the work back.
+  await page.waitForTimeout(100);
+  await page.reload();
+  await inside()?.getByText("Export").waitFor().catch(() => {});
+  await page.waitForFunction(() => document.querySelector(".code-hit"));
+  await page.waitForTimeout(500);
+  assert.equal(await value("h1", "font-size"), `${shown}px`);
+
+  const before = app.read("src/Team.tsx");
+  await page.keyboard.press("k");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Built with the change").waitFor({ timeout: 30_000 });
+  await dialog.getByRole("button", { name: "View code" }).click();
+  assert.match(await dialog.locator(".code-diff").innerText(), />People</);
+  assert.equal(await dialog.getByRole("button", { name: "Write to my files" }).count(), 0);
+  await dialog.getByRole("button", { name: "Approve" }).click();
+  await dialog.getByRole("button", { name: "Write to my files" }).waitFor();
+  assert.equal(app.read("src/Team.tsx"), before);
+  await dialog.getByRole("button", { name: "Write to my files" }).click();
+  await dialog.waitFor({ state: "hidden", timeout: 30_000 });
+  assert.match(app.read("src/Team.tsx"), new RegExp(`font-semibold text-\\[${shown}px\\]">People<`));
+  await page.waitForTimeout(500);
+  assert.equal(await value("h1", "font-size"), `${shown}px`, "the code says it now");
+  assert.deepEqual(problems, []);
+  await page.close();
+  await server.close();
+}
+
 async function main() {
   const browser = await chromium.launch();
   try {
@@ -184,6 +274,8 @@ async function main() {
     console.log("ok plain CSS, CSS modules, inline styles and words");
     await tailwind(browser, code);
     console.log("ok Tailwind classes, component uses and states");
+    await byHand(browser);
+    console.log("ok the editor, from a click to the file");
   } finally {
     await browser.close();
     for (const at of temporary) rmSync(at, { recursive: true, force: true });

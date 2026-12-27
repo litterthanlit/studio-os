@@ -125,6 +125,20 @@ export function start() {
     return style as Style;
   }
 
+  function drives(e: HTMLElement) {
+    const own = getComputedStyle(e);
+    const it = { size: false, ink: false };
+    const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(), left = 60; n && left && !(it.size && it.ink); n = walk.nextNode()) {
+      if (!n.nodeValue?.trim()) continue;
+      left -= 1;
+      const style = getComputedStyle(n.parentElement!);
+      it.size ||= style.fontSize === own.fontSize;
+      it.ink ||= style.color === own.color;
+    }
+    return it;
+  }
+
   /** With easing off, so a change that is still on its way isn't mistaken for a different one. */
   function read(ask: Record<string, string[]>) {
     const still = document.createElement("style");
@@ -152,7 +166,7 @@ export function start() {
     const copies = every(selected.part);
     const element = copies[Math.min(selected.copy, copies.length - 1)];
     const message: FromPage = element
-      ? { type: "selected", part: selected.part, copy: copies.indexOf(element), boxes: copies.map(boxOf), look: measure(element), text: words(element)?.data.trim() ?? "" }
+      ? { type: "selected", part: selected.part, copy: copies.indexOf(element), boxes: copies.map(boxOf), look: measure(element), text: words(element)?.data.trim() ?? "", drives: drives(element) }
       : { type: "gone", part: selected.part };
     const text = JSON.stringify(message);
     if (text !== last) (last = text), say(message);

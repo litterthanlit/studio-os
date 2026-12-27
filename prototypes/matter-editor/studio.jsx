@@ -1,3 +1,17 @@
+import { FullInspector } from "./FullInspector.jsx";
+import {
+  nodeFor,
+  editNode,
+  deepChanges,
+  deepSheet,
+  textNodes,
+  extraStyle,
+  styleVars,
+  copyChanges,
+  clearDetail,
+} from "./design-bridge.mjs";
+import { useRailResize } from "../../app/canvas-v1/hooks/useRailResize";
+import { Type as TypeIcon } from "lucide-react";
 import React, {
   useState as state,
   useRef as ref,
@@ -181,15 +195,18 @@ const initialLayout = { order: initialOrder, gap: 16, columns: 2 };
 const nodesFor = (b) => [...b.layout.order, "send"];
 const movable = (k) => initialOrder.includes(k);
 const brief = new URLSearchParams(location.search);
-const startingTab = { style: "Style", motion: "Motion", layout: "Layout" }[
-  ["style", "motion", "layout"].find((key) => key === brief.get("intent")) ||
-    "layout"
-];
+const startingTab = !brief.get("intent")
+  ? "Design"
+  : { design: "Design", style: "Design", motion: "Motion", layout: "Layout" }[
+      ["style", "motion", "layout", "design"].find(
+        (key) => key === brief.get("intent"),
+      ) || "layout"
+    ];
 const startingPart = Object.keys(parts).includes(brief.get("focus"))
   ? brief.get("focus")
   : startingTab === "Motion"
     ? "send"
-    : startingTab === "Style"
+    : brief.get("intent") === "style"
       ? "amount"
       : "person";
 const equalOrder = (a, b) => a.join(",") === b.join(",");
@@ -270,10 +287,12 @@ function singleChanges(b) {
   return result;
 }
 function changes(b) {
-  return [...singleChanges(b), ...repeatChanges(b)];
+  return [...singleChanges(b), ...repeatChanges(b), ...deepChanges(b)];
 }
 function cssText(b) {
-  return [singleCSS(b), repeatCSS(b)].filter(Boolean).join("\n\n");
+  return [singleCSS(b), repeatCSS(b), deepSheet(b)]
+    .filter(Boolean)
+    .join("\n\n");
 }
 function singleCSS(b) {
   const data = singleChanges(b).filter(
@@ -311,6 +330,14 @@ function layoutChanged(b) {
   return !equalOrder(b.layout.order, initialOrder) || b.layout.columns !== 2;
 }
 function sourceText(b) {
+  const copy = copyChanges(b);
+  if (copy.length)
+    return ["// Text changes", JSON.stringify(copy, null, 2), baseSourceText(b)]
+      .filter(Boolean)
+      .join("\n");
+  return baseSourceText(b);
+}
+function baseSourceText(b) {
   if (!layoutChanged(b)) return cssText(b);
   return (
     "// TransferLayout.js · blocks render in this order\nexport const layout = " +
@@ -477,7 +504,10 @@ function styleFor(s, k, dark) {
       : "#ffffff";
   return {
     borderRadius: s.radius,
-    padding: s.pad,
+    paddingLeft: s.pad,
+    paddingRight: s.pad,
+    paddingTop: s.pad,
+    paddingBottom: s.pad,
     fontSize: s.font,
     backgroundColor: fill,
     color: k === "wallet" ? "white" : fg,
@@ -530,9 +560,36 @@ function Card({
   animate,
   width = 816,
   repeat,
+  textLayer,
 }) {
   const frame = React.useId();
-  const sheet = original ? "" : repeatCSS(board, frame);
+  const sheet = original
+    ? ""
+    : [repeatCSS(board, frame), deepSheet(board, frame)].join("\n").trim();
+  const extra = (key, copy) => (original ? {} : extraStyle(board, key, copy));
+  function label(key, tag, cl) {
+    const Tag = tag,
+      t = textNodes[key];
+    return (
+      <Tag
+        data-node-id={t.id}
+        data-typography={key}
+        className={
+          (cl || "") +
+          (textLayer?.id === t.id && !original ? " forced-" + forced : "")
+        }
+        style={extra(t.id)}
+        onDoubleClick={(e) => {
+          if (edit) {
+            e.stopPropagation();
+            select(key, null, t);
+          }
+        }}
+      >
+        {original ? t.text : (board.deep?.[t.id]?.text ?? t.text)}
+      </Tag>
+    );
+  }
   function binding(src, id) {
     const twin =
       edit &&
@@ -540,7 +597,21 @@ function Card({
       repeat?.all &&
       repeat.src === src &&
       repeat.id !== id;
-    return { "data-src": src, "data-copy": id, "data-twin": twin || undefined };
+    return {
+      className:
+        (src === "recent-row" ? "recent" : "recent-avatar") +
+        (repeat?.src === src && (repeat.all || repeat.id === id) && !original
+          ? " forced-" + forced
+          : ""),
+      "data-src": src,
+      "data-copy": id,
+      "data-twin": twin || undefined,
+      "data-node-id":
+        repeat?.src === src && repeat.id === id && !repeat.all
+          ? src + "/" + id
+          : src,
+      style: extra(src, id),
+    };
   }
   const structure = original ? initialLayout : board.layout;
   const model = original ? base : board.style,
@@ -556,12 +627,15 @@ function Card({
     ok = amt > 0 && amt <= bal;
   const props = (k, cl) => ({
     "data-k": k,
-    style: fill(k),
+    "data-node-id": k,
+    style: { ...fill(k), ...extra(k) },
     className:
       "part " +
       cl +
       (edit && !repeat && part === k ? " chosen" : "") +
-      (part === k ? " forced-" + forced : ""),
+      (!repeat && !textLayer && !original && part === k
+        ? " forced-" + forced
+        : ""),
     onClick: (e) => {
       e.stopPropagation();
       if (pin) onPin(e, k);
@@ -634,7 +708,7 @@ function Card({
     amount: (
       <div {...props("amount", "amount")}>
         <div>
-          <label>Amount</label>
+          {label("amount", "label")}
           <div className="figure">
             <span>{usd[cur][0]}</span>
             <input
@@ -683,7 +757,7 @@ function Card({
       <div {...props("person", "recipient")}>
         <Photo who={form.who} />
         <div>
-          <label>To</label>
+          {label("person", "label")}
           <strong>{person[0]}</strong>
         </div>
         {ic(ChevronDown, 18)}
@@ -701,18 +775,20 @@ function Card({
           "Check amount"
         ) : (
           <>
-            Send {money(amt, cur)} {ic(ArrowUpRight, 20)}
+            <span>
+              {label("send", "span")} {money(amt, cur)}
+            </span>{" "}
+            {ic(ArrowUpRight, 20)}
           </>
         )}
       </div>
     ),
     activity: (
       <div {...props("activity", "activity")}>
-        <strong>Recent transfers</strong>
+        {label("activity", "strong")}
         {transfers.map(({ id, who, amount }) => (
           <button
             type="button"
-            className="recent"
             key={id}
             {...binding("recent-row", id)}
             data-recent={who}
@@ -723,7 +799,7 @@ function Card({
             }
             aria-label={"Repeat transfer to " + contacts[who][0]}
           >
-            <span className="recent-avatar" {...binding("recent-avatar", id)}>
+            <span {...binding("recent-avatar", id)}>
               <Photo who={who} square />
             </span>
             <span>{contacts[who][0]}</span>
@@ -770,7 +846,12 @@ function Card({
       {...screen}
       data-frame={frame}
       data-id={board.id}
-      style={{ ...screen.style, width, "--block-gap": structure.gap + "px" }}
+      style={{
+        ...(!original ? styleVars(board) : {}),
+        ...screen.style,
+        width: screen.style.width || width,
+        "--block-gap": structure.gap + "px",
+      }}
     >
       {sheet && <style>{sheet}</style>}
       <div className="appbar">
@@ -784,7 +865,7 @@ function Card({
           Alex Kim<span>AK</span>
         </span>
       </div>
-      <div className="headline">Send money</div>
+      {label("card", "div", "headline")}
       <div className="flow">
         <div className="stack">{structure.order.slice(0, 2).map(flow)}</div>
         <div className="stack">
@@ -914,7 +995,7 @@ function Curve({ s, change, finish, test }) {
   );
 }
 const start = () => ({ boards: [make()], index: 0, captures: [], kept: null });
-const storage = "studio-responsive-artboard-v2";
+const storage = "studio-matter-full-v1";
 function load() {
   try {
     const x = JSON.parse(localStorage.getItem(storage));
@@ -968,6 +1049,15 @@ function press(el, { depth, bounce }) {
   el._pressFrame = requestAnimationFrame(draw);
 }
 function App() {
+  const rail = useRailResize({
+    side: "right",
+    storageKey: "matter-inspector-width",
+    defaultWidth: 320,
+    minWidth: 272,
+    maxWidth: 392,
+  });
+  const [textLayer, setTextLayer] = state(null);
+
   const [doc, save] = state(load),
     current = ref(doc),
     [mode, setMode] = state("edit"),
@@ -1026,8 +1116,9 @@ function App() {
     length = doc.boards.length,
     compare = mode === "compare",
     panelOn = edit && !folded,
-    heading = repeat ? sources[repeat.src].name : parts[part],
-    Icon = icons[part],
+    heading =
+      textLayer?.title ?? (repeat ? sources[repeat.src].name : parts[part]),
+    Icon = textLayer ? TypeIcon : icons[part],
     delta = changes(b);
   const bg =
     part === "wallet"
@@ -1043,6 +1134,8 @@ function App() {
     JSON.stringify(doc.kept.style) === JSON.stringify(b.style) &&
     b.token === doc.kept.token &&
     repeatCSS(b) === repeatCSS(doc.kept) &&
+    JSON.stringify(b.deep) === JSON.stringify(doc.kept.deep) &&
+    JSON.stringify(b.variables) === JSON.stringify(doc.kept.variables) &&
     JSON.stringify(b.layout) === JSON.stringify(doc.kept.layout);
   const note = (v) => {
     announce(v);
@@ -1050,6 +1143,28 @@ function App() {
     timer.current = setTimeout(() => announce(""), 2600);
   };
   const get = () => stage.current?.querySelector(".transfer");
+  effect(() => {
+    const replay = (event) => {
+      if (
+        event.detail?.itemId !== "matter" ||
+        matchMedia("(prefers-reduced-motion: reduce)").matches
+      )
+        return;
+      for (const node of stage.current?.querySelectorAll("[data-node-id]") ||
+        []) {
+        if (event.detail.nodeId && node.dataset.nodeId !== event.detail.nodeId)
+          continue;
+        if (getComputedStyle(node).animationName === "none") continue;
+        const previous = node.style.animation;
+        node.style.animation = "none";
+        void node.offsetWidth;
+        node.style.animation = previous;
+      }
+    };
+    window.addEventListener("studio-os:replay-motion", replay);
+    return () => window.removeEventListener("studio-os:replay-motion", replay);
+  }, []);
+
   const push = (d) => {
     past.current.push(d);
     if (past.current.length > 80) past.current.shift();
@@ -1092,7 +1207,18 @@ function App() {
       return;
     }
     patch(
-      (a) => writeField(a, repeat, key, value),
+      (a) => {
+        clearDetail(a, part, repeat, null, [
+          key === "pad"
+            ? "padding"
+            : key === "radius"
+              ? "borderRadius"
+              : repeat.src === "recent-row"
+                ? "height"
+                : "width",
+        ]);
+        writeField(a, repeat, key, value);
+      },
       step ? "add" : "drag",
       start,
     );
@@ -1100,6 +1226,15 @@ function App() {
   const adjust = (k, v, immediate = false) => {
     patch(
       (a) => {
+        const field = {
+          radius: "borderRadius",
+          pad: "padding",
+          fill: "background",
+          font: "fontSize",
+          opacity: "opacity",
+          shadow: "effects",
+        }[k];
+        if (field) clearDetail(a, part, null, null, [field]);
         a.style[part][k] = v;
         if (k === "radius" && a.shared && tokenParts.includes(part)) {
           a.token = v;
@@ -1113,9 +1248,11 @@ function App() {
     patch((a) => {
       a.form = { ...a.form, ...fields, paid: false };
     }, "quiet");
-  const focus = (p, selection = null) => {
+  const focus = (p, selection = null, text = null) => {
+    setTextLayer(text);
+    if (text) setTab("Design");
     link(selection);
-    if (selection) setTab("Style");
+    if (selection) setTab(tab === "Style" ? "Style" : "Design");
     pick(p);
     force("Default");
     pop(null);
@@ -1130,7 +1267,10 @@ function App() {
     force("Default");
     if (m === "edit") fold(false);
     if (m === "compare") setTestOriginal(clone(b.form));
-    if (m === "play") note("Demo only · No money will move");
+    if (m === "play") {
+      setTextLayer(null);
+      note("Demo only · No money will move");
+    }
     if (stage.current) stage.current.scrollTop = 0;
     if (m === "pin") note("Tap the card to leave a note");
   };
@@ -1172,11 +1312,17 @@ function App() {
     pop(null);
   };
   const resetPart = () => {
+    if (textLayer) {
+      patch((a) => clearDetail(a, part, null, textLayer));
+      return;
+    }
     if (repeat) {
       const existing = b.repeats?.[repeat.src];
-      if (!existing || (!repeat.all && !existing[repeat.id])) return;
+      if (!existing && !b.deep) return;
       patch((a) => {
-        const rules = a.repeats[repeat.src];
+        clearDetail(a, part, repeat, null);
+        const rules = a.repeats?.[repeat.src];
+        if (!rules) return;
         if (!repeat.all) delete rules[repeat.id];
         if (repeat.all || !Object.keys(rules).length)
           delete a.repeats[repeat.src];
@@ -1191,6 +1337,7 @@ function App() {
       return;
     }
     patch((a) => {
+      clearDetail(a, part, null, null);
       a.style[part] = clone(base[part]);
       if (tokenParts.includes(part) && a.shared) {
         a.token = 16;
@@ -1252,7 +1399,7 @@ function App() {
     }
     if (problems.length) {
       choose("edit");
-      setTab("Layout");
+      if (tab !== "Design") setTab("Layout");
       focus(problems[0].part);
       switchWidth(problems[0].width);
       note("Fix the layout warning before keeping");
@@ -1272,6 +1419,8 @@ function App() {
     form: testOriginal || b.form,
     style: base,
     repeats: undefined,
+    deep: undefined,
+    variables: undefined,
     layout: initialLayout,
     pins: [],
   };
@@ -1342,10 +1491,15 @@ function App() {
   };
   const loadCap = (c) => {
     patch((a) =>
-      Object.assign(a, { repeats: undefined }, clone(c.b), {
-        id: a.id,
-        form: a.form,
-      }),
+      Object.assign(
+        a,
+        { repeats: undefined, deep: undefined, variables: undefined },
+        clone(c.b),
+        {
+          id: a.id,
+          form: a.form,
+        },
+      ),
     );
     choose("edit");
     show("");
@@ -1388,7 +1542,7 @@ function App() {
   }, []);
   effect(() => {
     const keys = (e) => {
-      if (first.current) return;
+      if (first.current || e.target.closest?.("[contenteditable=true]")) return;
       const k = e.key.toLowerCase(),
         cmd = e.metaKey || e.ctrlKey;
       if (mover.current) {
@@ -1473,19 +1627,25 @@ function App() {
   });
   layout(() => {
     if (compare) return;
-    const card = get(),
-      currentPart = repeat
-        ? card.querySelector(selector(repeat.src, repeat.id))
-        : part === "card"
-          ? card
-          : card.querySelector('[data-k="' + part + '"]');
+    const card = get();
+    if (!card) return;
+    const owner =
+      part === "card" ? card : card.querySelector('[data-k="' + part + '"]');
+    const currentPart =
+      (textLayer
+        ? card.querySelector('[data-node-id="' + textLayer.id + '"]')
+        : repeat
+          ? card.querySelector(selector(repeat.src, repeat.id))
+          : owner) ??
+      owner ??
+      card;
     const calc = () => {
       let r = card.getBoundingClientRect(),
         box = currentPart.getBoundingClientRect();
       const maxHeight = mobile
         ? H - 154 - (panelOn ? Math.min(324, H * 0.405) : 0)
         : H - 236;
-      const maxWidth = W - (mobile ? 34 : panelOn ? 432 : 160);
+      const maxWidth = W - (mobile ? 34 : panelOn ? rail.width + 112 : 160);
       const factor =
         Math.max(
           0.13,
@@ -1496,7 +1656,7 @@ function App() {
           ),
         ) * zoom;
       const X =
-          (W - (panelOn && !mobile ? 336 : 0)) / 2 +
+          (W - (panelOn && !mobile ? rail.width + 16 : 0)) / 2 +
           offset[0] +
           (panelOn && !mobile ? 16 : 0),
         Y =
@@ -1525,6 +1685,8 @@ function App() {
     return () => ro.disconnect();
   }, [
     part,
+    textLayer,
+    rail.width,
     repeat,
     mode,
     doc,
@@ -1712,7 +1874,13 @@ function App() {
       if (!live || !measures.current) return;
       const found = [];
       for (const screen of measures.current.querySelectorAll(".transfer")) {
-        const width = screen.offsetWidth;
+        const width = screen.parentElement.offsetWidth;
+        if (
+          screen.offsetWidth > width + 1 ||
+          screen.scrollWidth > screen.clientWidth + 2 ||
+          screen.scrollHeight > screen.clientHeight + 2
+        )
+          found.push({ part: "card", width, reason: "overflows" });
         const bounds = screen.getBoundingClientRect();
         const blocks = Array.from(screen.querySelectorAll(".flow .part"));
         blocks.forEach((node, i) => {
@@ -1720,6 +1888,9 @@ function App() {
           const overflow =
             r.left < bounds.left - 1 ||
             r.right > bounds.right + 1 ||
+            r.top < bounds.top - 1 ||
+            r.bottom > bounds.bottom + 1 ||
+            node.scrollHeight > node.clientHeight + 2 ||
             [
               node,
               ...node.querySelectorAll(
@@ -1901,9 +2072,9 @@ function App() {
   layout(() => {
     if (panelOn && panel.current)
       panel.current.querySelector(".inspectscroll").scrollTop = 0;
-  }, [tab, panelOn, part]);
+  }, [tab, panelOn, part, textLayer, repeat?.src]);
   const [shx, shy] = [G.r, G.y + (G.t - G.y) / 2],
-    endX = W - 344;
+    endX = W - rail.width - 20;
   const modes = (
     <div className="pod modes">
       <B
@@ -1948,7 +2119,9 @@ function App() {
       />
       <div inert aria-hidden="true" ref={measures} className="probes">
         {[390, 816].map((width) => (
-          <Card key={width} board={visual} width={width} dark={dark} />
+          <div key={width} style={{ width, position: "relative" }}>
+            <Card board={visual} width={width} dark={dark} />
+          </div>
         ))}
       </div>
       <header>
@@ -2104,6 +2277,7 @@ function App() {
         >
           <div
             className="object"
+            data-canvas-item-id="matter"
             onPointerDownCapture={(e) =>
               !e.target.closest("[data-src]") &&
               beginMove(e, e.target.closest("[data-k]")?.dataset.k, "screen")
@@ -2125,6 +2299,7 @@ function App() {
               dark={dark}
               select={focus}
               repeat={repeat}
+              textLayer={textLayer}
               setForm={form}
               openForm={modalForm}
               onPin={pinAt}
@@ -2200,6 +2375,7 @@ function App() {
                   </button>
                 )}
                 {!repeat &&
+                  !textLayer &&
                   tab !== "Layout" &&
                   [1, -1].map((n) => (
                     <button
@@ -2215,7 +2391,7 @@ function App() {
                       onPointerCancel={stop}
                     />
                   ))}
-                {!repeat && tab !== "Layout" && (
+                {!repeat && !textLayer && tab !== "Layout" && (
                   <>
                     <span className="corner sw" />
                     <span className="corner se" />
@@ -2289,7 +2465,18 @@ function App() {
         </div>
       )}
       {panelOn && (
-        <aside ref={panel} className="inspector">
+        <aside
+          ref={panel}
+          className="inspector full-rail"
+          style={{ "--rail-width": rail.width + "px" }}
+        >
+          {!mobile && (
+            <div
+              {...rail.handleProps}
+              aria-label="Resize inspector panel"
+              className="rail-resize"
+            />
+          )}
           <div className="inshead">
             <div className="selector" data-menu="">
               <B i={Icon} onClick={() => menu("part")} label="Select part">
@@ -2322,14 +2509,42 @@ function App() {
               />
             </div>
           </div>
-          <div className="inspectscroll">
-            {!repeat && (
+          <div className="rail-tabs tabs">
+            {["Design", "Layout", "Tune"].map((t) => (
+              <B
+                key={t}
+                aria-pressed={
+                  tab === t ||
+                  (t === "Tune" && ["Style", "Motion"].includes(tab))
+                }
+                className={
+                  tab === t ||
+                  (t === "Tune" && ["Style", "Motion"].includes(tab))
+                    ? "current"
+                    : ""
+                }
+                onClick={() => {
+                  if (t !== "Design") setTextLayer(null);
+                  if (t === "Layout") link(null);
+                  setTab(t === "Tune" ? "Style" : t);
+                }}
+              >
+                {t}
+              </B>
+            ))}
+          </div>
+          <div
+            className={
+              "inspectscroll" + (tab === "Design" ? " full-scroll" : "")
+            }
+          >
+            {!repeat && ["Style", "Motion"].includes(tab) && (
               <div className="tabs">
-                {["Layout", "Style", "Motion"].map((t) => (
+                {["Style", "Motion"].map((t) => (
                   <B
                     key={t}
-                    className={tab === t ? "current" : ""}
                     onClick={() => setTab(t)}
+                    className={tab === t ? "current" : ""}
                   >
                     {t}
                   </B>
@@ -2346,8 +2561,8 @@ function App() {
                 <B onClick={() => switchWidth(watchIssue.width)}>Show</B>
               </div>
             )}
-            {repeat ? (
-              <div className="repeat-pane">
+            {repeat && (
+              <div className="scope-bar repeat-pane">
                 <div className="tabs" role="group" aria-label="Change scope">
                   {[
                     [true, "All " + transfers.length],
@@ -2373,6 +2588,82 @@ function App() {
                       ][0] +
                       " changes"}
                 </div>
+              </div>
+            )}
+            {tab === "Design" ? (
+              <>
+                {((textNodes[part] &&
+                  (part !== "send" ||
+                    (!b.form.paid &&
+                      +b.form.text > 0 &&
+                      +b.form.text <=
+                        (b.form.account === 0 ? 8420 : 2480) *
+                          usd[b.form.cur][1]))) ||
+                  repeat) && (
+                  <div className="layer-entry">
+                    {repeat ? (
+                      <B
+                        i={repeat.src === "recent-row" ? UserRound : Rows2}
+                        onClick={() =>
+                          link({
+                            ...repeat,
+                            src:
+                              repeat.src === "recent-row"
+                                ? "recent-avatar"
+                                : "recent-row",
+                          })
+                        }
+                      >
+                        {repeat.src === "recent-row" ? "Avatar" : "Row"}
+                      </B>
+                    ) : textLayer ? (
+                      <B i={ArrowLeft} onClick={() => focus(part)}>
+                        {parts[part]}
+                      </B>
+                    ) : (
+                      <B
+                        i={TypeIcon}
+                        onClick={() => focus(part, null, textNodes[part])}
+                      >
+                        {textNodes[part].title}
+                      </B>
+                    )}
+                  </div>
+                )}
+                <FullInspector
+                  key={[
+                    b.id,
+                    part,
+                    repeat?.id,
+                    repeat?.src,
+                    repeat?.all,
+                    textLayer?.id,
+                  ].join("/")}
+                  node={nodeFor(b, part, repeat, textLayer, heading)}
+                  variables={b.variables}
+                  zoom={G.factor}
+                  dark={dark}
+                  forced={forced}
+                  force={force}
+                  onEdit={(before, after, variables, firstEdit) =>
+                    patch(
+                      (a) =>
+                        editNode(
+                          a,
+                          part,
+                          repeat,
+                          textLayer,
+                          before,
+                          after,
+                          variables,
+                        ),
+                      firstEdit ? "add" : "quiet",
+                    )
+                  }
+                />
+              </>
+            ) : repeat ? (
+              <div className="repeat-pane">
                 <div className="sliders">
                   {Object.entries(sources[repeat.src].fields).map(
                     ([key, field]) => (
@@ -2540,6 +2831,19 @@ function App() {
             )}
           </div>
           <div className="under">
+            {tab === "Design" && (
+              <div className="rail-fit">
+                {watchIssue ? (
+                  <>
+                    {ic(TriangleAlert, 15)}
+                    {parts[watchIssue.part]} {watchIssue.reason} at{" "}
+                    {watchIssue.width}px
+                  </>
+                ) : (
+                  <>{ic(CheckCircle2, 15)} Fits at 390 and 816 px</>
+                )}
+              </div>
+            )}
             <B
               label="Hold original (O)"
               i={SquareSplitHorizontal}
@@ -2930,7 +3234,7 @@ function App() {
                 {[
                   ["Layout", "person", "Let me rearrange the transfer form."],
                   ["Motion", "send", "I want to tune the feel of Send."],
-                  ["Style", "wallet", "Let me restyle the balance card."],
+                  ["Design", "wallet", "Let me restyle the balance card."],
                 ].map(([t, k, prompt]) => (
                   <button
                     type="button"
@@ -3074,7 +3378,7 @@ function App() {
                   <B i={Code2} onClick={() => code(!showcode)}>
                     {showcode
                       ? "Summary"
-                      : layoutChanged(b)
+                      : layoutChanged(b) || copyChanges(b).length
                         ? "View code"
                         : "View CSS"}
                   </B>
@@ -3082,7 +3386,7 @@ function App() {
                 {showcode ? (
                   <>
                     <pre>{doc.kept?.source ?? sourceText(b)}</pre>
-                    {b.repeats && (
+                    {cssText(b) && (
                       <B
                         i={Download}
                         onClick={() =>
@@ -3096,7 +3400,14 @@ function App() {
                 ) : (
                   <div className="diff">
                     {delta.map((c) =>
-                      c.key === "order" ? (
+                      c.deep ? (
+                        <div className="diffrow" key={c.target + c.key}>
+                          <span>
+                            {c.part} · {c.label}
+                          </span>
+                          <b>{c.after}</b>
+                        </div>
+                      ) : c.key === "order" ? (
                         <div key="order" className="orderdiff">
                           <b>Reading order</b>
                           {[c.before, c.after].map((list, i) => (

@@ -8,7 +8,7 @@ export const sources = {
   "recent-row": {
     name: "Transfer row",
     fields: {
-      size: { label: "Height", css: "height", initial: 44, min: 44, max: 100 },
+      size: { label: "Height", css: "height", initial: 44, min: 44, max: 320 },
       pad: {
         label: "Padding",
         css: "padding-inline",

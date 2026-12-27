@@ -17,7 +17,7 @@ page.on("pageerror", (error) => errors.push(error.message));
 await page.route("**/*", (route) => {
   if (route.request().url() === url && route.request().isNavigationRequest())
     return route.fulfill({
-      path: resolve("Studio-Layout.html"),
+      path: resolve("Studio-Full-Editor.html"),
       contentType: "text/html",
     });
   external.push(route.request().url());
@@ -85,7 +85,7 @@ async function drag(name, delta, during, back = false) {
 }
 const stored = () =>
   page.evaluate(() =>
-    JSON.parse(localStorage.getItem("studio-responsive-artboard-v2")),
+    JSON.parse(localStorage.getItem("studio-matter-full-v1")),
   );
 async function keepAndCheck(target, h) {
   await btn("Keep").click();
@@ -95,7 +95,7 @@ async function keepAndCheck(target, h) {
   assert.equal(await page.locator(".dialog pre").textContent(), css);
   await page.waitForFunction(
     (text) =>
-      JSON.parse(localStorage.getItem("studio-responsive-artboard-v2"))?.kept
+      JSON.parse(localStorage.getItem("studio-matter-full-v1"))?.kept
         ?.source === text,
     css,
   );
@@ -169,6 +169,7 @@ try {
   await fit([44, 58]);
   console.log("Only this one, drag back, reordered source and reload passed");
 
+  await btn("Tune").click();
   for (const [src, elements, specs] of [
     [
       "row",

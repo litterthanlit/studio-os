@@ -1,0 +1,233 @@
+/* The floating rail uses the prototype canvas shell. Property groups below
+   the tabs inherit the V3 inspector's own editor theme. */
+.wide .full-rail {
+  right: 20px;
+  top: 84px;
+  bottom: 84px;
+  max-height: none;
+  width: var(--rail-width, 320px);
+  transform: none;
+  border-radius: 16px;
+}
+.full-rail .rail-resize {
+  position: absolute;
+  inset: 14px auto 14px -5px;
+  z-index: 4;
+  width: 10px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.full-rail .rail-resize:is(:hover, :focus-visible, :active)::before {
+  content: "";
+  position: absolute;
+  inset: 0 4px;
+  background: var(--accent);
+  border-radius: 2px;
+}
+.full-rail .inshead {
+  flex: none;
+  padding: 8px 10px 6px;
+}
+.full-rail .inshead .selector > .b {
+  font-size: 14px;
+  font-weight: 580;
+}
+.full-rail .rail-tabs {
+  flex: none;
+  margin: 0 10px 8px;
+  position: static;
+  border-radius: 9px;
+}
+.full-rail .rail-tabs .b {
+  border-radius: 6px;
+}
+.full-rail .inspectscroll {
+  flex: 1;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scroll-padding: 8px;
+  scrollbar-color: var(--darkline) transparent;
+}
+.full-rail .full-scroll {
+  display: block;
+  padding: 0 4px 4px;
+}
+.full-rail .scope-bar {
+  margin-bottom: 4px;
+}
+.full-rail .full-scroll :is(.scope-bar, .layer-entry, .warning) {
+  margin-inline: 6px;
+}
+.full-rail .scope-bar .tabs {
+  position: static;
+}
+.full-rail .scope-bar .repeat-info {
+  padding: 8px;
+}
+.full-rail .layer-entry .b {
+  padding-inline: 8px;
+  font-size: 13px;
+  min-height: 30px;
+  color: var(--secondary);
+}
+.full-rail .layer-entry .b:not(:has(.lucide-arrow-left))::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-top: 1px solid;
+  border-right: 1px solid;
+  transform: rotate(45deg);
+}
+.full-rail .layer-entry .b:hover {
+  color: var(--accent);
+}
+.full-rail .editor-shell[data-editor-theme] {
+  color: var(--ed-text);
+  --accent: inherit;
+  --accent-text: var(--accent);
+  --ed-text-muted: var(--muted);
+}
+/* The canvas normally hides the inspector on narrow screens. In this
+   prototype the same controls move to the bottom sheet. */
+.full-rail .editor-shell .editor-inspector {
+  display: block !important;
+  font:
+    400 13px/1.35 Geist,
+    sans-serif;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
+}
+.full-rail .editor-inspector :is(input, select, textarea, button) {
+  font-family: inherit;
+  font-size: 13px;
+}
+.full-rail .editor-inspector :is(input, select, textarea) {
+  min-width: 0;
+  user-select: text;
+}
+.full-rail .editor-inspector [data-inspector-state-bar] {
+  padding: 2px 6px 8px;
+}
+.full-rail .editor-inspector [data-state-tab] {
+  height: 28px;
+  font-size: 13px;
+}
+.full-rail .editor-inspector [data-state-tab][aria-selected="true"] {
+  box-shadow: var(--ed-shadow-row);
+  color: var(--accent);
+}
+.full-rail .editor-inspector [data-field-leading],
+.full-rail .editor-inspector [data-field-leading] span {
+  font-family: inherit;
+  font-size: 12px;
+}
+.full-rail .editor-inspector [data-inspector-field]:focus-within {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.full-rail .editor-inspector [data-inspector-field] :is(input, select):focus {
+  outline: none;
+  background: transparent;
+}
+/* Without X and Y, rotation and the positioning choice fit on one row. */
+.full-rail
+  [data-inspector-section="Position"]
+  .flex-col:has(> .grid > :only-child):has(
+    > [data-inspector-segmented]:last-child
+  ) {
+  display: grid;
+  grid-template-columns: minmax(62px, 1fr) minmax(132px, 2fr);
+  align-items: center;
+}
+.full-rail [data-inspector-section="Position"] .grid > :only-child {
+  grid-column: 1 / -1;
+}
+.wide .full-rail .under {
+  border-top: 1px solid var(--line);
+  padding: 8px 10px 10px;
+}
+.full-rail .rail-fit {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.full-rail .rail-fit .lucide-circle-check {
+  color: #198755;
+}
+.dark .full-rail .rail-fit .lucide-circle-check {
+  color: #75d6a5;
+}
+.full-rail:has(.warning) .rail-fit {
+  color: #984b0c;
+}
+.dark .full-rail:has(.warning) .rail-fit {
+  color: #ffc078;
+}
+.wide .full-rail .rail-fit {
+  margin-bottom: 6px;
+}
+.full-rail .under .hold {
+  border-radius: 8px;
+  font-size: 13px;
+}
+@media (max-height: 750px) {
+  .wide .full-rail {
+    top: 70px;
+    bottom: 70px;
+  }
+}
+.mobile .full-rail .rail-resize {
+  display: none;
+}
+.mobile .full-rail .inshead {
+  padding: 5px 10px 2px;
+}
+.mobile .full-rail .rail-tabs {
+  margin-bottom: 6px;
+}
+.mobile .full-rail .under {
+  position: static;
+}
+.mobile .full-rail .under .hold {
+  position: absolute;
+  top: 5px;
+  right: 98px;
+  width: auto;
+  min-width: 44px;
+  font-size: 0;
+  gap: 0;
+}
+.mobile .full-rail .under .hold svg {
+  display: block;
+}
+.mobile .full-rail .rail-fit {
+  padding: 3px 4px;
+  border-top: 1px solid var(--line);
+}
+.mobile .full-rail .editor-inspector :is(input, select, textarea) {
+  font-size: 16px;
+}
+.mobile .full-rail [data-inspector-segmented],
+.mobile .full-rail [data-inspector-segmented] > .flex {
+  height: auto;
+}
+.mobile
+  .full-rail
+  .editor-inspector
+  :is([data-state-tab], [data-inspector-field]),
+.mobile
+  .full-rail
+  [data-inspector-field]
+  :is(input:not([type="checkbox"], [type="color"]), select),
+.mobile .full-rail [data-inspector-segmented] button:not([data-override-reset]),
+.mobile .full-rail [data-inspector-section] > :first-child button,
+.mobile .full-rail .layer-entry .b {
+  min-height: 44px;
+}
+.mobile .full-rail [data-inspector-section] > :first-child button {
+  min-width: 44px;
+}

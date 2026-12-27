@@ -71,7 +71,7 @@ main.dark {
   --shadow: 0 2px 14px #0001, 0 0 0 1px #ffffff0f;
   --elev: 0 8px 32px #0003, 0 0 0 1px #ffffff10;
 }
-.grid,
+main > .grid,
 .space,
 .wire,
 .compare,
@@ -79,7 +79,7 @@ main.dark {
   position: absolute;
   inset: 0;
 }
-.grid {
+main > .grid {
   background-image: radial-gradient(var(--dot) 0.9px, transparent 1.08px);
   background-size: 22px 22px;
   pointer-events: none;
@@ -91,8 +91,8 @@ main.dark {
 .space:active {
   cursor: grabbing;
 }
-button,
-input {
+:where(#app) button:not(:where(.editor-shell *)),
+:where(#app) input:not(:where(.editor-shell *)) {
   font: inherit;
   letter-spacing: inherit;
   background: none;
@@ -2363,4 +2363,12 @@ body .version .mini {
 }
 .mobile .small-part .h-pad {
   left: -16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .transfer,
+  .transfer * {
+    animation: none !important;
+    transition: none !important;
+  }
 }

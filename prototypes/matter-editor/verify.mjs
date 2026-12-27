@@ -1,5 +1,6 @@
 import { chromium, webkit } from "playwright";
 import assert from "node:assert/strict";
+const baseUrl = `http://127.0.0.1:${Number(process.env.PORT || 3172)}/`;
 (async () => {
   let engine = process.argv[2] || "chrome",
     mobile = engine !== "chrome";
@@ -28,10 +29,7 @@ import assert from "node:assert/strict";
       (e) => e.type() === "error" && console.log(e.text().slice(0, 200)),
     );
     p.on("request", (req) => {
-      if (
-        !req.url().startsWith("data:") &&
-        !req.url().startsWith("http://127.0.0.1:3172/")
-      )
+      if (!req.url().startsWith("data:") && !req.url().startsWith(baseUrl))
         requests.push(req.url());
     });
     const step = async (text) => {
@@ -52,7 +50,7 @@ import assert from "node:assert/strict";
       await num.fill(String(v));
       await num.press("Enter");
     };
-    await p.goto("http://127.0.0.1:3172/");
+    await p.goto(baseUrl);
     await p.waitForSelector(".outline");
     await p.evaluate(() => document.fonts.ready);
     await p.waitForTimeout(260);
@@ -74,6 +72,7 @@ import assert from "node:assert/strict";
     await act(p.locator(".object .send"));
     await push("Toggle theme (T)");
     await click("Edit");
+    await click("Tune");
     await click("Style");
     await step("direct manipulation, undo, redo");
     if (!mobile) {

@@ -3,7 +3,7 @@ import fs from "node:fs";
 http
   .createServer((req, res) => {
     if (
-      !["/", "/Studio-Layout.html", "/index.html"].includes(
+      !["/", "/Studio-Full-Editor.html", "/index.html"].includes(
         req.url.split("?")[0],
       )
     ) {
@@ -15,6 +15,6 @@ http
       "Content-type": "text/html;charset=utf-8",
       "Cache-Control": "no-store",
     });
-    res.end(fs.readFileSync("Studio-Layout.html"));
+    res.end(fs.readFileSync("Studio-Full-Editor.html"));
   })
   .listen(Number(process.env.PORT || 3000), "0.0.0.0");

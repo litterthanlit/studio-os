@@ -13,7 +13,7 @@ import {
 } from "./CanvasStage";
 import type { CommentCommitInput, SketchCommitInput } from "./RedlineOverlay";
 import { OptionPicker, type SavedOptionPick } from "./option-picks";
-import { CloudSessionCard, readCloudSnapshot } from "./CloudSessionCard";
+import { BuildSessionCard, CloudSessionCard, readCloudCard } from "./CloudSessionCard";
 import { ProjectGallery, type ProjectAction } from "./ProjectGallery";
 import { Toolbar } from "./Toolbar";
 import {
@@ -164,7 +164,7 @@ function StudioCanvasApp() {
   const liveProjectIdRef = useRef<string | null>(null);
   const liveRequestSeqRef = useRef(0);
 
-  const [cloud, setCloud] = useState<ReturnType<typeof readCloudSnapshot> | "hidden">(null);
+  const [cloud, setCloud] = useState<ReturnType<typeof readCloudCard> | "hidden">(null);
   const [payload, setPayload] = useState<NormalizedCanvasPayload>(EMPTY_PAYLOAD);
   const [selection, setSelection] = useState<SelectionState>({ itemId: null, nodeId: null });
   const [localComments, setLocalComments] = useState<CanvasCommentPin[]>([]);
@@ -263,7 +263,7 @@ function StudioCanvasApp() {
         const session = content.cloudSession;
         setPayload(EMPTY_PAYLOAD);
         setLiveFrameState(null);
-        setCloud(readCloudSnapshot(session) ?? "hidden");
+        setCloud(readCloudCard(session) ?? "hidden");
         return;
       }
       setCloud(null);
@@ -766,6 +766,7 @@ function StudioCanvasApp() {
 
   if (cloud === "hidden") return null;
   if (cloud) {
+    if ("url" in cloud) return <BuildSessionCard key={cloud.url} receipt={cloud} app={connectedApp} />;
     return <CloudSessionCard key={cloud.sessionUrl + ":" + cloud.revision}
       initial={cloud} app={connectedApp} />;
   }

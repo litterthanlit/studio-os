@@ -100,6 +100,16 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // An embedded build can execute JS but may not navigate its frame to a
+        // network destination, including back to a credentialed Studio URL.
+        source: "/cloud/build",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'; frame-src 'none'" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Cache-Control", value: "private, no-store" },
+        ],
+      },
+      {
         source: "/embed/:path*",
         headers: [
           { key: "Content-Security-Policy", value: `frame-ancestors ${embedFrameAncestors}` },

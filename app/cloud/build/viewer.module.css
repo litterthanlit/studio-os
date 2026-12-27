@@ -1,0 +1,111 @@
+.viewer,
+.notice {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  font: 400 13px/1.35 var(--font-geist-sans), sans-serif;
+  color: var(--ed-text);
+  background: radial-gradient(circle, var(--ed-canvas-dot) 1px, transparent 1.3px) center / 24px 24px var(--ed-canvas);
+}
+
+.viewer header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: max(8px, env(safe-area-inset-top)) 8px 8px 16px;
+  background: var(--ed-panel);
+}
+
+.source {
+  flex: 1;
+  min-width: 0;
+}
+
+.source h1,
+.source span {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.source h1 {
+  font-weight: 550;
+}
+
+.source span {
+  color: var(--ed-text-muted);
+}
+
+.widths {
+  display: flex;
+  border-radius: var(--ed-radius-group);
+  background: var(--ed-group);
+}
+
+.viewer button,
+.notice :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  border-radius: var(--ed-radius-button);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.viewer button:hover {
+  background: var(--ed-canvas);
+}
+
+.widths button[aria-pressed="true"],
+.notice :is(button, a) {
+  background: var(--ed-ink);
+  color: var(--ed-ink-text);
+}
+
+.viewer :focus-visible,
+.notice :focus-visible {
+  outline: 2px solid var(--ed-focus-ring);
+  outline-offset: 2px;
+}
+
+.stage {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  justify-content: center;
+}
+
+.surface {
+  flex: none;
+  transform-origin: top center;
+  box-shadow: var(--ed-shadow-panel);
+}
+
+.surface iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
+.notice {
+  justify-content: center;
+  align-items: center;
+  padding: 16px;
+}
+
+.notice > div {
+  display: grid;
+  gap: 16px;
+  max-width: 360px;
+  padding: 24px;
+  background: var(--ed-panel);
+  border-radius: var(--ed-radius-panel);
+  box-shadow: var(--ed-shadow-panel);
+  font-size: 15px;
+}

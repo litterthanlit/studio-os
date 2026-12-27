@@ -755,7 +755,9 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
           {
             uri: STUDIO_CANVAS_APP_URI,
             mimeType: STUDIO_CANVAS_APP_MIME_TYPE,
-            text: STUDIO_CANVAS_APP_HTML,
+            // The chat host supplies the frame origin. Pin build links to our resource's Studio origin.
+            text: STUDIO_CANVAS_APP_HTML.replace("__STUDIO_EDITOR_ORIGIN__", () =>
+              escapeHtmlText(resourceMeta.ui.csp.frameDomains[0] ?? "")),
             _meta: resourceMeta,
           },
         ],

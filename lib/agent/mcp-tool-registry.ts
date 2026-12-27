@@ -1121,21 +1121,23 @@ export function registerStudioOsMcpTools(
     "import_html",
     {
       description:
-        "Turn a page you wrote into an editable Studio OS design. The page must follow the authoring rules (call with rulesOnly true to read them): one #root, flex or grid containers, gap and padding instead of margins, plain CSS, no scripts, svg, forms, tables or pseudo-elements. Desktop width only. Returns fidelity exact, with-losses, or a refusal. Every loss names the element and the rule that avoids it; a refusal also says where the result differs. Anything that moves layout when dropped gets the page refused, so remove it and call again until fidelity is exact. Set write true to add the result to the canvas as an artboard.",
+        "Convert static HTML into an editable desktop artboard. Call with rulesOnly true for the authoring rules. Use one #root, flex or grid, gap and padding, plain CSS, no scripts, SVG, forms, tables or pseudo-elements. Returns a PNG preview when rendered and a fidelity verdict (exact, with-losses, or refused). Fix the named losses and regions before retrying. Set write true to add the result to the canvas.",
       inputSchema: {
         projectId: z.string().optional(),
         html: z.string().optional(),
         rootSelector: z.string().optional(),
         artboardName: z.string().optional(),
         write: z.boolean().optional(),
-        includeImage: z.boolean().optional(),
+        includeImage: z.boolean().optional().describe("Return the rendered PNG as an MCP image. Defaults to true."),
+        includeTree: z.boolean().optional().describe("Include the full DesignNode tree in the text response. Defaults to false."),
         rulesOnly: z.boolean().optional(),
       },
     },
     async (args, extra) => {
       // The rules need no route call.
       if (args.rulesOnly) return { content: [{ type: "text" as const, text: authoringSubsetText() }] };
-      return withContext(extra, async (context) => {
+      let image: string | undefined;
+      const reply = await withContext(extra, async (context) => {
         if (typeof args.html !== "string" || !args.html.trim()) {
           throw new Error("html is required (or set rulesOnly true to read the authoring rules)");
         }
@@ -1145,17 +1147,23 @@ export function registerStudioOsMcpTools(
           rootSelector: args.rootSelector,
           artboardName: args.artboardName,
           write: args.write,
-          includeImage: args.includeImage,
+          includeImage: args.includeImage !== false,
+          includeTree: args.includeTree === true,
         });
-        // A written design is on the canvas: leave the tree out. The re-render only when asked for.
-        const { tree, ...rest } = result;
-        const answer: JsonRecord = args.write === true ? rest : { ...rest, ...(tree === undefined ? {} : { tree }) };
-        if (!args.includeImage && answer.check && typeof answer.check === "object") {
-          const { png: _png, ...check } = answer.check as JsonRecord;
-          answer.check = check;
+        // Older HTTP servers always include the tree. Never stringify it or the PNG by default.
+        if (!args.includeTree) delete result.tree;
+        if (result.check && typeof result.check === "object") {
+          const { png, ...metrics } = result.check as JsonRecord;
+          result.check = metrics;
+          const prefix = "data:image/png;base64,";
+          if (args.includeImage !== false && typeof png === "string" && png.startsWith(prefix)) {
+            image = png.slice(prefix.length);
+          }
         }
-        return answer;
+        return result;
       });
+      if (!image || "isError" in reply) return reply;
+      return { content: [...reply.content, { type: "image" as const, data: image, mimeType: "image/png" }] };
     },
   );
 

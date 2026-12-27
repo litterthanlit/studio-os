@@ -31,7 +31,7 @@ function clientIp(req: NextRequest): string {
 
 /**
  * POST /api/agent/import-html
- * Body: { projectId, html, rootSelector?, artboardName?, write?, includeImage? }
+ * Body: { projectId, html, rootSelector?, artboardName?, write?, includeImage?, includeTree? }
  *
  * Converts a page written in the authoring subset into a DesignNode tree (`lib/import`). A
  * finished import is returned with HTTP 200 whether `ok` is true or false: `callStudioApi` throws
@@ -54,6 +54,7 @@ export async function POST(req: NextRequest) {
     artboardName?: unknown;
     write?: unknown;
     includeImage?: unknown;
+    includeTree?: unknown;
   }>(req, {
     requireAuth: false,
     maxBytes: MAX_BODY_BYTES,
@@ -98,8 +99,10 @@ export async function POST(req: NextRequest) {
       nodes: result.ok ? result.treeQuality.nodes : null,
     });
 
+    // Preserve the tree for existing HTTP callers. MCP opts out before serialization.
+    const response = { projectId, ...result, ...(guarded.body.includeTree === false ? { tree: undefined } : {}) };
     if (!result.ok || write !== true) {
-      return NextResponse.json({ projectId, ...result }, { status: 200 });
+      return NextResponse.json(response, { status: 200 });
     }
 
     const name = typeof artboardName === "string" && artboardName.trim() ? artboardName.trim().slice(0, 120) : "Imported page";
@@ -117,8 +120,7 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json(
       {
-        projectId,
-        ...result,
+        ...response,
         artboardId: added.slice("add_artboard:".length),
         revision: written.save.revision,
       },

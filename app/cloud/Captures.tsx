@@ -13,9 +13,10 @@ function Thumbnail({ item }: { item: CloudCapture }) {
     <img alt="" src={item.image} draggable={false} /> : <Camera size={18} />;
 }
 
-export function quickName(data: CloudResponse) {
+export function quickName(data: CloudResponse, pending: { name: string }[] = []) {
   const names = new Set(data.captures?.map(c => c.name));
-  let n = 1;
+  for (const item of pending) names.add(item.name);
+  let n = (data.captures?.length ?? 0) + pending.length + 1;
   while (names.has("Moment " + n)) n++;
   return "Moment " + n;
 }
@@ -204,11 +205,14 @@ export function CaptureShelf({ data, send, busy, token, onRestore }: Control & {
   </section>;
 }
 
-export function MomentStrip({ items, disabled, recall, comparing, selected, branch, branching, blocked, limit }: {
-  items: CloudCapture[]; disabled: boolean; recall: (item?: CloudCapture) => void;
+export type PlayMoment = Pick<CloudCapture, "id" | "name" | "runtime" | "values" | "view" | "focus">;
+
+export function MomentStrip({ pending, paused, currentId, items, disabled, recall, comparing, selected, branch, branching, blocked, limit }: {
+  pending: PlayMoment[]; paused: boolean; currentId?: string;
+  items: CloudCapture[]; disabled: boolean; recall: (item?: PlayMoment) => void;
   comparing: boolean; selected?: CloudCapture; branch: () => void; branching: boolean; blocked: boolean; limit: boolean;
 }) {
-  if (!items.length && !comparing) return <p>Press C to save a moment in Studio. Your code stays unchanged.</p>;
+  if (!items.length && !pending.length && !comparing) return <p>Press C to save a moment in Studio. Your code stays unchanged.</p>;
   return <div className={styles.timeline} role="group" aria-label="Compare moments">
     {comparing && <div className={styles.actions}>
       <button className="ce-text-button" data-testid="live-my-edits" disabled={disabled}
@@ -219,7 +223,12 @@ export function MomentStrip({ items, disabled, recall, comparing, selected, bran
         {branching ? <LoaderCircle size={14} /> : <GitBranch size={14} />}Branch
       </button>}
     </div>}
-    {!!items.length && <div className="ce-moment-strip" role="group" aria-label="Try captured settings">
+    {(!!items.length || !!pending.length) && <div className="ce-moment-strip" role="group" aria-label="Try captured settings">
+      {pending.slice().reverse().map(item => <button key={item.id} data-testid="pending-moment"
+        title={"Try local settings for " + item.name} disabled={disabled || paused}
+        aria-pressed={item.id === currentId} onClick={() => recall(item.id === currentId ? undefined : item)}>
+        <LoaderCircle size={15} /><span className="ce-cut">{item.name}<small>{paused ? "Paused" : "Saving…"}</small></span>
+      </button>)}
       {items.map(item => <button key={item.id} title={"Try " + item.name} disabled={disabled}
         aria-pressed={selected === item} data-testid="live-recall" onClick={() => recall(item === selected ? undefined : item)}>
         <Thumbnail item={item} />

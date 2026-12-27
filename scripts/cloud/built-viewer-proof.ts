@@ -98,7 +98,7 @@ async function proof() {
     page.setDefaultTimeout(20_000);
     const origin = "https://studio.test";
     const unexpected: string[] = [];
-    let reads = 0, served = files;
+    let reads = 0, served = files, expired = "";
     const owners = ["owner", jwt("alice", 1), jwt("alice", 2)].map(token => "Bearer " + token);
     await page.context().addCookies([{ url: origin, name: "session", value: "private-cookie" }]);
     await page.route("**/*", route => {
@@ -120,6 +120,7 @@ async function proof() {
       assert.deepEqual(req.postDataJSON(), { projectId: "p123", sessionId: "s456" });
       assert.equal(req.headers().cookie, undefined);
       assert.equal(req.headers().referer, undefined);
+      if (expired && req.headers().authorization === "Bearer " + expired) return route.fulfill({ status: 401, body: "Expired" });
       if (!owners.includes(req.headers().authorization)) return route.fulfill({ status: 403, body: "Forbidden" });
       if (reads === 1) return route.abort();
       return route.fulfill({ json: { repo: "owner/private-build", sha: "ab".repeat(20), entry: "build/index.html", files: served } });
@@ -239,6 +240,16 @@ async function proof() {
     await page.getByText("View projects").waitFor();
     assert.equal(await page.locator("iframe").count(), 0, "another account must never keep the preview");
     assert.equal(reads, before + 1);
+
+    // The first request can carry a token that has just expired. The refreshed one must open the preview.
+    expired = jwt("alice", 1);
+    await show(expired, { width: 390, theme: "light" });
+    await signIn.waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(reads, before + 2, "a refused token must not be tried again");
+    await show(jwt("alice", 2), { width: 390, theme: "light" });
+    await title.waitFor();
+    assert.equal(reads, before + 3);
     assert.deepEqual(unexpected, []);
     console.log("Built viewer passed: signed out, retry, private 1.8 MB fixture, isolated input, SVG, font, modules, four views, sign-out, light-only page, storage, links, form, refreshed sign-in and account change.");
   } finally { await browser.close(); }

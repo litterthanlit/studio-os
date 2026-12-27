@@ -9,6 +9,15 @@ export type PartEdit = { style: Style; text?: string };
 export type Edits = Record<PartId, PartEdit>;
 export type Variant = { id: string; name: string; edits: Edits };
 export type Capture = { id: string; name: string; at: number; edits: Edits };
+/** How this app's styles are written, so an edit can be written the same way. */
+export type Look = {
+  tailwind: boolean;
+  /** One step of Tailwind's spacing, in pixels. */
+  step: number;
+  radii: Record<string, number>;
+  /** The properties each class name sets: always, from some screen size, or in some state. */
+  classes: Record<string, { base?: string[]; screen?: string[]; state?: string[] }>;
+};
 export type Source = {
   repo: string | null;
   commit: string | null;
@@ -17,6 +26,7 @@ export type Source = {
   entry: { file: string; name: string };
   /** What each file with a part in it was when it was opened, as sha256. */
   files: Record<string, string>;
+  look: Look;
 };
 export type EditorDoc = { version: 1; source: Source; parts: Record<PartId, Part>; variants: Variant[]; active: string; captures: Capture[] };
 
@@ -30,6 +40,7 @@ export type Applied = { doc: EditorDoc; applied: Op[]; refused: { op: unknown; w
 
 export const MAX_VARIANTS = 12;
 const MAX_TEXT = 2000;
+export const NO_LOOK: Look = { tailwind: false, step: 0, radii: {}, classes: {} };
 const ID = /^[A-Za-z0-9][\w-]{0,63}$/;
 
 type Plain = Record<string, unknown>;
@@ -111,6 +122,15 @@ function refusal(doc: EditorDoc, op: unknown): string | undefined {
   return plain(op.set) && Object.keys(op.set).length ? whyNot(op.set) : "A style edit needs a “set” with at least one field.";
 }
 
+/** Only decides which class an edit replaces, and the exact change is looked at before anything is written. */
+function lookFrom(raw: unknown): Look {
+  if (!plain(raw) || !plain(raw.classes) || !plain(raw.radii)) return NO_LOOK;
+  const names = (it: unknown) => (Array.isArray(it) ? it.filter((p): p is string => typeof p === "string") : undefined);
+  const classes: Look["classes"] = {};
+  for (const [name, sets] of Object.entries(raw.classes)) if (plain(sets)) classes[name] = Object.fromEntries((["base", "screen", "state"] as const).flatMap((when) => (names(sets[when])?.length ? [[when, names(sets[when])!]] : [])));
+  return { tailwind: raw.tailwind === true, step: Number(raw.step) || 0, radii: Object.fromEntries(Object.entries(raw.radii).filter((e): e is [string, number] => typeof e[1] === "number")), classes };
+}
+
 /** A document from storage or another process, or nothing when it isn't one. Edits the editor can't use are dropped. */
 export function parseDoc(raw: unknown): EditorDoc | undefined {
   if (!plain(raw) || raw.version !== 1 || !plain(raw.source) || !plain(raw.parts) || !Array.isArray(raw.variants)) return;
@@ -118,6 +138,7 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
   const maybe = (it: unknown) => it === null || typeof it === "string";
   const words = (it: unknown) => plain(it) && Object.values(it).every((v) => typeof v === "string");
   if (!maybe(repo) || !maybe(commit) || typeof root !== "string" || !words(entry) || !words(files) || typeof (entry as Plain).file !== "string" || typeof (entry as Plain).name !== "string") return;
+  const look = lookFrom(raw.source.look);
   const parts: EditorDoc["parts"] = {};
   for (const [id, p] of Object.entries(raw.parts)) {
     if (!plain(p) || typeof p.name !== "string" || typeof p.tag !== "string" || typeof p.file !== "string" || typeof p.line !== "number" || !maybe(p.parent)) return;
@@ -137,7 +158,7 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
   if (!variants.length || new Set(variants.map((v) => v.id)).size !== variants.length) return;
   return {
     version: 1,
-    source: { repo: repo as string | null, commit: commit as string | null, root, entry: entry as Source["entry"], files: files as Source["files"] },
+    source: { repo: repo as string | null, commit: commit as string | null, root, entry: entry as Source["entry"], files: files as Source["files"], look },
     parts,
     variants,
     active: variants.some((v) => v.id === raw.active) ? (raw.active as string) : variants[0].id,

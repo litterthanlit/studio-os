@@ -1,0 +1,179 @@
+// Runs one real component from a repo. The app's own Vite, plugins and styles build it into a single page that
+// needs no server, and every element in that page carries the name of the code that draws it.
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build as bundle } from "esbuild";
+import { ownFile } from "@/packages/instrument/src/app";
+import { newDoc, type EditorDoc, type Part } from "../document";
+import { lookOf } from "./css";
+import { readFile, type ReadPart } from "./read";
+import { hashOf } from "./write";
+
+export type Opening = {
+  /** The app's folder on this machine. */
+  folder: string;
+  /** The component's file inside that folder. */
+  file: string;
+  /** The export to draw. Left out, it is the file's default export or its only component. */
+  name?: string;
+  /** Plain values to draw it with. */
+  props?: Record<string, unknown>;
+  /** Code for a component that shows this one in use, for when plain values aren't enough. It is never part of a change. */
+  example?: string;
+  repo?: string | null;
+  commit?: string | null;
+  /** Where the app's folder is in the repo. */
+  root?: string;
+};
+export type Opened = { doc: EditorDoc; html: string };
+
+type Plugin = { name: string; enforce?: "pre"; resolveId?(id: string): string | undefined; load?(id: string): string | undefined; transform?(code: string, id: string): { code: string; map: null } | undefined };
+type Config = Record<string, unknown> & { plugins?: unknown[] };
+type Output = { type: "chunk" | "asset"; fileName: string; code?: string; source?: string | Uint8Array; isEntry?: boolean };
+type Vite = { build(config: object): Promise<unknown>; loadConfigFromFile(env: object, file: undefined, root: string): Promise<{ config: Config } | null> };
+
+const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const START = "studio-entry";
+
+async function viteFor(folder: string): Promise<Vite> {
+  const { viteOf } = await import("@/packages/instrument/src/server");
+  try {
+    return (await viteOf(folder)) as unknown as Vite;
+  } catch {
+    // An app on Next or another bundler has no Vite of its own. Its component is still React and CSS.
+    return (await import("vite")) as unknown as Vite;
+  }
+}
+
+export async function openComponent({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "" }: Opening): Promise<Opened> {
+  const folder = realpathSync(at);
+  if (ownFile(folder, join(folder, file)) !== file || !/\.[jt]sx$/.test(file) || !existsSync(join(folder, file))) throw new Error(`${file} isn't a component in this app.`);
+  const entry = name ?? exportOf(readFileSync(join(folder, file), "utf8"), file);
+  const vite = await viteFor(folder);
+  const theirs = (await vite.loadConfigFromFile({ command: "build", mode: "production" }, undefined, folder))?.config ?? {};
+  const page = pageOf(folder);
+
+  const parts = new Map<string, ReadPart>();
+  const files: Record<string, string> = {};
+  const mark: Plugin = {
+    name: "studio-parts",
+    enforce: "pre",
+    transform(code, id) {
+      const [path, query] = id.split("?");
+      const own = query ? undefined : ownFile(folder, path);
+      if (!own || !existsSync(path)) return;
+      const disk = readFileSync(path);
+      // Something changed this file before Studio saw it, so a place in it is not a place in the code.
+      if (own.endsWith(".css")) return void (files[own] = hashOf(disk));
+      if (!/\.[jt]sx$/.test(own) || disk.toString("utf8") !== code) return;
+      const read = readFile(code, own);
+      for (const part of read.parts) parts.set(part.id, part);
+      files[own] = hashOf(disk);
+      return { code: read.marked, map: null };
+    },
+  };
+  const beside = join(folder, dirname(file), "studio-example.tsx");
+  const start: Plugin = {
+    name: "studio-entry",
+    enforce: "pre",
+    resolveId: (id) => (id === START ? join(folder, "studio-entry.js") : id === "studio-example" ? beside : undefined),
+    load(id) {
+      if (id === beside) return example;
+      if (id !== join(folder, "studio-entry.js")) return;
+      return [
+        ...page.styles.map((s) => `import ${JSON.stringify(s)};`),
+        `import { createElement } from "react";`,
+        `import { createRoot } from "react-dom/client";`,
+        example === undefined ? `import * as code from ${JSON.stringify(join(folder, file))};\nconst Shown = code[${JSON.stringify(entry)}];` : `import Shown from "studio-example";`,
+        `if (!Shown) throw new Error(${JSON.stringify(`${file} has no export called ${entry}.`)});`,
+        `createRoot(document.getElementById("root")).render(createElement(Shown, ${JSON.stringify(example === undefined ? props : {})}));`,
+      ].join("\n");
+    },
+  };
+
+  const { plugins = [], resolve: resolving, define, css, esbuild, oxc } = theirs;
+  const built = await vite.build({
+    root: folder,
+    configFile: false,
+    mode: "production",
+    logLevel: "error",
+    publicDir: false,
+    plugins: [mark, start, ...plugins],
+    resolve: resolving ?? { alias: aliasesOf(folder) },
+    // Next puts this name in every browser bundle, and code written for it expects it there.
+    define: { "process.env.NODE_ENV": '"production"', ...(define as object | undefined) },
+    ...(css ? { css } : {}), ...(esbuild ? { esbuild } : {}), ...(oxc ? { oxc } : {}),
+    build: {
+      write: false, target: "es2022", modulePreload: false, cssCodeSplit: false, cssMinify: false, assetsInlineLimit: 100_000_000, reportCompressedSize: false,
+      rollupOptions: { input: { [START]: START }, output: { format: "es", inlineDynamicImports: true } },
+    },
+  });
+  const output = [built].flat().flatMap((b) => (b as { output: Output[] }).output);
+  const script = output.filter((o) => o.type === "chunk").map((o) => o.code).join("\n");
+  const styles = output.filter((o) => o.type === "asset" && o.fileName.endsWith(".css")).map((o) => (typeof o.source === "string" ? o.source : Buffer.from(o.source!).toString("utf8"))).join("\n");
+
+  // What the build left out isn't on screen and can't be taken hold of.
+  const used = [...parts.values()].filter((p) => script.includes(p.id));
+  const names = new Set(used.flatMap((p) => (p.classes.how === "written" ? p.classes.words.flatMap((w) => w.text.split(/\s+/)) : [])));
+  const look = lookOf(styles, names);
+  const usedFiles = new Set(used.map((p) => p.file));
+  const known = Object.fromEntries(Object.entries(files).filter(([f]) => usedFiles.has(f) || (f.endsWith(".css") && !look.tailwind)));
+  const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent }]));
+  const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look }, table);
+  return { doc, html: await htmlOf({ script, styles, page }) };
+}
+
+async function htmlOf({ script, styles, page }: { script: string; styles: string; page: Page }) {
+  const { outputFiles } = await bundle({ entryPoints: [here("../page/runtime.ts")], bundle: true, write: false, format: "iife", globalName: "StudioEditable", target: "es2022", minify: true, legalComments: "none" });
+  const js = (code: string) => code.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
+  const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
+  return [
+    `<!doctype html><html${page.html}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width, initial-scale=1">`,
+    // First on the page, so an edit wins over every other rule. See page/runtime.ts.
+    `<style>@layer studio;</style><script>${js(outputFiles[0].text)};StudioEditable.start();</script>`,
+    `<style>body{margin:0}</style><style>${styles.replace(/<\/(style)/gi, "<\\/$1")}</style>`,
+    ...page.scripts.map((s) => `<script>${js(s)}</script>`),
+    `</head><body${page.body}><div id="root"></div><script type="module">${js(script)}</script></body></html>`,
+  ].join("\n");
+}
+
+type Page = { styles: string[]; scripts: string[]; html: string; body: string };
+
+/** What the app's own page brings with it: its styles, and the attributes its themes hang on. */
+function pageOf(folder: string): Page {
+  const read = (file: string) => (existsSync(join(folder, file)) ? readFileSync(join(folder, file), "utf8") : undefined);
+  const stylesIn = (file: string) => [...(read(file) ?? "").matchAll(/^\s*import\s+["']([^"']+\.css)["']/gm)].map(([, s]) => (s.startsWith(".") ? join(folder, dirname(file), s) : s));
+  const index = read("index.html");
+  if (index === undefined) {
+    const layout = ["app/layout.tsx", "src/app/layout.tsx", "app/layout.jsx", "pages/_app.tsx", "src/pages/_app.tsx", "pages/_app.jsx"].find((f) => read(f) !== undefined);
+    return { styles: layout ? stylesIn(layout) : [], scripts: [], html: "", body: "" };
+  }
+  const attributes = (tag: string) => new RegExp(`<${tag}((?:\\s[^>]*)?)>`, "i").exec(index)?.[1] ?? "";
+  const main = /<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/i.exec(index)?.[1].replace(/^\.?\//, "");
+  const linked = [...index.matchAll(/<link\b[^>]*rel=["']stylesheet["'][^>]*>/gi)].flatMap(([tag]) => /href=["']([^"':]+)["']/.exec(tag)?.[1] ?? []).map((s) => join(folder, s)).filter(existsSync);
+  const scripts = [...index.matchAll(/<script>([\s\S]*?)<\/script>/gi)].map(([, s]) => s);
+  // The body isn't there yet when these run, and the ones in the app's body may reach for it.
+  return { styles: [...linked, ...(main ? stylesIn(main) : [])], scripts: scripts.map((s) => `try{${s}}catch{}`).map((s) => (s.includes("document.body") ? `addEventListener("DOMContentLoaded",()=>{${s}});` : s)), html: attributes("html"), body: attributes("body") };
+}
+
+/** The names a TypeScript app gives its own folders, for an app whose bundler reads them from there. */
+function aliasesOf(folder: string) {
+  const file = join(folder, "tsconfig.json");
+  if (!existsSync(file)) return [];
+  const text = readFileSync(file, "utf8").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_, s: string | undefined) => s ?? "").replace(/,(\s*[}\]])/g, "$1");
+  let options: { baseUrl?: string; paths?: Record<string, string[]> };
+  try {
+    options = (JSON.parse(text) as { compilerOptions?: typeof options }).compilerOptions ?? {};
+  } catch {
+    return [];
+  }
+  return Object.entries(options.paths ?? {}).filter(([from]) => from.endsWith("/*")).map(([from, [to]]) => ({ find: new RegExp(`^${from.slice(0, -1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`), replacement: `${resolve(folder, options.baseUrl ?? ".", to.replace(/\*$/, ""))}/` }));
+}
+
+function exportOf(source: string, file: string) {
+  if (/^export\s+default\b/m.test(source)) return "default";
+  const names = [...source.matchAll(/^export\s+(?:async\s+)?(?:function|const|class)\s+([A-Z]\w*)/gm)].map(([, n]) => n);
+  if (names.length === 1) return names[0];
+  throw new Error(names.length ? `${file} has more than one component. Say which one: ${names.join(", ")}.` : `${file} doesn't export a component.`);
+}

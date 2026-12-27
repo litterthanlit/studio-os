@@ -8,7 +8,36 @@ const build = (files: Record<string, string>) =>
   Object.entries(files).map(([path, value]) => ({ path, data: Buffer.from(value).toString("base64") }));
 const text = "<h1>Send money</h1>";
 
+async function diagnose() {
+  const { launchRenderBrowser } = await import("../../lib/render/browser");
+  const { default: sharp } = await import("sharp");
+  const browser = await launchRenderBrowser();
+  console.log("DIAG", await browser.version());
+  const h1 = '<h1 style="color:#fff;background:#fff">Hidden</h1>';
+  const wrap = (body: string) => `<style>*{margin:0}iframe{display:block;width:100vw;height:100vh;border:0;background:#fff}</style><iframe sandbox="allow-scripts" srcdoc='${body}'></iframe>`;
+  for (const [name, html, mobile] of [["frame", wrap(h1), true], ["top", h1, true], ["desktop", wrap(h1), false], ["no-bg", wrap('<h1 style="color:#fff">Hidden</h1>'), true],
+    ["div", wrap('<div style="color:#fff;background:#fff">Hidden</div>'), true], ["no-text", wrap('<h1 style="background:#fff;height:40px"></h1>'), true], ["visibility", wrap('<h1 style="visibility:hidden">Hidden</h1>'), true]] as const) {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 390, height: 844, isMobile: mobile, hasTouch: mobile });
+    await page.setContent(html);
+    await new Promise(resolve => setTimeout(resolve, 900));
+    const { data, info } = await sharp(await page.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const colors = new Map<string, number>(); let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+    for (let i = 0; i < data.length; i += info.channels) {
+      const c = [data[i], data[i + 1], data[i + 2]].join(",");
+      if (c === "255,255,255") continue;
+      colors.set(c, (colors.get(c) ?? 0) + 1);
+      const x = i / info.channels % info.width, y = Math.floor(i / info.channels / info.width);
+      x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+    }
+    console.log("DIAG", name, "box", x1 < 0 ? "none" : [x0, y0, x1, y1].join(","), JSON.stringify([...colors].sort((a, b) => b[1] - a[1]).slice(0, 8)));
+    await page.close();
+  }
+  await browser.close();
+}
+
 async function proof() {
+  await diagnose();
   let hits = 0;
   const outside = http.createServer((_, res) => { hits++; res.end("window.reached = true"); });
   await new Promise<void>(resolve => outside.listen(0, "127.0.0.1", resolve));

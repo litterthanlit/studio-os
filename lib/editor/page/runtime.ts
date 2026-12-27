@@ -125,6 +125,21 @@ export function start() {
     return style as Style;
   }
 
+  /** With easing off, so a change that is still on its way isn't mistaken for a different one. */
+  function read(ask: Record<string, string[]>) {
+    const still = document.createElement("style");
+    still.textContent = "*,*::before,*::after{transition:none!important;animation:none!important}";
+    document.head.append(still);
+    const values = Object.fromEntries(Object.entries(ask).flatMap(([part, properties]) => {
+      const e = every(part)[0];
+      if (!e) return [];
+      const style = getComputedStyle(e);
+      return [[part, Object.fromEntries(properties.map((p) => [p, style.getPropertyValue(p)]))]];
+    }));
+    still.remove();
+    return values;
+  }
+
   /** Says where the selected part is now, if anything about that is new. */
   function look() {
     if (!port) return;
@@ -165,6 +180,7 @@ export function start() {
       const drawn = seq;
       requestAnimationFrame(() => say({ type: "drawn", seq: drawn }));
     } else if (message.type === "at") say({ type: "at", seq: message.seq, path: at(message.x, message.y) });
+    else if (message.type === "read") say({ type: "read", seq: message.seq, values: read(message.ask) });
     else {
       selected = message.spot;
       last = "";

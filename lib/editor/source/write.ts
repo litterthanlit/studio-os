@@ -3,13 +3,15 @@
 import { createHash } from "node:crypto";
 import type { CloudEdit, CloudOption } from "@/lib/cloud/types";
 import { activeOf, linesOf, type EditorDoc, type Look, type PartId } from "../document";
+import { longhands } from "../properties";
 import { cssOf, stateCss, type Declarations } from "../style";
-import { hasRule, longhands, putInRule, type Put } from "./css";
+import { hasRule, putInRule, type Put } from "./css";
 import { readFile, type ReadFile, type ReadPart, type Words } from "./read";
 import { classFor, gathered } from "./words";
 
 /** Whole files by their path in the repo. */
 export type Files = Record<string, string | Uint8Array>;
+export type Lost = { part: PartId; property: string };
 export type Unresolved = { part: PartId; name: string; field: string; why: string };
 export type Change = {
   ok: true;
@@ -20,15 +22,19 @@ export type Change = {
   /** Things worth knowing before approving, such as a rule that now covers every screen size. */
   notes: string[];
   lines: { path: string; line: number }[];
+  /** Names exactly this change, so a yes to it can't be used for another one. */
+  id: string;
 };
 export type NoChange = { ok: false; why: string };
+/** What Keep gives back. `html` is the component with the change built in, from a host that can build it. */
+export type Kept = (Change & { html?: string }) | NoChange;
 
 export const pathIn = (root: string, file: string) => [root, file].filter(Boolean).join("/");
 export const hashOf = (file: string | Uint8Array) => createHash("sha256").update(file).digest("hex");
 const utf8 = (file: string | Uint8Array) => (typeof file === "string" ? file : Buffer.from(file).toString("utf8"));
 
-/** `important` names parts whose own class loses to another one, as a check of the built page found out. */
-export function changeFor(doc: EditorDoc, files: Files, { important = new Set<PartId>() }: { important?: Set<PartId> } = {}): Change | NoChange {
+/** `lost` is what a check of the built page found losing to another class. It is written as important. */
+export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = []): Change | NoChange {
   const { source } = doc;
   const puts = new Map<string, Put[]>();
   const unresolved: Unresolved[] = [];
@@ -70,7 +76,7 @@ export function changeFor(doc: EditorDoc, files: Files, { important = new Set<Pa
       const css = cssOf(edit.style);
       const inline = putInline(part, css, no);
       add(part.file, ...inline.puts);
-      if (source.look.tailwind) add(part.file, ...putClasses(part, text, inline.rest, stateCss(edit.style), source.look, important.has(id), no, (n) => notes.add(n)));
+      if (source.look.tailwind) add(part.file, ...putClasses(part, text, inline.rest, stateCss(edit.style), source.look, lost.filter((l) => l.part === id).map((l) => l.property), no, (n) => notes.add(n)));
       else {
         const { rest } = putRules(part, parts, inline.rest, source.files, open, add);
         add(part.file, ...addInline(part, rest, no));
@@ -94,7 +100,8 @@ export function changeFor(doc: EditorDoc, files: Files, { important = new Set<Pa
     }
     all.push(...hunksOf(pathIn(source.root, file), before, list));
   }
-  return { ok: true, edits: editsOf(all, new Map([...texts].map(([f, t]) => [pathIn(source.root, f), t]))), diff: diffOf(all), unresolved, notes: [...notes], lines: all.map((h) => ({ path: h.path, line: h.from + 1 })) };
+  const diff = diffOf(all);
+  return { ok: true, id: hashOf(diff), edits: editsOf(all, new Map([...texts].map(([f, t]) => [pathIn(source.root, f), t]))), diff, unresolved, notes: [...notes], lines: all.map((h) => ({ path: h.path, line: h.from + 1 })) };
 }
 
 class Moved extends Error {}
@@ -161,7 +168,7 @@ const STATES = { hover: "hover:", active: "active:", focus: "focus-visible:" };
 type Token = { name: string; start: number; end: number; word: Words };
 
 /** The class that says something now gives way to the one that says it instead. The rest stay where they are. */
-function putClasses(part: ReadPart, source: string, css: Declarations, states: [keyof typeof STATES, Declarations][], look: Look, important: boolean, no: Refuse, note: (n: string) => void): Put[] {
+function putClasses(part: ReadPart, source: string, css: Declarations, states: [keyof typeof STATES, Declarations][], look: Look, lost: string[], no: Refuse, note: (n: string) => void): Put[] {
   if (!Object.keys(css).length && !states.length) return [];
   if (part.classes.how === "code") {
     for (const property of Object.keys(css)) no(property, "The code puts this element's classes together while the app runs. Ask your agent to change it there.");
@@ -172,7 +179,10 @@ function putClasses(part: ReadPart, source: string, css: Declarations, states: [
   const tokens: Token[] = words.flatMap((word) => [...word.text.matchAll(/\S+/g)].map((m) => ({ name: m[0], start: word.start + m.index, end: word.start + m.index + m[0].length, word })));
   const gone = new Set<Token>();
   const fresh: string[] = [];
-  const word = (property: string, value: string, prefix = "") => `${prefix}${important ? "!" : ""}${classFor(property, value, look)}`;
+  const word = (property: string, value: string, prefix = "") => {
+    const important = meets(lost, longhands(property));
+    return `${prefix}${important && !look.v4 ? "!" : ""}${classFor(property, value, look)}${important && look.v4 ? "!" : ""}`;
+  };
   // Tailwind's reset already makes every border solid.
   const want = Object.fromEntries(Object.entries(css).filter(([p, v]) => !(p === "border-style" && v === "solid")));
 
@@ -292,14 +302,17 @@ function diffOf(hunks: Hunk[]) {
       while (own[i + near.length] && own[i + near.length].from - near.at(-1)!.to <= 6) near.push(own[i + near.length]);
       i += near.length;
       const { around } = near[0];
-      const [from, to] = [Math.max(0, near[0].from - 3), Math.min(around.length, near.at(-1)!.to + 3)];
+      // A file that ends its last line has no line after it.
+      const ends = around.at(-1) === "";
+      const [from, to] = [Math.max(0, near[0].from - 3), Math.min(around.length - (ends ? 1 : 0), near.at(-1)!.to + 3)];
       const body: string[] = [];
       let at = from;
+      const open = (line: number) => (!ends && line === around.length ? ["\\ No newline at end of file"] : []);
       for (const h of near) {
-        body.push(...around.slice(at, h.from).map((l) => ` ${l}`), ...h.was.map((l) => `-${l}`), ...h.now.map((l) => `+${l}`));
+        body.push(...around.slice(at, h.from).map((l) => ` ${l}`), ...h.was.map((l) => `-${l}`), ...open(h.to), ...h.now.map((l) => `+${l}`), ...open(h.to));
         at = h.to;
       }
-      body.push(...around.slice(at, to).map((l) => ` ${l}`));
+      if (at < to) body.push(...around.slice(at, to).map((l) => ` ${l}`), ...open(to));
       const grew = near.reduce((n, h) => n + h.now.length - h.was.length, 0);
       out.push(`@@ -${from + 1},${to - from} +${from + 1 + moved},${to - from + grew} @@`, ...body);
       moved += grew;
@@ -351,7 +364,7 @@ export function optionFor(doc: EditorDoc, change: Change): Pick<CloudOption, "id
   const variant = activeOf(doc);
   const names = Object.entries(variant.edits).map(([id, edit]) => `${doc.parts[id]?.name ?? id}: ${linesOf(edit).join(", ")}`);
   return {
-    id: `hand-${hashOf(change.diff).slice(0, 16)}`,
+    id: `hand-${change.id.slice(0, 16)}`,
     title: `${doc.source.entry.name}, ${variant.name}`.slice(0, 100),
     summary: `Edited by hand. ${names.join(". ")}`.slice(0, 2048),
     // The session works out each file's digest itself, from the source it pinned.

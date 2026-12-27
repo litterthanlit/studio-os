@@ -2,25 +2,7 @@
 // every class a project made for itself.
 import postcss, { type Container, type Declaration, type Rule } from "postcss";
 import type { Look } from "../document";
-
-const SIDES = ["top", "right", "bottom", "left"];
-const CORNERS = ["top-left", "top-right", "bottom-right", "bottom-left"];
-const GROUPS: Record<string, string[]> = {
-  padding: SIDES.map((s) => `padding-${s}`), "padding-inline": ["padding-left", "padding-right"], "padding-block": ["padding-top", "padding-bottom"],
-  "padding-inline-start": ["padding-left"], "padding-inline-end": ["padding-right"], "padding-block-start": ["padding-top"], "padding-block-end": ["padding-bottom"],
-  margin: SIDES.map((s) => `margin-${s}`), "margin-inline": ["margin-left", "margin-right"], "margin-block": ["margin-top", "margin-bottom"],
-  inset: SIDES, "inset-inline": ["left", "right"], "inset-block": ["top", "bottom"],
-  gap: ["row-gap", "column-gap"], "border-radius": CORNERS.map((c) => `border-${c}-radius`),
-  "border-width": SIDES.map((s) => `border-${s}-width`), "border-style": SIDES.map((s) => `border-${s}-style`), "border-color": SIDES.map((s) => `border-${s}-color`),
-  "border-inline-width": ["border-left-width", "border-right-width"], "border-block-width": ["border-top-width", "border-bottom-width"],
-  border: SIDES.flatMap((s) => [`border-${s}-width`, `border-${s}-style`, `border-${s}-color`]),
-  ...Object.fromEntries(SIDES.map((s) => [`border-${s}`, ["width", "style", "color"].map((k) => `border-${s}-${k}`)])),
-  background: ["background-color", "background-image"], flex: ["flex-grow", "flex-shrink", "flex-basis"], "flex-flow": ["flex-direction", "flex-wrap"],
-  overflow: ["overflow-x", "overflow-y"], outline: ["outline-width", "outline-style", "outline-color"], "place-items": ["align-items", "justify-items"], "place-content": ["align-content", "justify-content"],
-  font: ["font-style", "font-weight", "font-size", "line-height", "font-family"], "text-decoration": ["text-decoration-line"],
-};
-/** The smallest properties one declaration sets, so `p-4` and `padding-top` can be compared. */
-export const longhands = (property: string): string[] => GROUPS[property] ?? [property];
+import { longhands } from "../properties";
 
 const FIRST_CLASS = /^\.((?:\\.|[\w-]|[^\x00-\x7f])+)/;
 const unescape = (name: string) => name.replace(/\\([0-9a-f]{1,6}) ?/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16))).replace(/\\(.)/g, "$1");
@@ -71,7 +53,7 @@ export function lookOf(css: string, names: Iterable<string>): Look {
   for (const [key, value] of theme) if (/^--radius-[\w-]+$/.test(key) && px(value) !== undefined) radii[key.slice(9)] = px(value)!;
   // Tailwind says so itself in the banner of what it builds. Its reset names a variable no one else does.
   const tailwind = /tailwindcss v|--tw-|@layer theme/.test(css);
-  return { tailwind, step: tailwind ? (px(theme.get("--spacing")) ?? 4) : 0, radii: tailwind ? radii : {}, classes };
+  return { tailwind, v4: /tailwindcss v[4-9]|@layer theme/.test(css), step: tailwind ? (px(theme.get("--spacing")) ?? 4) : 0, radii: tailwind ? radii : {}, classes };
 }
 
 export type Put = { start: number; end: number; text: string };
@@ -83,10 +65,13 @@ export function putInRule(source: string, name: string, property: string, value:
   const own = rule.nodes.filter((n): n is Declaration => n.type === "decl" && longhands(n.prop).some((p) => longhands(property).includes(p)));
   const last = own.at(-1);
   const place = (n: Declaration) => ({ start: n.source!.start!.offset, end: n.source!.end!.offset });
-  if (last && longhands(last.prop).every((p) => longhands(property).includes(p))) {
+  const plainColor = last?.prop === "background" && /^(?:#\w+|\w+|(?:rgb|hsl|oklch|oklab|lab|lch)a?\([^()]*\)|var\([^()]*\))$/.test(last.value);
+  if (last && ((plainColor && property === "background-color") || longhands(last.prop).every((p) => longhands(property).includes(p)))) {
     const { start, end } = place(last);
     const semicolon = source[end - 1] === ";" ? ";" : "";
-    return { start, end, text: `${property}: ${value}${last.important ? " !important" : ""}${semicolon}` };
+    // `background: #fff` says only a color, and it stays the way it was written.
+    const as = last.prop === "background" && property === "background-color" ? last.prop : property;
+    return { start, end, text: `${as}: ${value}${last.important ? " !important" : ""}${semicolon}` };
   }
   const after = last ?? rule.nodes.filter((n) => n.type === "decl").at(-1);
   if (after) {

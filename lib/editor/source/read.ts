@@ -22,7 +22,7 @@ export type ReadPart = Part & {
   id: PartId;
   /** An app component where it is used, not the element that draws it. */
   use: boolean;
-  /** Where a new attribute goes. */
+  /** Where a new attribute goes: after the class names, or first. */
   at: number;
   classes: Classes;
   inline: Inline;
@@ -62,7 +62,7 @@ export function readFile(source: string, file: string): ReadFile {
         const id = `${file}#${key}.${nth}`;
         const at = (open.typeParameters ?? open.typeArguments ?? open.name).end;
         const copy = copyOf(element, source);
-        parts.push({ id, name: nameOf(element, tag, host, root ? component : "", copy), tag, file, line: node.loc.start.line, parent, use: !host, at, classes: classesOf(attribute(open.attributes, "className"), source, imports), inline: inlineOf(attribute(open.attributes, "style")), copy });
+        parts.push({ id, name: nameOf(element, tag, host, root ? component : "", copy), tag, file, line: node.loc.start.line, parent, use: !host, at: attributeNode(open.attributes, "className")?.end ?? at, classes: classesOf(attribute(open.attributes, "className"), source, imports), inline: inlineOf(attribute(open.attributes, "style")), copy });
         marks.push({ at, text: ` ${host ? PART : USE}=${JSON.stringify(id)}` });
         inside = id;
       }
@@ -123,8 +123,9 @@ function modulesIn(program: Node, file: string) {
 }
 
 /** The value of an attribute, `null` when it isn't there, `undefined` when a spread after it could replace it. */
+const attributeNode = (attributes: Node[], name: string) => attributes.find((a) => a.type === "JSXAttribute" && (a.name as Node).name === name);
 function attribute(attributes: Node[], name: string): Node | null {
-  const it = attributes.find((a) => a.type === "JSXAttribute" && (a.name as Node).name === name);
+  const it = attributeNode(attributes, name);
   if (!it) return null;
   const value = it.value as Node | null;
   return value?.type === "JSXExpressionContainer" ? (value.expression as Node) : (value ?? it);

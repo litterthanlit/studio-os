@@ -1,0 +1,11 @@
+.card {
+  padding: 24px;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.card:hover {
+  background: #fafafa;
+}
+
+.pay { padding: 12px 20px; border: 0; border-radius: 8px; background: #2b59ff; color: white; }

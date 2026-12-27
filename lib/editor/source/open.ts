@@ -31,7 +31,7 @@ export type Opened = { doc: EditorDoc; html: string };
 type Plugin = { name: string; enforce?: "pre"; resolveId?(id: string): string | undefined; load?(id: string): string | undefined; transform?(code: string, id: string): { code: string; map: null } | undefined };
 type Config = Record<string, unknown> & { plugins?: unknown[] };
 type Output = { type: "chunk" | "asset"; fileName: string; code?: string; source?: string | Uint8Array; isEntry?: boolean };
-type Vite = { build(config: object): Promise<unknown>; loadConfigFromFile(env: object, file: undefined, root: string): Promise<{ config: Config } | null> };
+type Vite = { rolldownVersion?: string; build(config: object): Promise<unknown>; loadConfigFromFile(env: object, file: undefined, root: string): Promise<{ config: Config } | null> };
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const START = "studio-entry";
@@ -46,7 +46,25 @@ async function viteFor(folder: string): Promise<Vite> {
   }
 }
 
-export async function openComponent({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "" }: Opening): Promise<Opened> {
+let last: Promise<unknown> = Promise.resolve();
+/** An app's own plugins look for its files where the process runs, so one app is built at a time, from its folder. */
+function inFolder<T>(folder: string, run: () => Promise<T>): Promise<T> {
+  const now = last.then(async () => {
+    const was = process.cwd();
+    process.chdir(folder);
+    try {
+      return await run();
+    } finally {
+      process.chdir(was);
+    }
+  });
+  last = now.catch(() => {});
+  return now;
+}
+
+export const openComponent = (opening: Opening): Promise<Opened> => inFolder(realpathSync(opening.folder), () => build(opening));
+
+async function build({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "" }: Opening): Promise<Opened> {
   const folder = realpathSync(at);
   if (ownFile(folder, join(folder, file)) !== file || !/\.[jt]sx$/.test(file) || !existsSync(join(folder, file))) throw new Error(`${file} isn't a component in this app.`);
   const entry = name ?? exportOf(readFileSync(join(folder, file), "utf8"), file);
@@ -106,7 +124,7 @@ export async function openComponent({ folder: at, file, name, props = {}, exampl
     ...(css ? { css } : {}), ...(esbuild ? { esbuild } : {}), ...(oxc ? { oxc } : {}),
     build: {
       write: false, target: "es2022", modulePreload: false, cssCodeSplit: false, cssMinify: false, assetsInlineLimit: 100_000_000, reportCompressedSize: false,
-      rollupOptions: { input: { [START]: START }, output: { format: "es", inlineDynamicImports: true } },
+      rollupOptions: { input: { [START]: START }, output: { format: "es", ...(vite.rolldownVersion ? { codeSplitting: false } : { inlineDynamicImports: true }) } },
     },
   });
   const output = [built].flat().flatMap((b) => (b as { output: Output[] }).output);

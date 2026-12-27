@@ -1,5 +1,5 @@
 // The editor's end of the line to a running component. See page/protocol.ts for what is said on it.
-import { activeOf, type EditorDoc } from "./document";
+import { activeOf, type EditorDoc, type PartId } from "./document";
 import { cssOf, stateCss } from "./style";
 import { PROTOCOL, type FromPage, type Shown, type ToPage } from "./page/protocol";
 
@@ -8,9 +8,12 @@ export type Live = {
   /** Draws the document's edits. Under load only the newest ones are drawn, so a drag never queues up behind itself. */
   show(shown: Shown[], live: boolean): void;
   /** What is at a point of the page, in its own pixels. */
-  at(x: number, y: number): Promise<Extract<FromPage, { type: "at" }>["path"]>;
+  at(x: number, y: number): Promise<Path>;
+  read(ask: Record<PartId, string[]>): Promise<Values>;
   close(): void;
 };
+export type Values = Extract<FromPage, { type: "read" }>["values"];
+type Path = Extract<FromPage, { type: "at" }>["path"];
 
 export const shownIn = (doc: EditorDoc): Shown[] =>
   Object.entries(activeOf(doc).edits).map(([part, { style, text }]) => ({ part, css: cssOf(style), states: stateCss(style), ...(text !== undefined ? { text } : {}) }));
@@ -24,7 +27,8 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   let drawing = false;
   let next: { shown: Shown[]; live: boolean } | undefined;
   const waiting: ToPage[] = [];
-  const asked = new Map<number, (path: Extract<FromPage, { type: "at" }>["path"]) => void>();
+  const asked = new Map<number, (path: Path) => void>();
+  const reading = new Map<number, (values: Values) => void>();
   const send = (message: ToPage) => void (ready ? port.postMessage(message) : waiting.push(message));
   const flush = () => {
     if (drawing || !next || !ready) return;
@@ -43,6 +47,10 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
     } else if (data.type === "at") {
       asked.get(data.seq)?.(data.path);
       asked.delete(data.seq);
+      return;
+    } else if (data.type === "read") {
+      reading.get(data.seq)?.(data.values);
+      reading.delete(data.seq);
       return;
     }
     hear(data);
@@ -69,10 +77,16 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
         asked.set(++seq, resolve);
         send({ type: "at", seq, x, y });
       }),
+    read: (ask) =>
+      new Promise((resolve) => {
+        reading.set(++seq, resolve);
+        send({ type: "read", seq, ask });
+      }),
     close() {
       window.removeEventListener("message", greet);
       port.close();
       for (const resolve of asked.values()) resolve([]);
+      for (const resolve of reading.values()) resolve({});
     },
   };
 }

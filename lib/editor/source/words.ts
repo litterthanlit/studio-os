@@ -1,6 +1,6 @@
 // A CSS value as the class name a person would write for it.
 import type { Look } from "../document";
-import { longhands } from "./css";
+import { longhands } from "../properties";
 
 const trim = (n: number) => String(Math.round(n * 1000) / 1000);
 const pixels = (value: string) => (value === "0" ? 0 : /^-?[\d.]+px$/.test(value) ? parseFloat(value) : undefined);

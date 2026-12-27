@@ -1,0 +1,5 @@
+:root { --ink: #1b1b1f; }
+body { font: 16px/1.5 system-ui; color: var(--ink); }
+.line { display: flex; justify-content: space-between; padding: 8px 0 }
+.quiet { color: #777; }
+.total { font-weight: 600; margin-top: 12px; }

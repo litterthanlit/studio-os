@@ -14,8 +14,10 @@ export type Shown = { part: PartId; css: Declarations; states: [InteractionState
 export type ToPage =
   /** Everything that differs from the code. `live` is true while a hand is moving, when the app's own easing would lag. */
   | { type: "show"; seq: number; shown: Shown[]; live: boolean }
-  /** What is at a point. `deep` goes past the part in hand to the one inside it. */
+  /** What is at a point. */
   | { type: "at"; seq: number; x: number; y: number }
+  /** How the browser draws these properties on the first copy of each part. */
+  | { type: "read"; seq: number; ask: Record<PartId, string[]> }
   | { type: "select"; spot: Spot | null; state: InteractionState | null };
 
 export type FromPage =
@@ -25,6 +27,8 @@ export type FromPage =
   | { type: "size"; width: number; height: number }
   /** From the innermost part outwards. A component's use comes right after the element it draws. */
   | { type: "at"; seq: number; path: (Spot & { box: Box })[] }
+  /** A part that isn't on screen is left out. */
+  | { type: "read"; seq: number; values: Record<PartId, Record<string, string>> }
   /** Where the selected part's copies are, and how the browser draws the selected one. Comes again whenever it changes. */
   | { type: "selected"; part: PartId; copy: number; boxes: Box[]; look: Style; text: string }
   | { type: "gone"; part: PartId }

@@ -1,4 +1,4 @@
-import type { CloudCapture, CloudFrame, CloudPreference, CloudSession } from "./types";
+import type { CloudCapture, CloudFrame, CloudPreference, CloudSession, SessionFilters } from "./types";
 import type { ApprovedChoice } from "../verify/choice";
 
 export type CloudLink = Pick<CloudSession, "repoKey" | "installationId" | "rootPath" | "baseSha"> & {
@@ -51,7 +51,7 @@ export type SessionSummary = Pick<CloudSession, "sessionId" | "revision" | "inte
 export interface CloudStore {
   read(key: string, byTask?: boolean, includeFrame?: boolean, includeChoices?: boolean, captureId?: string): Promise<Snapshot>;
   recent?(): Promise<SessionSummary[]>;
-  matching?(args: { route?: string; captureName?: string; cursor: string | null; link: CloudLink }):
+  matching?(args: SessionFilters & { cursor: string | null; link: CloudLink }):
     Promise<{ matches: SessionSummary[]; cursor: string | null }>;
   write(write: Write): Promise<void>;
 }

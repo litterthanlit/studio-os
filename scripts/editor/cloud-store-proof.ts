@@ -1,0 +1,114 @@
+/** Real cloud editor mutations and queries. Simulated identities, GitHub link and built pages. */
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { testStore } from "../cloud/test-store";
+import { cloudStore, designStore } from "../../lib/editor/cloud/store";
+import { newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
+import { designSession } from "../../lib/editor/session";
+import { unpack, PIECE } from "../../lib/editor/workshop";
+import type { Change } from "../../lib/editor/source/change";
+import { diff } from "../../lib/editor/patch";
+
+async function proof() {
+  const sha = "a".repeat(40);
+  const { db, auth, project, projectId, installId, otherId } = await testStore(sha, "owner/demo", "client");
+  const ownerId = (await db.run(ctx => ctx.db.get(projectId)))!.ownerId;
+  const acting = { ...project, actingUserId: ownerId };
+  const owner = () => cloudStore(auth as never, project);
+  const agent = () => cloudStore(db as never, acting);
+  const pin = await owner().link();
+  const file = "src/Alert.tsx";
+  const entry = { file, name: "Alert" };
+  const doc = newDoc({ entry, files: { [file]: "b".repeat(64) }, look: NO_LOOK,
+    repo: pin.repoKey, commit: pin.baseSha, root: pin.rootPath },
+    { notice: { name: "Notice", file, tag: "p", line: 12, parent: null } });
+  // Make a multi-piece page even after compression. Each request gets a new store instance.
+  const html = "<p>" + randomBytes(160000).toString("base64") + "</p>";
+  const built = { doc, html };
+  await assert.rejects(agent().start(pin), /FORBIDDEN/);
+  await assert.rejects(agent().create(built, pin), /FORBIDDEN/);
+  await assert.rejects(owner().start({ ...pin, repoId: 99 }), /LINK_CHANGED/);
+  await owner().start(pin);
+  const { designId } = await owner().create(built, pin);
+  const another = await owner().create({ ...built, doc: { ...doc, source: {
+    ...doc.source, entry: { file, name: "Other" },
+  } } }, pin);
+  assert.equal(await agent().latest(), another.designId);
+  assert.equal(await agent().latest(entry), designId);
+  assert.equal(await owner().latest({ file: "Other.tsx" }), undefined);
+  const first = await agent().page(designId);
+  assert.equal(first.next, PIECE);
+  assert.equal(first.revision, 1);
+  assert.deepEqual(first.doc, doc);
+  const pieces = [first.text];
+  for (let at: number | undefined = first.next; at !== undefined;) {
+    const piece = await agent().page(designId, first.page, at);
+    assert.equal(piece.doc, undefined);
+    pieces.push(piece.text);
+    at = piece.next;
+  }
+  assert.equal(await unpack(pieces), html);
+  await assert.rejects(owner().page(another.designId, first.page, PIECE), /DESIGN_MISSING/);
+  await assert.rejects(owner().page(designId, first.page, -PIECE), /DESIGN_MISSING/);
+  await assert.rejects(cloudStore(db as never, project).page(designId), /UNAUTHENTICATED/);
+  await assert.rejects(cloudStore(db as never, { ...project, actingUserId: otherId }).read(designId), /FORBIDDEN/);
+  const sample = designStore(db as never, acting);
+  assert.equal(await sample.latest(), undefined);
+  await assert.rejects(sample.read(designId), /LINK_CHANGED/);
+  const record = (await owner().read(designId))!;
+  const forged = structuredClone(record);
+  (forged.doc as unknown as EditorDoc).source.root = "other";
+  await assert.rejects(agent().write({ ...forged, revision: 2 }, 1), /LINK_CHANGED/);
+  console.log("PASS a new server resumes the named export, document and compressed page under the same owner and pin");
+
+  const draft: Change = { ok: true, id: "c".repeat(64), edits: [{ path: "client/" + file, find: "a", replace: "b" }],
+    diff: "-a\n+b", lines: [{ path: "client/" + file, line: 12 }], unresolved: [], notes: [] };
+  const changed = { ...draft, html: html + "<p>Change</p>" };
+  await assert.rejects(agent().keep(designId, 1, changed), /FORBIDDEN/);
+  const next = structuredClone(record.doc);
+  (next as unknown as EditorDoc).variants[0].edits.notice = { style: { gap: 8 } };
+  await designSession(owner(), { projectId, action: "sync", designId, revision: 1, steps: diff(record.doc, next) });
+  await assert.rejects(owner().keep(designId, 1, changed), /REVISION_CONFLICT/);
+  const kept = await owner().keep(designId, 2, changed);
+  assert.deepEqual(await owner().draft(designId), { revision: 2, change: draft, page: kept.page });
+  await assert.rejects(agent().draft(designId), /FORBIDDEN/);
+  await assert.rejects(agent().page(designId, kept.page, PIECE), /DESIGN_MISSING/);
+  assert.equal((await owner().page(designId, kept.page)).text, kept.text);
+  // An oversized replacement must leave the previous draft and its page intact.
+  await assert.rejects(owner().keep(designId, 2, { ...changed, diff: "🎨".repeat(180_000) }), /DESIGN_LIMIT/);
+  assert.equal((await owner().draft(designId))?.page, kept.page);
+  const replaced = await owner().keep(designId, 2, changed);
+  await assert.rejects(owner().page(designId, kept.page), /DESIGN_MISSING/);
+  await designSession(agent(), { action: "edit", projectId, designId, revision: 1, note: "Roomier",
+    ops: [{ op: "style", part: "notice", set: { gap: 10, fontSize: 20 } }] });
+  assert.equal(await owner().draft(designId), undefined);
+  await assert.rejects(owner().page(designId, replaced.page), /DESIGN_MISSING/);
+  const resumed = await owner().page(designId);
+  assert.equal(resumed.revision, 3);
+  assert.deepEqual((resumed.doc as unknown as EditorDoc).variants[0].edits.notice.style, { gap: 8, fontSize: 20 });
+  assert.equal((await db.run(ctx => ctx.db.query("approvals").collect())).length, 0);
+  console.log("PASS Keep binds to one revision, only the owner can read it, no approval, stale edits preserve hand values");
+
+  await db.run(ctx => ctx.db.patch(installId, { suspendedAt: Date.now() }));
+  await assert.rejects(agent().head(designId), /RECONNECT_REQUIRED/);
+  await assert.rejects(owner().page(designId, first.page, PIECE), /RECONNECT_REQUIRED/);
+  await db.run(async ctx => {
+    await ctx.db.patch(installId, { suspendedAt: undefined });
+    const repo = (await ctx.db.get(projectId))!.linkedRepo!;
+    await ctx.db.patch(projectId, { linkedRepo: { ...repo, lastSyncedRef: "d".repeat(40) } });
+    const usage = await ctx.db.query("cloudUsage").unique();
+    assert(usage);
+    assert.equal(usage.starts, 1);
+    await ctx.db.patch(usage._id, { starts: 20, hour: Math.floor(Date.now() / 3600000) });
+  });
+  assert.equal(await agent().latest(), undefined);
+  await assert.rejects(owner().start(await owner().link()), /START_LIMIT/);
+  await assert.rejects(owner().page(designId, first.page, PIECE), /LINK_CHANGED/);
+  await assert.rejects(agent().read(designId), /LINK_CHANGED/);
+  await assert.rejects(owner().create(built, pin), /LINK_CHANGED/);
+  await assert.rejects(owner().create(built, await owner().link()), /LINK_CHANGED/);
+  await assert.rejects(owner().keep(designId, 3, changed), /LINK_CHANGED/);
+  console.log("PASS revoked installation, moved commit and exhausted shared Play quota all fail closed");
+}
+
+proof().catch(e => { console.error(e); process.exitCode = 1; });

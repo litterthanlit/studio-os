@@ -2,7 +2,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { z } from "zod";
 import { cloudInstructions, cloudMatches, cloudTools, registerCloudTools } from "./mcp-cloud-tools";
-import { editorInstructions, editorTools, registerEditorTools } from "./mcp-editor-tools";
+import { editorInstructions, editorTools, hostedEditorInstructions, registerEditorTools } from "./mcp-editor-tools";
+import { hostedEditorEnabled } from "@/lib/editor/cloud/enabled";
 import {
   MAX_AGENT_DIRECTION_LABEL_CHARS,
   MAX_AGENT_DIRECTION_NOTE_CHARS,
@@ -44,10 +45,12 @@ export type StudioOsMcpContext = {
 
 const cloudEnabled = process.env.STUDIO_CLOUD_ENABLED === "1";
 const editorEnabled = process.env.STUDIO_EDITOR_ENABLED === "1";
+const hostedEditor = hostedEditorEnabled();
 
 export const STUDIO_OS_MCP_INSTRUCTIONS = [
   ...(cloudEnabled ? [cloudInstructions, "The following canvas workflow applies to canvas designs. Use the local verification helper only on explicit request."] : []),
   ...(editorEnabled ? [editorInstructions] : []),
+  ...(hostedEditor ? [hostedEditorInstructions] : []),
   "Studio OS is a shared web-native design canvas for co-editing with the designer.",
   "Follow this workflow:",
   "When the user asks to browse, use open_canvas(mode: 'gallery'). Use create_project only on explicit request and reuse its requestId for retries. Share canvasUrl when the host cannot show the interactive canvas.",
@@ -91,6 +94,7 @@ export const COMPACT_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
   "get_workspace_context",
   ...(cloudEnabled ? cloudTools : []),
   ...(editorEnabled ? editorTools : []),
+  ...(hostedEditor ? ["find_component"] : []),
   "get_canvas",
   "get_node",
   "get_code",
@@ -132,8 +136,8 @@ export const FULL_ONLY_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
   "submit_screenshot_for_review",
 ]);
 
-const optionalCount = (cloudEnabled ? cloudTools.length : 0) + (editorEnabled ? editorTools.length : 0);
-const appOnlyCount = 3 + (editorEnabled ? 1 : 0);
+const optionalCount = (cloudEnabled ? cloudTools.length : 0) + (editorEnabled ? editorTools.length : 0) + (hostedEditor ? 1 : 0);
+const appOnlyCount = 3 + (editorEnabled ? 1 : 0) + (hostedEditor ? 1 : 0);
 export const MCP_TOOL_COUNTS_BY_PROFILE = {
   compact: {
     total: 26 + appOnlyCount + optionalCount,
@@ -1895,7 +1899,7 @@ export function registerStudioOsMcpTools(
   }
 
   if (cloudEnabled) registerCloudTools(server, { callStudioApi, resolveProjectId, withContext });
-  if (editorEnabled) registerEditorTools(server, { callStudioApi, resolveProjectId, withContext });
+  if (editorEnabled) registerEditorTools(server, { callStudioApi, resolveProjectId, withContext, hosted: hostedEditor });
 
   registerStudioOsMcpAppTools(server, {
     callStudioApi,

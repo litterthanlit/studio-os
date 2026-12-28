@@ -18,6 +18,8 @@ export const editorInstructions = [
 /** Added where a project's own components can be opened. */
 export const componentInstructions = "This Studio opens components from the person’s own code. If they name one, find its file with find_component and pass it to open_design_editor. If it needs data to look right, pass plain props, or a short example that shows it in use. read_open_design includes the code, so read it before choosing values. Only the person can keep, approve and write a change, in the editor. Don’t say the code changed until they have.";
 
+export const hostedEditorInstructions = "For a project's component, use open_design_editor with words from the request or a known component file. If needsConsent, share sessionUrl and wait for the owner to choose and run it in Studio. Once they have, reopen without fresh or words to resume their design. Share sessionUrl if the editor can't open in chat. Only the signed-in owner can Keep and review in Studio. No chat tool here builds the project or writes code.";
+
 const ENDPOINT = "/api/agent/editor";
 const project = z.string().trim().min(1).max(128).optional().describe("Omit when the connection is bound to a project. Otherwise use list_projects.");
 const design = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
@@ -41,15 +43,20 @@ const component = z.object({
   example: z.string().max(20_000).optional().describe("When plain values aren’t enough: a TSX module beside that file whose default export shows the component in use. It is never written to the project."),
 }).describe("The component to open. Omit to go on with the last one.");
 
+type Consent = { needsConsent: true; sessionUrl: string; next: string };
+type OpenReply = (DesignSnapshot & { sessionUrl?: string }) | Consent;
+
 type Helpers = Pick<McpAppToolHelpers<StudioOsMcpContext>, "callStudioApi" | "resolveProjectId" | "withContext"> & {
   /**
    * Set where this Studio can build a project's own components. A chat app that ignores which tools are only for
    * the panel would offer the model Approve. The key goes to the panel alone, so a yes still comes from a person.
    */
   components?: { key: string };
+  /** Hosted panels can load an owner's existing build, never start one or approve changes. */
+  hosted?: boolean;
 };
 
-export function registerEditorTools(server: McpServer, { callStudioApi, resolveProjectId, withContext, components }: Helpers) {
+export function registerEditorTools(server: McpServer, { callStudioApi, resolveProjectId, withContext, components, hosted }: Helpers) {
   server.registerResource?.(
     "studio-os-editor", STUDIO_EDITOR_APP_URI,
     { title: "Studio design editor", description: "Edit a design by hand beside the conversation.", mimeType: STUDIO_EDITOR_APP_MIME_TYPE, _meta: EDITOR_RESOURCE_META },
@@ -60,15 +67,20 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
     "open_design_editor",
     {
       title: "Open Studio",
-      description: "Open a live design in this conversation so the person can edit it by hand while you both work on it. Resumes the latest design unless fresh is true. " + (components
+      description: "Open a live design in this conversation so the person can edit it by hand while you both work on it. Resumes the latest design unless fresh is true. " + (hosted
+        ? "Resume an owner-built component or return a link for the owner to choose and run it in Studio."
+        : components
         ? "Opens one real component from the project, running, and turns edits into a change to its code."
         : "This Studio opens a sample money transfer screen here. It does not open the project’s own code. Say so."),
-      inputSchema: {
+      inputSchema: z.strictObject({
         projectId: project,
-        ...(components ? { component: component.optional() } : {}),
+        ...(hosted ? {
+          words: z.string().trim().min(1).max(200).optional().describe("Which component to find, in the person's own words."),
+          component: component.pick({ file: true, name: true }).strict().optional().describe("Known file and export inside the linked app."),
+        } : components ? { component: component.optional() } : {}),
         designId: design.optional().describe("Reopen this design."),
         fresh: z.boolean().optional().describe("Start over in a new design. The earlier one is kept."),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       _meta: {
         ui: { resourceUri: STUDIO_EDITOR_APP_URI },
@@ -79,15 +91,27 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
       },
     },
     async (args, extra) => {
-      let opened: (DesignSnapshot & { projectId: string }) | undefined;
+      let opened: (OpenReply & { projectId: string }) | undefined;
       const result = await withContext(extra, async (context) => {
         const projectId = resolveProjectId(context, args.projectId);
-        const { doc, ...rest } = await callStudioApi<DesignSnapshot>(context, ENDPOINT, { ...args, action: "open", projectId });
+        const reply = await callStudioApi<OpenReply>(context, ENDPOINT, { ...args, action: "open", projectId });
+        if (hosted && (!reply.sessionUrl || new URL(reply.sessionUrl).origin !== new URL(context.apiBase).origin)) {
+          throw new Error("Studio couldn't confirm the link for this project.");
+        }
+        if ("needsConsent" in reply) {
+          opened = { ...reply, projectId };
+          return opened;
+        }
+        if (hosted && reply.kind !== "component") throw new Error("Studio couldn't find the project's component.");
+        const { doc, ...rest } = reply;
         opened = { ...rest, doc, projectId };
         return { ...rest, projectId, open: true, next: "The editor is showing this design. Use edit_open_design to change it in place." };
       });
       if (!opened) return result;
+      if ("needsConsent" in opened) return { ...result, structuredContent: opened };
       const { doc, ...identity } = opened;
+      // The hosted panel already requests a fresh document alongside the running page.
+      if (hosted) return { ...result, structuredContent: identity };
       // The document goes to the panel only. The model gets a description when it asks for one.
       return { ...result, structuredContent: identity, _meta: { "studio-os/design": doc, ...(components ? { "studio-os/key": components.key } : {}) } };
     },
@@ -133,6 +157,11 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
         const result = await withContext(extra, async (context) => {
           const { step: _step, key: _key, ...body } = given;
           reply = await callStudioApi<Record<string, unknown>>(context, ENDPOINT, { ...body, action: action(given), projectId: resolveProjectId(context, given.projectId as string) });
+          // A chat host can drop replies over 150k. On larger components, get
+          // the first 100k of HTML separately using the same pinned page id.
+          if (hosted && reply.doc && reply.page && JSON.stringify(reply).length > 140_000) {
+            reply = { ...reply, text: "", next: 0 };
+          }
           return brief(reply);
         });
         return reply ? { ...result, structuredContent: reply } : result;
@@ -143,22 +172,25 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
     steps: z.array(z.object({ path: z.array(z.string()), value: z.unknown().optional() })).max(400).optional(),
     selection: z.object({ id: z.string(), label: z.string() }).nullable().optional(),
   }, () => "sync", ({ revision }) => ({ revision }));
-  if (!components) return;
+  if (!components && !hosted) return;
 
   server.registerTool(
     "find_component",
     {
       title: "Find a component",
-      description: "Components in the person’s app that can be opened, best match first. Use words from what they asked for, such as ‘team card’.",
-      inputSchema: { projectId: project, words: z.string().max(200).optional().describe("Omit to list them all.") },
+      description: hosted
+        ? "Find a component the owner has already opened or return the owner link to choose another. This never runs project code."
+        : "Components in the person’s app that can be opened, best match first. Use words from what they asked for, such as ‘team card’.",
+      inputSchema: { projectId: project, words: z.string().max(200).optional().describe("Use words from the request, such as ‘team card’.") },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args, extra) => withContext(extra, (context) =>
       callStudioApi(context, ENDPOINT, { ...args, action: "find", projectId: resolveProjectId(context, args.projectId) })),
   );
   panelTool("app_load_design", "Used by the open editor to load the running component.", {
-    again: z.boolean().optional(), page: z.string().optional(), at: z.number().int().nonnegative().optional(),
+    ...(!hosted ? { again: z.boolean().optional() } : {}), page: z.string().optional(), at: z.number().int().nonnegative().optional(),
   }, () => "page", ({ page }) => ({ page }));
+  if (!components || hosted) return;
   panelTool("app_keep_design", "Used by the open editor when the person keeps, approves or writes their change.", {
     key: z.string(), step: z.enum(["keep", "approve", "write"]), revision: z.number().int().nonnegative().optional(),
     lost: z.array(z.object({ part: z.string(), property: z.string() })).max(400).optional(),

@@ -5,9 +5,17 @@ A design opens in the conversation. The person edits it by hand beside the chat,
 | Where Studio runs | What it opens | How to start |
 | --- | --- | --- |
 | On the computer that has the code | A real component from that app, running. Keep turns the edits into a checked change to its source. | `npm run editor:chat -- <app folder>` prints the settings for Claude Desktop |
-| As a website | One sample, the “Send money” screen | `STUDIO_EDITOR_ENABLED=1`, off by default |
+| Website with the editor alone | The “Send money” sample | Set `STUDIO_EDITOR_ENABLED=1` |
+| Website with the editor and hosted runner | Components from the owner's linked GitHub project | Also set `STUDIO_CLOUD_ENABLED=1` and `STUDIO_CLOUD_RUNNER=vercel` |
 
-**The website can’t open a project’s own components yet.** Building one means running that project’s code, so it needs a cloud sandbox that the signed-in owner starts. [`Workshop`](../lib/editor/workshop.ts) is the place for it. Everything else on this page is already the same in both.
+## Open a linked component
+
+The flags are off by default. Hosted components need the [cloud setup](cloud-hosts.md), the Convex functions and schema for `editorDesigns` and `editorPages`, and the owner's GitHub App installation. This version supports exported JSX and TSX components that render without props in a standalone Vite React app with a public npm v3 lockfile and no workspace links.
+
+1. Ask the agent to open the component by name. Follow **Open in Studio** and sign in as the project owner. Studio lists matching exports without running the app. Check the repository, commit, file and export.
+2. **Run & share in Studio** starts a fresh sandbox. Installation permits the public npm registry and skips install scripts. Studio blocks sandbox networking before adding application files and running Vite. Treat the whole selected app as shared with agents authorized for the project. Its build can include private content in the resulting bundle. Do not select a project containing secrets.
+3. Edit in Studio or ask a connected agent to reopen the same design by ID. Studio stores the design and compressed page together. The sandbox shuts down after the build. Direct edits run in the browser. The agent can resume the saved page and edit it. Only the owner can search the repository, start a build or Keep.
+4. In Studio, **Keep** rebuilds a copy from pinned source and shows the draft patch. If the branch or design moved, review it again. Each build counts toward the shared Cloud Play limit. Hosted approval, GitHub writes and publishing are disabled for components.
 
 ## Try it on your own app
 
@@ -23,7 +31,7 @@ There is no sign-in, website or database. Designs are kept in `~/.studio-os`. Th
 2. The person drags, types or picks a color. The screen changes first. The edit is saved when the pointer lifts.
 3. The panel tells the agent what is selected and what changed, with the revision. It replaces its earlier note, so the chat does not fill up.
 4. The agent calls `edit_open_design`. The open panel picks the edit up, eases into it and shows the agent’s note. One undo takes it back.
-5. On a real component, the person presses **Keep**. Studio works out the exact change, builds a copy of the app with it and compares the two. **Approve** and **Write to my files** are separate presses, and the agent hears about each. Nothing in the project changes before the last one, and only if the files still say what they said at Keep.
+5. In the local editor, the person presses **Keep**. Studio works out the exact change, builds a copy of the app with it and compares the two. **Approve** and **Write to my files** are separate presses, and the agent hears about each. Nothing in the project changes before the last one, and only if the files still say what they said at Keep.
 
 ## Tools
 
@@ -33,8 +41,8 @@ There is no sign-in, website or database. Designs are kept in `~/.studio-os`. Th
 | `read_open_design` | Agent | Selection, pins, part ids, current values and revision. Some chats drop the panel’s notes, so an agent must be able to ask. |
 | `edit_open_design` | Agent | Changes named properties, words, layout, or adds a version. Returns the values that are now on screen. |
 | `app_sync_design` | Panel only | Saves hand edits and picks up the agent’s. |
-| `find_component` | Agent, local only | Finds components by the words someone used, so nobody has to know a file name. |
-| `app_load_design` | Panel only, local only | Sends the running component in pieces, because Claude [drops a reply of more than about 150,000 characters](https://claude.com/docs/connectors/building/mcp-apps/troubleshooting.md). |
+| `find_component` | Agent | Searches the local app. Hosted search checks the most recent shared component and links to the owner’s private search. |
+| `app_load_design` | Panel only | Sends the running component in pieces, because Claude [drops a reply of more than about 150,000 characters](https://claude.com/docs/connectors/building/mcp-apps/troubleshooting.md). |
 | `app_keep_design` | Panel only, local only | Keep, Approve and Write. It needs a key that only the panel is given, so an agent can’t approve even in a chat app that shows it this tool. |
 
 ## Rules
@@ -53,6 +61,8 @@ The panel is one page with nothing to fetch, so it does not need a chat to allow
 The panel asks for changes every 1.5 seconds for two minutes after the person leaves it to write, every 4 seconds while they edit, and every 15 seconds when it is idle. It stops when hidden. These calls have their own hourly limit, so they cannot use up the agent’s.
 
 ## What has been tested
+
+`npm run test:editor:hosted` exercises the owner link, permissions, sandbox setup, live edits, Keep, a phone-sized reload and conflicting changes. Chromium and Vite run locally with simulated accounts, chat, GitHub, Convex storage and the sandbox provider. A hosted run with real credentials is still required.
 
 `npm run proof:editor-session` runs the saving rules on the real Convex functions in memory. `npm run test:editor` runs the full round in Chromium, inside a sandbox with no network that follows the published MCP Apps rules. It then opens a real component through the local server, started the way a desktop app starts it, and goes from the agent’s search to the written file, a restart, and code that changed in between. Set `STUDIO_MCP_URL`, `STUDIO_MCP_TOKEN` and `STUDIO_MCP_PROJECT` to run the same round against a running copy of Studio. `npm run demo:editor` writes the simulated chat as one file to try by hand.
 

@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { Readable } from "node:stream";
+import type { Sandbox } from "@vercel/sandbox";
+import { applyEdits } from "../../lib/cloud/edits";
+import { buildHostedComponent, type EditorBuildInput } from "../../lib/cloud/runner/editor";
+import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
+import { applyOps } from "../../lib/editor/document";
+import { changeFor } from "../../lib/editor/source/write";
+import { launchBrowser } from "../cloud/runner/browser";
+
+const fixture = "scripts/cloud/runner/vite";
+const file = "src/Checkout.jsx";
+const rootPath = "apps/tea";
+const input: EditorBuildInput = {
+  files: {
+    ...Object.fromEntries(["package.json", "package-lock.json", "index.html", file].map(path =>
+      [rootPath + "/" + path, readFileSync(join(fixture, path))])),
+    "apps/tea/.env": Buffer.from("SECRET"),
+    "apps/tea/.npmrc": Buffer.from("SECRET"),
+    "apps/tea/.aws/credentials": Buffer.from("SECRET"),
+    "apps/tea/id_rsa": Buffer.from("SECRET"),
+    "other/Checkout.jsx": Buffer.from("SECRET"),
+  },
+  rootPath, wanted: { file }, repo: "owner/shop", commit: "a".repeat(40),
+};
+
+type Fault = "port" | "network" | "cancel" | "failure" | "large" | "wrong-source" | "wrong-part" | "shutdown";
+
+// Only locally checked-in fixture code runs. Use the actual Next build helper
+// and app dependencies, with the Vercel SDK and npm install simulated.
+async function proof() {
+  const temp = mkdtempSync(join(tmpdir(), "studio-build-"));
+  await buildEditorRunner(process.cwd());
+  const app = join(temp, "project", rootPath);
+  mkdirSync(app, { recursive: true });
+  symlinkSync(resolve("node_modules"), join(app, "node_modules"), "dir");
+  let raw: Buffer | undefined;
+  try {
+    const run = async (fault?: Fault, files = input.files) => {
+      const controller = new AbortController();
+      let stops = 0, installs = 0, builds = 0;
+      const session = {
+        networkPolicy: { allow: ["registry.npmjs.org"] } as unknown,
+        routes: fault === "port" ? [443] : [],
+        async update({ networkPolicy }: { networkPolicy: string }) {
+          assert.equal(networkPolicy, "deny-all");
+          if (fault !== "network") this.networkPolicy = networkPolicy;
+          if (fault === "cancel") controller.abort();
+        },
+        async writeFiles(files: { path: string; content: Buffer }[]) {
+          for (const { path, content } of files) {
+            assert(!content.equals(Buffer.from("SECRET")));
+            if (this.networkPolicy !== "deny-all") {
+              assert(path.endsWith("package.json") || path.endsWith("package-lock.json"));
+              assert(!JSON.parse(content.toString()).scripts);
+              continue;
+            }
+            if (path.includes("/incoming/")) {
+              const relative = path.split("/incoming/")[1];
+              assert(relative.startsWith(rootPath + "/"));
+              const put = join(temp, "project", relative);
+              mkdirSync(dirname(put), { recursive: true });
+              writeFileSync(put, content);
+            } else {
+              assert(/^\/vercel\/sandbox\/(editor-runner.mjs|component.json|result.json)$/.test(path));
+              writeFileSync(join(temp, path.split("/").pop()!), content);
+            }
+          }
+        },
+        async runCommand({ cmd, args, detached }: { cmd: string; args: string[]; detached: boolean }) {
+          assert(detached);
+          if (args.includes("ci")) {
+            assert(args.includes("--ignore-scripts"));
+            installs++;
+          }
+          if (args.includes("node")) {
+            assert.equal(cmd, "runuser");
+            assert.deepEqual(args.slice(0, 5), ["-u", "studioapp", "--", "env", "-i"]);
+            assert.equal(this.networkPolicy, "deny-all");
+            assert(!controller.signal.aborted);
+            builds++;
+            if (fault === "failure") throw Error("PRIVATE PROVIDER LOGS");
+            if (!fault) {
+              execFileSync(process.execPath, args.slice(-3).map(path => join(temp, path.split("/").pop()!)),
+                { cwd: app, env: { PATH: process.env.PATH, HOME: temp, NODE_ENV: "production" } });
+              raw = readFileSync(join(temp, "result.json"));
+            }
+          }
+          return { wait: async () => ({ exitCode: 0 }) };
+        },
+        async readFile() {
+          assert(raw);
+          if (fault === "large") return Readable.from([Buffer.alloc(6_100_001)]);
+          const reply = JSON.parse(raw.toString());
+          if (fault === "wrong-source") reply.doc.source.files[file] = "0".repeat(64);
+          if (fault === "wrong-part") reply.doc.parts.fake = { file };
+          reply.doc.variants[0].edits.forged = { style: { padding: 88 } };
+          return Readable.from([Buffer.from(JSON.stringify(reply))]);
+        },
+      };
+      const built = buildHostedComponent({ ...input, files, signal: controller.signal }, async options => {
+        assert.equal(options.persistent, false);
+        assert.deepEqual(options.ports, []);
+        assert.deepEqual(options.networkPolicy, { allow: ["registry.npmjs.org"] });
+        return { persistent: false, currentSession: () => session, stop: async () => {
+          stops++;
+          if (fault === "shutdown") throw Error("PRIVATE PROVIDER LOGS");
+        } } as unknown as Sandbox;
+      });
+      if (fault) await assert.rejects(built, (e: Error) => !e.message.includes("PRIVATE PROVIDER LOGS"));
+      const answer = fault ? undefined : await built;
+      assert.equal(stops, 1);
+      assert.equal(builds, fault && ["port", "network", "cancel"].includes(fault) ? 0 : 1);
+      assert.equal(installs, fault === "port" ? 0 : 1);
+      return answer;
+    };
+
+    let creates = 0;
+    const none = async () => { creates++; throw Error("Unexpected VM"); };
+    delete process.env.STUDIO_CLOUD_RUNNER;
+    await assert.rejects(buildHostedComponent(input, none), /not configured/);
+    process.env.STUDIO_CLOUD_RUNNER = "vercel";
+    for (const wanted of [{ file: "../../other/Checkout.jsx" }, { file, example: "test" }, { file, name: "Missing" }])
+      await assert.rejects(buildHostedComponent({ ...input, wanted }, none));
+    await assert.rejects(buildHostedComponent({ ...input, files: { ...input.files, [rootPath + "/package-lock.json"]: Buffer.from("{}") } }, none));
+    assert.equal(creates, 0);
+
+    const opened = await run();
+    assert(opened);
+    assert.deepEqual(opened.doc.variants[0].edits, {});
+    assert.equal(opened.doc.source.commit, input.commit);
+    assert.equal(opened.doc.source.root, rootPath);
+    assert.equal(opened.doc.source.entry.file, file);
+    for (const fault of ["port", "network", "cancel", "failure", "large", "wrong-source", "wrong-part", "shutdown"] as const)
+      await run(fault);
+    const browser = await launchBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      await page.setContent('<iframe sandbox="allow-scripts" style="width:390px;height:844px"></iframe>');
+      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, opened.html);
+      const frame = page.frameLocator("iframe");
+      const button = frame.locator("#place-order");
+      const id = await button.getAttribute("data-studio-part", { timeout: 5000 });
+      assert(id && opened.doc.parts[id].file === file);
+      await button.click();
+      assert.match(await frame.locator("output").innerText(), /Orders: [1-9]/);
+      const edited = applyOps(opened.doc, [
+        { op: "text", part: id, text: "Confirm tea" },
+        { op: "style", part: id, set: { fontSize: 24 } },
+      ]);
+      const change = changeFor(edited.doc, input.files);
+      assert(change.ok && change.edits.length && !change.unresolved.length);
+      const after = applyEdits(input.files, { rootPath, paths: [rootPath + "/" + file] }, change.edits);
+      const fresh = await run(undefined, after);
+      assert(fresh && !opened.html.includes("Confirm tea"));
+      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, fresh.html);
+      const confirmed = frame.getByRole("button", { name: "Confirm tea" });
+      assert.equal(await confirmed.evaluate(el => getComputedStyle(el).fontSize, undefined, { timeout: 5000 }), "24px");
+      assert.deepEqual(input.files[rootPath + "/" + file], readFileSync(join(fixture, file)));
+    } finally { await browser.close(); }
+
+    console.log("Hosted editor passed. Real packed Vite/React build, 390px Chromium interaction and exact source rebuild. Simulated SDK and isolation failures.");
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+}
+
+proof().catch(error => { console.error(error); process.exitCode = 1; });

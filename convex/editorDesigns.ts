@@ -1,72 +1,109 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query, type QueryCtx } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
 import { assertServiceSecret } from "./authHelpers";
+import { authorizeCloud, chargeStart, cloudLink } from "./cloudSessions";
+import { sameLink } from "../lib/cloud/store";
+import { PIECE } from "../lib/editor/workshop";
 
-const access = { projectId: v.id("projects"), serviceSecret: v.string(), actingUserId: v.id("users") };
+const access = { projectId: v.id("projects"), serviceSecret: v.string(), actingUserId: v.optional(v.id("users")) };
+const mode = { ...access, cloud: v.optional(v.boolean()) };
 const selection = v.union(v.null(), v.object({ id: v.string(), label: v.string() }));
 const MAX_STATE = 700_000;
 const MAX_DESIGNS = 100;
+const MAX_PIECES = 24;
+const bytes = (s: string) => new TextEncoder().encode(s).length;
+type Access = { projectId: Id<"projects">; serviceSecret: string; actingUserId?: Id<"users"> };
+type Key = { projectId: Id<"projects">; designId: string };
 
 function fail(code: string): never {
   throw new ConvexError({ code });
 }
 
-// The web server is the only caller. It has already checked the connection's token.
-async function authorize(
-  ctx: QueryCtx,
-  args: { projectId: Id<"projects">; serviceSecret: string; actingUserId: Id<"users"> },
-) {
+// A sample token may never be used to reopen a real component. On every cloud call,
+// even a poll or a single piece, check both the current installation and the stored pin.
+async function authorize(ctx: QueryCtx, args: Access & { cloud?: boolean }) {
+  if (args.cloud) {
+    const { ownerId, pinned } = await authorizeCloud(ctx, args);
+    return (row: Doc<"editorDesigns">) => row.component?.ownerId === ownerId && sameLink(row.component, pinned);
+  }
   assertServiceSecret(args.serviceSecret);
+  if (!args.actingUserId) fail("FORBIDDEN");
   const [project, user] = await Promise.all([ctx.db.get(args.projectId), ctx.db.get(args.actingUserId)]);
   if (!project || project.status !== "active" || project.ownerId !== args.actingUserId || !user || user.status === "disabled")
     fail("FORBIDDEN");
+  return (row: Doc<"editorDesigns">) => row.kind === "matter" && !row.component;
 }
 
-const headOf = (ctx: QueryCtx, projectId: Id<"projects">, designId: string) =>
-  ctx.db.query("editorDesigns").withIndex("by_project_and_design", (q) => q.eq("projectId", projectId).eq("designId", designId)).unique();
-const stateOf = (ctx: QueryCtx, projectId: Id<"projects">, designId: string) =>
+async function headOf(ctx: QueryCtx, args: Access & Key & { cloud?: boolean }) {
+  const allowed = await authorize(ctx, args);
+  const row = await ctx.db.query("editorDesigns").withIndex("by_project_and_design", (q) =>
+    q.eq("projectId", args.projectId).eq("designId", args.designId)).unique();
+  if (row && !allowed(row)) fail("LINK_CHANGED");
+  return row;
+}
+const stateOf = (ctx: QueryCtx, { projectId, designId }: Key) =>
   ctx.db.query("editorDesignStates").withIndex("by_project_and_design", (q) => q.eq("projectId", projectId).eq("designId", designId)).unique();
+
+const summary = ({ designId, kind, revision, selection }: Doc<"editorDesigns">) => ({ designId, kind, revision, selection });
 
 /** The panel polls this, so it never touches the large row. */
 export const head = query({
-  args: { ...access, designId: v.optional(v.string()) },
+  args: { ...mode, designId: v.optional(v.string()), file: v.optional(v.string()), name: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    await authorize(ctx, args);
-    const row = args.designId
-      ? await headOf(ctx, args.projectId, args.designId)
-      : await ctx.db.query("editorDesigns").withIndex("by_project_and_updated", (q) => q.eq("projectId", args.projectId)).order("desc").first();
-    return row && { designId: row.designId, kind: row.kind, revision: row.revision, selection: row.selection };
+    if (args.designId) {
+      const row = await headOf(ctx, { ...args, designId: args.designId });
+      return row && summary(row);
+    }
+    const allowed = await authorize(ctx, args);
+    const rows = await ctx.db.query("editorDesigns").withIndex("by_project_and_updated", (q) =>
+      q.eq("projectId", args.projectId)).order("desc").take(MAX_DESIGNS);
+    const latest = rows.find(row => allowed(row) && (!args.file || args.file === row.component?.file)
+      && (!args.name || args.name === row.component?.name));
+    return latest ? summary(latest) : null;
   },
 });
 
 export const read = query({
-  args: { ...access, designId: v.string() },
+  args: { ...mode, designId: v.string() },
   handler: async (ctx, args) => {
-    await authorize(ctx, args);
-    const [row, body] = await Promise.all([headOf(ctx, args.projectId, args.designId), stateOf(ctx, args.projectId, args.designId)]);
-    return row && body && { designId: row.designId, kind: row.kind, revision: row.revision, selection: row.selection, state: body.state };
+    const row = await headOf(ctx, args);
+    const body = row && await stateOf(ctx, args);
+    return row && body && { ...summary(row), state: body.state };
   },
 });
 
+async function insert(ctx: MutationCtx, { projectId, designId }: Key, state: string, component?: Doc<"editorDesigns">["component"]) {
+  const existing = await ctx.db.query("editorDesigns").withIndex("by_project_and_design", (q) => q.eq("projectId", projectId)).take(MAX_DESIGNS);
+  if (existing.length >= MAX_DESIGNS || bytes(state) > MAX_STATE) fail("DESIGN_LIMIT");
+  if (existing.some(row => row.designId === designId)) fail("REVISION_CONFLICT");
+  await ctx.db.insert("editorDesigns", { projectId, designId, kind: component ? "component" : "matter", revision: 1,
+    selection: null, updatedAt: Date.now(), ...(component ? { component } : {}) });
+  await ctx.db.insert("editorDesignStates", { projectId, designId, state });
+}
+
 /** Saves only on top of the revision the caller read. Returns false when another save got there first. */
 export const write = mutation({
-  args: { ...access, designId: v.string(), kind: v.string(), expected: v.number(), revision: v.number(), state: v.string() },
+  args: { ...mode, designId: v.string(), kind: v.string(), expected: v.number(), revision: v.number(), state: v.string() },
   handler: async (ctx, args) => {
-    await authorize(ctx, args);
-    if (args.state.length > MAX_STATE) fail("DESIGN_LIMIT");
-    const { projectId, designId, kind, revision, state } = args;
-    const row = await headOf(ctx, projectId, designId);
+    const row = await headOf(ctx, args);
+    const { kind, revision, state } = args;
     if ((row?.revision ?? 0) !== args.expected) return false;
+    if (revision !== args.expected + 1) fail("REVISION_CONFLICT");
     if (!row) {
-      const existing = await ctx.db.query("editorDesigns").withIndex("by_project_and_design", (q) => q.eq("projectId", projectId)).take(MAX_DESIGNS);
-      if (existing.length >= MAX_DESIGNS) fail("DESIGN_LIMIT");
-      await ctx.db.insert("editorDesigns", { projectId, designId, kind, revision, selection: null, updatedAt: Date.now() });
-      await ctx.db.insert("editorDesignStates", { projectId, designId, state });
+      if (args.cloud || kind !== "matter") fail("FORBIDDEN");
+      await insert(ctx, args, state);
       return true;
     }
-    const body = await stateOf(ctx, projectId, designId);
+    if (kind !== row.kind) fail("FORBIDDEN");
+    if (bytes(state) > MAX_STATE) fail("DESIGN_LIMIT");
+    const body = await stateOf(ctx, args);
     if (!body) fail("DESIGN_MISSING");
+    if (row.component) {
+      const saved = JSON.parse(body.state).doc, next = JSON.parse(state).doc;
+      if (JSON.stringify(saved.source) !== JSON.stringify(next.source) ||
+          JSON.stringify(saved.parts) !== JSON.stringify(next.parts)) fail("LINK_CHANGED");
+    }
     await ctx.db.patch(row._id, { revision, updatedAt: Date.now() });
     await ctx.db.patch(body._id, { state });
     return true;
@@ -74,10 +111,107 @@ export const write = mutation({
 });
 
 export const select = mutation({
-  args: { ...access, designId: v.string(), selection },
+  args: { ...mode, designId: v.string(), selection },
   handler: async (ctx, args) => {
-    await authorize(ctx, args);
-    const row = await headOf(ctx, args.projectId, args.designId);
+    const row = await headOf(ctx, args);
     if (row) await ctx.db.patch(row._id, { selection: args.selection });
+  },
+});
+
+export const link = query({
+  args: access,
+  handler: async (ctx, args) => (await authorizeCloud(ctx, args)).pinned,
+});
+
+// Only a signed-in owner can start a build or commit its result. An agent's
+// actingUserId is never a substitute for the owner's browser session.
+export const start = mutation({
+  args: { ...access, pin: cloudLink },
+  handler: async (ctx, args) => {
+    if (args.actingUserId) fail("FORBIDDEN");
+    const { ownerId, pinned } = await authorizeCloud(ctx, args);
+    if (!sameLink(pinned, args.pin)) fail("LINK_CHANGED");
+    await chargeStart(ctx, ownerId);
+  },
+});
+
+const pageRows = (ctx: QueryCtx, { projectId, designId }: Key, page: string) =>
+  ctx.db.query("editorPages").withIndex("by_project_and_design", q =>
+    q.eq("projectId", projectId).eq("designId", designId).eq("page", page));
+
+async function savePage(ctx: MutationCtx, { projectId, designId }: Key, page: string, packed: string) {
+  if (!packed || packed.length > PIECE * MAX_PIECES) fail("DESIGN_LIMIT");
+  for (let at = 0; at < packed.length; at += PIECE) {
+    await ctx.db.insert("editorPages", { projectId, designId, page,
+      part: at / PIECE, last: at + PIECE >= packed.length, text: packed.slice(at, at + PIECE) });
+  }
+}
+
+export const create = mutation({
+  args: { ...access, designId: v.string(), pin: cloudLink, state: v.string(), page: v.string(), packed: v.string() },
+  handler: async (ctx, args) => {
+    if (args.actingUserId) fail("FORBIDDEN");
+    const { ownerId, pinned } = await authorizeCloud(ctx, args);
+    const { source } = JSON.parse(args.state).doc;
+    if (!sameLink(pinned, args.pin) || source.repo !== pinned.repoKey ||
+        source.commit !== pinned.baseSha || source.root !== pinned.rootPath) fail("LINK_CHANGED");
+    await insert(ctx, args, args.state, { ownerId, ...pinned, file: source.entry.file, name: source.entry.name, page: args.page });
+    await savePage(ctx, args, args.page, args.packed);
+  },
+});
+
+/** One page at open, plus the latest Keep. No bundles in normal document reads. */
+export const keep = mutation({
+  args: { ...access, designId: v.string(), revision: v.number(), change: v.string(), page: v.string(), packed: v.string() },
+  handler: async (ctx, args) => {
+    if (args.actingUserId) fail("FORBIDDEN");
+    const row = await headOf(ctx, { ...args, cloud: true });
+    if (!row?.component) fail("DESIGN_MISSING");
+    const { projectId, designId, page, revision } = args;
+    if (row.revision !== revision) fail("REVISION_CONFLICT");
+    if (bytes(args.change) > MAX_STATE) fail("DESIGN_LIMIT");
+    if (row.component.kept) {
+      const old = await pageRows(ctx, args, row.component.kept.page).take(MAX_PIECES + 1);
+      for (const part of old) await ctx.db.delete(part._id);
+    }
+    await savePage(ctx, args, page, args.packed);
+    await ctx.db.insert("editorPages", { projectId, designId, page, part: -1, last: true, text: args.change });
+    await ctx.db.patch(row._id, { component: { ...row.component, kept: { revision, page } } });
+  },
+});
+
+export const draft = query({
+  args: { ...access, designId: v.string() },
+  handler: async (ctx, args) => {
+    if (args.actingUserId) fail("FORBIDDEN");
+    const row = await headOf(ctx, { ...args, cloud: true });
+    if (!row?.component) fail("DESIGN_MISSING");
+    const { kept } = row.component;
+    if (!kept || kept.revision !== row.revision) return null;
+    const change = await pageRows(ctx, args, kept.page).first();
+    if (change?.part !== -1) fail("DESIGN_MISSING");
+    return { ...kept, change: change.text };
+  },
+});
+
+export const page = query({
+  args: { ...access, designId: v.string(), page: v.optional(v.string()), at: v.number() },
+  handler: async (ctx, args) => {
+    const row = await headOf(ctx, { ...args, cloud: true });
+    if (!row?.component) fail("DESIGN_MISSING");
+    const { kept } = row.component;
+    const { projectId, designId, at } = args;
+    const page = args.page ?? row.component.page;
+    if (page !== row.component.page && (args.actingUserId || page !== kept?.page || kept.revision !== row.revision))
+      fail("DESIGN_MISSING");
+    if (!Number.isSafeInteger(at) || at < 0 || at % PIECE) fail("DESIGN_MISSING");
+    const part = await ctx.db.query("editorPages").withIndex("by_project_and_design", q =>
+      q.eq("projectId", projectId).eq("designId", designId).eq("page", page).eq("part", at / PIECE)).unique();
+    if (!part) fail("DESIGN_MISSING");
+    const piece = { page, text: part.text, ...(!part.last ? { next: at + PIECE } : {}) };
+    if (args.page) return piece;
+    const body = await stateOf(ctx, args);
+    if (!body) fail("DESIGN_MISSING");
+    return { ...piece, ...summary(row), state: body.state };
   },
 });

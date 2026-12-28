@@ -174,11 +174,23 @@ export default defineSchema({
   editorDesigns: defineTable({
     projectId: v.id("projects"), designId: v.string(), kind: v.string(), revision: v.number(),
     selection: v.union(v.null(), v.object({ id: v.string(), label: v.string() })), updatedAt: v.number(),
+    // A real component stays bound to the exact installation and source approved at open.
+    component: v.optional(v.object({
+      ownerId: v.id("users"), repoKey: v.string(), baseSha: v.string(), rootPath: v.string(),
+      installationId: v.number(), repoId: v.number(), branch: v.string(),
+      file: v.string(), name: v.string(), page: v.string(),
+      kept: v.optional(v.object({ revision: v.number(), page: v.string() })),
+    })),
   }).index("by_project_and_design", ["projectId", "designId"])
     .index("by_project_and_updated", ["projectId", "updatedAt"]),
   editorDesignStates: defineTable({
     projectId: v.id("projects"), designId: v.string(), state: v.string(),
   }).index("by_project_and_design", ["projectId", "designId"]),
+  // Separate from the editable document so polling and saves never read the bundles.
+  editorPages: defineTable({
+    projectId: v.id("projects"), designId: v.string(), page: v.string(),
+    part: v.number(), last: v.boolean(), text: v.string(),
+  }).index("by_project_and_design", ["projectId", "designId", "page", "part"]),
   cloudUsage: defineTable({
     ownerId: v.id("users"), hour: v.number(), starts: v.number(),
   }).index("by_owner", ["ownerId"]),

@@ -59,7 +59,7 @@ const wanted = z.object({
 }).strict();
 
 export const designRequest = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("open"), projectId: z.string(), designId: designId.optional(), fresh: z.boolean().optional(), component: wanted.optional() }).strict(),
+  z.object({ action: z.literal("open"), projectId: z.string(), designId: designId.optional(), fresh: z.boolean().optional(), component: wanted.optional(), words: z.string().trim().min(1).max(200).optional() }).strict(),
   z.object({ action: z.literal("find"), projectId: z.string(), words: z.string().max(200).default("") }).strict(),
   z.object({ action: z.literal("read"), projectId: z.string(), designId: designId.optional() }).strict(),
   z.object({

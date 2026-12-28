@@ -142,6 +142,7 @@ const PROJECT_CHILD_TABLES = [
   { table: "cloudSessionHeads", index: "by_project_and_session", heavy: false, maxBatch: 25 },
   { table: "cloudFrames", index: "by_project_and_session", heavy: true, maxBatch: 2 },
   { table: "cloudPreferences", index: "by_project", heavy: false, maxBatch: 1 },
+  { table: "editorPages", index: "by_project_and_design", heavy: true, maxBatch: 4 },
   { table: "editorDesignStates", index: "by_project_and_design", heavy: true, maxBatch: 4 },
   { table: "editorDesigns", index: "by_project_and_design", heavy: false, maxBatch: 60 },
   { table: "canvasDocuments", index: "by_project", heavy: true, maxBatch: 1 },

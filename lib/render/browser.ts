@@ -32,12 +32,12 @@ async function resolveExecutablePath(): Promise<string | null> {
 let serverlessChromium: Promise<string | null> | null = null;
 
 /**
- * `@sparticuz/chromium-min` ships no browser, keeping ~63 MB out of every function that renders.
+ * `@sparticuz/chromium-min` ships no browser, keeping ~76 MB out of every function that renders.
  * The pack is downloaded to /tmp on a cold start; its version must match the package version.
  * Set CHROMIUM_PACK_URL to a copy on Vercel Blob for a faster, same-region download.
  */
 const DEFAULT_CHROMIUM_PACK_URL =
-  "https://github.com/Sparticuz/chromium/releases/download/v133.0.0/chromium-v133.0.0-pack.tar";
+  `https://github.com/Sparticuz/chromium/releases/download/v158.0.1/chromium-v158.0.1-pack.${process.arch}.tar`;
 
 async function unpackServerlessChromium(): Promise<string | null> {
   try {
@@ -165,6 +165,14 @@ export async function launchRenderBrowser(options?: { signal?: AbortSignal }): P
     sink.close();
     throw error;
   }
+}
+
+// Puppeteer 25 separates setContent from network-idle detection. Keep one
+// timeout for both phases, including the final 500 ms with no requests.
+export async function setContentAndWaitForIdle(page: Page, html: string, timeout: number) {
+  const deadline = performance.now() + timeout;
+  await page.setContent(html, { waitUntil: "load", timeout });
+  await page.waitForNetworkIdle({ timeout: Math.max(1, deadline - performance.now()) });
 }
 
 /**

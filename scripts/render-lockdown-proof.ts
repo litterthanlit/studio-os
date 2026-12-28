@@ -45,7 +45,7 @@ import { walkDesignTree } from "../lib/canvas/design-node";
 import { safeClassToken, safeImageSrc, safeLinkHref } from "../lib/security/safe-url";
 import { isPrivateAddress, isPublicHttpsUrl, type AddressLookup } from "../lib/security/public-address";
 import { buildRenderDocument, renderCspMetaTag, renderDesignTree, renderDocument, withRenderCsp } from "../lib/render/render";
-import { decideRequest, launchRenderBrowser, lockDownPage, type RenderNetworkPolicy } from "../lib/render/browser";
+import { decideRequest, launchRenderBrowser, lockDownPage, setContentAndWaitForIdle, type RenderNetworkPolicy } from "../lib/render/browser";
 import { decodedResponse, fetchPublicResource, pinnedHttpsTransport, pinnedLookup, type PublicTransport } from "../lib/render/public-fetch";
 import sharp from "sharp";
 import type { Page } from "puppeteer-core";
@@ -539,10 +539,7 @@ async function checkRedirectToLoopback() {
       },
       () =>
         withLockedPage("design", async (page) => {
-          await page.setContent(`<!DOCTYPE html><img id="bounce" src="https://img.invalid/a.png"><img id="ok" src="https://img.invalid/ok.png">`, {
-            waitUntil: "networkidle0",
-            timeout: 20_000,
-          });
+          await setContentAndWaitForIdle(page, `<!DOCTYPE html><img id="bounce" src="https://img.invalid/a.png"><img id="ok" src="https://img.invalid/ok.png">`, 20_000);
           return imageWidths(page);
         }),
     );
@@ -674,10 +671,7 @@ async function checkStylesheetRedirectBase() {
     },
     () =>
       withLockedPage("public-assets", async (page) => {
-        await page.setContent(`<!DOCTYPE html><html><head><link rel="stylesheet" href="https://site.invalid/style.css"></head><body><div class="x"></div></body></html>`, {
-          waitUntil: "networkidle0",
-          timeout: 20_000,
-        });
+        await setContentAndWaitForIdle(page, `<!DOCTYPE html><html><head><link rel="stylesheet" href="https://site.invalid/style.css"></head><body><div class="x"></div></body></html>`, 20_000);
       }),
   );
   const at = seen.indexOf("https://cdn.invalid/v2/style.css");
@@ -703,7 +697,7 @@ async function checkFetchBudgets() {
     () =>
       withLockedPage("design", async (page) => {
         const images = Array.from({ length: 12 }, (_, i) => `<img id="i${i}" src="https://img${i}.invalid/slow.png">`).join("");
-        await page.setContent(`<!DOCTYPE html>${images}`, { waitUntil: "networkidle0", timeout: 20_000 });
+        await setContentAndWaitForIdle(page, `<!DOCTYPE html>${images}`, 20_000);
         return imageWidths(page);
       }),
   );
@@ -731,7 +725,7 @@ async function checkFetchBudgets() {
     () =>
       withLockedPage("design", async (page) => {
         const stalled = Array.from({ length: 5 }, (_, i) => `<img id="s${i}" src="https://stall${i}.invalid/a.png">`).join("");
-        await page.setContent(`<!DOCTYPE html>${stalled}<img id="small" src="https://small.invalid/a.png">`, { waitUntil: "networkidle0", timeout: 20_000 });
+        await setContentAndWaitForIdle(page, `<!DOCTYPE html>${stalled}<img id="small" src="https://small.invalid/a.png">`, 20_000);
         return imageWidths(page);
       }),
   );
@@ -755,7 +749,7 @@ async function checkFetchBudgets() {
     () =>
       withLockedPage("design", async (page) => {
         const images = Array.from({ length: 6 }, (_, i) => `<img id="b${i}" src="https://big${i}.invalid/a.png">`).join("");
-        await page.setContent(`<!DOCTYPE html>${images}`, { waitUntil: "networkidle0", timeout: 20_000 });
+        await setContentAndWaitForIdle(page, `<!DOCTYPE html>${images}`, 20_000);
         return imageWidths(page);
       }),
   );
@@ -796,7 +790,7 @@ async function checkRedirectedFont() {
     },
     () =>
       withLockedPage("public-assets", async (page) => {
-        await page.setContent(fontPage, { waitUntil: "networkidle0", timeout: 20_000 });
+        await setContentAndWaitForIdle(page, fontPage, 20_000);
         return fontLoaded(page);
       }),
   );
@@ -823,7 +817,7 @@ async function checkRedirectedFont() {
         else if (url === "https://b.invalid/f.woff2") void request.respond({ status: 200, contentType: "font/woff2", headers: cors, body: FONT_FILE });
         else void request.abort("failed");
       });
-      await page.setContent(fontPage, { waitUntil: "networkidle0", timeout: 20_000 });
+      await setContentAndWaitForIdle(page, fontPage, 20_000);
       return await fontLoaded(page);
     } finally {
       await browser.close().catch(() => undefined);

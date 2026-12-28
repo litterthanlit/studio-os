@@ -88,7 +88,7 @@ async function verifyMcpToken(req: Request, bearerToken?: string): Promise<AuthI
   return undefined;
 }
 
-const authedHandler = withMcpAuth(
+const createAuthedHandler = (origin: string) => withMcpAuth(
   async (req) => {
     const auth = (req as AuthedRequest).auth;
     const actingUserId = (auth?.extra as { actingUserId?: string } | undefined)?.actingUserId;
@@ -132,11 +132,11 @@ const authedHandler = withMcpAuth(
     return handleStudioOsMcpHttpRequest(requestToHandle, auth, preAuthContext);
   },
   verifyMcpToken,
-  { required: true },
+  // mcp-handler v2 otherwise builds the OAuth challenge from forwarded headers.
+  { required: true, resourceUrl: origin },
 );
 
-function withCanonicalRequestOrigin(req: Request): Request {
-  const canonicalOrigin = canonicalOriginFromRequest(req);
+function withCanonicalRequestOrigin(req: Request, canonicalOrigin: string): Request {
   const currentUrl = new URL(req.url);
   if (currentUrl.origin === canonicalOrigin) return req;
   const normalizedUrl = new URL(`${currentUrl.pathname}${currentUrl.search}`, canonicalOrigin);
@@ -144,7 +144,9 @@ function withCanonicalRequestOrigin(req: Request): Request {
 }
 
 async function handle(req: Request): Promise<Response> {
-  return withCors(await authedHandler(withCanonicalRequestOrigin(req)));
+  const origin = canonicalOriginFromRequest(req);
+  const authedHandler = createAuthedHandler(origin);
+  return withCors(await authedHandler(withCanonicalRequestOrigin(req, origin)));
 }
 
 export async function GET() {

@@ -1,5 +1,5 @@
 import type { Browser } from "puppeteer-core";
-import { launchRenderBrowser, lockDownPage } from "@/lib/render/browser";
+import { launchRenderBrowser, lockDownPage, setContentAndWaitForIdle } from "@/lib/render/browser";
 import { withRenderCsp } from "@/lib/render/render";
 import { collectPageFacts, MAX_ELEMENTS } from "./collect-in-page";
 import { TasteCheckRefusal, type PageFacts } from "./types";
@@ -138,10 +138,7 @@ export async function measurePage(input: {
     await page.setViewport({ width: input.widths[0]!, height: VIEWPORT_HEIGHT_PX, deviceScaleFactor: 1 });
 
     try {
-      await page.setContent(withRenderCsp(input.html, "design"), {
-        waitUntil: "networkidle0",
-        timeout: LOAD_TIMEOUT_MS,
-      });
+      await setContentAndWaitForIdle(page, withRenderCsp(input.html, "design"), LOAD_TIMEOUT_MS);
     } catch (error) {
       if (isTimeoutError(error)) {
         throw new TasteCheckRefusal("the page timed out while loading");

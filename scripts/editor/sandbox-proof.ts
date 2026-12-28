@@ -140,7 +140,12 @@ async function proof() {
     const browser = await launchBrowser();
     try {
       const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-      await page.setContent('<iframe sandbox="allow-scripts" style="width:390px;height:844px"></iframe>');
+      // Chrome 158 can crash when a sandboxed srcdoc inherits an about:blank
+      // parent. Give the owner page an origin, as in Studio. Keep the child opaque.
+      await page.route("**/*", route => route.request().url() === "https://studio.invalid/"
+        ? route.fulfill({ contentType: "text/html", body: '<!doctype html><iframe sandbox="allow-scripts" style="width:390px;height:844px"></iframe>' })
+        : route.abort());
+      await page.goto("https://studio.invalid/");
       await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, opened.html);
       const frame = page.frameLocator("iframe");
       const button = frame.locator("#place-order");

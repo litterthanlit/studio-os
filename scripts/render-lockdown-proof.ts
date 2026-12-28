@@ -45,7 +45,7 @@ import { walkDesignTree } from "../lib/canvas/design-node";
 import { safeClassToken, safeImageSrc, safeLinkHref } from "../lib/security/safe-url";
 import { isPrivateAddress, isPublicHttpsUrl, type AddressLookup } from "../lib/security/public-address";
 import { buildRenderDocument, renderCspMetaTag, renderDesignTree, renderDocument, withRenderCsp } from "../lib/render/render";
-import { decideRequest, launchRenderBrowser, lockDownPage, setContentAndWaitForIdle, type RenderNetworkPolicy } from "../lib/render/browser";
+import { chromiumPackUrl, decideRequest, launchRenderBrowser, lockDownPage, setContentAndWaitForIdle, type RenderNetworkPolicy } from "../lib/render/browser";
 import { decodedResponse, fetchPublicResource, pinnedHttpsTransport, pinnedLookup, type PublicTransport } from "../lib/render/public-fetch";
 import sharp from "sharp";
 import type { Page } from "puppeteer-core";
@@ -1209,7 +1209,26 @@ async function checkPublicSiteLockdown() {
   }
 }
 
+function checkChromiumPack() {
+  const version = JSON.parse(readFileSync("package.json", "utf8")).dependencies["@sparticuz/chromium-min"];
+  const name = `chromium-v${version}-pack.${process.arch}`;
+  const release = `https://github.com/Sparticuz/chromium/releases/download/v${version}/${name}.tar`;
+  const mirror = "https://mirror.invalid/chrome/";
+  assert.equal(chromiumPackUrl(), release);
+  assert.equal(chromiumPackUrl("  "), release);
+  for (const file of [name + ".tar", name + "-abc123.tar?signature=private"]) {
+    assert.equal(chromiumPackUrl(mirror + file), mirror + file);
+  }
+  const otherArch = process.arch === "x64" ? "arm64" : "x64";
+  assert.equal(chromiumPackUrl(mirror + "chromium-v133.0.0-pack.tar"), release);
+  assert.equal(chromiumPackUrl(mirror + `chromium-v${version}-pack.${otherArch}.tar`), release);
+  assert.equal(chromiumPackUrl(mirror + "old.tar?name=" + name + ".tar"), release);
+  assert.equal(chromiumPackUrl("invalid"), release);
+  log("The browser pack matches the installed Chromium version and server architecture");
+}
+
 async function main() {
+  checkChromiumPack();
   checkSafeLinkHref();
   checkSafeImageSrc();
   checkSafeClassToken();

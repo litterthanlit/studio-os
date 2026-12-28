@@ -31,20 +31,27 @@ async function resolveExecutablePath(): Promise<string | null> {
  */
 let serverlessChromium: Promise<string | null> | null = null;
 
-/**
- * `@sparticuz/chromium-min` ships no browser, keeping ~76 MB out of every function that renders.
- * The pack is downloaded to /tmp on a cold start; its version must match the package version.
- * Set CHROMIUM_PACK_URL to a copy on Vercel Blob for a faster, same-region download.
- */
-const DEFAULT_CHROMIUM_PACK_URL =
-  `https://github.com/Sparticuz/chromium/releases/download/v158.0.1/chromium-v158.0.1-pack.${process.arch}.tar`;
+// Check the mirror before unpacking. A stale binary in /tmp would be reused
+// for the rest of the instance's lifetime, even if we retried another URL.
+export function chromiumPackUrl(override?: string): string {
+  const version = "158.0.1";
+  const name = `chromium-v${version}-pack.${process.arch}`;
+  const mirror = override?.trim();
+  if (mirror) {
+    const url = URL.parse(mirror);
+    const file = url?.pathname.split("/").pop();
+    // Vercel Blob can append a random suffix before the extension.
+    if (url?.protocol === "https:" && file?.endsWith(".tar") &&
+        (file === name + ".tar" || file.startsWith(name + "-"))) return mirror;
+    console.warn(`Ignoring CHROMIUM_PACK_URL. Expected an HTTPS mirror of ${name}.tar. Using the release pack.`);
+  }
+  return `https://github.com/Sparticuz/chromium/releases/download/v${version}/${name}.tar`;
+}
 
 async function unpackServerlessChromium(): Promise<string | null> {
   try {
     const chromium = await import("@sparticuz/chromium-min");
-    return await chromium.default.executablePath(
-      process.env.CHROMIUM_PACK_URL?.trim() || DEFAULT_CHROMIUM_PACK_URL,
-    );
+    return await chromium.default.executablePath(chromiumPackUrl(process.env.CHROMIUM_PACK_URL));
   } catch {
     return null;
   }

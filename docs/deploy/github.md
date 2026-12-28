@@ -50,7 +50,18 @@ Until an installation accepts, its repos fall back to the repo's homepage URL, w
 
 ## Page capture
 
-New Project and Re-sync screenshot the deployed site with Chromium. On Vercel, `@sparticuz/chromium-min` downloads its browser pack on a cold start. Set `CHROMIUM_PACK_URL` to a copy close to the deployment to save several seconds of the capture budget. Set `STUDIO_OS_DISABLE_SCREENSHOT=true` to turn capture off; projects are still created, without page captures.
+New Project and Re-sync use Chromium for screenshots. On a cold start, Studio downloads the matching [Chromium 158.0.1 release pack](https://github.com/Sparticuz/chromium/releases/tag/v158.0.1) by default.
+
+**Upgrading from Chromium 133?** Clear `CHROMIUM_PACK_URL` or replace the old pack before rollout. To speed up cold starts, mirror the release file over HTTPS near the deployment. Choose by the server’s `process.arch` and keep the filename.
+
+| Server | File |
+| --- | --- |
+| x64 | `chromium-v158.0.1-pack.x64.tar` |
+| arm64 | `chromium-v158.0.1-pack.arm64.tar` |
+
+Studio accepts a Vercel Blob suffix before `.tar`. If the URL or filename doesn’t match, Studio logs a warning and uses the release pack. Verify a page capture after changing the mirror.
+
+Set `STUDIO_OS_DISABLE_SCREENSHOT=true` to create projects without page captures.
 
 ## Remove tokens from the old OAuth mode
 

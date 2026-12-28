@@ -27,7 +27,7 @@ const vmOptions = (signal: AbortSignal) => ({
   signal,
   networkPolicy: { allow: [registry] },
 });
-type Create = (
+export type Create = (
   options: ReturnType<typeof vmOptions>,
 ) => Promise<Pick<Sandbox, "persistent" | "currentSession" | "stop"> & { name?: string }>;
 
@@ -92,10 +92,9 @@ export function sanitizeFrame(data: unknown, input: RenderInput): CloudFrame {
 
 // Scoped to a single owner response. Never part of CloudFrame, storage, or a lease.
 export type LayoutRequest = { option: CloudOption; receive: (raw: unknown) => void };
-async function readResult(session: Session, signal: AbortSignal, suffix: string, layout?: LayoutRequest, adaptive?: ReturnType<typeof prepareAdaptive>) {
-  const file = await session.readFile({ path: tools + "/frame" + suffix + ".json" }, { signal });
+async function readResult(session: Session, signal: AbortSignal, path: string, limit: number, adaptive = false) {
+  const file = await session.readFile({ path }, { signal });
   if (!file) throw new Error("Frame missing");
-  const limit = adaptive ? 6_100_000 : layout ? maxFrame + 2_500_000 : maxFrame;
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of file) {
@@ -149,21 +148,24 @@ function sourceFiles(input: RenderInput, prefix: string, styles: string[]) {
  * Only dependency metadata goes to npm. The app code runs as a separate user.
  */
 type Editing = { pool: PrivatePool; edit: EditRun };
+type ComponentRequest = { component: { file: string; name?: string }; accept: (result: unknown) => void };
 export function runIsolated(input: RenderInput, create: Create, editing?: Editing, layout?: LayoutRequest): Promise<CloudFrame>;
-export function runIsolated(input: RenderInput, create: Create, editing: undefined, layout: undefined, request: AdaptiveRequest): Promise<void>;
+export function runIsolated(input: RenderInput, create: Create, editing: undefined, layout: undefined, request: AdaptiveRequest | ComponentRequest): Promise<void>;
 export async function runIsolated(
   input: RenderInput,
   create: Create,
   editing?: Editing,
   layout?: LayoutRequest,
-  request?: AdaptiveRequest,
+  request?: AdaptiveRequest | ComponentRequest,
 ): Promise<CloudFrame | void> {
   const runtime = previewRuntime(input.files, input.rootPath, input.route);
   const { route } = runtime;
   if (request && (editing || layout || input.runtime || input.pressSelector ||
       !(runtime.kind === "static" || runtime.kind === "app" && runtime.args[0] === "node_modules/vite/bin/vite.js")))
     throw new CloudError("Open a fresh drawing or Vite screen to play its values.", 422);
-  const adaptive = request ? prepareAdaptive(input, request) : undefined;
+  const editor = request && "component" in request ? request : undefined;
+  if (editor && runtime.kind !== "app") throw new CloudError("Select a component in a Vite app.", 422);
+  const adaptive = request && "paths" in request ? prepareAdaptive(input, request) : undefined;
   const timedCanvas = input.runtime ? seekableCanvas(input) : null;
   if (input.runtime && (!timedCanvas || input.pressSelector || input.runtime.seed !== undefined ||
       !Number.isInteger(input.runtime.timeMs) || input.runtime.timeMs < 0 || input.runtime.timeMs > 86_400_000))
@@ -180,7 +182,7 @@ export async function runIsolated(
   ] : runtime.kind === "scene" ? [
     ...sourceFiles({ ...input, files: Object.fromEntries(runtime.scene.paths.map(p => [p, input.files[p]])) }, prefix, []),
     upload(runtime.scene.entry.path, runtime.scene.entry.content),
-  ] : sourceFiles(input, prefix, [...runtime.styles, ...runtime.modules]);
+  ] : sourceFiles(input, prefix, editor ? [] : [...runtime.styles, ...runtime.modules]);
   const args = runtime.kind === "static" ? ["static.mjs"] : runtime.args;
   const generators = runtime.kind === "app" ? runtime.generators : [];
   const app = input.rootPath ? project + "/" + input.rootPath : project;
@@ -283,18 +285,20 @@ export async function runIsolated(
       if (!policy || typeof policy === "string" || policy.subnets?.allow?.length ||
           !Array.isArray(policy.allow) || policy.allow.length !== 1 || policy.allow[0] !== registry)
         throw new Error();
-      const trusted: { path: string; content: Buffer; mode?: number }[] = await toolchain();
-      if (editing) trusted.push({
-        path: home + "/refresh.mjs",
-        mode: 0o644,
-        content: await readFile(join(process.cwd(), "lib/cloud/runner/tools/refresh.mjs")),
-      });
-      reason = "Unable to install the isolated browser.";
-      await session.writeFiles(trusted, { signal });
-      await run("chmod", ["700", tools]);
+      if (!editor) {
+        const trusted: { path: string; content: Buffer; mode?: number }[] = await toolchain();
+        if (editing) trusted.push({
+          path: home + "/refresh.mjs",
+          mode: 0o644,
+          content: await readFile(join(process.cwd(), "lib/cloud/runner/tools/refresh.mjs")),
+        });
+        reason = "Unable to install the isolated browser.";
+        await session.writeFiles(trusted, { signal });
+        await run("chmod", ["700", tools]);
+      }
       // The app account needs traversal on the VM workspace, never on the browser profile.
       await run("chmod", ["go-w,a+x", home], home, true);
-      await run("npm", installArgs, tools);
+      if (!editor) await run("npm", installArgs, tools);
       await run("useradd", ["--create-home", "studioapp"], home, true);
       reason = "Install failed. Check the app’s npm lockfile and target platform.";
       if (runtime.kind === "static") {
@@ -313,12 +317,31 @@ export async function runIsolated(
       reason = "Could not confirm private sandbox isolation.";
       await session.update({ networkPolicy: "deny-all" }, { signal });
       if (session.networkPolicy !== "deny-all" || session.routes.length) throw new Error();
+      signal.throwIfAborted();
       reason = "Could not transfer the pinned app.";
       for (let i = 0; i < files.length; i += 100) {
         await session.writeFiles(files.slice(i, i + 100), { signal });
       }
       await run("chmod", ["-R", "go-w,a+rX", incoming]);
       await asApp(["cp", "-R", incoming + "/.", "."], false, project);
+      if (editor) {
+        // The build runs the project's Vite config as studioapp. Give it one writable
+        // result file in a directory it cannot modify or swap out for a symlink.
+        reason = "Could not build this component. Check its imports and required props.";
+        const bundle = home + "/editor-runner.mjs";
+        const target = home + "/component.json";
+        const result = home + "/result.json";
+        await session.writeFiles([
+          { path: bundle, content: await readFile(join(process.cwd(), "build/editor-runner.mjs")), mode: 0o644 },
+          { path: target, content: Buffer.from(JSON.stringify(editor.component)), mode: 0o644 },
+          { path: result, content: Buffer.from("{}"), mode: 0o644 },
+        ], { signal });
+        await run("chown", ["studioapp", result], home, true);
+        await asApp(["node", bundle, target, result]);
+        const built = await readResult(session, signal, result, 6_100_000);
+        signal.throwIfAborted();
+        return editor.accept(built);
+      }
       reason = "The app's asset preparation failed. Check the reviewed Node scripts.";
       for (const script of generators) await asApp(["node", script]);
       if (adaptive) {
@@ -374,7 +397,8 @@ export async function runIsolated(
     if (!adaptive && !layout && !input.runtime && !pressSelector && !reducedMotion)
       clipDeadline = AbortSignal.timeout(64_000);
     await run("node", suffix ? ["launch.mjs", suffix] : ["launch.mjs"], tools);
-    const raw = await readResult(session, signal, suffix, layout, adaptive);
+    const limit = adaptive ? 6_100_000 : layout ? maxFrame + 2_500_000 : maxFrame;
+    const raw = await readResult(session, signal, tools + "/frame" + suffix + ".json", limit, !!adaptive);
     if (adaptive) {
       // The pinned original already has a frame. Avoid a second dev server
       // and WebGL capture while checking its self-contained build.

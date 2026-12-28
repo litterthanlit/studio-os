@@ -438,6 +438,13 @@ export function CodeEditor({ host, opened, root }) {
   const keep = async () => {
     if (busy) return;
     finish();
+    if (host.continueInStudio) {
+      setBusy("Saving");
+      try { await host.continueInStudio(current.current); }
+      catch (error) { note(error.message); }
+      finally { setBusy(""); }
+      return;
+    }
     if (hasdraft) return open("review");
     if (!count) return note("Change something first, then keep it");
     const mineNow = current.current;
@@ -718,7 +725,7 @@ export function CodeEditor({ host, opened, root }) {
       <header>
         <div data-menu="" className="pod project">
           <B className="brand" label="Studio OS · Project menu" onClick={() => menu("project")}>
-            <img alt="" src={LOGO} />
+            <img alt="" src={typeof LOGO === "string" ? LOGO : "/studio-os-mark.svg"} />
             <span>{title}</span>
             {ic(ChevronDown, 14)}
           </B>
@@ -728,9 +735,9 @@ export function CodeEditor({ host, opened, root }) {
               <B i={Camera} onClick={() => open("saved")}>
                 Captures ({doc.captures.length})
               </B>
-              <B i={RotateCcw} disabled={!!busy} onClick={() => again().then((said) => note(said ?? "Opened the code as it is now"), (e) => note(e.message))}>
+              {host.approve && <B i={RotateCcw} disabled={!!busy} onClick={() => again().then((said) => note(said ?? "Opened the code as it is now"), (e) => note(e.message))}>
                 Open the code again
-              </B>
+              </B>}
               <B i={CircleHelp} onClick={() => open("help")}>
                 How it works
               </B>
@@ -744,8 +751,9 @@ export function CodeEditor({ host, opened, root }) {
           <B i={Camera} label="Capture (C)" onClick={() => open("capture")}>
             {!mobile ? "Capture" : null}
           </B>
-          <B className="ink" i={hasdraft ? Code2 : Check} disabled={!!busy} onClick={keep}>
-            {busy ? "Checking" : hasdraft ? "Review" : "Keep"}
+          <B className="ink" i={host.continueInStudio ? Link2 : hasdraft ? Code2 : Check}
+            label={host.continueInStudio && !busy ? "Open in Studio" : undefined} disabled={!!busy} onClick={keep}>
+            {host.continueInStudio ? (busy ? "Saving" : mobile ? "Studio" : "Open in Studio") : busy ? "Checking" : hasdraft ? "Review" : "Keep"}
           </B>
         </div>
       </header>
@@ -1074,7 +1082,7 @@ export function CodeEditor({ host, opened, root }) {
               <h2 id="modal-title">
                 {{
                   review: approved ? "Approved" : "Review the change",
-                  moved: "The code moved on",
+                  moved: host.approve ? "The code moved on" : "Couldn’t keep this draft",
                   capture: "Capture this moment",
                   saved: "Captures",
                   state: "Preview state",
@@ -1120,8 +1128,10 @@ export function CodeEditor({ host, opened, root }) {
             {modal === "help" && (
               <>
                 <p>
-                  This is your own component, running. Click a part to change it, and click again to go further in. Keep
-                  works out the change to your code and builds a copy to check it. Approving it is a separate step.
+                  This is your own component, running. Click a part to change it, and click again to go further in.{" "}
+                  {host.continueInStudio ? "Open in Studio to keep the draft and review its code." :
+                    !host.approve ? "Keep builds and checks a draft. Your repository stays unchanged." :
+                    "Keep works out the change to your code and builds a copy to check it. Approving it is a separate step."}
                 </p>
                 {[
                   ["Edit / Interact", "E / I"],
@@ -1129,7 +1139,7 @@ export function CodeEditor({ host, opened, root }) {
                   ["Hold original", "O"],
                   ["Capture moment", "C"],
                   ["Duplicate", "⌘ D"],
-                  ["Keep", "K"],
+                  [host.continueInStudio ? "Open in Studio" : "Keep", "K"],
                   ["Recenter", "0"],
                 ].map(([a, k]) => (
                   <div className="helpRow" key={k}>
@@ -1144,10 +1154,10 @@ export function CodeEditor({ host, opened, root }) {
               <>
                 <p>{trouble}</p>
                 <div className="foot">
-                  <B onClick={() => show("")}>Not now</B>
-                  <B className="ink" i={RotateCcw} disabled={!!busy} onClick={() => again().then((said) => said && note(said), (e) => note(e.message))}>
+                  <B onClick={() => show("")}>{host.approve ? "Not now" : "Keep editing"}</B>
+                  {host.approve && <B className="ink" i={RotateCcw} disabled={!!busy} onClick={() => again().then((said) => said && note(said), (e) => note(e.message))}>
                     Open it again
-                  </B>
+                  </B>}
                 </div>
               </>
             )}
@@ -1162,7 +1172,7 @@ export function CodeEditor({ host, opened, root }) {
                 code={code}
                 approved={approved}
                 why={why}
-                reason={reason}
+                reason={host.approve ? reason : undefined}
               >
                 <B onClick={() => show("")}>Keep editing</B>
                 {approved && host.next ? (
@@ -1269,9 +1279,10 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
           {n}
         </p>
       ))}
-      {!approved && (
+      {!approved && reason && (
         <input className="field" value={why} onChange={(e) => reason(e.target.value)} placeholder="Why this version? (optional)" aria-label="Reason" />
       )}
+      {!reason && <p className="minor">Draft only. Your repository is unchanged.</p>}
       <p className="minor">
         {approved
           ? "Approved. Your code hasn’t changed yet, and nothing was published."

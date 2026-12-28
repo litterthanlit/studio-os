@@ -1,5 +1,5 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query, type QueryCtx } from "./_generated/server";
+import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { assertServiceSecret, requireUnscopedUser } from "./authHelpers";
 import { installationBlock } from "../lib/repo/installation-access";
@@ -78,6 +78,21 @@ async function authorize(
     repoId: source.githubRepoId,
   };
   return { ownerId, pinned };
+}
+
+export { authorize as authorizeCloud, link as cloudLink };
+
+// All cloud workspaces share one per-owner budget, including component builds.
+export async function chargeStart(ctx: MutationCtx, ownerId: Id<"users">) {
+  const hour = Math.floor(Date.now() / 3600000);
+  const usage = await ctx.db
+    .query("cloudUsage")
+    .withIndex("by_owner", (q) => q.eq("ownerId", ownerId))
+    .unique();
+  const starts = (usage?.hour === hour ? usage.starts : 0) + 1;
+  if (starts > 20) fail("START_LIMIT");
+  if (usage) await ctx.db.patch(usage._id, { hour, starts });
+  else await ctx.db.insert("cloudUsage", { ownerId, hour, starts });
 }
 
 // Do the same access and installation checks as a full read, even for an
@@ -291,17 +306,7 @@ export const commit = mutation({
       }
     } else if (targetCaptureId || JSON.stringify(priorDecision) !== JSON.stringify(decision) ||
                JSON.stringify(saved?.memory) !== JSON.stringify(record.memory)) fail("FORBIDDEN");
-    if (args.start) {
-      const hour = Math.floor(Date.now() / 3600000);
-      const usage = await ctx.db
-        .query("cloudUsage")
-        .withIndex("by_owner", (q) => q.eq("ownerId", ownerId))
-        .unique();
-      const starts = (usage?.hour === hour ? usage.starts : 0) + 1;
-      if (starts > 20) fail("START_LIMIT");
-      if (usage) await ctx.db.patch(usage._id, { hour, starts });
-      else await ctx.db.insert("cloudUsage", { ownerId, hour, starts });
-    }
+    if (args.start) await chargeStart(ctx, ownerId);
     if (args.preference) {
       const old = await ctx.db
         .query("cloudPreferences")

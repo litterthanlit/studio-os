@@ -139,6 +139,8 @@ jobs:
         run: npm --prefix prototypes/matter-editor run test:linked
       - name: Design editor inside a simulated chat
         run: npm run test:editor
+      - name: Hosted component editor with simulated accounts and sandbox
+        run: npm run test:editor:hosted
       - name: Render, layout, and lockdown proofs (real Chromium)
         run: |
           set -euo pipefail

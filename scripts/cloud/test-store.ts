@@ -24,6 +24,7 @@ export async function testStore(baseSha: string, repo = "test/flora", rootPath =
     "/convex/_generated/api.ts": () => import("../../convex/_generated/api"),
     "/convex/captures.ts": () => import("../../convex/captures"),
     "/convex/approvals.ts": () => import("../../convex/approvals"),
+    "/convex/editorDesigns.ts": () => import("../../convex/editorDesigns"),
     "/convex/cloudSessions.ts": () => import("../../convex/cloudSessions"),
   });
   const serviceSecret = (process.env.CONVEX_INTERNAL_API_SECRET = crypto.randomUUID());

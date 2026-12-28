@@ -1,0 +1,32 @@
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+/** Ship Studio's own transform and browser runtime, never an app or its plugins.
+ * The VM must use the exact Vite installed from the project's lockfile. */
+export async function buildEditorRunner(root: string) {
+  const { buildSync } = await import("esbuild");
+  const common = { absWorkingDir: root, write: false, bundle: true, minify: true } as const;
+  const runtime = buildSync({
+    ...common, entryPoints: ["lib/editor/page/runtime.ts"], target: "es2022",
+    format: "iife", globalName: "StudioEditable", legalComments: "none",
+  }).outputFiles[0].text;
+  const script = buildSync({
+    ...common, platform: "node", target: "node24", format: "esm", external: ["esbuild", "vite"],
+    banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+    stdin: {
+      resolveDir: root,
+      contents: `
+        import { openComponent } from "./lib/editor/source/open";
+        import { readFile, writeFile } from "node:fs/promises";
+        const [request, result] = process.argv.slice(2);
+        const { file, name } = JSON.parse(await readFile(request, "utf8"));
+        const built = await openComponent({ folder: process.cwd(), file, name }, ${JSON.stringify(runtime)});
+        await writeFile(result, JSON.stringify(built));
+      `,
+    },
+  }).outputFiles[0].contents;
+  const output = join(root, "build", "editor-runner.mjs");
+  mkdirSync(join(root, "build"), { recursive: true });
+  writeFileSync(output + "." + process.pid, script);
+  renameSync(output + "." + process.pid, output);
+}

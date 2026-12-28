@@ -1,5 +1,5 @@
-// The editor's host for a real component inside a chat. Edits go through the same saving and merging as every other
-// design. This adds the component's page, which comes in pieces, and Keep, Approve and Write.
+// The editor's host for a real component. Only a local panel gets a key to Keep, Approve and Write.
+// A hosted panel hands off to the signed-in, review-only browser.
 import type { ChatHost } from "./chat";
 import type { EditorDoc } from "./document";
 import type { EditorLoad } from "./host";
@@ -8,12 +8,14 @@ import type { Kept } from "./source/change";
 import { unpack, type Done, type PagePiece } from "./workshop";
 
 type First = PagePiece & { doc: EditorDoc; revision: number; note?: string };
-export type ChatCodeHost = Omit<ChatHost<EditorDoc>, "keep" | "load"> & CodeHost;
+export type ChatCodeHost = Omit<ChatHost<EditorDoc>, "keep" | "load"> & CodeHost & {
+  continueInStudio?(doc: EditorDoc): Promise<void>;
+};
 
 export function chatCodeHost(
   host: ChatHost<EditorDoc>,
   call: (tool: "app_load_design" | "app_keep_design", args: Record<string, unknown>) => Promise<object>,
-  key: string,
+  destination: { key: string } | { openStudio(): Promise<void> } | { reviewOnly: true },
 ): ChatCodeHost {
   const whole = async (first: PagePiece) => {
     const pieces = [first.text];
@@ -31,8 +33,7 @@ export function chatCodeHost(
     return { html, note: first.note };
   };
   let opened: ReturnType<typeof open> | undefined;
-  const step = (name: string, args: object) => call("app_keep_design", { key, step: name, ...args });
-  return {
+  const shared = {
     ...host,
     async load(again = false): Promise<EditorLoad<EditorDoc>> {
       // Edits that are still on their way belong on the code as it is now.
@@ -46,10 +47,29 @@ export function chatCodeHost(
       opened = Promise.resolve({ html, note: undefined });
       return { ...await host.load(), html, ...(note ? { note } : {}) };
     },
+  };
+  if ("openStudio" in destination) return {
+    ...shared,
+    async continueInStudio(doc) {
+      await host.settle(doc);
+      await destination.openStudio();
+    },
+    async keep() { return { ok: false, why: "Keep this change in Studio." }; },
+  };
+  const review: ChatCodeHost = {
+    ...shared,
     async keep(doc, lost = []): Promise<Kept> {
-      const { kept, ...page } = await step("keep", { revision: await host.settle(doc), lost }) as { kept: Kept } & Partial<PagePiece>;
+      const { kept, ...page } = await call("app_keep_design", {
+        ...("key" in destination ? { key: destination.key, step: "keep" } : {}),
+        revision: await host.settle(doc), lost,
+      }) as { kept: Kept } & Partial<PagePiece>;
       return kept.ok && page.page ? { ...kept, html: await whole(page as PagePiece) } : kept;
     },
+  };
+  if ("reviewOnly" in destination) return review;
+  const step = (name: string, args: object) => call("app_keep_design", { key: destination.key, step: name, ...args });
+  return {
+    ...review,
     async approve(change, reason) {
       const it = await step("approve", { change, reason }) as Done;
       if (!it.ok) throw new Error(it.why);

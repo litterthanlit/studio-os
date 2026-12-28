@@ -3,12 +3,13 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build as bundle } from "esbuild";
 import { ownFile } from "@/packages/instrument/src/app";
 import { newDoc, type EditorDoc, type Part } from "../document";
 import { lookOf } from "./css";
 import { readFile, type ReadPart } from "./read";
 import { hashOf } from "./write";
+import { componentsIn } from "./exports";
+export { componentsIn } from "./exports";
 
 export type Opening = {
   /** The app's folder on this machine. */
@@ -62,9 +63,10 @@ function inFolder<T>(folder: string, run: () => Promise<T>): Promise<T> {
   return now;
 }
 
-export const openComponent = (opening: Opening): Promise<Opened> => inFolder(realpathSync(opening.folder), () => build(opening));
+export const openComponent = (opening: Opening, runtime?: string): Promise<Opened> =>
+  inFolder(realpathSync(opening.folder), () => build(opening, runtime));
 
-async function build({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "" }: Opening): Promise<Opened> {
+async function build({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "" }: Opening, runtime?: string): Promise<Opened> {
   const folder = realpathSync(at);
   if (ownFile(folder, join(folder, file)) !== file || !/\.[jt]sx$/.test(file) || !existsSync(join(folder, file))) throw new Error(`${file} isn't a component in this app.`);
   const entry = name ?? exportOf(readFileSync(join(folder, file), "utf8"), file);
@@ -139,17 +141,22 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
   const known = Object.fromEntries(Object.entries(files).filter(([f]) => usedFiles.has(f) || (f.endsWith(".css") && !look.tailwind)));
   const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent, ...(p.copy ? { words: true } : {}), ...(look.tailwind && p.classes.how === "code" ? { made: true } : {}) }]));
   const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look, ...(example !== undefined ? { drawn: { example } } : Object.keys(props).length ? { drawn: { props } } : {}) }, table);
-  return { doc, html: await htmlOf({ script, styles, page }) };
+  return { doc, html: htmlOf({ script, styles, page }, runtime ?? await buildRuntime()) };
 }
 
-async function htmlOf({ script, styles, page }: { script: string; styles: string; page: Page }) {
+async function buildRuntime() {
+  const { build: bundle } = await import("esbuild");
   const { outputFiles } = await bundle({ entryPoints: [here("../page/runtime.ts")], bundle: true, write: false, format: "iife", globalName: "StudioEditable", target: "es2022", minify: true, legalComments: "none" });
+  return outputFiles[0].text;
+}
+
+function htmlOf({ script, styles, page }: { script: string; styles: string; page: Page }, runtime: string) {
   const js = (code: string) => code.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
   const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
   return [
     `<!doctype html><html${page.html}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width, initial-scale=1">`,
     // First on the page, so an edit wins over every other rule. See page/runtime.ts.
-    `<style>@layer studio;</style><script>${js(outputFiles[0].text)};StudioEditable.start();</script>`,
+    `<style>@layer studio;</style><script>${js(runtime)};StudioEditable.start();</script>`,
     `<style>body{margin:0}</style><style>${styles.replace(/<\/(style)/gi, "<\\/$1")}</style>`,
     ...page.scripts.map((s) => `<script>${js(s)}</script>`),
     `</head><body${page.body}><div id="root"></div><script type="module">${js(script)}</script></body></html>`,
@@ -187,12 +194,6 @@ function aliasesOf(folder: string) {
     return [];
   }
   return Object.entries(options.paths ?? {}).filter(([from]) => from.endsWith("/*")).map(([from, [to]]) => ({ find: new RegExp(`^${from.slice(0, -1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`), replacement: `${resolve(folder, options.baseUrl ?? ".", to.replace(/\*$/, ""))}/` }));
-}
-
-/** What a file exports that can be drawn. */
-export function componentsIn(source: string): string[] {
-  const names = [...source.matchAll(/^export\s+(?:async\s+)?(?:function|const|class)\s+([A-Z]\w*)/gm)].map(([, n]) => n).filter((n) => /[a-z]/.test(n));
-  return /^export\s+default\b/m.test(source) ? ["default", ...names] : names;
 }
 
 function exportOf(source: string, file: string) {

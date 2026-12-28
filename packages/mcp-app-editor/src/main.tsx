@@ -17,12 +17,13 @@ import { Mini, mount } from "../../../prototypes/matter-editor/studio";
  * same document, so nothing is reloaded or lost when it changes size.
  */
 type Context = NonNullable<ReturnType<App["getHostContext"]>>;
-type Opened = { projectId: string; designId: string; revision: number; title: string; kind: Shown["kind"] };
+type Opened = { projectId: string; designId: string; revision: number; title: string; kind: Shown["kind"]; sessionUrl?: string };
+type Consent = { needsConsent: true; sessionUrl: string };
 type Shown = { kind: "matter"; doc: MatterDoc } | { kind: "component"; doc: EditorDoc; html?: string };
 type Doc = Shown["doc"];
 /** What a card and an editor need. A design's kind decides which document it is, and both sides of that agree. */
 type Host = Omit<ChatHost<Doc>, "keep">;
-type View = { context: Context; host?: Host; opened?: Opened; status: ChatStatus; error?: string };
+type View = { context: Context; host?: Host; opened?: Opened; status: ChatStatus; error?: string; consent?: string; handoff?: string };
 
 const app = new App(
   { name: "studio-editor", version: "1.0.0" },
@@ -37,13 +38,28 @@ function set(next: Partial<View>) {
 }
 const useView = () => useSyncExternalStore((listen) => { listeners.add(listen); return () => listeners.delete(listen); }, () => view);
 
+// Some chat apps disable opening links from a panel. Offer the owner a copyable
+// link instead and leave their edits mounted behind it.
+async function openStudio(url: string) {
+  if (app.getHostCapabilities()?.openLinks) {
+    const reply = await app.openLink({ url }).catch(() => undefined);
+    if (reply && !reply.isError) return;
+  }
+  set({ handoff: url });
+}
+
 app.ontoolresult = (result) => {
   if (result.isError) {
     const text = result.content?.find((item) => item.type === "text");
     set({ error: text?.type === "text" ? readable(text.text) : "Studio couldn’t open this design." });
     return;
   }
-  const opened = result.structuredContent as Opened | undefined;
+  const opened = result.structuredContent as Opened | Consent | undefined;
+  if (opened && "needsConsent" in opened) {
+    view.host?.close();
+    set({ host: undefined, opened: undefined, consent: opened.sessionUrl, handoff: undefined, error: undefined });
+    return;
+  }
   if (!opened?.designId || !opened.projectId) return;
   if (view.opened?.designId === opened.designId) return;
   view.host?.close();
@@ -72,11 +88,13 @@ app.ontoolresult = (result) => {
       },
     });
   };
+  const url = opened.sessionUrl;
   const host = (opened.kind === "component"
-    ? chatCodeHost(hosted(component, { strip: (doc) => doc, fill: (doc) => doc }), call, String(result._meta?.["studio-os/key"] ?? ""))
+    ? chatCodeHost(hosted(component, { strip: (doc) => doc, fill: (doc) => doc }), call,
+      url ? { openStudio: () => openStudio(url) } : { key: String(result._meta?.["studio-os/key"] ?? "") })
     : hosted(matter, { strip, fill })) as unknown as Host;
   host.onStatus((status) => set({ status }));
-  set({ host, opened, error: undefined });
+  set({ host, opened, consent: undefined, handoff: undefined, error: undefined });
 };
 app.onhostcontextchanged = (context) => set({ context: { ...view.context, ...context } });
 
@@ -86,7 +104,6 @@ function readable(text: string) {
 
 function Editor({ host }: { host: Host }) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!root) return;
     let gone = false;
@@ -94,10 +111,11 @@ function Editor({ host }: { host: Host }) {
     // The editor gets a fresh element each time, so opening and closing quickly can't mix two of them.
     const place = root.appendChild(document.createElement("div"));
     place.className = "editor";
-    mount(place, host).then((stop) => { if (gone) stop(); else unmount = stop; }, () => setFailed(true));
+    mount(place, host).then((stop) => { if (gone) stop(); else unmount = stop; }, () => {
+      if (!gone) set({ error: "Studio couldn’t load this design. Ask to open it again." });
+    });
     return () => { gone = true; unmount?.(); place.remove(); };
   }, [root, host]);
-  if (failed) return <Message text="Studio couldn’t load this design. Ask to open it again." />;
   return <div ref={setRoot} className="editor-root" />;
 }
 
@@ -108,7 +126,7 @@ function Picture({ shown, dark, width }: { shown: Shown; dark: boolean; width: n
   return shown.html ? <Version html={shown.html} edits={activeOf(shown.doc).edits} width={width} title="" theme={dark ? "dark" : undefined} /> : null;
 }
 
-function Card({ host, title, kind }: { host: Host; title: string; kind: Opened["kind"] }) {
+function Card({ host, title, kind, sessionUrl }: { host: Host; title: string; kind: Opened["kind"]; sessionUrl?: string }) {
   const { context, status } = useView();
   const [doc, setDoc] = useState(host.current);
   const [html, setHtml] = useState<string>();
@@ -116,7 +134,9 @@ function Card({ host, title, kind }: { host: Host; title: string; kind: Opened["
   const [box, setBox] = useState<HTMLElement | null>(null);
   useEffect(() => {
     let gone = false;
-    void host.load().then((loaded) => { if (!gone) { setDoc(loaded.doc); setHtml(loaded.html); } }, () => set({ error: "Studio couldn’t load this design. Ask to open it again." }));
+    void host.load().then((loaded) => { if (!gone) { setDoc(loaded.doc); setHtml(loaded.html); } }, () => {
+      if (!gone) set({ error: "Studio couldn’t load this design. Ask to open it again." });
+    });
     const stop = host.onRemote((update) => {
       const next = update.onto(host.current()!);
       setDoc(next);
@@ -142,6 +162,7 @@ function Card({ host, title, kind }: { host: Host; title: string; kind: Opened["
     host.wake();
     const reply = await app.requestDisplayMode({ mode: "fullscreen" }).catch(() => undefined);
     if (reply?.mode === "fullscreen") set({ context: { ...view.context, displayMode: "fullscreen" } });
+    else if (sessionUrl) await openStudio(sessionUrl);
   };
   return (
     <main ref={setBox} className={"chat-card" + (context.theme === "dark" ? " dark" : "")}>
@@ -155,7 +176,8 @@ function Card({ host, title, kind }: { host: Host; title: string; kind: Opened["
             {status === "offline" ? "Not saved yet. Trying again." : count ? `${count} ${count === 1 ? "change" : "changes"}` : "Original"}
           </p>
         </div>
-        {canOpen && <button type="button" onClick={() => void open()} disabled={!shown}>Edit</button>}
+        {canOpen ? <button type="button" onClick={() => void open()} disabled={!shown}>Edit</button> :
+          sessionUrl && <button type="button" onClick={() => void openStudio(sessionUrl)}>Open in Studio</button>}
       </footer>
     </main>
   );
@@ -163,8 +185,20 @@ function Card({ host, title, kind }: { host: Host; title: string; kind: Opened["
 
 const Message = ({ text }: { text: string }) => <main className="chat-message" role="alert"><p>{text}</p></main>;
 
+function CopyLink({ url }: { url: string }) {
+  const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
+  useEffect(() => { dialog?.showModal(); }, [dialog]);
+  return (
+    <dialog ref={setDialog} className="studio-link" aria-label="Open in Studio" onClose={() => set({ handoff: undefined })}>
+      <p>Open this link or copy it to your browser.</p>
+      <a href={url} target="_blank" rel="noopener noreferrer">{url}</a>
+      <button type="button" onClick={() => dialog?.close()}>Close</button>
+    </dialog>
+  );
+}
+
 function Studio() {
-  const { context, host, opened, status, error } = useView();
+  const { context, host, opened, status, error, consent } = useView();
   const large = context.displayMode === "fullscreen";
   const inset = context.safeAreaInsets;
   useEffect(() => {
@@ -174,11 +208,23 @@ function Studio() {
   }, [large, context.theme]);
   useEffect(() => {
     // Inline messages and loading need a height too. The card reports its own.
-    if (!large && (error || !host)) void app.sendSizeChanged({ height: error ? 96 : 320 }).catch(() => {});
-  }, [large, error, host]);
+    if (!large && (error || !host)) void app.sendSizeChanged({ height: consent || (error && opened?.sessionUrl) ? 212 : error ? 96 : 320 }).catch(() => {});
+  }, [large, error, host, consent, opened]);
+  const link = consent ?? (error && opened?.sessionUrl);
+  if (link) return (
+    <main className={"chat-card studio-consent" + (context.theme === "dark" ? " dark" : "")}>
+      <footer>
+        <div>
+          <h1>{error ? "Continue in Studio" : "Choose what to run"}</h1>
+          <p>{error || "Confirm the component in Studio. Then ask your agent to reopen it here."}</p>
+        </div>
+        <button type="button" onClick={() => void openStudio(link)}>Open in Studio</button>
+      </footer>
+    </main>
+  );
   if (error) return <Message text={error} />;
   if (!host || !opened) return <main className="chat-card" aria-busy="true"><div className="chat-card-wait" /><span className="sr">Opening Studio</span></main>;
-  if (!large) return <Card host={host} title={opened.title} kind={opened.kind} />;
+  if (!large) return <Card host={host} title={opened.title} kind={opened.kind} sessionUrl={opened.sessionUrl} />;
   return (
     <div className="chat-editor" style={inset && { padding: `${inset.top}px ${inset.right}px ${inset.bottom}px ${inset.left}px` }}>
       <Editor host={host} />
@@ -187,8 +233,13 @@ function Studio() {
   );
 }
 
+function Handoff() {
+  const { handoff } = useView();
+  return handoff ? <CopyLink url={handoff} /> : null;
+}
+
 const face = new FontFace("Geist", geist, { weight: "100 900" });
 document.fonts.add(face);
 void face.load().catch(() => {});
-createRoot(document.getElementById("app")!).render(<Studio />);
+createRoot(document.getElementById("app")!).render(<><Studio /><Handoff /></>);
 void app.connect().then(() => set({ context: { ...view.context, ...app.getHostContext() } }), () => set({ error: "This chat can’t show Studio here." }));

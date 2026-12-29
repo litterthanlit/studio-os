@@ -4,7 +4,23 @@ import { createGzip } from "node:zlib";
 import { pack } from "tar-stream";
 import { unpack, unpackEditor } from "../../lib/cloud/github";
 import { prepareEditor } from "../../lib/cloud/runner/editor-plan";
-import { prepare } from "../../lib/cloud/runner/plan";
+import { checkTarball, prepare } from "../../lib/cloud/runner/plan";
+
+// glob@10 installs aliases whose registry tarballs use the original name.
+const aliasPath = "node_modules/string-width-cjs";
+const aliasEntry = JSON.parse(readFileSync("scripts/editor/next-workspace/package-lock.json", "utf8")).packages[aliasPath];
+assert.equal(aliasEntry.name, "string-width");
+checkTarball(aliasPath, aliasEntry);
+for (const patch of [
+  { resolved: aliasEntry.resolved.replaceAll("string-width", "string-width-cjs") },
+  { resolved: aliasEntry.resolved.replace("registry.npmjs.org", "example.invalid") },
+  { resolved: aliasEntry.resolved + "?redirect=1" },
+  { name: "../string-width", resolved: "https://registry.npmjs.org/../string-width/-/string-width-4.2.3.tgz" },
+  { name: "different" }, { integrity: "sha512-wrong" }, { integrity: undefined },
+]) assert.throws(() => checkTarball(aliasPath, { ...aliasEntry, ...patch }), /public npm tarballs/);
+assert.throws(() => checkTarball("node_modules/../alias", aliasEntry), /public npm tarballs/);
+checkTarball("node_modules/alias", { ...aliasEntry, name: "@scope/real",
+  resolved: "https://registry.npmjs.org/@scope/real/-/real-4.2.3.tgz" });
 
 const fixture = "scripts/cloud/runner/vite/";
 const root = "apps/tea";

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import md5 from "crypto-js/md5";
 import Image from "next/image";
 import Link from "next/link";
 import { Geist_Mono } from "next/font/google";
@@ -27,7 +28,7 @@ export function HarvestCard() {
           Add a bag ({bags})
         </button>
         <Link href="/tea" onClick={() => router.push("/tea")}>More tea</Link>
-        <output hidden>{path}{query.toString()}</output>
+        <output hidden data-digest={md5("abc").toString()}>{path}{query.toString()}</output>
       </div>
     </article>
   );

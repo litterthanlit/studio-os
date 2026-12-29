@@ -15,13 +15,16 @@ export async function packageBoundaries() {
   try {
     process.env = { ...env };
     mkdirSync(pkg, { recursive: true });
-    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "mixed", type: "module", sideEffects: false }));
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "mixed", type: "module", sideEffects: false,
+      browser: { "node:fs": false, "server-only": false, "next/headers": false } }));
     writeFileSync(join(pkg, "index.js"), [
       'export const label = "Browser label";',
       'export { session } from "./server.js";',
       'export { load } from "./dynamic.js";',
+      'export { native } from "./native.js";',
       'export { secret } from "./private.js";',
     ].join("\n"));
+    writeFileSync(join(pkg, "native.js"), 'import crypto from "crypto"; export const native = () => crypto.randomUUID();');
     writeFileSync(join(pkg, "private.js"), 'import "server-only"; export const secret = () => "private";');
     writeFileSync(join(pkg, "dynamic.js"), 'export const load = () => import("node:fs");');
     writeFileSync(join(pkg, "server.js"), [
@@ -37,7 +40,7 @@ export function Card(){ return <button>{${key === "label" ? key : key + "()"}}</
     const { page } = await build("label");
     assert.match(page.main, /Browser label/);
     assert.doesNotMatch(page.main, /studio-server:|next\/headers|node:fs/);
-    for (const key of ["session", "load", "secret"]) await assert.rejects(build(key), { message: issues.server });
+    for (const key of ["session", "load", "secret", "native"]) await assert.rejects(build(key), { message: issues.server });
   } finally {
     process.env = env;
     rmSync(folder, { recursive: true, force: true });

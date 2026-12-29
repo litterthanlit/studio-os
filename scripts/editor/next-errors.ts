@@ -62,6 +62,12 @@ export async function refusals(browser: Browser, checkout: Checkout) {
     '}',
   ].join("\n"));
   files[root + "/src/asset.svg"] = files[root + "/public/leaf.svg"];
+  add("src/fluid.svg", '<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>');
+  // A non-square PNG catches swapped dimensions and lost aspect ratios.
+  files[root + "/src/tile.png"] = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEElEQVQImWMQbc+HIAY4CwA8jAZDn/PkNQAAAABJRU5ErkJggg==",
+    "base64",
+  );
   add("src/layout.css", '#root { min-height: 100vh } button { background-image: url("/leaf.svg") }');
   add("src/States.tsx", [
     '"use client";',
@@ -71,13 +77,20 @@ export async function refusals(browser: Browser, checkout: Checkout) {
     'import {brand as face} from "@shop/content";',
     'import Image from "next/image";',
     'import leaf from "./asset.svg";',
+    'import fluid from "./fluid.svg";',
+    'import tile from "@/tile.png";',
+    'import tileURL from "./tile.png?url";',
     'import "./layout.css";',
     'export function States(){',
     '  const [view,set] = useState("ready");',
     '  if (view === "error") throw Error("private error details");',
     '  if (view === "empty") return null;',
     '  if (view === "text") return "Preview child";',
-    '  return <div><Image src={leaf} width={52} height={52} alt="Leaf"/>',
+    '  return <div><Image src={leaf} alt="Leaf"/>',
+    '    <img alt="Native" src={tile.src} width={tile.width} height={tile.height}/>',
+    '    <Image alt="Scaled" src={tile} width={30}/>',
+    '    <img alt="URL" src={tileURL}/>',
+    '    <Image alt="Fluid" src={fluid} width={12} height={16}/>',
     '    <button onClick={()=>set("text")}>Text</button>',
     '    <button className={face.className} onClick={()=>set("empty")}>Hide</button>',
     '    <button className={display.variable} style={{fontFamily:"var(--display)"}} onClick={()=>set("error")}>Fail</button></div>',
@@ -102,10 +115,20 @@ export async function refusals(browser: Browser, checkout: Checkout) {
     }, html);
     const frames = page.frameLocator("iframe");
     const first = frames.first();
-    assert.equal(await first.locator("img").evaluate(async el => {
-      await (el as HTMLImageElement).decode();
-      return (el as HTMLImageElement).naturalWidth;
-    }), 52);
+    await first.getByAltText("Leaf").waitFor();
+    const images = await first.locator("img").evaluateAll(async elements => Promise.all(elements.map(async el => {
+      const img = el as HTMLImageElement;
+      await img.decode();
+      return [img.alt, img.src.split(";")[0], img.naturalWidth, img.naturalHeight,
+        img.getAttribute("width"), img.getAttribute("height")];
+    })));
+    assert.deepEqual(images.slice(0, 4), [
+      ["Leaf", "data:image/svg+xml", 52, 52, "52", "52"],
+      ["Native", "data:image/png", 3, 2, "3", "2"],
+      ["Scaled", "data:image/png", 3, 2, "30", "20"],
+      ["URL", "data:image/png", 3, 2, null, null],
+    ]);
+    assert.deepEqual(images[4]?.slice(4), ["12", "16"]);
     const note = first.getByRole("status");
     await note.waitFor({ state: "visible" });
     assert.match(await note.innerText(), /Google font is unavailable offline/);

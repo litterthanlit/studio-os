@@ -13,20 +13,19 @@ import { packageBoundaries } from "./next-packages";
 const root = "apps/shop";
 const folders = [root, "packages/content", "packages/labels"];
 const forbidden = /unrelated-sibling|apps\/other|private-value/;
-async function fixture() {
-  const dir = "scripts/editor/next-workspace";
+async function fixture(dir = "scripts/editor/next-workspace", app = root) {
   const tar = pack();
   const stream = tar.pipe(createGzip());
   for (const file of readdirSync(dir, { recursive: true, withFileTypes: true })) {
     const path = join(file.parentPath, file.name);
     const name = relative(dir, path).replaceAll("\\", "/");
     if (file.isFile() && !/(^|\/)(node_modules|\.)/.test(name))
-      tar.entry({ name: "test-shop/" + name }, readFileSync(path));
+      tar.entry({ name: "test-shop/" + name.replace(/\.fixture$/, "") }, readFileSync(path));
   }
-  for (const path of ["apps/other/secret.jsx", "packages/content/id_ed25519", "apps/shop/.env", "packages/labels/upload.jks"])
+  if (app) for (const path of ["apps/other/secret.jsx", "packages/content/id_ed25519", "apps/shop/.env", "packages/labels/upload.jks"])
     tar.entry({ name: "test-shop/" + path }, "private-value");
   tar.finalize();
-  return unpackEditor(stream, root);
+  return unpackEditor(stream, app);
 }
 
 async function main() {
@@ -37,6 +36,18 @@ async function main() {
   const checkout = { files, root, repo: "test/shop", commit: "a".repeat(40), folders, forbidden };
   const browser = await launchBrowser();
   try {
+    // create-next-app 16.5.3 --yes --use-npm. Preserve its optional npm
+    // aliases, Turbopack rule, fonts and the exact generated page source.
+    const fresh = await fixture("scripts/editor/fresh-next", "");
+    const before = '<h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">';
+    await journey(browser, { files: fresh, root: "", repo: "test/fresh-next", commit: "b".repeat(40), folders: [], forbidden }, {
+      file: "app/page.tsx", name: "default", selector: "h1", text: "To get started, edit the page.tsx file.",
+      font: "Geist", size: 30, edit: 36, change: { before, after: before.slice(0, -1) + " style={{ fontSize: 36 }}>" },
+      async inspect(frame) {
+        assert.equal(await frame.locator("main").evaluate(el => getComputedStyle(el).paddingTop), "128px");
+        assert.equal(await frame.locator("main").evaluate(el => getComputedStyle(el).display), "flex");
+      },
+    });
     await journey(browser, checkout, {
       file: "src/ui/HarvestCard.jsx", name: "HarvestCard", selector: "h2", text: "Spring harvest",
       font: "Inter", size: 24, edit: 32, change: { file: "src/ui/HarvestCard.module.css", before: "font-size: 24px", after: "font-size: 32px" },

@@ -14,6 +14,7 @@ const home = "/vercel/sandbox";
 const project = home + "/project";
 const execute = promisify(execFile);
 export async function testBuild(input: EditorBuildInput, folders: string[], forbidden: RegExp) {
+  const prefix = input.rootPath ? input.rootPath + "/" : "";
   const temp = mkdtempSync(join(tmpdir(), "studio-next-"));
   const local = (path: string) => {
     const location = relative(home, path);
@@ -41,7 +42,8 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
           if (path.startsWith(project + "/")) assert.doesNotMatch(content.toString(), /"hasInstallScript":/);
         } else if (path.startsWith(home + "/incoming/")) {
           const file = relative(home + "/incoming", path);
-          assert(folders.some(folder => file.startsWith(folder + "/")), file);
+          assert(Object.hasOwn(input.files, file), file);
+          if (prefix) assert(folders.some(folder => file.startsWith(folder + "/")), file);
           assert.doesNotMatch(file, /(^|\/)(\.|node_modules\/)|\.(key|p8|jks|pem)$/);
           sources.push(file);
         }
@@ -64,8 +66,8 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
         cpSync(join(temp, "incoming"), local(cwd), { recursive: true });
       } else if (run[0] === "node") {
         assert.equal(this.networkPolicy, "deny-all");
-        assert.equal(cwd, project + "/" + input.rootPath);
-        assert(sources.includes(input.rootPath + "/" + input.wanted.file));
+        assert.equal(cwd, input.rootPath ? project + "/" + input.rootPath : project);
+        assert(sources.includes(prefix + input.wanted.file));
         const argv = run.slice(1).map(s => s.startsWith(home + "/") ? local(s) : s);
         // Optionally enforce OS-level network isolation in addition to the SDK assertions.
         const wrapper = process.env.STUDIO_EDITOR_BUILD_WRAPPER;

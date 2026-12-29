@@ -60,7 +60,7 @@ async function renderedFonts(page: Page, selector: string) {
 export async function journey(browser: Browser, checkout: Checkout, example: Example) {
   const { root, repo, commit, files, folders, forbidden } = checkout;
   const { name, file, props = {}, selector, text, font, size, edit, change } = example;
-  const path = root + "/" + (change.file ?? file);
+  const path = (root ? root + "/" : "") + (change.file ?? file);
   const original = Buffer.from(files[path]).toString("utf8");
   assert.equal(original.split(change.before).length, 2, "Expected one precise source location");
   const { auth, project, projectId } = await testStore(commit, repo, root);
@@ -100,7 +100,7 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
     const run = button("Run & share in Studio");
     await run.waitFor();
     assert.equal(builds.length, 0);
-    await page.getByText("Included workspaces · " + folders.join(", "), { exact: true }).waitFor();
+    if (folders.length) await page.getByText("Included workspaces · " + folders.join(", "), { exact: true }).waitFor();
     await run.click();
     await page.locator(".object iframe, [role=alert]").first().waitFor({ timeout: 160_000 });
     if (await page.getByRole("alert").count()) assert.fail(await page.getByRole("alert").first().innerText());
@@ -126,8 +126,16 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
     await example.inspect?.(frame);
     await page.waitForTimeout(600); // let the artboard settle before picking the element
     await shot("opened");
-    const rect = (await title.boundingBox())!;
-    await page.mouse.click(rect.x + Math.min(rect.width / 2, 24), rect.y + rect.height / 2);
+    // Map the first line into the scaled artboard. The heading can wrap
+    // around a separately editable child, and Chromium may isolate the frame.
+    const box = (await page.locator(".object iframe").boundingBox())!;
+    const point = await title.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const line = parseFloat(getComputedStyle(el).lineHeight) || rect.height;
+      return { x: (rect.left + Math.min(rect.width / 2, 24)) / innerWidth,
+        y: (rect.top + Math.min(line, rect.height) / 2) / innerHeight };
+    });
+    await page.mouse.click(box.x + point.x * box.width, box.y + point.y * box.height);
     const field = page.getByLabel("Type size value", { exact: true });
     await field.fill(String(edit));
     await sizeOf(title, edit); // live while typing, before Enter or Keep
@@ -135,6 +143,12 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
     await page.waitForTimeout(600);
     assert.equal((await store.read(design))?.selection?.id, look.part);
     await shot("edited");
+    await page.reload();
+    await page.addScriptTag({ content: js });
+    await sizeOf(title, edit);
+    assert.equal(new URL(page.url()).searchParams.get("designId"), design);
+    assert.deepEqual(builds, [file]);
+    await shot("reloaded");
     await button("Keep").click();
     await button("Copy the patch").waitFor({ timeout: 160_000 });
     const draft = (await store.draft(design))!;
@@ -148,7 +162,15 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
     await sizeOf(page.frameLocator('iframe[title="Built with the change"]').locator(selector), edit);
     await button("View code").click();
     assert.equal((await page.locator(".code-diff").textContent())!.trim(), draft.change.diff.trim());
+    const line = original.split("\n").find(line => line.includes(change.before))!;
+    assert.deepEqual(draft.change.diff.split("\n").filter(line => /^[+-]/.test(line)), [
+      "--- a/" + path, "+++ b/" + path, "-" + line, "+" + line.replace(change.before, change.after),
+    ]);
     await shot("keep");
+    if (evidence && await page.locator(".code-diff").evaluate(el => {
+      el.scrollLeft = el.scrollWidth;
+      return el.scrollLeft > 0;
+    })) await shot("diff");
     assert.deepEqual(errors, []);
     console.log("PASS", name, "opened, selected,", size, "→", edit, "px live and rebuilt, exact patch in", path, look.loaded);
     return { name, look, rendered, edit, path, lines: draft.change.lines, diff: draft.change.diff };

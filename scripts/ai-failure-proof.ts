@@ -189,6 +189,17 @@ async function inTheEditor() {
     assert.deepEqual(seen.analyzed, []);
     console.log("[ai-failure] unreadable ok");
 
+    for (const [name, next, analyzed] of [
+      ["unreadable", { status: 502, text: '{"error":"no","code":"AI_UNREADABLE"}' }, []],
+      ["analyzed", { status: 200, text: '{"tags":["poster"],"colors":["#111111"]}' }, ["b"]],
+    ] as const) {
+      const overlap = await page.evaluate((url, next) => aiProof.answerBeforeEffects(url, next), PNG, next);
+      assert.equal(overlap.order[0], "answer", `${name}: the answer lands before the effects`);
+      assert.deepEqual(overlap.sent, ["a", "b"], `${name}: an answered image is not sent again`);
+      assert.deepEqual(overlap.analyzed, analyzed, `${name}: the answer is kept`);
+    }
+    console.log("[ai-failure] overlapping answers ok");
+
     await visit({ status: 429 }, eight);
     seen = await settle();
     [second, third] = await waits();

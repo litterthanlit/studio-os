@@ -148,6 +148,32 @@ export default defineSchema({
     .index("by_slug", ["slug"])
     .index("by_status", ["status"]),
 
+  cloudSessions: defineTable({
+    projectId: v.id("projects"), ownerId: v.id("users"), taskId: v.string(),
+    sessionId: v.string(), revision: v.number(), state: v.string(), updatedAt: v.number(),
+  }).index("by_project_and_updated", ["projectId","updatedAt"])
+    .index("by_project_and_task", ["projectId","taskId"])
+    .index("by_project_and_session", ["projectId","sessionId"]),
+  // Polling hits only this small row. Session JSON and PNGs stay off the read path.
+  cloudSessionHeads: defineTable({
+    projectId: v.id("projects"), ownerId: v.id("users"), sessionId: v.string(),
+    revision: v.number(), repoKey: v.string(), baseSha: v.string(), rootPath: v.string(),
+    installationId: v.number(), repoId: v.number(), branch: v.string(),
+    expiresAt: v.optional(timestamp), failed: v.boolean(),
+  }).index("by_project_and_session", ["projectId","sessionId"]),
+  cloudFrames: defineTable({
+    projectId: v.id("projects"), sessionId: v.string(), frame: v.string(),
+    part: v.optional(v.number()), parts: v.optional(v.number()), capture: v.optional(v.string()),
+  }).index("by_project_and_session", ["projectId","sessionId"])
+    .index("by_frame", ["projectId", "sessionId", "capture"]),
+  cloudPreferences: defineTable({
+    projectId: v.id("projects"), ownerId: v.id("users"),
+    preference: v.union(v.literal("visual"),v.literal("always"),v.literal("manual")),
+  }).index("by_project", ["projectId"]),
+  cloudUsage: defineTable({
+    ownerId: v.id("users"), hour: v.number(), starts: v.number(),
+  }).index("by_owner", ["ownerId"]),
+
   githubInstallations: defineTable({
     userId: v.id("users"),
     installationId: v.number(),
@@ -164,7 +190,8 @@ export default defineSchema({
     updatedAt: timestamp,
   })
     .index("by_user", ["userId"])
-    .index("by_installation", ["installationId"]),
+    .index("by_installation", ["installationId"])
+    .index("by_user_installation", ["userId", "installationId"]),
 
   repoSnapshots: defineTable({
     ownerId: v.id("users"),
@@ -779,6 +806,12 @@ export default defineSchema({
     .index("by_client_id", ["clientId"])
     .index("by_created_at", ["createdAt"])
     .index("by_last_used_created_at", ["lastUsedAt", "createdAt"]),
+
+  oauthPairings: defineTable({
+    clientId: v.string(), redirectUri: v.string(), resource: v.string(), codeChallenge: v.string(),
+    deviceHash: v.string(), confirmationHash: v.string(), attempts: v.number(), expiresAt: timestamp,
+    userId: v.optional(v.id("users")), projectId: v.optional(v.id("projects")), denied: v.optional(v.boolean()),
+  }).index("by_device", ["deviceHash"]).index("by_expires_at", ["expiresAt"]),
 
   oauthCodes: defineTable({
     codeHash: v.string(),

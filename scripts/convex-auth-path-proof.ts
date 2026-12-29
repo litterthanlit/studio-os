@@ -252,7 +252,7 @@ function testAgentUiTruth() {
   assert.match(settings, /Generate a token to copy Claude and Codex snippets/);
 
   const panel = read("app/canvas-v1/components/AgentConnectPanel.tsx");
-  assert.match(panel, /One link for every agent\./);
+  assert.match(panel, /Connect your agent/);
   assert.match(panel, /connectInstructions/);
   assert.match(panel, /Open in Cursor/);
   assert.doesNotMatch(panel, /api\.agentTokens\.create/);

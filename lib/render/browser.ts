@@ -31,20 +31,27 @@ async function resolveExecutablePath(): Promise<string | null> {
  */
 let serverlessChromium: Promise<string | null> | null = null;
 
-/**
- * `@sparticuz/chromium-min` ships no browser, keeping ~63 MB out of every function that renders.
- * The pack is downloaded to /tmp on a cold start; its version must match the package version.
- * Set CHROMIUM_PACK_URL to a copy on Vercel Blob for a faster, same-region download.
- */
-const DEFAULT_CHROMIUM_PACK_URL =
-  "https://github.com/Sparticuz/chromium/releases/download/v133.0.0/chromium-v133.0.0-pack.tar";
+// Check the mirror before unpacking. A stale binary in /tmp would be reused
+// for the rest of the instance's lifetime, even if we retried another URL.
+export function chromiumPackUrl(override?: string): string {
+  const version = "158.0.1";
+  const name = `chromium-v${version}-pack.${process.arch}`;
+  const mirror = override?.trim();
+  if (mirror) {
+    const url = URL.parse(mirror);
+    const file = url?.pathname.split("/").pop();
+    // Vercel Blob can append a random suffix before the extension.
+    if (url?.protocol === "https:" && file?.endsWith(".tar") &&
+        (file === name + ".tar" || file.startsWith(name + "-"))) return mirror;
+    console.warn(`Ignoring CHROMIUM_PACK_URL. Expected an HTTPS mirror of ${name}.tar. Using the release pack.`);
+  }
+  return `https://github.com/Sparticuz/chromium/releases/download/v${version}/${name}.tar`;
+}
 
 async function unpackServerlessChromium(): Promise<string | null> {
   try {
     const chromium = await import("@sparticuz/chromium-min");
-    return await chromium.default.executablePath(
-      process.env.CHROMIUM_PACK_URL?.trim() || DEFAULT_CHROMIUM_PACK_URL,
-    );
+    return await chromium.default.executablePath(chromiumPackUrl(process.env.CHROMIUM_PACK_URL));
   } catch {
     return null;
   }
@@ -130,17 +137,26 @@ export async function launchRenderBrowser(options?: { signal?: AbortSignal }): P
       `--proxy-server=http://127.0.0.1:${sinkPort}`,
       // Removes Chromium's default rule that loopback addresses skip the proxy.
       "--proxy-bypass-list=<-loopback>",
-      // WebRTC UDP does not go through a proxy: with this policy it is not sent at all.
+      // Desktop Chrome and the packaged headless shell consume different switches.
+      // The shell ignores the first one and can otherwise send ICE traffic directly.
       "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
     ];
-    if (executablePath.startsWith("/tmp/")) {
+    const packaged = executablePath.startsWith("/tmp/");
+    if (packaged) {
       const chromium = await import("@sparticuz/chromium-min");
-      args.unshift(...chromium.default.args);
+      // Keep the packaged graphics and process setup. Its full defaults also
+      // disable web security and site isolation, which public pages must retain.
+      const required = new Set([
+        "--no-zygote", "--no-pings", "--ignore-gpu-blocklist", "--in-process-gpu",
+        "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+      ]);
+      args.unshift(...chromium.default.args.filter((arg) => required.has(arg)));
     }
     throwIfAborted();
     const browser = await puppeteer.default.launch({
       executablePath,
-      headless: true,
+      headless: packaged ? "shell" : true,
       // DevTools over stdio, not a localhost WebSocket: proxy settings in the environment cannot intercept it.
       pipe: true,
       args,
@@ -156,6 +172,14 @@ export async function launchRenderBrowser(options?: { signal?: AbortSignal }): P
     sink.close();
     throw error;
   }
+}
+
+// Puppeteer 25 separates setContent from network-idle detection. Keep one
+// timeout for both phases, including the final 500 ms with no requests.
+export async function setContentAndWaitForIdle(page: Page, html: string, timeout: number) {
+  const deadline = performance.now() + timeout;
+  await page.setContent(html, { waitUntil: "load", timeout });
+  await page.waitForNetworkIdle({ timeout: Math.max(1, deadline - performance.now()) });
 }
 
 /**

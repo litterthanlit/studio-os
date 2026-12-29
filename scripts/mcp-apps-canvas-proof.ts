@@ -16,6 +16,7 @@ import {
 } from "../lib/agent/mcp-app-tools";
 import { dispatchStudioAgentRoute } from "../lib/agent/mcp-inprocess-dispatch";
 import { handleStudioOsMcpHttpRequest } from "../lib/agent/mcp-http-server";
+import { cloudTools } from "../lib/agent/mcp-cloud-tools";
 import {
   FULL_ONLY_MCP_MODEL_TOOLS,
   MCP_TOOL_COUNTS,
@@ -309,6 +310,12 @@ async function testStreamableHttpResourcesAndToolMetadata() {
   );
   assert.equal(fullToolsRes.error, undefined, fullToolsRes.error?.message);
   const fullTools = (fullToolsRes.result?.tools ?? []) as typeof tools;
+  for (const profile of [tools, fullTools]) {
+    for (const name of cloudTools) {
+      assert.equal(profile.some((tool) => tool.name === name), process.env.STUDIO_CLOUD_ENABLED === "1",
+        `${name} must only be available when cloud is enabled`);
+    }
+  }
   assert.equal(
     fullTools.length,
     MCP_TOOL_COUNTS_BY_PROFILE.full.total,

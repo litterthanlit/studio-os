@@ -920,3 +920,57 @@ body,
   .sos-gallery-row { flex-wrap: wrap; }
   .sos-toolbar .sos-seg-btn { width: 44px; }
 }
+
+.sos-cloud-session {
+  background: var(--sos-surface);
+  color: var(--sos-text-secondary);
+  width: 100%;
+  max-height: 100vh;
+  overflow: auto;
+  display: grid;
+  padding: 16px;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.sos-cloud-session :is(header, footer) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sos-cloud-session header span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sos-cloud-session strong { color: var(--sos-text-primary); }
+.sos-cloud-session div strong { font-size: 15px; }
+.sos-cloud-session p { margin: 4px 0 0; }
+.sos-cloud-session .sos-btn {
+  text-decoration: none;
+  padding-inline: 12px;
+  height: 34px;
+  font-size: 12px;
+}
+
+#root:has(.sos-cloud-session) { background: var(--sos-surface); }
+.sos-cloud-session ul {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.sos-cloud-session li {
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--sos-surface-muted);
+  border: 1px solid var(--sos-border);
+}
+.sos-cloud-session li[aria-current] {
+  background: var(--sos-accent-subtle);
+  color: var(--sos-accent-text);
+  border-color: var(--sos-accent-border);
+}

@@ -294,13 +294,11 @@ export function extractDesignTree(rootSelector: string, limits?: ExtractLimits):
       fontWeight: Number(s.fontWeight) || 400,
       foreground: s.color,
     };
-    if (convertLivePrimitives) {
-      // The page's webfont may not be installed in the editor. Keep its generic
-      // fallback so a sans-serif or monospace layout doesn't switch to serif.
-      const generic = s.fontFamily.split(",").map((font) => font.trim())
-        .find((font) => /^(sans-serif|serif|monospace|system-ui)$/.test(font));
-      if (generic && generic !== out.fontFamily) out.fontFamily += `, ${generic}`;
-    }
+    // Both the editor and an isolated capture can lack the first font.
+    // Preserve the generic fallback so the check render uses the same metrics.
+    const generic = s.fontFamily.split(",").map((font) => font.trim())
+      .find((font) => /^(sans-serif|serif|monospace|system-ui)$/.test(font));
+    if (generic && generic !== out.fontFamily) out.fontFamily += `, ${generic}`;
     const lineHeightPx = s.lineHeight === "normal" ? normalLineHeight(el) : num(s.lineHeight);
     out.lineHeight = Math.round((lineHeightPx / fontSize) * 1000) / 1000;
     if (s.letterSpacing !== "normal" && num(s.letterSpacing) !== 0) out.letterSpacing = Math.round((parseFloat(s.letterSpacing) / fontSize) * 1e6) / 1e6;

@@ -3,6 +3,7 @@
 import { CanvasProvider } from "@/lib/canvas/canvas-context";
 import { PreferenceLearning } from "@/lib/taste/use-preference-learning";
 import type { CanvasEmbedConfig } from "@/lib/embed/embed-bridge";
+import { LiveScreens } from "./components/LiveScreens";
 import { UnifiedCanvasView } from "./components/UnifiedCanvasView";
 
 export function UnifiedCanvasPage({
@@ -11,6 +12,7 @@ export function UnifiedCanvasPage({
   initialFocusNodeId,
   initialFocusDirectionId,
   initialOpenClaude,
+  cloudEnabled,
   embedConfig,
 }: {
   projectId: string;
@@ -18,20 +20,24 @@ export function UnifiedCanvasPage({
   initialFocusNodeId?: string | null;
   initialFocusDirectionId?: string | null;
   initialOpenClaude?: boolean;
+  cloudEnabled?: boolean;
   embedConfig?: CanvasEmbedConfig;
 }) {
+  const view = (
+    <UnifiedCanvasView
+      projectId={projectId}
+      initialFocusItemId={initialFocusItemId}
+      initialFocusNodeId={initialFocusNodeId}
+      initialFocusDirectionId={initialFocusDirectionId}
+      initialOpenClaude={initialOpenClaude}
+      embedConfig={embedConfig}
+    />
+  );
   return (
     <CanvasProvider key={projectId} projectId={projectId}>
       <PreferenceLearning projectId={projectId} />
       <div className="relative flex h-full w-full min-w-0 flex-col overflow-hidden">
-        <UnifiedCanvasView
-          projectId={projectId}
-          initialFocusItemId={initialFocusItemId}
-          initialFocusNodeId={initialFocusNodeId}
-          initialFocusDirectionId={initialFocusDirectionId}
-          initialOpenClaude={initialOpenClaude}
-          embedConfig={embedConfig}
-        />
+        {cloudEnabled && !embedConfig ? <LiveScreens projectId={projectId}>{view}</LiveScreens> : view}
       </div>
     </CanvasProvider>
   );

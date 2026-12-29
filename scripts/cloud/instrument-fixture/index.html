@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <title>Orbit field</title>
+  <style>body{margin:0}canvas{display:block;width:100vw;height:100vh;background:#04060b}</style>
+  <body aria-busy="true">
+    <canvas id="field" width="1280" height="800" aria-label="Orbit field"></canvas>
+    <script type="module">
+      import { instrument, mountStudio } from "./src/studio.live.js";
+      const canvas = document.querySelector(instrument.canvas);
+      const draw = mountStudio(canvas, instrument.controls);
+      const clock = globalThis.__studioTimeMs;
+      const frame = Number.isInteger(clock) ? clock : 1000;
+      if (draw(frame)) {
+        if (Number.isInteger(clock)) canvas.dataset.studioTimeMs = String(frame);
+        document.body.setAttribute("aria-busy","false");
+      }
+    </script>
+  </body>
+</html>

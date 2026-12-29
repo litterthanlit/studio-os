@@ -51,6 +51,7 @@ export default async function Page({
   return (
     <UnifiedCanvasPage
       projectId={params.project}
+      cloudEnabled={process.env.STUDIO_CLOUD_ENABLED === "1"}
       initialFocusItemId={initialFocusItemId}
       initialFocusNodeId={initialFocusNodeId}
       initialFocusDirectionId={initialFocusDirectionId}

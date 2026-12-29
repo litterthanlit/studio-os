@@ -38,13 +38,17 @@ export function createAgentConvexClient(auth: AgentConvexAuth): ConvexHttpClient
   return client;
 }
 
-export async function agentListProjects(auth: AgentConvexAuth) {
+export async function agentListProjects(
+  auth: AgentConvexAuth,
+  options: { projectId?: Id<"projects">; includeCloud?: boolean } = {},
+) {
   const client = createAgentConvexClient(auth);
   if (!client) throw new Error("Convex is not configured");
 
   try {
     if (usesOwnerScopedAgentAuth(auth)) {
       return await client.query(api.projects.listMineForUserAgent, {
+        ...options,
         actingUserId: auth.actingUserId as Id<"users">,
         serviceSecret: auth.serviceSecret!,
       });
@@ -52,7 +56,7 @@ export async function agentListProjects(auth: AgentConvexAuth) {
     if (!auth.bearerToken) {
       throw new Error("Bearer token required to list projects");
     }
-    return await client.query(api.projects.listMine, {});
+    return await client.query(api.projects.listMine, options.projectId ? { projectId: options.projectId } : {});
   } finally {
     client.clearAuth();
   }

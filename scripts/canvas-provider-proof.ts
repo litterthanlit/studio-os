@@ -3,6 +3,7 @@
  * and localStorage. Only the Convex hooks and time are simulated.
  * Run: npm run proof:canvas-provider
  */
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { launchProofBrowser } from "./fixtures/browser-proof";
@@ -28,10 +29,16 @@ async function main() {
       setup({ onResolve, onLoad }) {
         onResolve({ filter: /^node:/ }, ({ path }) => ({ path, namespace: "node" }));
         onLoad({ filter: /.*/, namespace: "node" }, () => ({ contents: "module.exports = {}" }));
+        // Next compiles this attribute away. Without that step React warns about it.
+        onLoad({ filter: /LayersPanelV3\.tsx$/ }, async ({ path }) => ({
+          contents: (await readFile(path, "utf8")).replace("<style jsx>", "<style>"), loader: "tsx",
+        }));
       },
     }],
     bundle: true,
     write: false,
+    outfile: "canvas-provider.js",
+    external: ["/studio-os-mark.svg"],
     globalName: "canvasProof",
   });
 
@@ -48,7 +55,10 @@ async function main() {
     await page.setRequestInterception(true);
     page.on("request", (req) => req.respond({ contentType: "text/html", body: "<!doctype html><body>" }));
     await page.goto("https://canvas.invalid/");
-    await page.addScriptTag({ content: outputFiles[0].text });
+    for (const asset of outputFiles.filter(file => file.path.endsWith(".css"))) {
+      await page.addStyleTag({ content: asset.text });
+    }
+    await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith(".js"))!.text });
     const failures = await page.evaluate(() => canvasProof.run());
     errors.push(...failures);
     if (errors.length) throw new Error(errors.join("\n"));

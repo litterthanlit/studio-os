@@ -13,7 +13,7 @@ import {
   SYMBOL_FALLBACK_FAMILIES,
   treeUsesUnicodeSymbols,
 } from "@/lib/canvas/font-links";
-import { launchRenderBrowser, lockDownPage, type RenderNetworkPolicy } from "./browser";
+import { launchRenderBrowser, lockDownPage, setContentAndWaitForIdle, type RenderNetworkPolicy } from "./browser";
 import type { PublicTransport } from "./public-fetch";
 import { measureRenderedNodes } from "./measure";
 import type { FontCheck, RenderResult, RenderViewport, RenderedNode } from "./types";
@@ -105,7 +105,7 @@ export function designVariablesHash(variableStore?: DesignVariableStore | null):
 /** The page the renderer loads: design font links, base font, `data-node-id` on every node. */
 export function buildRenderDocument(
   tree: DesignNode,
-  options?: RenderDesignTreeOptions,
+  options?: RenderDesignTreeOptions & { includeBaseFont?: boolean },
 ): string {
   const variableStore = normalizeVariableStore(options?.variableStore);
   const fragment = designNodeToHTML(tree, {
@@ -123,7 +123,7 @@ export function buildRenderDocument(
 ${renderCspMetaTag("design")}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-${designFontLinkTags(tree, [BASE_FONT_FAMILY])}
+${designFontLinkTags(tree, options?.includeBaseFont === false ? [] : [BASE_FONT_FAMILY])}
 <style>
   html, body { margin: 0; padding: 0; background: #FAFAF8; }
   body { font-family: "${BASE_FONT_FAMILY}"${symbolStack}, system-ui, sans-serif; }${variableCss ? `\n${indentCssBlock(variableCss)}` : ""}
@@ -222,7 +222,7 @@ export async function renderDocument(args: {
       await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
       await page.setExtraHTTPHeaders({ "Accept-Language": "en-US" });
       await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: vp.deviceScaleFactor });
-      await page.setContent(withRenderCsp(args.html, args.network ?? "design"), { waitUntil: "networkidle0", timeout: 20_000 });
+      await setContentAndWaitForIdle(page, withRenderCsp(args.html, args.network ?? "design"), 20_000);
 
       // Stylesheets only fetch font files for glyphs in use; force-load every design family, then settle.
       const fonts: FontCheck[] = await page.evaluate(async (fontFamilies: string[]) => {

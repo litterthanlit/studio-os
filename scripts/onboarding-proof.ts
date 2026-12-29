@@ -42,7 +42,7 @@ import {
 } from "../lib/repo/repo-picker";
 import { INSTALLATION_BLOCKED_CODE, INSTALLATION_BLOCK_MESSAGE } from "../lib/repo/installation-access";
 import { captureBasePath, capturePageUrl } from "../lib/repo/capture-paths";
-import { resolveResyncErrorActions, setupErrorFrom, uploadCaptures } from "../lib/repo/setup-requests";
+import { analyzeTarget, resolveResyncErrorActions, setupErrorFrom, uploadCaptures } from "../lib/repo/setup-requests";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RepoSyncErrorPopover } from "../app/canvas-v1/components/RepoSyncChip";
@@ -406,6 +406,15 @@ async function proveCapturePages() {
   const r = (path: string) => ({ path, filePath: "", kind: "page" });
   assert.deepEqual(capturablePaths([r("/"), r("/pricing"), r("/share/[id]"), r("/api/health"), r("/(marketing)/about"), r("/[...slug]")]), ["/", "/pricing", "/about"]);
   assert.equal(capturablePaths(Array.from({ length: 10 }, (_, i) => r(`/p${i}`))).length, 6);
+  const examples = ["/docs/*", "/invoice/:id", "/shop/:item?", "/[...path]", "/docs/tea", "/invoice/42"];
+  assert.deepEqual(splitCaptureCandidates(examples.map(path => r(path))), {
+    paths: ["/docs/tea", "/invoice/42"], fallbackPaths: [],
+  });
+  assert.deepEqual(mergeDiscoveredNavigationPaths({
+    baseUrl: "https://example.test", staticPaths: examples,
+    navLinks: examples.map((href, order) => ({ href, order, tier: "nav" })),
+    visitedPaths: new Set(), capturedFinalPaths: new Set(),
+  }), ["/docs/tea", "/invoice/42"]);
   assert.deepEqual(capturablePaths([r("/(a)/x"), r("/(b)/x"), r("/api"), r("/y")], 1), ["/x"], "dedupes after stripping groups; limit applies");
   // Parallel-route slots and intercepting routes are not pages of their own.
   assert.deepEqual(
@@ -1172,6 +1181,55 @@ async function proveProjectPayload() {
   } finally {
     if (!hadWindow) delete g.window;
     delete g.localStorage;
+  }
+}
+
+async function proveFolderAnalysis() {
+  const payload = {
+    folderName: "  demo  ",
+    files: [{ path: "apps/web/package.json", content: JSON.stringify({ name: "local-app", dependencies: { next: "15.0.0" } }) }],
+    allPaths: ["apps/web/package.json", "apps/web/app/receipt/page.tsx"],
+  };
+  const target = { kind: "folder" as const, rootPath: "apps/web", payload };
+  const signal = new AbortController().signal;
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  const realFetch = globalThis.fetch;
+  // A working API must never see a local folder, even when it would accept the upload.
+  globalThis.fetch = async (input, init) => {
+    requests.push({ url: String(input), init });
+    return Response.json({ analysis: fixtureAnalysis });
+  };
+  try {
+    const local = await analyzeTarget(target, undefined, signal, false);
+    assert.equal(requests.length, 0, "local folder analysis makes no requests");
+    assert.ok(local.analysis);
+    assert.equal(local.analysis.linkedRepo.source, "folder-upload");
+    assert.equal(local.analysis.linkedRepo.fullName, "demo");
+    assert.equal(local.analysis.linkedRepo.rootPath, target.rootPath);
+    assert.equal(local.analysis.suggestedName, "Local App");
+    assert.deepEqual(local.analysis.routes.map((route) => route.path), ["/receipt"]);
+    assert.deepEqual(local.appRoots, []);
+    assert.equal(local.previewUrl, null);
+
+    const controller = new AbortController();
+    const pending = analyzeTarget(target, undefined, controller.signal, false);
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    await assert.rejects(analyzeTarget(target, undefined, controller.signal, false), { name: "AbortError" });
+    assert.equal(requests.length, 0, "cancelled folder analysis stays local");
+
+    const cloud = await analyzeTarget(target, undefined, signal, true);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, "/api/projects/analyze-repo");
+    assert.equal(requests[0].init?.method, "POST");
+    assert.equal(requests[0].init?.signal, signal);
+    assert.deepEqual(JSON.parse(String(requests[0].init?.body)), { mode: "folder", rootPath: target.rootPath, ...payload });
+    assert.equal(cloud.analysis?.linkedRepo.fullName, fixtureAnalysis.linkedRepo.fullName);
+
+    globalThis.fetch = async () => Response.json({ error: "Unauthorized" }, { status: 401 });
+    await assert.rejects(analyzeTarget(target, undefined, signal, true), { message: SIGN_IN_MESSAGE, status: 401 });
+  } finally {
+    globalThis.fetch = realFetch;
   }
 }
 
@@ -2148,6 +2206,21 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
       "refreshed installationId is persisted locally",
     );
 
+    // Play must stop at a denied personal grant, even when the repo can be read publicly.
+    const playSync = { convex: healConvex as never, github: { connected: true, configured: true, play: true } };
+    const previousWrites = healConvexCalls.length;
+    await assert.rejects(resyncProject(staleProject, playSync), (e: { status?: number }) => e.status === 403);
+    assert.equal(repoLookupCalls, 1, "no retry against a different installation");
+    assert.equal(healConvexCalls.length, previousWrites);
+    const freshProject = { ...staleProject, linkedRepo: healedAnalysis.linkedRepo };
+    await assert.rejects(resyncProject(freshProject, playSync), /Check this app/, "reject an unpinned app");
+    healedAnalysis.linkedRepo.lastSyncedRef = "a".repeat(40);
+    await assert.rejects(resyncProject({ ...freshProject, linkedRepo: { ...freshProject.linkedRepo, rootPath: "apps/other" } },
+      playSync), /Check this app/, "reject an app switch");
+    assert.equal(healConvexCalls.length, previousWrites);
+    assert.equal(await resyncProject(freshProject, playSync), "applied");
+    assert.equal(healBodies.at(-1)?.githubRepoId, 777);
+
     // Stale installationId 403 -> unmatched in current installations -> public fallback succeeds & clears stale installationId.
     const publicFallbackBodies: Array<Record<string, unknown>> = [];
     const publicAnalysis = {
@@ -2314,7 +2387,15 @@ function proveProgressView() {
   assert.match(viewSrc, /\{announcement\}/, "the live region carries one line per step, not the ticking seconds");
   assert.match(viewSrc, /motion-reduce:animate-none/, "the spinner stops under prefers-reduced-motion");
   assert.match(viewSrc, /No deployed site found|stepCount/, "capture row text comes from the reducers");
-  assert.match(viewSrc, /While you wait, connect Claude/);
+  assert.match(viewSrc, /Connect agent/, "the setup view offers agent connection without prescribing a host");
+  assert.match(modalSrc, /<RepoSetupProgress\b[\s\S]*?onCancel=\{backToRepos\}\s+onClose=\{close\}/,
+    "returning to the picker and closing the modal must stay separate");
+  assert.match(viewSrc, /onClick=\{!error && readyProjectId \? onClose : onCancel\}/,
+    "Close leaves setup after success. Cancel and error recovery return to the picker.");
+  assert.doesNotMatch(viewSrc, /While you wait, connect Claude|Captured from/, "no provider ad or unconfirmed capture");
+  assert.match(viewSrc, /aria-expanded=\{expanded\}/);
+  assert.match(viewSrc, /hidden=\{!expanded\}/, "the technical breakdown starts collapsed");
+  assert.match(modalSrc, /appTitle\(selectedRoot \|\| setupLabel\)/, "use the selected app's name when the repo contains several");
   assert.match(viewSrc, /Which app\?|appRoots/);
   assert.ok(!existsSync(path.join(ROOT, "components/new-project/SetupStatus.tsx")), "SetupStatus is replaced by RepoSetupProgress");
   for (const file of ["components/new-project/RepoSetupProgress.tsx", "components/new-project/AnalysisPreview.tsx", "components/new-project-modal.tsx"]) {
@@ -2364,6 +2445,7 @@ async function proveFinalWave() {
   );
   assert.deepEqual(pageRefs.map((r) => r.sourceUrl), ["https://u.github.io/repo/", "https://u.github.io/repo/about"], "references point at the site under its base path");
   assert.deepEqual(pageRefs.map((r) => r.title), ["/", "/about"]);
+  assert.deepEqual(pageRefs.map((r) => r.captureSourceRoute), ["/", "/about"]);
   const rootRefs = buildCaptureReferences([{ path: "/about", imageUrl: "https://cdn/x.jpg", width: 1440, height: 900 }], "https://acme.vercel.app");
   assert.equal(rootRefs[0]!.sourceUrl, "https://acme.vercel.app/about");
 
@@ -2371,6 +2453,11 @@ async function proveFinalWave() {
   // before base paths were honored (https://u.github.io/about) is replaced in place.
   const fx = resyncFixture();
   const stale = { ...pageRefs[1]!, id: "ref-capture-2-stale", sourceUrl: "https://u.github.io/about", contentHash: "stalestale" };
+  const renamed = { ...pageRefs[1]!, captureSourceRoute: undefined, title: "Meet the team" };
+  const upgraded = mergeResync({ ...fx.canvas, items: [renamed] }, {
+    variableStore: fx.next, captured: [pageRefs[1]!], basePath: captureBasePath(pages),
+  });
+  assert.deepEqual(upgraded.items, [{ ...renamed, captureSourceRoute: "/about" }]);
   const canvas = { ...fx.canvas, items: [pageRefs[0]!, stale] };
   const newRefs = buildCaptureReferences(
     [
@@ -3068,7 +3155,8 @@ function proveConnectInstructions() {
 
   const claudeCode = connectInstructions("claude-code", mcpUrl);
   assert.ok(claudeCode.snippet.startsWith("claude mcp add"), "claude-code starts with claude mcp add");
-  assert.match(claudeCode.authAction, /\/mcp.*Authenticate/i, "claude-code step 2 shows /mcp -> Authenticate");
+  assert.ok(claudeCode.snippet.endsWith("; claude mcp login studio-os"), "one paste also signs in, even when studio-os was added before");
+  assert.match(claudeCode.note ?? "", /\/mcp.*Authenticate/i, "claude-code still shows /mcp -> Authenticate");
 
   const claudeApp = connectInstructions("claude-app", mcpUrl);
   assert.equal(claudeApp.step1, "Settings › Connectors › Add custom connector, paste");
@@ -3100,6 +3188,11 @@ function proveConnectInstructions() {
   });
   assert.equal(allGrantsSummary?.count, 1, "includeProjectScoped includes project-scoped grants");
   assert.deepEqual(allGrantsSummary?.names, ["Claude Code"]);
+  assert.deepEqual(
+    summarizeAgentConnections({ grants: [{ clientName: "Claude Code (studio-os)" }, { clientName: "Claude Code" }] })?.names,
+    ["Claude Code"],
+    "the server name Claude Code adds to its own is not shown",
+  );
 
   // Task 12: official SVG marks under public/agents/ and token-free AgentConnectPanel
   const logosSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/AgentClientLogos.tsx"), "utf8");
@@ -3132,7 +3225,8 @@ function proveConnectInstructions() {
   ]) {
     assert.ok(!panelSrc.includes(forbidden), `AgentConnectPanel must not reference ${forbidden}`);
   }
-  assert.ok(panelSrc.includes("One link for every agent."), "heading matches mockup");
+  assert.ok(panelSrc.includes("Connect your agent"), "the panel says what it is for");
+  assert.ok(panelSrc.includes("instruction.note"), "the panel shows the way out when the browser does not open");
   assert.ok(panelSrc.includes("instruction.authAction"), "step 2 renders the client-specific OAuth start action");
   assert.ok(
     panelSrc.includes("Press Allow when Studio OS opens. No token to paste."),
@@ -4442,6 +4536,7 @@ proveDeployedSite()
   .then(proveCapturePages)
   .then(proveSetupProgress)
   .then(proveProjectPayload)
+  .then(proveFolderAnalysis)
   .then(proveAnalyzeResponse)
   .then(proveInstalledPreview)
   .then(proveCaptureLimits)

@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { Linter } from "eslint";
+import GithubSlugger from "github-slugger";
+import { marked, type Token } from "marked";
 import ts from "typescript";
 import studioOsPlugin, { TOKEN_RADII_PX } from "./eslint-plugin-studio-os.mjs";
 import { designTokens } from "../lib/design/tokens";
@@ -637,17 +639,71 @@ function testInspectorCssAndTextBlockParity() {
   }
 }
 
+/** Skill settings at the top of a file are not Markdown. A parser would read them as a heading. */
+function markdownTokens(markdown: string): Token[] {
+  const tokens: Token[] = [];
+  marked.walkTokens(marked.lexer(markdown.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "")), (token) => void tokens.push(token));
+  return tokens;
+}
+
+/** GitHub leaves HTML tags and image descriptions out of an anchor. */
+function plainText(tokens: Token[]): string {
+  return tokens
+    .filter((token) => token.type !== "html" && token.type !== "image")
+    .map((token) => ("tokens" in token && token.tokens ? plainText(token.tokens) : "text" in token ? token.text : ""))
+    .join("");
+}
+
+function headingAnchors(tokens: Token[]): Set<string> {
+  const slugger = new GithubSlugger();
+  return new Set(tokens.flatMap((token) => (token.type === "heading" ? [slugger.slug(plainText(token.tokens ?? []))] : [])));
+}
+
+function decoded(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
+/** Local links, heading anchors and npm scripts in a guide that lead nowhere. */
+function brokenReferences(rel: string, content: string, scripts: Record<string, string>): string[] {
+  const broken: string[] = [];
+  const tokens = markdownTokens(content);
+  for (const token of tokens) {
+    if (token.type !== "link" && token.type !== "image") continue;
+    const href = token.href as string;
+    if (!href || /^(?:https?|mailto):/i.test(href)) continue;
+    const [, file, anchor] = /^([^?#]*)(?:\?[^#]*)?(?:#(.*))?$/.exec(href)!;
+    // GitHub reads a leading slash as the top of the repo.
+    const target = file!.startsWith("/") ? path.join(ROOT, decoded(file!)) : path.resolve(ROOT, path.dirname(rel), decoded(file!));
+    if (file && !existsSync(target)) broken.push(`link ${href}`);
+    else if (anchor && (!file || target.endsWith(".md")) && !headingAnchors(file ? markdownTokens(readFileSync(target, "utf8")) : tokens).has(decoded(anchor))) {
+      broken.push(`anchor ${href}`);
+    }
+  }
+  // Commands count wherever they appear, code blocks included.
+  for (const [, run, named] of content.matchAll(/\bnpm[ \t]+run(?:[ \t]+-[\w-]+(?:=[^\s`]+)?)*[ \t]+([\w:.-]+)|`((?:proof|test|smoke):[\w:.-]+)`/g)) {
+    const script = (run ?? named)!.replace(/[.:]+$/, "");
+    if (!Object.hasOwn(scripts, script)) broken.push(`script ${script}`);
+  }
+  return broken;
+}
+
 function testDocumentationLinks() {
   // CLAUDE.md only imports AGENTS.md. Point contributors directly to the shared guide.
   const obsoleteEntryPoints = ["SESSION.md", "CLAUDE.md", "docs/VERIFY.md", ".claude/skills/", "plans/"];
+  const isMarkdown = (rel: string) => rel.endsWith(".md");
   const docFiles = [
-    ...walkFiles("extensions", (rel) => rel.endsWith(".md")),
-    ...walkFiles("packages", (rel) => rel.endsWith(".md")),
     "README.md",
     "AGENTS.md",
-  ].filter((rel) => existsSync(path.join(ROOT, rel)));
+    "DESIGN.md",
+    "VISION.md",
+    ...["docs", "extensions", "lib", "packages", "scripts"].flatMap((dir) => walkFiles(dir, isMarkdown)),
+  ];
+  const { scripts } = JSON.parse(readRel("package.json")) as { scripts: Record<string, string> };
 
-  assert.ok(docFiles.length > 0, "expected shipped markdown files to check");
   for (const rel of docFiles) {
     const content = readRel(rel);
     for (const staleRef of obsoleteEntryPoints) {
@@ -657,28 +713,37 @@ function testDocumentationLinks() {
         `${rel} references an obsolete contributor entry point "${staleRef}"`,
       );
     }
-
-    const docDir = path.dirname(path.join(ROOT, rel));
-    for (const match of content.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
-      const rawHref = (match[1] ?? "").trim();
-      if (
-        !rawHref ||
-        rawHref.startsWith("http://") ||
-        rawHref.startsWith("https://") ||
-        rawHref.startsWith("mailto:") ||
-        rawHref.startsWith("#")
-      ) {
-        continue;
-      }
-      const cleanHref = rawHref.split("#")[0]?.split("?")[0]?.trim() ?? "";
-      if (!cleanHref) continue;
-      const target = path.resolve(docDir, cleanHref);
-      assert.ok(
-        existsSync(target),
-        `${rel} contains broken relative link "${rawHref}" (resolved to missing path ${path.relative(ROOT, target)})`,
-      );
-    }
+    assert.deepEqual(brokenReferences(rel, content, scripts), [], `${rel} has references that lead nowhere`);
   }
+
+  const cases: [markdown: string, broken: string[]][] = [
+    ["[ok](../README.md) [ok](https://example.com/#x) [ok](mailto:hello@example.org)", []],
+    ["[gone](moved.md)", ["link moved.md"]],
+    ["![gone](moved.png)", ["link moved.png"]],
+    ["[gone](htps://example.com/start)", ["link htps://example.com/start"]],
+    ["[Setup][start]\n\n[start]: moved.md", ["link moved.md"]],
+    ["[gone](../README.md(ghost))", ["link ../README.md(ghost)"]],
+    ["[ok](/README.md) [ok](../app/(dashboard)/home/page.tsx) [ok](../README.md \"Title\")", []],
+    ["`[title](example.md)`\n\n```md\n[Example](example.md)\n```", []],
+    ["[ok](cloud-hosts.md#reproduce-locally) [gone](../README.md#moved)", ["anchor ../README.md#moved"]],
+    ["# Play, then keep\n\n[ok](#play-then-keep)", []],
+    ["## Setup ##\n\n[ok](#setup) [gone](#setup-)", ["anchor #setup-"]],
+    ["  ## Start here\n\n[ok](#start-here)", []],
+    ["Overview\n--------\n\n[ok](#overview)", []],
+    ["## Use `npm` and [links](../README.md)\n\n[ok](#use-npm-and-links)", []],
+    ["## Press <kbd>K</kbd>\n\n[ok](#press-k) [gone](#press-kbdkkbd)", ["anchor #press-kbdkkbd"]],
+    ["## ![Logo](../README.md) Play\n\n[ok](#-play) [gone](#logo-play)", ["anchor #logo-play"]],
+    ["## Café\n\n[ok](#caf%C3%A9) [gone](#caf%zz)", ["anchor #caf%zz"]],
+    ["## Play\n## Play-1\n## Play\n\n[ok](#play-1) [ok](#play-2)", []],
+    ["~~~md\n## Ghost\n~~~\n\n[gone](#ghost)", ["anchor #ghost"]],
+    ["````md\n```\n## Ghost\n```\n````\n\n[gone](#ghost)", ["anchor #ghost"]],
+    ["---\nname: skill\n---\n\n[gone](#name-skill)", ["anchor #name-skill"]],
+    ["`npm run verify`, `npm run -s verify`, `npm run --silent verify` and `proof:onboarding`. Then npm run verify.", []],
+    ["`npm run --loglevel=silent verify` and `npm run --loglevel=silent moved`", ["script moved"]],
+    ["```sh\nnpm run proof:moved\n```", ["script proof:moved"]],
+    ["npm   run moved, npm run verify.moved, `test:moved`", ["script moved", "script verify.moved", "script test:moved"]],
+  ];
+  for (const [markdown, broken] of cases) assert.deepEqual(brokenReferences("docs/example.md", markdown, scripts), broken, markdown);
 }
 
 function testCursorPluginBundle() {

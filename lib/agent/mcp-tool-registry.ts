@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { z } from "zod";
+import { cloudInstructions, cloudMatches, cloudTools, registerCloudTools } from "./mcp-cloud-tools";
 import {
   MAX_AGENT_DIRECTION_LABEL_CHARS,
   MAX_AGENT_DIRECTION_NOTE_CHARS,
@@ -40,18 +41,21 @@ export type StudioOsMcpContext = {
   ) => Promise<Response>;
 };
 
+const cloudEnabled = process.env.STUDIO_CLOUD_ENABLED === "1";
+
 export const STUDIO_OS_MCP_INSTRUCTIONS = [
+  ...(cloudEnabled ? [cloudInstructions, "The following canvas workflow applies to canvas designs. Use the local verification helper only on explicit request."] : []),
   "Studio OS is a shared web-native design canvas for co-editing with the designer.",
   "Follow this workflow:",
   "When the user asks to browse, use open_canvas(mode: 'gallery'). Use create_project only on explicit request and reuse its requestId for retries. Share canvasUrl when the host cannot show the interactive canvas.",
   "1. Start in one call: call get_workspace_context (omit projectId if your token is bound, or pass repo/rootPath; call list_projects if you need to pick among projects). It returns the matched project, canvas summary, open directions, frozen approvals, selection, comments, and compiled design brief with zero model calls. If the brief has pastChoices, the builder already settled those questions. Follow them, and name the one that shaped your work in one short line. Call open_canvas at any time to open the interactive canvas (or get a deep-linked canvasUrl with itemId/nodeId/directionId).",
   "2. Visual references & directions: when the project has references, call get_references to inspect the actual pixels, weights, roles, and annotations before designing. Use get_directions for filtered threads or fresh approval state, and update_direction (in_progress -> options_ready / done with reply or agentNote and optional resolveComments: true) as you work.",
   "3. Visual brainstorming: after reading workspace context, references, and any sketches (get_render with sketchId), call present_visual_options to place 2-4 taste-calibrated visual options side-by-side on the canvas. Leave out ideas that lost in pastChoices unless the builder asks for them. Immediately open (when an open/browser tool is available) and print the returned canvasUrl (&direction=...) so the designer can compare, pick, or sketch over. When get_directions returns requestedVariation, the designer asked for more like that idea. Inspect its itemId with get_render, keep what works, change one thing per option, and present the next round on the same directionId.",
-  "When the builder wants to change a part of their running app, or to see ideas for it, let them do it in the app itself. Run tryIdeasCommand from get_workspace_context in the app’s repo on the builder’s computer, with the app’s address in place of http://localhost:3000. The builder points at something in the window, and the command prints what they asked for and how to make it. Do that, then run it again without the address to hear what comes next.",
+  cloudEnabled ? "For explicit local work only, call get_workspace_context(local: true) and use tryIdeasCommand on the builder’s computer." : "When the builder wants to change a part of their running app, or to see ideas for it, let them do it in the app itself. Run tryIdeasCommand from get_workspace_context in the app’s repo on the builder’s computer, with the app’s address in place of http://localhost:3000. The builder points at something in the window, and the command prints what they asked for and how to make it. Do that, then run it again without the address to hear what comes next.",
   "4. Author, generate, or edit designs: submit complete IR v7 DesignNode screens with submit_design (or import_html for HTML/CSS), generate async screens with generate_screen + get_run(waitSeconds: 20), make single-node edits with patch_node (supports breakpoint: \"mobile\", null clears, hidden), and batch multi-node/structural/code/reference edits with write_canvas(atomic: true). Inspect 1-32 layers at once with get_node(nodeIds, maxDepth) or read live previews with get_code.",
   "5. Inspect & check taste: inspect visually with get_render (overlays redline sketches; supports sketchId or region) and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
-  "6. Linked repository source: call get_repo_index (filterable by query/group, optional includeTree: true) and get_repo_file to inspect exact components, routes, and CSS tokens at Studio OS's synced commit (lastSyncedRef) instead of guessing from a local working tree.",
-  "A pick is only a selection. Use get_directions for the current approval and notes. Request its frozen target with get_screen_design(approvalId, approvalHash). If unavailable, stop and ask the builder to grant this connection access. Never substitute a live artboard. Record acknowledged using update_direction. After implementing, open the running app for the builder. Run openAppCommand from get_directions on the builder’s computer, with the address of the finished screen in place of http://localhost:3000. Use an address that computer can open. The command opens a window and returns. Then ask the builder to choose Show the result in Studio. If you cannot run it, give the builder the command. Once the builder has answered, refresh get_directions and use that approval’s pendingImplementationCaptureId as implementationCaptureId for the implemented event. Never guess IDs. Call review_implementation with approvalId, approvalHash and implementationCaptureId. If the approval has openFix, the builder wants the built result changed. Do what it says, match the approved target, then run openAppCommand again and ask the builder to look. Only a passing approval review verifies the visual result.",
+  cloudEnabled ? "6. In a cloud session use get_repo_index to locate paths, then inspect_cloud_session with sourcePath and revision for confirmed source. Outside a cloud session get_repo_file can inspect components, routes and CSS tokens at the synced commit." : "6. Linked repository source: call get_repo_index (filterable by query/group, optional includeTree: true) and get_repo_file to inspect exact components, routes, and CSS tokens at Studio OS's synced commit (lastSyncedRef) instead of guessing from a local working tree.",
+  cloudEnabled ? "A pick is only a selection. Use get_directions and get_screen_design for existing frozen canvas approvals. For the running app, approval is a separate owner action in Studio. Never infer approval from a selection." : "A pick is only a selection. Use get_directions for the current approval and notes. Request its frozen target with get_screen_design(approvalId, approvalHash). If unavailable, stop and ask the builder to grant this connection access. Never substitute a live artboard. Record acknowledged using update_direction. After implementing, open the running app for the builder. Run openAppCommand from get_directions on the builder’s computer, with the address of the finished screen in place of http://localhost:3000. Use an address that computer can open. The command opens a window and returns. Then ask the builder to choose Show the result in Studio. If you cannot run it, give the builder the command. Once the builder has answered, refresh get_directions and use that approval’s pendingImplementationCaptureId as implementationCaptureId for the implemented event. Never guess IDs. Call review_implementation with approvalId, approvalHash and implementationCaptureId. If the approval has openFix, the builder wants the built result changed. Do what it says, match the approved target, then run openAppCommand again and ask the builder to look. Only a passing approval review verifies the visual result.",
   "7. Code handoff & co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), read live designer selection with get_selection, and pull designer canvas edits back into code with get_canvas_changes. Advanced/compatibility tools (critique_design, generate_screen_set, single-op canvas wrappers, and legacy endpoints) are available by connecting to /api/mcp?tools=full.",
 ].join("\n");
 
@@ -82,6 +86,7 @@ export const COMPACT_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
   "list_projects",
   "create_project",
   "get_workspace_context",
+  ...(cloudEnabled ? cloudTools : []),
   "get_canvas",
   "get_node",
   "get_code",
@@ -123,15 +128,16 @@ export const FULL_ONLY_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
   "submit_screenshot_for_review",
 ]);
 
+const cloudCount = cloudEnabled ? cloudTools.length : 0;
 export const MCP_TOOL_COUNTS_BY_PROFILE = {
   compact: {
-    total: 29,
-    modelFacing: 26,
+    total: 29 + cloudCount,
+    modelFacing: 26 + cloudCount,
     appOnly: 3,
   },
   full: {
-    total: 42,
-    modelFacing: 39,
+    total: 42 + cloudCount,
+    modelFacing: 39 + cloudCount,
     appOnly: 3,
   },
 } as const;
@@ -354,7 +360,8 @@ export function registerStudioOsMcpTools(
         const res = await callStudioApi<{
           projects?: Array<
             JsonRecord & {
-              id?: string;
+              id: string;
+              name: string;
               linkedRepo?: { fullName?: string } | null;
             }
           >;
@@ -363,6 +370,10 @@ export function registerStudioOsMcpTools(
           note?: string;
         }>(context, "/api/agent/projects", payload);
 
+        if (cloudEnabled && res.projects && (args.repo || args.rootPath)) {
+          const matches = cloudMatches(res.projects, args.repo, args.rootPath);
+          res.matchedProjectId = matches.length === 1 ? matches[0]!.id : null;
+        }
         const formattedProjects = Array.isArray(res.projects)
           ? res.projects.map((p) => ({
               ...p,
@@ -389,6 +400,7 @@ export function registerStudioOsMcpTools(
     "get_workspace_context",
     {
       description:
+        (cloudEnabled ? "For visual tasks use inspect_cloud_session first and follow the returned preference. " : "") +
         "Single-call bootstrap for a project session. Pass projectId or repo (owner/repo or git remote URL, plus optional rootPath) to get the matched project, canvas summary, open directions with current approval IDs/hashes, and compiled design brief (zero model calls) in one round-trip. brief.pastChoices lists what the builder approved before, the ideas that lost, and why in the builder’s own words. Read it before you propose or build anything.",
       inputSchema: {
         projectId: z.string().optional(),
@@ -400,6 +412,7 @@ export function registerStudioOsMcpTools(
           .string()
           .optional()
           .describe("Optional monorepo subfolder path to break ties when multiple projects link the same repo."),
+        ...(cloudEnabled ? { local: z.boolean().optional().describe("Only if the builder explicitly requests the local helper.") } : {}),
         fidelityMode: z.enum(["close", "balanced", "push"]).optional(),
         appScreen: z.boolean().optional(),
         directionStatus: z
@@ -411,6 +424,7 @@ export function registerStudioOsMcpTools(
       withContext(extra, (context) => {
         const scopedProjectId = args.projectId?.trim() || context.defaultProjectId?.trim() || undefined;
         return callStudioApi(context, "/api/agent/workspace", {
+          ...(cloudEnabled && args.local === true ? { local: true } : {}),
           ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
           ...(args.repo ? { repo: args.repo } : {}),
           ...(args.rootPath ? { rootPath: args.rootPath } : {}),
@@ -1779,11 +1793,20 @@ export function registerStudioOsMcpTools(
           collectLinkedRepos(projectsResponse.projects);
           projects = normalizeOpenCanvasProjects(projectsResponse.projects);
 
-          const matchedProjectId =
+          let matchedProjectId =
             typeof projectsResponse.matchedProjectId === "string" &&
             projectsResponse.matchedProjectId.trim()
               ? projectsResponse.matchedProjectId.trim()
               : "";
+          if (cloudEnabled && (hasRepoArg || hasRootArg)) {
+            const matches = cloudMatches(projects.map((p) => ({
+              ...p, linkedRepo: rawLinkedRepoById.get(p.id),
+            })), args.repo, args.rootPath);
+            matchedProjectId = matches.length === 1 ? matches[0]!.id : "";
+            if (!matchedProjectId) return buildProjectGalleryResult(context.apiBase, projects, canCreateProject, true);
+          }
+          // A bare open_canvas resumes the last canvas. Repository hints above
+          // and cloud session tools still require an unambiguous match.
           const selectedProject = pickMostRecentlyUpdatedProject(projects);
 
           if (args.mode === "gallery" || (hasRepoArg && !matchedProjectId)) {
@@ -1865,6 +1888,8 @@ export function registerStudioOsMcpTools(
       resolvedResourceOrigin = undefined;
     }
   }
+
+  if (cloudEnabled) registerCloudTools(server, { callStudioApi, resolveProjectId, withContext });
 
   registerStudioOsMcpAppTools(server, {
     callStudioApi,

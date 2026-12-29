@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Check, Plug } from "lucide-react";
+import { Check, ChevronDown, Plug } from "lucide-react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useConvexProjectId } from "@/lib/canvas/use-convex-project-id";
@@ -24,7 +24,10 @@ type AgentConnectPanelProps = {
 };
 
 const CLIENT_STORAGE_KEY = "studio-os:agent-client-v2";
-const PROMPT_EXAMPLE = "Open my Studio OS canvas";
+const PROMPTS = [
+  { id: "canvas", text: "Open my Studio OS canvas", hint: "See this canvas and put ideas on it." },
+  { id: "app", text: "Let me try ideas in my running app", hint: "Ask in your app’s folder, on this computer." },
+] as const;
 const DEFAULT_ORIGIN = "https://studio-os.io";
 const subscribeNoop = () => () => {};
 
@@ -125,14 +128,39 @@ function isTabConnected(
   }
 }
 
-function StepBadge({ number }: { number: number }) {
+/** What the panel says once at least one agent is allowed in. */
+function connectedTitle(names: readonly string[]): string {
+  if (names.length === 0) return "Your agent is connected";
+  if (names.length === 1) return `${names[0]} is connected`;
+  if (names.length === 2) return `${names[0]} and ${names[1]} are connected`;
+  return `${names.length} agents are connected`;
+}
+
+const QUIET_BUTTON =
+  "cursor-pointer rounded-[4px] px-1.5 py-1 text-[12px] text-[var(--ed-text-muted)] hover:text-[var(--ed-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)]";
+
+function CopyButton({ copied, label, onCopy }: { copied: boolean; label: string; onCopy: () => void }) {
   return (
-    <span
-      aria-hidden="true"
-      className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] font-mono text-[10px] font-medium text-[var(--text-secondary)]"
+    <button
+      type="button"
+      onClick={onCopy}
+      aria-label={copied ? "Copied" : label}
+      className="inline-flex h-7 w-[72px] shrink-0 cursor-pointer items-center justify-center gap-1 rounded-[4px] text-[12px] font-medium text-[var(--ed-text)] hover:bg-[var(--ed-group)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)]"
     >
-      {number}
-    </span>
+      {copied ? <Check size={12} className="text-[var(--success)]" aria-hidden="true" /> : null}
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+}
+
+function Step({ number, children }: { number: number; children: React.ReactNode }) {
+  return (
+    <li className="flex items-baseline gap-2.5">
+      <span aria-hidden="true" className="w-2 shrink-0 text-[12px] tabular-nums text-[var(--ed-text-muted)]">
+        {number}
+      </span>
+      <div className="min-w-0 flex-1 space-y-2">{children}</div>
+    </li>
   );
 }
 
@@ -192,6 +220,10 @@ export function AgentConnectPanel({
     [connectionSummary],
   );
   const isConnected = agentActive || Boolean(connectionSummary);
+  // How many agents were connected when the person asked to add one. The next one closes the steps.
+  const [addingAfter, setAddingAfter] = React.useState<number | null>(null);
+  const adding = addingAfter !== null && connectedNames.length <= addingAfter;
+  const setupId = React.useId();
 
   const handleCopy = React.useCallback(async (key: string, value: string) => {
     try {
@@ -235,46 +267,9 @@ export function AgentConnectPanel({
     [],
   );
 
-  return (
-    <div className="p-3 text-[12px] text-[var(--text-primary)] space-y-3">
-      {/* Header */}
-      <div className="space-y-1">
-        <div className="mono-kicker text-[var(--text-muted)]">Connect an agent</div>
-        <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
-          One link for every agent.
-        </h2>
-        <p className="text-[11.5px] leading-[1.45] text-[var(--text-secondary)]">
-          Your agent can see and change your canvas. It opens studio-os on its own when you work in that repo.
-        </p>
-      </div>
-
-      {/* Single MCP URL */}
-      <div className="flex items-center justify-between gap-2 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2.5 py-1.5">
-        <span className="min-w-0 truncate font-mono text-[11px] text-[var(--text-primary)] select-all">
-          {mcpUrl}
-        </span>
-        <button
-          type="button"
-          onClick={() => void handleCopy("link", mcpUrl)}
-          className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-bg)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--inspector-surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
-        >
-          {copiedKey === "link" ? (
-            <>
-              <Check size={11} className="text-[var(--success)]" aria-hidden="true" />
-              <span>Copied</span>
-            </>
-          ) : (
-            <span>Copy link</span>
-          )}
-        </button>
-      </div>
-
-      {/* 5-column client selector */}
-      <div
-        role="radiogroup"
-        aria-label="Choose your coding agent"
-        className="grid grid-cols-5 gap-1"
-      >
+  const setup = (
+    <div id={setupId} className="space-y-4">
+      <div role="radiogroup" aria-label="Choose your coding agent" className="editor-group grid grid-cols-5 gap-1 p-1">
         {AGENT_CLIENT_TABS.map((tab, index) => {
           const active = selectedClient === tab.id;
           const logoId = logoIdForTab(tab.id, otherAgent);
@@ -292,54 +287,34 @@ export function AgentConnectPanel({
               onKeyDown={(event) => handleRadioKeyDown(event, index)}
               onClick={() => writeStoredClient(tab.id)}
               className={cn(
-                "flex min-w-0 cursor-pointer flex-col items-center gap-1 rounded-[4px] border px-1.5 py-2 text-center focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]",
+                "flex min-w-0 cursor-pointer flex-col items-center gap-1.5 rounded-[6px] px-1 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)]",
                 active
-                  ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--text-primary)]"
-                  : "border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]",
+                  ? "bg-[var(--ed-field)] font-medium text-[var(--ed-text)] shadow-[var(--ed-shadow-row)]"
+                  : "text-[var(--ed-text-muted)] hover:text-[var(--ed-text)]",
               )}
             >
               {logoId ? (
-                <AgentClientLogo
-                  clientId={logoId}
-                  size={15}
-                  connected={tabConnected}
-                />
+                <AgentClientLogo clientId={logoId} size={16} connected={tabConnected} />
               ) : (
-                <Plug
-                  size={14}
-                  strokeWidth={1.6}
-                  aria-hidden="true"
-                  className={cn(
-                    "shrink-0",
-                    tabConnected ? "text-[var(--accent)]" : "text-[var(--text-muted)]",
-                  )}
-                />
+                <Plug size={16} strokeWidth={1.6} aria-hidden="true" className="shrink-0" />
               )}
-              <span className="w-full truncate text-[10.5px] font-medium leading-tight">
-                {tab.label}
-              </span>
-              <span className="w-full truncate font-mono text-[9px] leading-tight text-[var(--text-muted)]">
-                {tab.sub}
-              </span>
+              <span className="text-balance text-center text-[12px] leading-tight">{tab.label}</span>
+              {tabConnected ? <span className="sr-only">, connected</span> : null}
             </button>
           );
         })}
       </div>
 
-      {/* Other agent picker */}
       {selectedClient === "other" && (
-        <div className="flex items-center justify-between gap-2">
-          <label
-            htmlFor="agent-connect-other-select"
-            className="text-[11px] font-medium text-[var(--text-secondary)]"
-          >
-            Client
+        <div className="flex items-center justify-between gap-2 px-1">
+          <label htmlFor="agent-connect-other-select" className="text-[13px] text-[var(--ed-text-secondary)]">
+            Which one?
           </label>
           <select
             id="agent-connect-other-select"
             value={otherAgent}
             onChange={(e) => setOtherAgent(e.target.value as OtherAgentId)}
-            className="h-7 cursor-pointer rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] text-[var(--text-primary)] focus:border-[#D1E4FC] focus:outline-none focus:ring-2 focus:ring-[#D1E4FC]/40"
+            className="h-8 cursor-pointer rounded-[4px] border-0 bg-[var(--ed-group)] px-2 text-[13px] text-[var(--ed-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)]"
           >
             {OTHER_AGENT_OPTIONS.map((opt) => (
               <option key={opt.id} value={opt.id}>
@@ -350,91 +325,109 @@ export function AgentConnectPanel({
         </div>
       )}
 
-      {/* 3 numbered steps */}
-      <ol className="space-y-3 pt-3">
-        <li className="flex items-start gap-2.5">
-          <StepBadge number={1} />
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11.5px] font-medium text-[var(--text-primary)]">
-                {instruction.step1}
-              </span>
-              {instruction.deepLink && (
-                <a
-                  href={instruction.deepLink}
-                  className="inline-flex h-6 shrink-0 items-center rounded-[4px] bg-[var(--accent)] px-2 text-[10.5px] font-medium text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
-                >
-                  Open in Cursor
-                </a>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-1.5">
-              <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-[10.5px] leading-[1.45] text-[var(--text-primary)] whitespace-pre select-text">
-                {instruction.snippet}
-              </pre>
-              <button
-                type="button"
-                onClick={() => void handleCopy("step1", instruction.snippet)}
-                className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-bg)] px-2 text-[10.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+      <ol className="space-y-4 px-1">
+        <Step number={1}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium">{instruction.step1}</span>
+            {instruction.deepLink && (
+              <a
+                href={instruction.deepLink}
+                className="editor-ink-button inline-flex h-7 shrink-0 items-center px-2.5 text-[12px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)]"
               >
-                {copiedKey === "step1" ? "Copied" : "Copy"}
-              </button>
-            </div>
+                Open in Cursor
+              </a>
+            )}
           </div>
-        </li>
-
-        <li className="flex items-start gap-2.5">
-          <StepBadge number={2} />
-          <p className="min-w-0 flex-1 pt-0.5 text-[11.5px] leading-[1.45] text-[var(--text-secondary)]">
-            <span className="font-medium text-[var(--text-primary)]">{instruction.authAction}</span>{" "}
+          <div className="editor-group flex items-center gap-1 p-1 pl-3">
+            <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre py-1.5 font-['IBM_Plex_Mono',monospace] text-[12px] leading-[1.45] select-text">
+              {instruction.snippet}
+            </pre>
+            <CopyButton
+              copied={copiedKey === instruction.snippet}
+              label={`Copy for ${instruction.label}`}
+              onCopy={() => void handleCopy(instruction.snippet, instruction.snippet)}
+            />
+          </div>
+        </Step>
+        <Step number={2}>
+          <p className="text-[13px] leading-[1.45] text-[var(--ed-text-muted)]">
+            <span className="block font-medium text-[var(--ed-text)]">{instruction.authAction}</span>
             Press Allow when Studio OS opens. No token to paste.
           </p>
-        </li>
-
-        <li className="flex items-start gap-2.5">
-          <StepBadge number={3} />
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <span className="block text-[11.5px] font-medium text-[var(--text-primary)]">
-              Then ask
-            </span>
-            <div className="flex items-center justify-between gap-2 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2.5 py-1.5">
-              <span className="truncate font-mono text-[11px] text-[var(--text-primary)]">
-                {PROMPT_EXAMPLE}
-              </span>
-              <button
-                type="button"
-                onClick={() => void handleCopy("prompt", PROMPT_EXAMPLE)}
-                className="shrink-0 cursor-pointer rounded-[2px] px-1.5 py-0.5 text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
-              >
-                {copiedKey === "prompt" ? "Copied" : "Copy"}
-              </button>
-            </div>
-          </div>
-        </li>
+        </Step>
       </ol>
 
-      {/* Footer status */}
-      <div className="flex items-center justify-between gap-2 pt-2.5 text-[11px]">
-        <span className="flex items-center gap-1.5 text-[var(--text-secondary)]" role="status" aria-live="polite">
-          <span
-            className={cn(
-              "size-1.5 shrink-0 rounded-full",
-              isConnected ? "bg-[var(--success)]" : "bg-[var(--text-muted)]/70",
-            )}
-            aria-hidden="true"
-          />
-          <span>{isConnected ? "Connected" : "Waiting for your agent…"}</span>
-        </span>
-        {onClose ? (
+      {instruction.note ? (
+        <p className="px-1 text-[12px] leading-[1.45] text-[var(--ed-text-muted)]">{instruction.note}</p>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <div className="space-y-4 p-3 text-[13px] text-[var(--ed-text)]">
+      <span className="sr-only" role="status">
+        {isConnected ? connectedTitle(connectedNames) : "Waiting for your agent…"}
+      </span>
+
+      <div className="space-y-1 px-1 pt-1">
+        <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.015em]">
+          {isConnected ? <Check size={15} className="shrink-0 text-[var(--success)]" aria-hidden="true" /> : null}
+          {isConnected ? connectedTitle(connectedNames) : "Connect your agent"}
+        </h2>
+        <p className="leading-[1.45] text-[var(--ed-text-muted)]">
+          {connectedNames.length > 2
+            ? connectedNames.join(", ")
+            : isConnected
+              ? "Say one of these to it."
+              : "It can then see this canvas and put ideas on it."}
+        </p>
+      </div>
+
+      {isConnected ? (
+        <>
+          <ul className="editor-group space-y-1 p-1">
+            {PROMPTS.map((prompt) => (
+              <li key={prompt.id} className="editor-field flex items-center gap-2 py-2 pl-3 pr-1">
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium">{prompt.text}</p>
+                  <p className="text-[12px] text-[var(--ed-text-muted)]">{prompt.hint}</p>
+                </div>
+                <CopyButton
+                  copied={copiedKey === prompt.id}
+                  label={`Copy “${prompt.text}”`}
+                  onCopy={() => void handleCopy(prompt.id, prompt.text)}
+                />
+              </li>
+            ))}
+          </ul>
           <button
             type="button"
-            onClick={onClose}
-            className="cursor-pointer rounded-[2px] text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+            aria-expanded={adding}
+            aria-controls={adding ? setupId : undefined}
+            onClick={() => setAddingAfter(adding ? null : connectedNames.length)}
+            className={cn(QUIET_BUTTON, "inline-flex items-center gap-1")}
           >
-            Not now
+            Connect another agent
+            <ChevronDown size={13} aria-hidden="true" className={adding ? "rotate-180" : undefined} />
           </button>
-        ) : null}
-      </div>
+          {adding ? setup : null}
+        </>
+      ) : (
+        <>
+          {setup}
+          <div className="flex items-center justify-between gap-2 pl-1">
+            <span className="flex items-center gap-2 text-[12px] text-[var(--ed-text-muted)]">
+              <span className="size-1.5 shrink-0 rounded-full bg-[var(--ed-text-muted)]" aria-hidden="true" />
+              Waiting for your agent…
+            </span>
+            {onClose ? (
+              <button type="button" onClick={onClose} className={QUIET_BUTTON}>
+                Not now
+              </button>
+            ) : null}
+          </div>
+        </>
+      )}
     </div>
   );
 }

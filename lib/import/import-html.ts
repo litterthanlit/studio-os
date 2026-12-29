@@ -12,7 +12,7 @@
 import type { HTTPRequest, Page } from "puppeteer-core";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { sanitizeTreeStyles, validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
-import { collectDesignFontFamilies } from "@/lib/canvas/font-links";
+import { collectDesignFontFamilies, primaryFontFamily } from "@/lib/canvas/font-links";
 import { launchRenderBrowser, lockDownPage } from "@/lib/render/browser";
 import { buildRenderDocument, withRenderCsp } from "@/lib/render/render";
 import type { AddressLookup } from "@/lib/security/public-address";
@@ -212,11 +212,40 @@ async function preparePage(page: Page, height: number, lookup?: AddressLookup): 
 
 /** setContent; null when loaded, else the refusal reason. */
 async function loadPage(page: Page, html: string): Promise<string | null> {
+  const deadline = performance.now() + IMPORT_LIMITS.loadTimeoutMs;
+  const timeoutMessage = "the page did not finish loading within 15 seconds";
+  // setContent may never emit Chromium's networkIdle lifecycle event. A
+  // cached data: image can even report finished before its request. Track
+  // only network traffic here. Load and decode cover inline resources.
+  const pending = new Set<HTTPRequest>();
+  const started = (request: HTTPRequest) => {
+    if (/^https?:/i.test(request.url())) pending.add(request);
+  };
+  let quietSince = performance.now();
+  const finished = (request: HTTPRequest) => {
+    if (pending.delete(request)) quietSince = performance.now();
+  };
+  page.on("request", started);
+  page.on("requestfinished", finished);
+  page.on("requestfailed", finished);
   try {
-    await page.setContent(withRenderCsp(html, "design"), { waitUntil: "networkidle0", timeout: IMPORT_LIMITS.loadTimeoutMs });
+    await page.setContent(withRenderCsp(html, "design"), { waitUntil: "load", timeout: IMPORT_LIMITS.loadTimeoutMs });
+    // Keep the 500 ms quiet period and the original, shared load deadline.
+    quietSince = performance.now();
+    for (;;) {
+      const now = performance.now();
+      if (now >= deadline) return timeoutMessage;
+      const wait = pending.size ? 50 : quietSince + 500 - now;
+      if (wait <= 0) break;
+      await new Promise(resolve => setTimeout(resolve, Math.min(wait, deadline - now)));
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
-    return /timeout/i.test(message) ? "the page did not finish loading within 15 seconds" : "the page could not be loaded";
+    return /time(?:d )?out/i.test(message) ? timeoutMessage : "the page could not be loaded";
+  } finally {
+    page.off("request", started);
+    page.off("requestfinished", finished);
+    page.off("requestfailed", finished);
   }
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -370,6 +399,19 @@ const walk = (node: DesignNode, visit: (node: DesignNode, parent: DesignNode | n
   visit(node, parent);
   for (const child of node.children ?? []) walk(child, visit, node);
 };
+
+/** Imported text normally has its own computed font. Avoid fetching an
+ * unrelated webfont for a page that uses only system fonts. The renderer
+ * still requests every declared webfont and any required symbol faces. */
+export function buildImportCheckDocument(tree: DesignNode): string {
+  let includeBaseFont = false;
+  walk(tree, (node) => {
+    if (node.type !== "text" && node.type !== "button" && node.type !== "input") return;
+    const stack = node.style?.fontFamily;
+    if (typeof stack !== "string" || !primaryFontFamily(stack)) includeBaseFont = true;
+  });
+  return buildRenderDocument(tree, { includeBaseFont });
+}
 
 const toBox = (box: PageBox | undefined): LossBox | null => (box ? { x: box.x, y: box.y, width: box.w, height: box.h } : null);
 
@@ -583,7 +625,9 @@ async function runImport(
   }
   const families = new Set<string>();
   walk(tree, (node) => {
-    if (typeof node.style?.fontFamily === "string" && node.style.fontFamily) families.add(node.style.fontFamily);
+    if (typeof node.style?.fontFamily !== "string") return;
+    const family = primaryFontFamily(node.style.fontFamily);
+    if (family) families.add(family);
   });
   for (const family of await page.evaluate(unloadedFontsInPage, [...families])) {
     losses.push({ kind: "blocked-resource", element: `font "${family.slice(0, 40)}"`, detail: `the font family "${family}" did not load`, box: null, rule: null });
@@ -622,7 +666,7 @@ async function runImport(
   const openCheck = async () => {
     const opened = await browser.newPage();
     await preparePage(opened, viewportHeight, options.lookup);
-    const error = await loadPage(opened, buildRenderDocument(tree));
+    const error = await loadPage(opened, buildImportCheckDocument(tree));
     if (error) throw new Error(`check render: ${error}`);
     await opened.evaluate(async (fontFamilies: string[]) => {
       await Promise.all(fontFamilies.map((family) => document.fonts.load(`16px "${family}"`).catch(() => [])));

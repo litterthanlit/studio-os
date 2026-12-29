@@ -17,7 +17,8 @@ export type AgentConnectionSummary = {
 
 /** Normalizes OAuth client and token names into concise pill display labels. */
 export function normalizeConnectionName(raw: string): string {
-  const trimmed = raw.trim();
+  // Claude Code signs in as "Claude Code (studio-os)", with the name it gave this server.
+  const trimmed = raw.replace(/\(studio-os\)\s*$/, "").trim();
   if (trimmed === "Google Antigravity") return "Antigravity";
   return trimmed || "Agent";
 }

@@ -23,7 +23,7 @@ import {
   SYMBOL_FALLBACK_FAMILIES,
   treeUsesUnicodeSymbols,
 } from "@/lib/canvas/font-links";
-import { launchRenderBrowser, lockDownPage } from "@/lib/render/browser";
+import { launchRenderBrowser, lockDownPage, setContentAndWaitForIdle } from "@/lib/render/browser";
 import { measureRenderedNodes } from "@/lib/render/measure";
 import { buildRenderDocument, designTreeHash, designVariablesHash, renderDesignTree, withRenderCsp } from "@/lib/render/render";
 import type { FontCheck, RenderedNode, RenderResult, RenderViewport } from "@/lib/render/types";
@@ -501,7 +501,7 @@ export async function renderCritiqueTreeSinglePass(
     await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
     await page.setExtraHTTPHeaders({ "Accept-Language": "en-US" });
     await page.setViewport(vp);
-    await page.setContent(withRenderCsp(html, "design"), { waitUntil: "networkidle0", timeout: 20_000 });
+    await setContentAndWaitForIdle(page, withRenderCsp(html, "design"), 20_000);
 
     const fonts: FontCheck[] = await page.evaluate(async (families: string[]) => {
       await Promise.all(families.map((family) => document.fonts.load(`16px "${family}"`).catch(() => [])));

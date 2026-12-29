@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { Window } from "happy-dom";
 import React, { act } from "react";
-import { ConvexProvider, type ConvexReactClient } from "convex/react";
+import { ConvexProviderWithAuth, type ConvexReactClient } from "convex/react";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
@@ -24,12 +24,18 @@ async function main() {
   Object.defineProperty(globalThis.performance, "now", { configurable: true, value: () => now });
 
   let redirectUri = CURSOR;
+  let signIn: "loading" | "in" | "out" = "in";
+  const useAuth = () => ({ isLoading: signIn === "loading", isAuthenticated: signIn === "in", fetchAccessToken });
+  const fetchAccessToken = async () => "token";
   const client = {
+    setAuth: (_: unknown, onChange: (signedIn: boolean) => void) => onChange(true),
+    clearAuth: () => {},
     mutation: async () => ({ code: "sos_oac_proof" }),
     watchQuery: (query: FunctionReference<"query">) => ({
       onUpdate: () => () => {},
       localQueryResult: () => ({
-        "users:current": { email: "designer@example.test" },
+        // The server also answers null while the saved sign-in is still loading.
+        "users:current": signIn === "in" ? { email: "designer@example.test" } : null,
         "oauth:getClient": { clientName: "Cursor", redirectUris: [redirectUri] },
         "projects:listMine": [{ _id: "p", name: "Billing" }],
       } as Record<string, unknown>)[getFunctionName(query)],
@@ -39,6 +45,7 @@ async function main() {
   const mount = document.createElement("div");
   document.body.append(mount);
   let root = createRoot(mount);
+  const sentTo: string[] = [];
   const open = async (uri: string, extra: Record<string, string> = {}) => {
     await act(async () => root.unmount());
     root = createRoot(mount);
@@ -54,9 +61,9 @@ async function main() {
       ...extra,
     });
     await act(async () => root.render(
-      <AppRouterContext.Provider value={{ replace() {} } as unknown as React.ContextType<typeof AppRouterContext>}>
+      <AppRouterContext.Provider value={{ replace: (url: string) => sentTo.push(url) } as unknown as React.ContextType<typeof AppRouterContext>}>
         <SearchParamsContext.Provider value={params}>
-          <ConvexProvider client={client}><Page /></ConvexProvider>
+          <ConvexProviderWithAuth client={client} useAuth={useAuth}><Page /></ConvexProviderWithAuth>
         </SearchParamsContext.Provider>
       </AppRouterContext.Provider>,
     ));
@@ -105,9 +112,18 @@ async function main() {
     assert.match(text(), /wants to use Studio OS/);
   }
 
+  assert.deepEqual(sentTo, [], "someone who is signed in is never sent to sign in");
+  signIn = "loading";
+  await open(CURSOR);
+  assert.match(text(), /One moment/);
+  assert.deepEqual(sentTo, [], "nor before their saved sign-in has loaded");
+  signIn = "out";
+  await open(CURSOR);
+  assert.match(sentTo[0] ?? "", /^\/auth\/login\?next=%2Foauth%2Fauthorize/, "someone who is signed out is");
+
   await act(async () => root.unmount());
   await window.happyDOM.close();
-  console.log("[proof:oauth] consent page: an app address ends on a finished screen, a web address is unchanged");
+  console.log("[proof:oauth] consent page: an app address ends on a finished screen, a web address is unchanged, and only someone signed out is sent to sign in");
 }
 
 main().catch((err) => {

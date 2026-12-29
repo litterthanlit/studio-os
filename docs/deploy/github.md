@@ -2,7 +2,7 @@
 
 Designers connect GitHub from Settings and the New Project picker. They never create the GitHub App. This page is for whoever deploys Studio OS.
 
-The App is read-only: `contents: read` and `metadata: read`. Studio OS never writes to a repository.
+The import App uses read-only access to contents and metadata. Read-only access to deployments lets Studio find deployed pages. Keep these permissions read-only. The optional [cloud publisher](../cloud-editing.md#staging-checklist) uses a separate, narrowly scoped credential and requires explicit owner approval to open a draft PR. Connecting GitHub alone cannot publish changes.
 
 Studio OS reads only installations on the connecting person's own GitHub account. An installation token can read every repo the installation covers, so organization installations and other people's accounts stay blocked until each person's access is checked per repo. The rule is in `lib/repo/installation-access.ts`. Accounts connected before this rule need one reconnect.
 
@@ -50,7 +50,18 @@ Until an installation accepts, its repos fall back to the repo's homepage URL, w
 
 ## Page capture
 
-New Project and Re-sync screenshot the deployed site with Chromium. On Vercel, `@sparticuz/chromium-min` downloads its browser pack on a cold start. Set `CHROMIUM_PACK_URL` to a copy close to the deployment to save several seconds of the capture budget. Set `STUDIO_OS_DISABLE_SCREENSHOT=true` to turn capture off; projects are still created, without page captures.
+New Project and Re-sync use Chromium for screenshots. On a cold start, Studio downloads the matching [Chromium 158.0.1 release pack](https://github.com/Sparticuz/chromium/releases/tag/v158.0.1) by default.
+
+**Upgrading from Chromium 133?** Clear `CHROMIUM_PACK_URL` or replace the old pack before rollout. To speed up cold starts, mirror the release file over HTTPS near the deployment. Choose by the server’s `process.arch` and keep the filename.
+
+| Server | File |
+| --- | --- |
+| x64 | `chromium-v158.0.1-pack.x64.tar` |
+| arm64 | `chromium-v158.0.1-pack.arm64.tar` |
+
+Studio accepts a Vercel Blob suffix before `.tar`. If the URL or filename doesn’t match, Studio logs a warning and uses the release pack. Verify a page capture after changing the mirror.
+
+Set `STUDIO_OS_DISABLE_SCREENSHOT=true` to create projects without page captures.
 
 ## Remove tokens from the old OAuth mode
 

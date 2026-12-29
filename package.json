@@ -81,6 +81,7 @@
     "migrate:supabase:dry-run": "npx tsx scripts/migrate-supabase-to-convex.ts --dry-run",
     "generate:marketing-images": "npx tsx scripts/generate-marketing-images.ts",
     "benchmark": "npx tsx scripts/benchmark-harness.ts",
+    "benchmark:editor": "tsx --conditions=import scripts/editor/benchmark.ts",
     "benchmark:preflight": "npx tsx scripts/benchmark-harness.ts --preflight",
     "benchmark:v6": "npx tsx scripts/benchmark-harness.ts --v6",
     "benchmark:v5": "npx tsx scripts/benchmark-harness.ts --v5",

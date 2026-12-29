@@ -32,6 +32,7 @@ const files: Record<string, Buffer> = {
   "packages/private/package.json": json({ name: "unneeded" }), "packages/private/source.ts": secret,
   "apps/tea/package.json": json(app), "apps/tea/src/Checkout.jsx": readFileSync(fixture + "src/Checkout.jsx"),
   "apps/tea/examples/private/package.json": secret, "apps/tea/examples/private/secret.ts": secret,
+  "apps/tea/examples/unused example/package.json": secret, "apps/tea/examples/unused example/index.js": secret,
   "apps/other/package.json": secret, "apps/tea-old/file.ts": secret, "packages/ui-old/index.ts": secret,
   "packages/ui/package.json": json(ui), "packages/ui/index.ts": Buffer.from("export const Label = 1"),
   "packages/colors/package.json": json(colors), "packages/colors/token.css": Buffer.from(":root{--accent:red}"),
@@ -61,6 +62,11 @@ async function proof() {
   assert.deepEqual(Object.keys(snapshot).sort(), [...Object.keys(plan.sources), "package.json", "package-lock.json"].sort());
   assert.equal(prepareEditor(files, root).pin, prepareEditor(structuredClone(snapshot), root).pin);
   assert.equal(prepareEditor(files, root).pin, plan.pin);
+  assert.equal(prepareEditor({ ...files, [root + "/package-lock.json"]: secret }, root).pin, plan.pin);
+  assert.equal(prepareEditor({ ...files, "apps/other/index.ts": secret }, root).pin, plan.pin);
+  assert.notEqual(prepareEditor({ ...files, "packages/ui/index.ts": secret }, root).pin, plan.pin);
+  const objectList = prepareEditor({ ...files, "package.json": json({ workspaces: { packages: workspaces } }) }, root);
+  assert.deepEqual(objectList.workspaces, plan.workspaces);
   const online = JSON.stringify(plan.metadata);
   assert.doesNotMatch(online, /unrelated|unneeded|never run this|scripts|packages\/private|\.npmrc|token\.css/);
   assert.match(online, /apps\/tea\/node_modules\/react-dom/);
@@ -85,6 +91,7 @@ async function proof() {
   bad({ ...files, "package.json": json({ workspaces: ["apps/*"] }) });
   bad({ ...files, "package-lock.json": json({ ...lock, lockfileVersion: 2 }) });
   assert.throws(() => prepareEditor(files, "../apps/tea"), /valid app root/);
+  assert.throws(() => prepareEditor(files, ""), /app folder inside this workspace/);
   console.log("PASS workspace archive, transitive links, nested install, sibling and key exclusion, lock and path validation");
 }
 

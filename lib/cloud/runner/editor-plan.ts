@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { KEY_FILE } from "../../repo/repo-file-filter";
@@ -20,11 +21,8 @@ const link = z.object({ link: z.literal(true), resolved: z.string() });
 
 /** A workspace is an explicit path or a path with whole-segment wildcards.
  * Never grant access based just on a link in a lockfile or an import in source. */
-function declared(files: Files, locked: unknown) {
-  const list = workspaceList.safeParse(readJson(files[manifest])?.workspaces);
-  const pinned = workspaceList.safeParse((locked as { workspaces?: unknown } | undefined)?.workspaces);
-  if (!list.success || !pinned.success || !isDeepStrictEqual(list.data, pinned.data)) throw invalidLink();
-  const patterns = list.data.map(path => {
+function declared(list: string[]) {
+  const patterns = list.map(path => {
     const pattern = path.replace(/^\.\//, "").replace(/\/$/, "");
     const segments = pattern.split("/");
     if (!clean(pattern) || !segments.every(s => s === "*" || /^[\w@-][\w@.-]*$/.test(s))) throw invalidLink();
@@ -32,8 +30,7 @@ function declared(files: Files, locked: unknown) {
   });
   return (path: string) => {
     const parts = path.split("/");
-    return clean(path) && parts.every(s => /^[\w@-][\w@.-]*$/.test(s)) &&
-      patterns.some(p => p.length === parts.length && p.every((s, i) => s === "*" || s === parts[i]));
+    return patterns.some(p => p.length === parts.length && p.every((s, i) => s === "*" || s === parts[i]));
   };
 }
 
@@ -70,14 +67,17 @@ function dependencies(packages: Record<string, unknown>, path: string, pkg: Entr
   });
 }
 
-function workspace(files: Files, root: string, framework: string) {
+function workspace(files: Files, root: string, framework: string, list: string[]) {
   const lock = workspaceLock.safeParse(readJson(files[rootLock]));
   if (!lock.success || Object.keys(lock.data.packages).length > 4096) throw publicOnly();
   const { packages } = lock.data;
-  const member = declared(files, packages[""]);
+  const pinned = workspaceList.safeParse((packages[""] as { workspaces?: unknown } | undefined)?.workspaces);
+  if (!pinned.success || !isDeepStrictEqual(list, pinned.data)) throw invalidLink();
+  const matches = declared(list);
+  const member = (path: string) => clean(path) && path.split("/").every(s => /^[\w@-][\w@.-]*$/.test(s)) && matches(path);
   const selected = new Set([root]);
   const external = new Set<string>();
-  const entries: Metadata = {};
+  const entries: Metadata = Object.create(null);
   const metadata: Metadata = {};
 
   // Only dependencies declared by the app and its linked packages can expand
@@ -129,9 +129,9 @@ function workspace(files: Files, root: string, framework: string) {
 
   // Exclude nested workspaces under a selected folder as well as siblings.
   const excluded = new Set(Object.keys(files).filter(p => p.endsWith("/package.json"))
-    .map(p => p.slice(0, -"/package.json".length)).filter(p => !selected.has(p) && member(p)));
+    .map(p => p.slice(0, -"/package.json".length)).filter(p => !selected.has(p) && matches(p)));
   const sources = Object.fromEntries(Object.entries(files).filter(([path]) => {
-    if (!clean(path)) return false;
+    if (!clean(path) || path.endsWith("/" + rootLock)) return false;
     for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) {
       const dir = path.slice(0, at);
       if (excluded.has(dir)) return false;
@@ -139,15 +139,13 @@ function workspace(files: Files, root: string, framework: string) {
     }
     return false;
   }));
-  const fingerprint = workspaces.map(dir => Buffer.from(files[dir + "/" + manifest]).toString("base64"));
+  const fingerprint = Object.keys(sources).sort().map(path => [path, createHash("sha256").update(sources[path]).digest("hex")]);
   return { metadata, workspaces, sources, fingerprint };
 }
 
 function standalone(files: Files, root: string) {
   const prefix = root ? root + "/" : "";
   const sources = Object.fromEntries(Object.entries(files).filter(([path]) => path.startsWith(prefix) && clean(path)));
-  if (readJson(sources[prefix + manifest])?.workspaces)
-    throw new CloudError("Select the app folder inside this workspace.", 422);
   const { pkg, lock, plan } = prepare(sources, root);
   if (!lock.packages["node_modules/react"] || !lock.packages["node_modules/react-dom"])
     throw new CloudError("Choose a React app with Vite or Next.js in its npm lockfile.", 422);
@@ -160,9 +158,17 @@ function standalone(files: Files, root: string) {
 export function prepareEditor(files: Files, root: string) {
   if (root && !clean(root)) throw new CloudError("Choose a valid app root.");
   const prefix = root ? root + "/" : "";
+  if (readJson(files[prefix + manifest])?.workspaces)
+    throw new CloudError("Select the app folder inside this workspace.", 422);
   const { pkg, dependency } = appPackage(files[prefix + manifest]);
-  const { metadata, workspaces, sources, fingerprint } = root && !files[prefix + rootLock]
-    ? workspace(files, root, dependency)
+  // npm ignores a leftover app lock when this folder is a root workspace.
+  // An independent app elsewhere in the same repository still uses its own.
+  const parsed = workspaceList.optional().safeParse(root ? readJson(files[manifest])?.workspaces : undefined);
+  if (!parsed.success) throw invalidLink();
+  const linked = parsed.data && declared(parsed.data)(root) ? parsed.data : null;
+  if (root && !linked && !files[prefix + rootLock]) throw invalidLink();
+  const { metadata, workspaces, sources, fingerprint } = linked
+    ? workspace(files, root, dependency, linked)
     : standalone(files, root);
   const generators = preparation(pkg.scripts, sources, prefix);
   const install = "npm " + installArgs.join(" ");

@@ -1,4 +1,4 @@
-import type { CloudCapture, CloudFrame, CloudPreference, CloudSession } from "./types";
+import type { CloudCapture, CloudFrame, CloudPreference, CloudSession, SessionFilters } from "./types";
 import type { ApprovedChoice } from "../verify/choice";
 
 export type CloudLink = Pick<CloudSession, "repoKey" | "installationId" | "rootPath" | "baseSha"> & {
@@ -12,6 +12,8 @@ export type Checkpoint = Pick<CloudSession, "activeId" | "draft" | "layout"> & {
   other?: { optionId: string; values: number[] };
 };
 export type CloudRecord = {
+  /** Only until the first plan can resolve the public pathname against the pinned config. */
+  legacyCapture?: true;
   /** Receipt for the last owner Play save, committed atomically with its values. */
   lastPlaySaveId?: string;
   // Signed, short-lived locator. Only the server can reopen the sandbox.
@@ -45,12 +47,19 @@ export type Write = {
   preference?: CloudPreference;
   start?: boolean;
 };
+export type SessionSummary = Pick<CloudSession, "sessionId" | "revision" | "intent">;
 // A store is scoped to one authenticated principal and project. Check the link
 // and expected revision inside the transaction, including completion writes.
 export interface CloudStore {
   read(key: string, byTask?: boolean, includeFrame?: boolean, includeChoices?: boolean, captureId?: string): Promise<Snapshot>;
-  recent?(): Promise<Array<Pick<CloudSession, "sessionId" | "revision" | "intent">>>;
+  recent?(): Promise<SessionSummary[]>;
+  matching?(args: SessionFilters & { cursor: string | null; link: CloudLink }):
+    Promise<{ matches: SessionSummary[]; cursor: string | null }>;
   write(write: Write): Promise<void>;
+}
+export function sharesSelection(session: CloudSession) {
+  return session.consented && !!session.selection && session.paths.length > 0 &&
+    !session.dismissed && session.status !== "cancelled";
 }
 export function sameLink(a: CloudLink, b: CloudLink) {
   return (

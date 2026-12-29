@@ -13,7 +13,7 @@ import {
   SYMBOL_FALLBACK_FAMILIES,
   treeUsesUnicodeSymbols,
 } from "@/lib/canvas/font-links";
-import { launchRenderBrowser, lockDownPage, type RenderNetworkPolicy } from "./browser";
+import { launchRenderBrowser, lockDownPage, setContentAndWaitForIdle, type RenderNetworkPolicy } from "./browser";
 import type { PublicTransport } from "./public-fetch";
 import { measureRenderedNodes } from "./measure";
 import type { FontCheck, RenderResult, RenderViewport, RenderedNode } from "./types";
@@ -222,7 +222,7 @@ export async function renderDocument(args: {
       await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
       await page.setExtraHTTPHeaders({ "Accept-Language": "en-US" });
       await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: vp.deviceScaleFactor });
-      await page.setContent(withRenderCsp(args.html, args.network ?? "design"), { waitUntil: "networkidle0", timeout: 20_000 });
+      await setContentAndWaitForIdle(page, withRenderCsp(args.html, args.network ?? "design"), 20_000);
 
       // Stylesheets only fetch font files for glyphs in use; force-load every design family, then settle.
       const fonts: FontCheck[] = await page.evaluate(async (fontFamilies: string[]) => {

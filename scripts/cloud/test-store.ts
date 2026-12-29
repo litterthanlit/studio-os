@@ -73,6 +73,9 @@ export async function testStore(baseSha: string, repo = "test/flora", rootPath =
       async recent() {
         return client.query(api.cloudSessions.recent, creds);
       },
+      matching(args) {
+        return client.query(api.cloudSessions.matching, { ...creds, ...args });
+      },
       async read(key, byTask = false, includeFrame = false, includeChoices = false, captureId) {
         const { state, frame, choices, ...rest } = await client.query(api.cloudSessions.read, {
           ...creds,

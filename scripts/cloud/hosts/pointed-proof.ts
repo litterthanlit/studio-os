@@ -74,9 +74,30 @@ async function proof() {
     const captured = await owner({ action: "capture", name: "First pass", focus });
     assert.deepEqual(captured.session.playFocus, focus);
     assert.deepEqual(captured.captures?.[0].focus, focus);
-    // The next host only has the name. It can read all shared settings as soon as the owner saves.
+    // Push the saved moment beyond both the four suggestions and the first database page.
+    for (let i = 0; i < 9; i++) {
+      await first.call(open, { projectId, trigger: "explicit", taskId: "newer-" + i,
+        route: "/other", intent: "Try a different layout " + i });
+    }
+    const history = { trigger: "explicit", resume: true };
+    const suggestions = (await second.call(inspect, history)).data;
+    assert.equal(suggestions.recent.length, 4);
+    assert(!suggestions.recent.some((s: { sessionId: string }) => s.sessionId === sessionId));
+    const others = (await second.call(inspect, { ...history, route: "/other" })).data;
+    assert.equal(others.reason, "choose_session");
+    assert.equal(others.recent.length, 4);
+    assert.equal((await second.call(inspect, { ...history, route })).data.resumeArgs.sessionId, sessionId);
+    await first.call(open, { ...request, taskId: "same-route", projectId });
+    const ambiguous = (await second.call(inspect, { ...history, route })).data;
+    assert.equal(ambiguous.reason, "choose_session");
+    assert.equal(ambiguous.recent.length, 2);
+    const wrong = await second.call(inspect, { ...history, route: "/other", captureName: "First pass" });
+    assert.equal(wrong.data.reason, "no_recent_match");
+    // The next host only has the name. Discovery must not restore the moment or change its revision.
     const resume = { trigger: "explicit", resume: true, captureName: "First pass" };
     const recent = (await second.call(inspect, resume)).data;
+    const filtered = (await second.call(inspect, { ...resume, route, captureName: "FIRST PASS" })).data;
+    assert.deepEqual(filtered.resumeArgs, recent.resumeArgs);
     assert.equal(recent.shouldOpen, true);
     assert.deepEqual(recent.resumeArgs, { projectId, sessionId, trigger: "explicit" });
     const immediate = (await second.call(open, recent.resumeArgs)).data;
@@ -239,6 +260,37 @@ async function proof() {
       assert.ok(!JSON.stringify(result).includes(digest));
     }
     assert.equal(publishes, 1);
+    // The published capture is newest now. Move it to row 48, with older
+    // sessions (including a second copy of this route) still beyond the cap.
+    const addNewer = (i: number) => first.call(open, { projectId, trigger: "explicit",
+      taskId: "history-" + i, route: "/other", intent: "Try another direction " + i });
+    for (let i = 1; i <= 47; i++) await addNewer(i);
+    const matching = agent.store.matching!;
+    let pages = 0;
+    agent.store.matching = args => { pages++; return matching(args); };
+    const lookup = async (filters: object, expectedPages: number) => {
+      pages = 0;
+      const { data } = await second.call(inspect, { ...history, ...filters });
+      assert.equal(pages, expectedPages);
+      assert.equal(data.shouldOpen, false);
+      assert.equal(data.resumeArgs, undefined);
+      assert.equal(data.cursor, undefined);
+      return data;
+    };
+    assert.equal((await lookup({}, 0)).recent.length, 4);
+    assert.equal((await lookup({ route: "/other" }, 1)).recent.length, 4);
+    for (const filters of [{ route }, { captureName: "First pass" }]) {
+      const partial = await lookup(filters, 6);
+      assert.equal(partial.historyLimited, true);
+      assert.equal(partial.reason, "choose_session");
+      assert.equal(partial.recent.length, 1);
+      assert.equal(partial.recent[0].sessionId, sessionId);
+    }
+    await addNewer(48);
+    const missing = await lookup({ captureName: "First pass" }, 6);
+    assert.equal(missing.historyLimited, true);
+    assert.equal(missing.reason, "no_recent_match");
+    assert.deepEqual(missing.recent, []);
     console.log("PASS Play point · two SDK clients + Convex handlers · simulated identities, source, runner, publisher and agent");
   } finally { await first.close(); await second.close(); }
 }

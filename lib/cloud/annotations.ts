@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { sharesSelection } from "./store";
 import { cellsOf } from "../../packages/instrument/src/control";
 import { CloudError, digest } from "./edits";
 import { markBounds, markTarget, validPlayControls, visiblePin } from "./mark";
@@ -6,11 +7,6 @@ import type { CloudFrame, CloudOption, CloudSession, PlayAnnotation, ResolvePin 
 
 function context(session: CloudSession) {
   return digest([session.route, session.scope, session.selection?.selector, session.paths]);
-}
-
-export function sharesSelection(session: CloudSession) {
-  return session.consented && !!session.selection && session.paths.length > 0 &&
-    !session.dismissed && session.status !== "cancelled";
 }
 
 export function agentPins(session: CloudSession) {

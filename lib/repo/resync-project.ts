@@ -80,6 +80,7 @@ function captureArtboardRoute(item: ArtboardItem): string {
  * compared as it is.
  */
 function capturePath(ref: ReferenceItem, basePath: string | null | undefined): string | null {
+  if (ref.captureSourceRoute) return ref.captureSourceRoute;
   let path = ref.title ?? null;
   if (ref.sourceUrl) {
     try {
@@ -153,12 +154,17 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
       const next = path ? capturedByPath.get(path) : undefined;
       if (!path || !next || replaced.has(path)) continue;
       replaced.add(path);
-      // The same image again: nothing to replace, so no update and no history entry.
-      if (next.contentHash && next.contentHash === item.contentHash) continue;
+      // Older captures need the app route even if their pixels haven't changed.
+      if (next.contentHash && next.contentHash === item.contentHash) {
+        if (next.captureSourceRoute && !item.captureSourceRoute)
+          items[i] = { ...item, captureSourceRoute: next.captureSourceRoute };
+        continue;
+      }
       items[i] = {
         ...item,
         imageUrl: next.imageUrl,
         sourceUrl: next.sourceUrl,
+        captureSourceRoute: next.captureSourceRoute,
         storageId: next.storageId,
         contentHash: next.contentHash,
         ...(item.referenceKind ?? next.referenceKind

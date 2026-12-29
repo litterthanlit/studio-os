@@ -1,7 +1,7 @@
 "use client";
 
 import { RedesignScreen } from "./LiveScreens";
-import { screenRoute } from "@/lib/cloud/canvas";
+import { screenLaunch } from "@/lib/cloud/canvas";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
@@ -245,7 +245,7 @@ export const CanvasReference = React.memo(function CanvasReference({
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="flex flex-wrap items-center gap-1">
-            {isScreen && <RedesignScreen route={screenRoute(item)} />}
+            {isScreen && <RedesignScreen {...screenLaunch(item)} />}
             <RoleChips roles={roles} onToggle={setRoles} label={`Roles for ${displayName}`} />
             {(xray || Boolean(item.perception) || (item.regions ?? []).length > 0) && (
               <button

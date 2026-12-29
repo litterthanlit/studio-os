@@ -1,10 +1,12 @@
-/** Browser regressions for a signed-in owner. Only the failing responses are
- * substituted. Every successful save and reopen goes through the running app. */
+/** Browser regressions for a signed-in owner. Every successful save and
+ * reopen goes through the running app. */
 import assert from "node:assert/strict";
 import type { Page, Request, Route } from "playwright";
 import { selectInArtboard } from "./browser";
 
-export function recoveryChecks(page: Page, picker: string, saved: string, signIn: (tab: Page) => Promise<void>) {
+export type SignIn = (tab: Page, as: "owner" | "visitor") => Promise<void>;
+
+export function recoveryChecks(page: Page, picker: string, saved: string, signIn: SignIn) {
   const origin = new URL(picker).origin;
   const endpoint = origin + "/api/cloud/editor";
   const components = page.getByRole("link", { name: "Components", exact: true });
@@ -13,6 +15,14 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
   const title = page.frameLocator(".object iframe").locator("h1");
   const size = page.getByLabel("Type size value", { exact: true });
   const reconnect = "Reconnect this repository.";
+  const login = page.getByRole("link", { name: "Sign in", exact: true });
+
+  async function signBackIn(as: "owner" | "visitor") {
+    const popup = page.context().waitForEvent("page");
+    await login.click();
+    const tab = await popup;
+    try { await signIn(tab, as); } finally { await tab.close(); await page.bringToFront(); }
+  }
 
   async function edit(px: number) {
     await title.waitFor();
@@ -191,7 +201,6 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
         }
         await route.fallback();
       }, async () => {
-        const login = page.getByRole("link", { name: "Sign in", exact: true });
         const retry = page.waitForResponse(r => rejected && r.url() === endpoint && r.ok() &&
           r.request().postDataJSON().action === "sync");
         await suspend(async () => { expired = true; });
@@ -199,6 +208,29 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
         await mounted();
         assert(rejected && !await login.isVisible());
       });
+    },
+
+    async "a different sign-in hides the pending edit until its owner returns"() {
+      await page.goto(saved);
+      const mounted = await sameFrame();
+      await intercept(async route => {
+        const { action, steps } = route.request().postDataJSON();
+        if (action === "sync" && steps?.length) return refused(route, 401, "Token expired");
+        await route.fallback();
+      }, async () => {
+        await edit(39);
+        await login.waitFor();
+        await mounted();
+        await signBackIn("visitor");
+      });
+      await page.getByText("Use the account that opened this design.").waitFor();
+      await frame.waitFor({ state: "hidden" });
+      await mounted();
+      await Promise.all([savedEdit(), signBackIn("owner")]);
+      await mounted();
+      await frame.waitFor();
+      await page.reload();
+      await checkSize(39);
     },
 
     async "session ends while suspended, sign back in without losing the pending edit"() {
@@ -223,16 +255,10 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
         });
       } finally { await settings.close(); }
       await page.bringToFront();
-      const login = page.getByRole("link", { name: "Sign in", exact: true });
       await login.waitFor();
       await mounted();
       await checkSize(38);
-      const popup = page.context().waitForEvent("page");
-      await login.click();
-      const tab = await popup;
-      try {
-        await Promise.all([savedEdit(), signIn(tab).then(() => page.bringToFront())]);
-      } finally { await tab.close(); }
+      await Promise.all([savedEdit(), signBackIn("owner")]);
       await mounted();
       await login.waitFor({ state: "hidden" });
       await page.reload();

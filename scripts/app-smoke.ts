@@ -221,14 +221,17 @@ async function main() {
     process.env.STUDIO_CLOUD_RUNNER = "vercel";
     server = start();
     await until("The editor-enabled app", 30, async () => (await fetch(base)).ok);
-    const signBackIn = async (tab: Page) => {
+    const visitor = account();
+    const createVisitor = (tab: Page, origin: string, next: string) => signUp(tab, origin, next, visitor);
+    const signBackIn = async (tab: Page, as: "owner" | "visitor") => {
+      const { email, password } = as === "owner" ? owner : visitor;
       await tab.getByPlaceholder("Password (8+ characters)").waitFor();
-      await tab.getByPlaceholder("you@example.com").fill(owner.email);
-      await tab.getByPlaceholder("Password (8+ characters)").fill(owner.password);
+      await tab.getByPlaceholder("you@example.com").fill(email);
+      await tab.getByPlaceholder("Password (8+ characters)").fill(password);
       await tab.getByRole("button", { name: "Sign in", exact: true }).click();
       await tab.waitForURL(base + "/home");
     };
-    await projectJourney(page, base, projectId, signUp, signBackIn).catch(async error => {
+    await projectJourney(page, base, projectId, createVisitor, signBackIn).catch(async error => {
       await page.screenshot({ path: FAILURE_SCREENSHOT }).catch(() => {});
       throw error;
     });

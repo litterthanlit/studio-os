@@ -1,7 +1,9 @@
 /*
- * The panel copies Studio's own one in the running app: packages/connect/src/page-layer.ts. It follows the app
- * it sits on, not the website's theme, and the sample app is light.
+ * The panel copies Studio's own one in the running app, with its light and dark colors:
+ * packages/connect/src/page-layer.ts.
  */
+.dock { --panel: #fff; --group: #f5f5f4; --fill: #e3e3e0; --text: #18181b; --second: #3f3f46; --muted: #6c6c76; --ink: #18181b; --on: #fff; --ink-hover: #303036; --mark: #4b57db; --tint: #dadefb; --lift: 0 1px 2px rgba(0,0,0,.06),0 12px 40px rgba(0,0,0,.14); }
+:global([data-theme="dark"]) .dock { --panel: #1a1a1d; --group: #232327; --fill: #38383f; --text: #f4f4f5; --second: #d4d4d8; --muted: #a1a1aa; --ink: #f4f4f5; --on: #18181b; --ink-hover: #d4d4d8; --mark: #8e97f5; --tint: #3a3f6b; --lift: 0 1px 2px rgba(0,0,0,.4),0 12px 40px rgba(0,0,0,.6); }
 .stage { display: grid; overflow: hidden; border-radius: 20px; background: var(--shell-surface); box-shadow: var(--shell-shadow-panel); }
 .inset { min-width: 0; padding: 12px 0 0 12px; background: color-mix(in srgb, var(--shell-text) 6%, var(--shell-surface)); }
 .window { --covered: 184px; position: relative; display: flex; flex-direction: column; height: 100%; min-height: 660px; overflow: hidden; border-top-left-radius: 12px; background: #0b0b10; box-shadow: 0 0 0 1px #0d10140d, 0 8px 30px #0d10140d; }
@@ -11,17 +13,17 @@
 
 /* The app runs on under the panel, as it does in a real window. */
 .screen { flex: 1; min-height: 0; }
-.dock { position: absolute; inset: auto 0 0; pointer-events: none; display: grid; align-items: end; justify-items: center; height: 200px; padding: 0 16px 16px; color: #18181b; font-size: 13px; line-height: 1.45; }
+.dock { position: absolute; inset: auto 0 0; pointer-events: none; display: grid; align-items: end; justify-items: center; height: 200px; padding: 0 16px 16px; color: var(--text); font-size: 13px; line-height: 1.45; }
 .dock p { color: inherit; line-height: inherit; }
-.panel { pointer-events: auto; border-radius: 16px; background: #fff; box-shadow: 0 1px 2px #0000000f, 0 12px 40px #00000024; animation: open 200ms ease-out; }
+.panel { pointer-events: auto; border-radius: 16px; background: var(--panel); box-shadow: var(--lift); animation: open 200ms ease-out; }
 @keyframes open { from { opacity: 0; translate: 0 6px; } }
 .panel button { height: 32px; flex: none; padding: 0 12px; border-radius: 8px; font-weight: 500; white-space: nowrap; cursor: pointer; }
-.panel button:hover { background: #f5f5f4; }
-.panel .ink { background: #18181b; color: #fff; }
-.panel .ink:hover { background: #303036; }
-.panel .ink:disabled { background: #f5f5f4; color: #6c6c76; cursor: default; }
+.panel button:hover { background: var(--group); }
+.panel .ink { background: var(--ink); color: var(--on); }
+.panel .ink:hover { background: var(--ink-hover); }
+.panel .ink:disabled { background: var(--group); color: var(--muted); cursor: default; }
 .panel button:focus-visible,
-.kept input:focus-visible { outline: 2px solid #4b57db; outline-offset: 2px; }
+.kept input:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
 
 .strip { display: grid; gap: 10px; width: min(100%, 660px); padding: 12px; }
 .cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
@@ -29,28 +31,28 @@
 .card input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .card img { width: 100%; height: 72px; border-radius: 10px; background: #050509; object-fit: contain; padding: 4px 0; outline: 0 solid transparent; }
 .card:hover img { outline-color: #a1a1aa; }
-.card:has(:checked) img { outline: 2px solid #4b57db; outline-offset: 0; }
-.card:has(:focus-visible) img { outline: 2px solid #4b57db; outline-offset: 2px; }
-.card span { overflow: hidden; padding: 0 2px; color: #3f3f46; text-overflow: ellipsis; white-space: nowrap; }
-.card:has(:checked) span { color: #18181b; font-weight: 500; }
+.card:has(:checked) img { outline: 2px solid var(--mark); outline-offset: 0; }
+.card:has(:focus-visible) img { outline: 2px solid var(--mark); outline-offset: 2px; }
+.card span { overflow: hidden; padding: 0 2px; color: var(--second); text-overflow: ellipsis; white-space: nowrap; }
+.card:has(:checked) span { color: var(--text); font-weight: 500; }
 
-.slide { position: relative; display: flex; flex: 1; align-items: center; justify-content: space-between; height: 36px; overflow: hidden; padding: 0 12px; border-radius: 8px; background: #f5f5f4; font-variant-numeric: tabular-nums; isolation: isolate; }
-.slide::before { content: ""; position: absolute; inset: 0 auto 0 0; z-index: -1; width: var(--at); background: #e3e3e0; }
+.slide { position: relative; display: flex; flex: 1; align-items: center; justify-content: space-between; height: 36px; overflow: hidden; padding: 0 12px; border-radius: 8px; background: var(--group); font-variant-numeric: tabular-nums; isolation: isolate; }
+.slide::before { content: ""; position: absolute; inset: 0 auto 0 0; z-index: -1; width: var(--at); background: var(--fill); }
 .slide:hover::before,
-.slide:has(:focus-visible)::before { background: #dadefb; box-shadow: inset -2px 0 0 #4b57db; }
-.slide:has(:focus-visible) { outline: 2px solid #4b57db; outline-offset: 1px; }
+.slide:has(:focus-visible)::before { background: var(--tint); box-shadow: inset -2px 0 0 var(--mark); }
+.slide:has(:focus-visible) { outline: 2px solid var(--mark); outline-offset: 1px; }
 .slide input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
 
 /* One height for every idea, so the pictures above stay under the pointer. */
 .foot { display: flex; align-items: center; gap: 8px; }
 .panel .foot button { height: 36px; min-width: 72px; }
-.foot p { flex: 1; padding-left: 2px; color: #3f3f46; }
+.foot p { flex: 1; padding-left: 2px; color: var(--second); }
 
 .kept { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 8px 8px 8px 16px; }
-.kept p { flex: 1 1 auto; margin-right: 8px; color: #6c6c76; }
-.kept strong { color: #18181b; font-weight: 500; }
-.kept input { width: 200px; height: 32px; padding: 0 10px; border-radius: 8px; background: #f5f5f4; }
-.kept input::placeholder { color: #6c6c76; opacity: 1; }
+.kept p { flex: 1 1 auto; margin-right: 8px; color: var(--muted); }
+.kept strong { color: var(--text); font-weight: 500; }
+.kept input { width: 200px; height: 32px; padding: 0 10px; border-radius: 8px; background: var(--group); }
+.kept input::placeholder { color: var(--muted); opacity: 1; }
 
 .agent { padding: 28px 20px 20px; font-size: 14px; line-height: 20px; }
 .agent h2 { font-size: 20px; font-weight: 500; letter-spacing: -0.02em; line-height: 26px; }

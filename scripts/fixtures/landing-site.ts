@@ -11,7 +11,7 @@ export async function landingSite() {
   const root = process.cwd();
   const bundle = await build({
     stdin: {
-      contents: `import { createRoot } from "react-dom/client"; import { CursorSite } from "@/components/marketing-cursor/cursor-site"; createRoot(document.querySelector("#root")).render(<CursorSite />);`,
+      contents: `import { createRoot } from "react-dom/client"; import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime"; import { ThemeProvider } from "@/components/theme-provider"; import { CursorSite } from "@/components/marketing-cursor/cursor-site"; createRoot(document.querySelector("#root")).render(<PathnameContext.Provider value={location.pathname}><ThemeProvider><CursorSite /></ThemeProvider></PathnameContext.Provider>);`,
       resolveDir: root, loader: "tsx",
     },
     bundle: true, write: false, outfile: "site.js", format: "iife", platform: "browser", jsx: "automatic", tsconfig: "tsconfig.json",

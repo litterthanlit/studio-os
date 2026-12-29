@@ -53,21 +53,17 @@ const byUpdated = (ctx: QueryCtx, projectId: Id<"projects">) =>
   ctx.db.query("editorDesigns").withIndex("by_project_and_updated", q =>
     q.eq("projectId", projectId)).order("desc").take(MAX_DESIGNS);
 
-/** Reopen the last drawing of each export, including its values, without loading
- * documents, page bytes or the GitHub archive. Only the owner sees this list. */
+/** Each design has its own edits, even when the file and export match.
+ * List only metadata. Reopening doesn't need the archive or another build. */
 export const recent = query({
   args: access,
   handler: async (ctx, args) => {
     if (args.actingUserId) fail("FORBIDDEN");
     const allowed = await authorize(ctx, { ...args, cloud: true });
-    const seen = new Set<string>();
     const recent = [];
     for (const row of await byUpdated(ctx, args.projectId)) {
       if (!row.component || !allowed(row)) continue;
       const { file, name } = row.component;
-      const key = JSON.stringify([file, name]);
-      if (seen.has(key)) continue;
-      seen.add(key);
       recent.push({ file, name, designId: row.designId, updatedAt: row.updatedAt });
     }
     return recent;

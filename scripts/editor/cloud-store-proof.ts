@@ -76,7 +76,7 @@ async function proof() {
   assert.equal(await agent().latest({ ...entry, props: {} }), designId);
   assert.equal(await agent().latest(entry), filled);
   const { designId: money } = await designSession(sample, { projectId, action: "open", fresh: true }) as { designId: string };
-  assert.deepEqual((await owner().recent()).map(item => item.designId), [filled, another.designId]);
+  assert.deepEqual((await owner().recent()).map(item => item.designId), [filled, another.designId, designId]);
   await assert.rejects(owner().read(money), /SAMPLE_DESIGN/);
   console.log("PASS a new server resumes the named export, document and compressed page under the same owner and pin");
 
@@ -87,8 +87,9 @@ async function proof() {
   const next = structuredClone(record.doc);
   (next as unknown as EditorDoc).variants[0].edits.notice = { style: { gap: 8 } };
   await designSession(owner(), { projectId, action: "sync", designId, revision: 1, steps: diff(record.doc, next) });
-  const [last] = await owner().recent();
+  const [last, previous] = await owner().recent();
   assert.deepEqual(last, { ...entry, designId, updatedAt: last.updatedAt });
+  assert.equal(previous.designId, filled, "The same export with other values still has its own link");
   console.log("PASS recent exports follow edits, exclude samples, and require the signed-in owner even on a shared project");
   await assert.rejects(owner().keep(designId, 1, changed), /REVISION_CONFLICT/);
   const kept = await owner().keep(designId, 2, changed);

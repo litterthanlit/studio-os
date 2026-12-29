@@ -104,13 +104,19 @@ function RecentList({ projectId, post, words, catalog }: Pick<Props, "projectId"
   return <section aria-labelledby="recent-title">
     <h2 id="recent-title">Recent</h2>
     <ul className={styles.list}>
-      {matches.map(item => <li key={item.designId}>
-        <a className={styles.row} href={editorPath(projectId, { designId: item.designId })}>
-          <History size={16} aria-hidden />
-          <span>{title(item)}<small>{item.file}</small></span>
-          <span className={styles.reopen}>Reopen<small>{relativeProjectTime(new Date(item.updatedAt).toISOString())}</small></span>
-        </a>
-      </li>)}
+      {matches.map(item => {
+        const multiple = matches.some(other => other !== item && other.file === item.file && other.name === item.name);
+        const edited = new Date(item.updatedAt);
+        return <li key={item.designId}>
+          <a className={styles.row} href={editorPath(projectId, { designId: item.designId })}>
+            <History size={16} aria-hidden />
+            <span>{title(item)}<small>{item.file}</small>
+              {multiple && <small>Edited <time dateTime={edited.toISOString()}>{edited.toLocaleString()}</time></small>}
+            </span>
+            <span className={styles.reopen}>Reopen{!multiple && <small>{relativeProjectTime(edited.toISOString())}</small>}</span>
+          </a>
+        </li>;
+      })}
     </ul>
   </section>;
 }

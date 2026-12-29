@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, extname, join, resolve, sep } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { parse } from "@babel/parser";
 import type { Node, Program } from "@babel/types";
 import { nextFonts } from "./next-font";
@@ -111,23 +111,25 @@ export function nextApp(folder: string, packages: string[] = []) {
   // loading and server code. CSS imports retain their order and resolution.
   const layout = ["app/layout", "src/app/layout", "pages/_app", "src/pages/_app"]
     .flatMap(stem => ["tsx", "jsx", "js", "ts"].map(ext => join(folder, stem + "." + ext))).find(existsSync);
-  let importedFonts: ((resolver: Resolve) => Promise<void>) | undefined;
+  let resolveLayout: ((resolver: Resolve) => Promise<void>) | undefined;
   if (layout) {
     const source = readFileSync(layout, "utf8");
     const program = programOf(source);
-    for (const it of program.body) {
-      if (it.type !== "ImportDeclaration" || it.specifiers.length || !it.source.value.endsWith(".css")) continue;
-      const path = it.source.value;
-      styles.push(path.startsWith(".") ? join(dirname(layout), path) : path);
-    }
     const values = readFonts(program, layout, source).values;
     const missing = new Set<string>();
     Object.assign(page, attributes(program, values, missing));
-    // Let Vite resolve aliases and package exports. Only inspect modules whose
-    // font bindings the root actually references, without executing the layout.
-    if (missing.size) importedFonts = async resolver => {
+    // Resolve from the real layout. The synthetic entry can be outside the
+    // tsconfig's include list, where Vite correctly ignores path aliases.
+    resolveLayout = async resolver => {
       for (const it of program.body) {
         if (it.type !== "ImportDeclaration") continue;
+        if (!it.specifiers.length && it.source.value.endsWith(".css")) {
+          const sheet = await resolver.resolve(it.source.value, layout);
+          if (!sheet) return stop("build");
+          styles.push(sheet.id);
+          continue;
+        }
+        // Only inspect modules whose font bindings the root actually uses.
         const wanted = it.specifiers.filter(s => missing.has(s.local.name));
         if (!wanted.length) continue;
         const known = await resolver.resolve(it.source.value, layout);
@@ -143,14 +145,14 @@ export function nextApp(folder: string, packages: string[] = []) {
           if (font) values.set(spec.local.name, font);
         }
       }
-      Object.assign(page, attributes(program, values));
+      if (missing.size) Object.assign(page, attributes(program, values));
     };
   }
 
   const virtual = new Map(Object.entries(modules).map(([id, code]) => [join(folder, "studio-" + id.replace("/", "-") + ".js"), code]));
   const plugin = {
     name: "studio-next", enforce: "pre" as const,
-    buildStart(this: Resolve) { return importedFonts?.(this); },
+    buildStart(this: Resolve) { return resolveLayout?.(this); },
     resolveId(id: string) {
       if (serverImport(id)) stop("server");
       const name = id.replace(/\.js$/, "");

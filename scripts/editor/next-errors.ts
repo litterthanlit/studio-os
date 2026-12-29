@@ -44,10 +44,16 @@ export async function refusals(browser: Browser, checkout: Checkout) {
     'const mono = Geist_Mono({subsets:["latin"],variable:"--code"});',
     'export default mono;',
   ].join("\n"));
-  add("src/app/layout.jsx", [
+  // The generated entry is outside this tsconfig. Layout imports must use
+  // the real TSX file as their importer for both CSS and font aliases.
+  delete files[root + "/src/app/layout.jsx"];
+  add("tsconfig.json", JSON.stringify({
+    compilerOptions: { paths: { "@/*": ["./src/*"] } }, include: ["src/**/*.ts", "src/**/*.tsx"],
+  }));
+  add("src/app/layout.tsx", [
     'import {brand as face} from "@shop/content";',
     'import mono from "@/fonts";',
-    'import "./globals.css";',
+    'import "@/app/globals.css";',
     'function cn(){ throw Error("The layout must never run") }',
     'export default function Layout({children}) {',
     '  return <html className={cn("catalog",face.variable,mono.variable)}><body>{children}</body></html>;',
@@ -96,6 +102,7 @@ export async function refusals(browser: Browser, checkout: Checkout) {
     }), 52);
     const button = first.getByText("Hide");
     assert.match(await button.evaluate(el => getComputedStyle(el).backgroundImage), /data:image\/svg/);
+    assert.equal(await button.evaluate(() => getComputedStyle(document.body).paddingTop), "32px");
     assert.match(await button.evaluate(() => getComputedStyle(document.body).fontFamily), /studio-font/);
     assert.match(await button.evaluate(() => getComputedStyle(document.body).getPropertyValue("--code")), /Geist Mono/);
     assert(await button.evaluate(async el => {

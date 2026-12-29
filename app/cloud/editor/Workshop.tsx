@@ -12,10 +12,11 @@ import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
 import { Picker } from "./Picker";
 import styles from "./workshop.module.css";
 
-export type Post = (input: object, signal?: AbortSignal) => Promise<object>;
+export type Post = (input: { action: string; [key: string]: unknown }, signal?: AbortSignal) => Promise<object>;
 /** `note` names the edits that no longer have a place in the code. */
 export type Built = { designId: string; note?: string };
 type Props = { projectId: string; post: Post };
+type Session = { onOpened?(): void; notice?: "signin" | "account" | "retry" };
 
 export function Status({ children, alert }: { children: ReactNode; alert?: boolean }) {
   return <main className={styles.stage}>
@@ -23,34 +24,46 @@ export function Status({ children, alert }: { children: ReactNode; alert?: boole
   </main>;
 }
 
-function ProjectNav({ projectId, host }: { projectId: string; host?: ChatCodeHost }) {
-  const [leaving, setLeaving] = useState(false);
+function ProjectNav({ projectId, host, notice }: { projectId: string; host?: ChatCodeHost; notice?: Session["notice"] }) {
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  async function leave(event: MouseEvent<HTMLAnchorElement>) {
-    if (!host || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    if (leaving) return;
-    const target = event.currentTarget.href;
-    setLeaving(true);
+  const [offline, setOffline] = useState(false);
+  useEffect(() => host?.onStatus(status => {
+    setOffline(status === "offline");
+    if (status === "saved") setError("");
+  }), [host]);
+  async function save(target?: string) {
+    if (!host || saving) return;
+    setSaving(true);
     setError("");
     try {
       const doc = host.current();
       if (doc) await host.settle(doc);
-      location.assign(target);
+      if (target) location.assign(target);
     } catch {
-      setLeaving(false);
       setError("Your edits haven’t saved yet. Check your connection and try again.");
-    }
+    } finally { setSaving(false); }
+  }
+  function leave(event: MouseEvent<HTMLAnchorElement>) {
+    if (!host || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    void save(event.currentTarget.href);
   }
   return <nav className={styles.nav} aria-label="Studio">
     <a href={"/home#" + projectAnchor(projectId)} onClick={leave}><ArrowLeft size={16} aria-hidden />Back to project</a>
     {host && <a href={editorPath(projectId)} onClick={leave}><Component size={16} aria-hidden />Components</a>}
-    {leaving && <span role="status">Saving…</span>}
-    {error && <span role="alert">{error}</span>}
+    {saving && <span role="status">Saving…</span>}
+    {notice === "signin" || notice === "account" ? <span role="alert" className={styles.notice}>
+      {notice === "account" ? "Use the account that opened this design." : "Keep this tab open while you sign in."}
+      <a href="/auth/login?next=/home" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Sign in</a>
+    </span> : notice === "retry" || offline ? <span role="alert" className={styles.notice}>
+      {error || (notice === "retry" ? "Studio couldn’t confirm access." : "Studio is trying to save your edits.")}
+      <button disabled={saving} onClick={() => void save()}>Try again</button>
+    </span> : error && <span role="alert">{error}</span>}
   </nav>;
 }
 
-function Design({ projectId, designId, post, note }: Props & Built) {
+function Design({ projectId, designId, post, note, onOpened, notice }: Props & Built & Session) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> }>();
   const [error, setError] = useState("");
@@ -68,13 +81,15 @@ function Design({ projectId, designId, post, note }: Props & Built) {
     }), (tool, args) => call(tool === "app_load_design" ? "page" : "keep", args), { reviewOnly: true });
 
     void host.load().then(opened => {
-      if (!closed) setView({ host, opened: note ? { ...opened, note } : opened });
+      if (closed) return;
+      onOpened?.();
+      setView({ host, opened: note ? { ...opened, note } : opened });
     }).catch(err => {
       host.close();
       if (!closed) setError(err.message || "Try opening it again.");
     });
     return () => { closed = true; host.close(); };
-  }, [projectId, designId, post, note]);
+  }, [projectId, designId, post, note, onOpened]);
 
   if (error) return <Status alert>
     <h1>Couldn’t open this design</h1>
@@ -85,8 +100,8 @@ function Design({ projectId, designId, post, note }: Props & Built) {
   </Status>;
   if (!view) return <Status>Opening your saved design…<ProjectNav projectId={projectId} /></Status>;
   return <div className={styles.editor}>
-    <ProjectNav projectId={projectId} host={view.host} />
-    <div className={styles.frame} data-component-editor="">
+    <ProjectNav projectId={projectId} host={view.host} notice={notice} />
+    <div className={styles.frame} data-component-editor="" hidden={notice === "account"}>
       <div id="app" ref={setRoot}>
         {root && <CodeEditor {...view} root={root} />}
       </div>
@@ -94,11 +109,11 @@ function Design({ projectId, designId, post, note }: Props & Built) {
   </div>;
 }
 
-export function Workshop({ query, post }: { query: string; post: Post }) {
+export function Workshop({ query, post, onOpened, notice }: { query: string; post: Post } & Session) {
   const params = new URLSearchParams(query);
   const projectId = params.get("projectId")!;
   const [{ designId, note }, open] = useState<{ designId: string | null; note?: string }>({ designId: params.get("designId") });
-  if (designId) return <Design {...{ projectId, designId, post, note }} />;
+  if (designId) return <Design {...{ projectId, designId, post, note, onOpened, notice }} />;
   return <main className={styles.stage}>
     <div className={styles.picker}>
       <ProjectNav projectId={projectId} />

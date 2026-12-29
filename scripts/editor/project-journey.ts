@@ -11,6 +11,7 @@ import { hostedEditorEnabled } from "../../lib/editor/cloud/enabled";
 import { editorRoute } from "../../lib/editor/http";
 import { openComponent } from "../../lib/editor/source/open";
 import { evidence, selectInArtboard } from "./browser";
+import { recoveryChecks } from "./project-recovery";
 
 const commit = "a".repeat(40);
 const edit = (page: Page) => page.getByRole("link", { name: /^Edit in Studio/ });
@@ -40,7 +41,7 @@ export async function connectProject(page: Page, base: string, convexUrl: string
 
 type SignUp = (page: Page, base: string, next: string) => Promise<void>;
 
-export async function projectJourney(page: Page, base: string, projectId: string, signUp: SignUp) {
+export async function projectJourney(page: Page, base: string, projectId: string, signUp: SignUp, signBackIn: (tab: Page) => Promise<void>) {
   const folder = resolve("scripts/cloud/runner/vite");
   const file = "src/Checkout.jsx";
   const manifest = {
@@ -234,4 +235,10 @@ export async function projectJourney(page: Page, base: string, projectId: string
     }
     console.log("ok  another signed-in user is refused by the server for project and design URLs");
   } finally { await other.close(); }
+
+  mode = "normal";
+  for (const [name, run] of Object.entries(recoveryChecks(page, picker, saved, signBackIn))) {
+    await run();
+    console.log("ok  " + name);
+  }
 }

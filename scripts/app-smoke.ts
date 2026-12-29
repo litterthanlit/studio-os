@@ -79,7 +79,9 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-async function signUp(page: Page, base: string, next = "/home") {
+const account = () => ({ email: `smoke-${Date.now()}@example.test`, password: randomBytes(12).toString("hex") });
+
+async function signUp(page: Page, base: string, next = "/home", who = account()) {
   await page.goto(`${base}/auth/login?next=${encodeURIComponent(next)}`);
   const password = page.getByPlaceholder("Password (8+ characters)");
   const create = page.getByRole("button", { name: "Create account" });
@@ -87,15 +89,15 @@ async function signUp(page: Page, base: string, next = "/home") {
   // and hydration clears text typed before it.
   await password.waitFor();
   await until("An enabled Create account button", 15, async () => {
-    await page.getByPlaceholder("you@example.com").fill(`smoke-${Date.now()}@example.test`);
-    await password.fill(randomBytes(12).toString("hex"));
+    await page.getByPlaceholder("you@example.com").fill(who.email);
+    await password.fill(who.password);
     return create.isEnabled();
   });
   await create.click();
   await page.waitForURL(base + next);
 }
 
-async function walkThrough(page: Page, base: string, convexUrl: string): Promise<void> {
+async function walkThrough(page: Page, base: string, convexUrl: string) {
   const step = async (name: string, action: () => Promise<unknown>) => {
     const started = Date.now();
     try {
@@ -107,7 +109,8 @@ async function walkThrough(page: Page, base: string, convexUrl: string): Promise
     console.log(`ok  ${name} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
   };
 
-  await step("sign up", () => signUp(page, base));
+  const owner = account();
+  await step("sign up", () => signUp(page, base, "/home", owner));
 
   await step("create a blank project", async () => {
     await page.getByRole("button", { name: /^Start from a repo/ }).click();
@@ -184,6 +187,7 @@ async function walkThrough(page: Page, base: string, convexUrl: string): Promise
     await assert.rejects(visitorPage.getByText(NOTE).first().waitFor({ timeout: 5_000 }), /Timeout/, "the note leaked");
     await visitor.close();
   });
+  return owner;
 }
 
 async function main() {
@@ -207,7 +211,7 @@ async function main() {
     }
     const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
     page.setDefaultTimeout(20_000);
-    await walkThrough(page, base, convexUrl);
+    const owner = await walkThrough(page, base, convexUrl);
     const projectId = await connectProject(page, base, convexUrl);
     // Keep the same origin and sign-in while turning on the editor for this local process.
     const stopped = once(server, "exit");
@@ -217,7 +221,14 @@ async function main() {
     process.env.STUDIO_CLOUD_RUNNER = "vercel";
     server = start();
     await until("The editor-enabled app", 30, async () => (await fetch(base)).ok);
-    await projectJourney(page, base, projectId, signUp).catch(async error => {
+    const signBackIn = async (tab: Page) => {
+      await tab.getByPlaceholder("Password (8+ characters)").waitFor();
+      await tab.getByPlaceholder("you@example.com").fill(owner.email);
+      await tab.getByPlaceholder("Password (8+ characters)").fill(owner.password);
+      await tab.getByRole("button", { name: "Sign in", exact: true }).click();
+      await tab.waitForURL(base + "/home");
+    };
+    await projectJourney(page, base, projectId, signUp, signBackIn).catch(async error => {
       await page.screenshot({ path: FAILURE_SCREENSHOT }).catch(() => {});
       throw error;
     });

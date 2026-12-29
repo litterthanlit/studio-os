@@ -1,0 +1,228 @@
+/** Browser regressions for a signed-in owner. Only the failing responses are
+ * substituted. Every successful save and reopen goes through the running app. */
+import assert from "node:assert/strict";
+import type { Page, Request, Route } from "playwright";
+import { selectInArtboard } from "./browser";
+
+export function recoveryChecks(page: Page, picker: string, saved: string, signIn: (tab: Page) => Promise<void>) {
+  const origin = new URL(picker).origin;
+  const endpoint = origin + "/api/cloud/editor";
+  const components = page.getByRole("link", { name: "Components", exact: true });
+  const recent = page.getByRole("link", { name: /Checkout.*Reopen/ });
+  const frame = page.locator(".object iframe");
+  const title = page.frameLocator(".object iframe").locator("h1");
+  const size = page.getByLabel("Type size value", { exact: true });
+  const reconnect = "Reconnect this repository.";
+
+  async function edit(px: number) {
+    await title.waitFor();
+    await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    await selectInArtboard(page, title);
+    await size.fill(String(px));
+    await size.press("Enter");
+  }
+  async function checkSize(px: number) {
+    await title.evaluate(async (el, px) => {
+      for (let i = 0; i < 120; i++) {
+        if (getComputedStyle(el).fontSize === px + "px") return;
+        await new Promise(resolve => setTimeout(resolve, 30));
+      }
+      throw new Error("Missing " + px + "px edit");
+    }, px);
+  }
+  async function intercept(handler: (route: Route) => Promise<void>, run: () => Promise<void>) {
+    await page.route(endpoint, handler);
+    try { await run(); } finally { await page.unroute(endpoint, handler); }
+  }
+  async function suspend(during: () => Promise<void>) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Page.setWebLifecycleState", { state: "frozen" });
+    try { await during(); } finally {
+      await cdp.send("Page.setWebLifecycleState", { state: "active" });
+      await cdp.detach();
+      await page.bringToFront();
+    }
+  }
+  const refused = (route: Route, status: number, error: string) => route.fulfill({ status, json: { error } });
+  const sameFrame = async () => {
+    const original = await frame.elementHandle();
+    return async () => assert(await original.evaluate(el => el.isConnected), "The editor was unmounted");
+  };
+  // The host can back off for 30 seconds after repeated failures.
+  const savedEdit = () => page.waitForResponse(r => r.url() === endpoint && r.ok() &&
+    r.request().postDataJSON().steps?.length > 0, { timeout: 45_000 });
+
+  return {
+    async "401 then 403 on the same pending edit, automatic retry and reopen"() {
+      await page.goto(saved);
+      const mounted = await sameFrame();
+      let attempts = 0, refreshed = false;
+      const observe = (req: Request) => {
+        if (attempts === 1 && req.url().endsWith("/api/action") && req.postDataJSON().path === "auth:signIn")
+          refreshed = true;
+      };
+      page.on("request", observe);
+      try {
+        await intercept(async route => {
+          const { action, steps } = route.request().postDataJSON();
+          if (action === "sync" && steps?.length) {
+            if (++attempts === 1) return refused(route, 401, "Invalid auth token");
+            if (attempts === 2) return refused(route, 403, "Project not found or access denied");
+          }
+          await route.fallback();
+        }, async () => {
+          await edit(31);
+          const retry = page.getByRole("button", { name: "Try again" });
+          await retry.or(page.getByRole("heading", { name: /Sign in|Project unavailable/ })).first().waitFor();
+          await mounted();
+          assert(refreshed, "401 must request a fresh token before resending");
+          assert.equal(attempts, 2);
+          await Promise.all([savedEdit(), checkSize(31)]);
+          await retry.waitFor({ state: "hidden" });
+          await mounted();
+        });
+      } finally { page.off("request", observe); }
+      await page.reload();
+      await checkSize(31);
+    },
+
+    async "GitHub 403 stays in All components, retry and reopen from Recent"() {
+      let offline = true;
+      await intercept(async route => {
+        if (offline && route.request().postDataJSON().action === "catalog") return refused(route, 403, reconnect);
+        await route.fallback();
+      }, async () => {
+        await page.goto(picker);
+        await page.getByText(reconnect, { exact: true }).waitFor();
+        const all = page.getByRole("region", { name: "All components" });
+        assert(await all.getByText(reconnect).isVisible());
+        await recent.waitFor();
+        offline = false;
+        await all.getByRole("button", { name: /Try again/ }).click();
+        await all.getByRole("button", { name: /Checkout/ }).waitFor();
+        offline = true;
+        await page.reload();
+        await all.getByText(reconnect).waitFor();
+        await recent.click();
+        await page.waitForURL(saved);
+        await title.waitFor();
+      });
+    },
+
+    async "GitHub 403 during Keep leaves the design open and editable"() {
+      await page.goto(saved);
+      const mounted = await sameFrame();
+      await edit(32);
+      await intercept(async route => {
+        if (route.request().postDataJSON().action === "keep") return refused(route, 403, reconnect);
+        await route.fallback();
+      }, async () => {
+        await page.getByRole("button", { name: "Keep", exact: true }).click();
+        await page.getByText(reconnect, { exact: true }).waitFor();
+        await mounted();
+        await checkSize(32);
+      });
+      await size.fill("33");
+      await size.press("Enter");
+      await components.click();
+      await recent.click();
+      await checkSize(33);
+    },
+
+    async "Geist Sans in the picker and editor bar"() {
+      await page.goto(picker);
+      await recent.waitFor();
+      const pickerFont = await recent.evaluate(el => getComputedStyle(el).fontFamily);
+      await recent.click();
+      await title.waitFor();
+      const barFont = await components.evaluate(el => getComputedStyle(el).fontFamily);
+      for (const font of [pickerFont, barFont]) assert.match(font, /^["']?GeistSans\b/);
+      assert(await page.evaluate(async () => (await document.fonts.load("14px GeistSans")).length > 0));
+    },
+
+    async "two edited designs of one component both reopen"() {
+      await page.goto(saved);
+      await edit(34);
+      await components.click();
+      await recent.waitFor();
+      await page.goto(picker + "&fresh=1&words=checkout");
+      await page.getByRole("button", { name: "Run & share in Studio" }).click();
+      await edit(36);
+      const second = page.url();
+      assert.notEqual(second, saved);
+      await components.click();
+      await recent.first().waitFor();
+      const rows = await recent.evaluateAll(links => links.map(link => ({
+        url: (link as HTMLAnchorElement).href, label: (link as HTMLElement).innerText,
+      })));
+      assert.deepEqual(rows.map(row => row.url), [second, saved]);
+      assert.notEqual(rows[0].label, rows[1].label, "Show distinct edit times even in the same hour");
+      for (const [index, px] of [36, 34].entries()) {
+        await recent.nth(index).click();
+        await page.waitForURL(rows[index].url);
+        await checkSize(px);
+        await components.click();
+      }
+    },
+
+    async "expired token on the first sync after waking refreshes without a sign-in prompt"() {
+      await page.goto(saved);
+      const mounted = await sameFrame();
+      await title.waitFor();
+      let expired = false, rejected = false;
+      await intercept(async route => {
+        if (expired && !rejected && route.request().postDataJSON().action === "sync") {
+          rejected = true;
+          return refused(route, 401, "Token expired");
+        }
+        await route.fallback();
+      }, async () => {
+        const login = page.getByRole("link", { name: "Sign in", exact: true });
+        const retry = page.waitForResponse(r => rejected && r.url() === endpoint && r.ok() &&
+          r.request().postDataJSON().action === "sync");
+        await suspend(async () => { expired = true; });
+        await Promise.race([retry, login.waitFor()]);
+        await mounted();
+        assert(rejected && !await login.isVisible());
+      });
+    },
+
+    async "session ends while suspended, sign back in without losing the pending edit"() {
+      await page.goto(saved);
+      const mounted = await sameFrame();
+      const settings = await page.context().newPage();
+      try {
+        await settings.goto(origin + "/settings");
+        const signOut = settings.getByRole("button", { name: "Sign out", exact: true });
+        await signOut.waitFor();
+        await page.bringToFront();
+        await intercept(async route => {
+          if (route.request().postDataJSON().action === "sync") return route.abort("internetdisconnected");
+          await route.fallback();
+        }, async () => {
+          await edit(38);
+          await checkSize(38);
+          await suspend(async () => {
+            await signOut.click();
+            await signOut.waitFor({ state: "hidden" });
+          });
+        });
+      } finally { await settings.close(); }
+      await page.bringToFront();
+      const login = page.getByRole("link", { name: "Sign in", exact: true });
+      await login.waitFor();
+      await mounted();
+      await checkSize(38);
+      const popup = page.context().waitForEvent("page");
+      await login.click();
+      const tab = await popup;
+      try {
+        await Promise.all([savedEdit(), signIn(tab).then(() => page.bringToFront())]);
+      } finally { await tab.close(); }
+      await mounted();
+      await login.waitFor({ state: "hidden" });
+      await page.reload();
+      await checkSize(38);
+    },
+  };
+}

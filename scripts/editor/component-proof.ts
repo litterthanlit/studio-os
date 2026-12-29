@@ -228,11 +228,18 @@ async function rules() {
   const byAgent = applyOps(asked.doc, [op("Row", at("span.1"), at("span.2")), op("Heading and total", at("h2.1"), at("p.1"))]).doc;
   const both = tidied(patch(byAgent as unknown as Json, byHand) as unknown as EditorDoc);
   assert.deepEqual([Object.values(both.groups!).map((g) => g.name), Object.values(both.suggested!).map((g) => g.name)], [["Total and pay"], ["Row"]]);
-  // Dismissing the last suggestion must not take one that arrived meanwhile.
-  const one = applyOps(doc, op("Item", at("span.1"), at("span.2"))).doc;
-  const more = applyOps(one, op("Pay", at("p.1"), at("button.1"))).doc;
-  const last = diff({ suggested: one.suggested } as Json, { suggested: {} });
-  assert.deepEqual(Object.values(tidied(patch(more as unknown as Json, last) as unknown as EditorDoc).suggested!).map((g) => g.name), ["Pay"]);
+  // Taking, dismissing or ungrouping the last one must not take one that arrived meanwhile.
+  const item1 = [at("span.1"), at("span.2")], pay1 = [at("p.1"), at("button.1")];
+  const names = (groups: EditorDoc["groups"]) => Object.values(groups ?? {}).map((g) => g.name);
+  const one = applyOps(doc, op("Item", ...item1)).doc, [last] = Object.keys(one.suggested!);
+  const meanwhile = (act: (d: EditorDoc) => EditorDoc, from: EditorDoc, theirs: EditorDoc) =>
+    tidied(patch(theirs as unknown as Json, diff(from as unknown as Json, act(from) as unknown as Json)) as unknown as EditorDoc);
+  const more = applyOps(one, op("Pay", ...pay1)).doc;
+  assert.deepEqual(names(meanwhile((d) => ungroup(d, [last]), one, more).suggested), ["Pay"]);
+  const accepted = meanwhile((d) => accept(d, [last]), one, more);
+  assert.deepEqual([names(accepted.groups), names(accepted.suggested)], [["Item"], ["Pay"]]);
+  const held = group(doc, item1, "Mine", "g1");
+  assert.deepEqual(names(meanwhile((d) => ungroup(d, ["g1"]), held, group(held, pay1, "Theirs", "g2")).groups), ["Theirs"]);
 
   // The code changes. A group keeps the layers that are still there, and the person hears of one that can't stand.
   const parts = { ...doc.parts };

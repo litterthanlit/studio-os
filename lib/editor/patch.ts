@@ -19,7 +19,8 @@ const unsafe = (key: string) => key === "__proto__" || key === "constructor" || 
 
 export function diff(from: Json | undefined, to: Json | undefined, path: string[] = []): Step[] {
   if (same(from, to)) return [];
-  if (to === undefined) return [{ path }];
+  // Clearing one of the document's own maps takes out what was in it, not what someone else puts there meanwhile.
+  if (to === undefined) return path.length === 1 && isObj(from) ? Object.keys(from).map((key) => ({ path: [...path, key] })) : [{ path }];
   if (isKeyed(from) && isKeyed(to) && from.length + to.length > 0) {
     const steps: Step[] = [];
     const before = new Map(from.map((x) => [x.id, x]));
@@ -35,8 +36,7 @@ export function diff(from: Json | undefined, to: Json | undefined, path: string[
     return steps;
   }
   // A new object is recorded leaf by leaf, so two people can fill in different parts of it.
-  // Taking the last thing out of one is recorded the same way, so it can't take out what someone else just put in.
-  if (isObj(to) && (isObj(from) || (from === undefined && Object.keys(to).length > 0))) {
+  if (isObj(to) && (isObj(from) || from === undefined) && Object.keys(to).length > 0) {
     const old = from ?? {};
     return [...new Set([...Object.keys(old), ...Object.keys(to)])].flatMap((key) => diff(old[key], to[key], [...path, key]));
   }

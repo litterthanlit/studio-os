@@ -2,6 +2,7 @@ import { valuesAt } from "@/packages/instrument/src/control";
 import { PROTOCOL, type Change } from "@/packages/instrument/src/protocol";
 import type { LiveSurface } from "@/lib/cloud/live";
 import type { CloudValue } from "@/lib/cloud/types";
+import { lockPage } from "./adaptive-lock";
 
 export type CameraMove = { kind: "drag"; x: number; y: number } | { kind: "zoom"; delta: number };
 export type Adaptive = Extract<LiveSurface, { kind: "adaptive" }>;
@@ -66,10 +67,9 @@ const shell = `<!doctype html>
 <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" inert></iframe>
 <script>${bridge}</script>`;
 
-// Install before the first byte of app markup. WebRTC in particular is not
-// controlled by connect-src. No page receives Studio events or credentials.
-const guard = `<!DOCTYPE html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
-<meta http-equiv="x-dns-prefetch-control" content="off"><script>
+// Runs before the app. adaptive-lock.ts covers the frames an app can make
+// inside its own page. No page receives Studio events or credentials.
+const guard = `
 for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection", "RTCDataChannel", "BroadcastChannel", "WebTransport", "WebSocket", "Worker", "SharedWorker", "EventSource"]) {
   Object.defineProperty(globalThis, name, { value: undefined, configurable: false, writable: false });
 }
@@ -121,7 +121,8 @@ addEventListener("message", event => {
     }
   }
 });
-</script>`;
+`;
+const head = `<meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off">`;
 
 export function startAdaptive(frame: HTMLIFrameElement, live: Adaptive, initial: CloudValue[],
   ready: () => void, failed: () => void) {
@@ -165,10 +166,12 @@ export function startAdaptive(frame: HTMLIFrameElement, live: Adaptive, initial:
     stop();
     failed();
   }
-  function start() {
+  async function start() {
+    let html: string;
+    try { html = await lockPage(head + live.html, guard); } catch { return fail(); }
     if (closed || !frame.contentWindow) return;
     frame.contentWindow.postMessage({
-      html: guard + live.html, key: live.key, protocol: PROTOCOL,
+      html, key: live.key, protocol: PROTOCOL,
     }, "*", [channel.port2]);
   }
   function update(next: CloudValue[], inputTime?: number) {

@@ -70,9 +70,10 @@ export async function localAdaptive(input: RenderInput, paths: string[], recipe?
   return inspectFixture(reviewed, paths, recipe);
 }
 
-export async function paintedPoster() {
+/** `extra` is markup written by a test in this repo. It runs beside the drawing. */
+export async function paintedPoster(extra = "") {
   const file = "painted poster.html";
-  const poster = `<!doctype html><canvas width="840" height="480"></canvas><script>
+  const poster = `<!doctype html>${extra}<canvas width="840" height="480"></canvas><script>
 function draw(ctx) {
   const core = {radius: 60};
   const halo = {radius: 140};

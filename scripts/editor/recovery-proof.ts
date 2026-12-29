@@ -8,6 +8,8 @@ import { CloudError } from "../../lib/cloud/edits";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { hostedRequest, hostedSession, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
+import { component } from "../../lib/editor/component";
+import type { Capture } from "../../lib/editor/document";
 import { DesignError } from "../../lib/editor/session";
 import { testStore } from "../cloud/test-store";
 import { launchBrowser } from "./browser";
@@ -293,6 +295,43 @@ async function journey(browser: Browser) {
     assert.equal(builds, ran);
     check();
     console.log("PASS missing frame handshake, visible retry and resumed hand edits");
+
+    // Only a capture from another tab still references the removed paragraph.
+    // Changes to the heading in that capture and the active version still fit.
+    const paragraph = page.frameLocator(".object iframe").locator("p");
+    const removed = (await paragraph.getAttribute("data-studio-part"))!;
+    const capture: Capture = { id: "snapshot", name: "Original offer", at: 123,
+      edits: { [part]: { style: { fontSize: 44 } }, [removed]: { text: "Last offer", style: { opacity: 0.6 } } } };
+    await hostedSession(services, { action: "sync", projectId, designId: design, revision: (await record()).revision,
+      steps: [{ path: ["captures", capture.id], value: capture }] });
+    const previous = await record();
+    tip = "c".repeat(40);
+    files[file] = Buffer.from(source.replace("<p>Original copy</p>", "<aside>Updated</aside>"));
+    await db.run(async ctx => {
+      const { linkedRepo } = (await ctx.db.get(projectId))!;
+      await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: tip } });
+    });
+    await button("Studio OS · Project menu").click();
+    await button("Open the code again").click();
+    await button("Retry opening").waitFor({ timeout: 100_000 });
+    const values = page.getByLabel("Edits that no longer fit");
+    assert.equal(await values.count(), 1, "A removed element in a capture must have reviewable values");
+    const text = await values.inputValue();
+    assert.match(text, /Original offer/);
+    assert.match(text, /Last offer/);
+    assert.doesNotMatch(text, /44px|39px|Private fixture/);
+    await expectSize(title, 39);
+    assert.deepEqual((await record()).doc, previous.doc);
+    await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined }); });
+    await button("Copy values").click();
+    await until("manual copy fallback", () => values.evaluate((el: HTMLTextAreaElement) =>
+      el.selectionStart === 0 && el.selectionEnd === el.value.length));
+    await button("Open without these edits").click();
+    await page.frameLocator(".object iframe").getByText("Updated").waitFor({ timeout: 100_000 });
+    await expectSize(title, 39);
+    assert.deepEqual(component.parse((await record()).doc).captures, [{ ...capture, edits: { [part]: capture.edits[part] } }]);
+    check();
+    console.log("PASS captured-only conflict, manual copy and explicit reopen preserve matching edits");
   } catch (error) {
     console.error("Last owner state", (await page.locator("body").innerText()).slice(0, 900), calls.slice(-10));
     throw error;

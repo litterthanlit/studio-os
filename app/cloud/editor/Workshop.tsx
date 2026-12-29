@@ -7,7 +7,7 @@ import { chatCodeHost, type ChatCodeHost } from "@/lib/editor/chat-code";
 import { component } from "@/lib/editor/component";
 import type { EditorDoc } from "@/lib/editor/document";
 import type { EditorLoad } from "@/lib/editor/host";
-import type { Candidate, Catalog } from "@/lib/editor/cloud/session";
+import type { Candidate, Catalog, ReopenConflict } from "@/lib/editor/cloud/session";
 import { ownerDraft, type DraftWarning } from "@/lib/editor/cloud/draft";
 import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
 import { Values, readValues, type Given } from "./Values";
@@ -15,8 +15,7 @@ import { signIn } from "./request";
 import styles from "./workshop.module.css";
 
 type Post = (input: object) => Promise<object>;
-/** `note` names the edits that no longer have a place in the code. */
-type Built = { designId: string; note?: string; initial?: object };
+type Built = { designId: string; conflict?: ReopenConflict; initial?: object };
 type Props = { projectId: string; post: Post };
 // The signed-in page can fetch this on demand. The single-file chat already includes it.
 const loadInspector = async () => (await import("@/prototypes/matter-editor/FullInspector")).FullInspector;
@@ -36,11 +35,11 @@ function OmittedFiles({ paths }: { paths: string[] }) {
   </ul>;
 }
 
-function Design({ ownerId, projectId, designId, post, note, initial }: Props & {
-  ownerId: string; designId: string; note?: string; initial: RefObject<object | undefined>;
+function Design({ ownerId, projectId, designId, post, conflict, initial }: Props & {
+  ownerId: string; designId: string; conflict?: ReopenConflict; initial: RefObject<object | undefined>;
 }) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> & { conflict?: string } }>();
+  const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> & { conflict?: ReopenConflict } }>();
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
   const [problem, report] = useState("");
@@ -54,6 +53,10 @@ function Design({ ownerId, projectId, designId, post, note, initial }: Props & {
         const reply = await post({ ...args, projectId, designId, action });
         if (!closed && action === "sync") report("");
         if (!closed && "omitted" in reply && Array.isArray(reply.omitted)) exclude(reply.omitted);
+        if (action === "page" && "conflict" in reply) {
+          const issue = reply.conflict as ReopenConflict;
+          throw Object.assign(new Error(issue.message), { conflict: issue });
+        }
         return reply;
       } catch (e) {
         if (!closed && (action === "sync" || reason(e) === signIn)) report(reason(e));
@@ -77,7 +80,7 @@ function Design({ ownerId, projectId, designId, post, note, initial }: Props & {
     void host.load().then(opened => {
       if (!closed) {
         initial.current = undefined;
-        setView({ host, opened: note ? { ...opened, conflict: note } : opened });
+        setView({ host, opened: { ...opened, conflict } });
       }
     }).catch(err => {
       host.close();
@@ -87,7 +90,7 @@ function Design({ ownerId, projectId, designId, post, note, initial }: Props & {
       }
     });
     return () => { closed = true; host.close(); };
-  }, [ownerId, projectId, designId, post, note, initial, attempt]);
+  }, [ownerId, projectId, designId, post, conflict, initial, attempt]);
 
   if (error) return <Status><p role="alert">{error}</p>
     {error === signIn && <SignIn />}{" "}
@@ -131,14 +134,14 @@ function suggested(text: string | null): Given {
 export function Workshop({ ownerId, query, post }: { ownerId: string; query: string; post: Post }) {
   const params = new URLSearchParams(query);
   const projectId = params.get("projectId")!;
-  const [{ designId, note }, open] = useState<{ designId: string | null; note?: string }>({ designId: params.get("designId") });
+  const [{ designId, conflict }, open] = useState<{ designId: string | null; conflict?: ReopenConflict }>({ designId: params.get("designId") });
   const initial = useRef<object | undefined>(undefined);
-  if (designId) return <Design {...{ ownerId, projectId, designId, post, note, initial }} />;
+  if (designId) return <Design {...{ ownerId, projectId, designId, post, conflict, initial }} />;
   return <Chooser projectId={projectId} post={post} params={params} onBuilt={built => {
     // Replace the consent link so reload always returns to the saved design.
     window.history.replaceState(null, "", "/cloud/editor?" + new URLSearchParams({ projectId, designId: built.designId }));
     initial.current = built.initial;
-    open({ designId: built.designId, note: built.note });
+    open({ designId: built.designId, conflict: built.conflict });
   }} />;
 }
 

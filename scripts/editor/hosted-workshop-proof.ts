@@ -268,11 +268,38 @@ async function main() {
     assert.equal(new URL(page.url()).searchParams.get("designId"), badgeId);
     const savedBadge = (await owner.read(badgeId))!.doc;
     assert.match(JSON.stringify(savedBadge), /"fontSize":40/, "Unmatched hand edits survive a failed rebase");
+    const lostValues = page.getByLabel("Edits that no longer fit");
+    assert.equal(await lostValues.count(), 1, "The conflict must show the values before asking for a decision");
+    const lost = await lostValues.inputValue();
+    assert.match(lost, /Version A/);
+    assert.match(lost, /ConfidenceBadge\.tsx/);
+    assert.match(lost, /font-size.*40px/);
+    if (evidence) {
+      await page.screenshot({ path: join(evidence, "workshop-unmatched.png") });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.screenshot({ path: join(evidence, "workshop-unmatched-phone.png") });
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      async writeText(text: string) { document.body.dataset.copied = text; },
+    } }); });
+    await button("Copy values").click();
+    assert.equal(await page.locator("body").getAttribute("data-copied"), lost);
     await button("Open it again").click();
     await button("Retry opening").waitFor();
+    assert.equal(await lostValues.inputValue(), lost);
     assert.deepEqual((await owner.read(badgeId))!.doc, savedBadge);
     await button("Keep editing").click();
     assert.equal(await shown("40px"), "40px", "An incompatible reopen retains the working preview");
+    await button("Studio OS · Project menu").click();
+    await button("Open the code again").click();
+    await button("Open without these edits").waitFor();
+    assert.deepEqual((await owner.read(badgeId))!.doc, savedBadge);
+    await button("Open without these edits").click();
+    await page.frameLocator(".object iframe").locator("strong.confidence-badge").waitFor();
+    assert.equal(await shown("11px"), "11px");
+    assert.doesNotMatch(JSON.stringify((await owner.read(badgeId))!.doc), /"fontSize":40/);
+    console.log("PASS owner copies unmatched values, keeps editing or explicitly opens without them");
     source[root + "/package.json"] = manifest;
 
     // A component can't leave its frame with what it knows.

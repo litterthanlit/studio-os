@@ -161,6 +161,30 @@ function Small({ html, shown, width, title, theme, review }) {
 
 const NONE = [];
 
+function LostValues({ values }) {
+  const field = ref(null);
+  const [status, report] = state("");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(values);
+      report("Copied");
+    } catch {
+      field.current?.focus();
+      field.current?.select();
+      report("Copy the selected values");
+    }
+  };
+  return (
+    <>
+      <textarea className="field code-values" aria-label="Edits that no longer fit" ref={field} readOnly rows={5} value={values} />
+      <div className="code-copy-values">
+        <B i={Copy} onClick={copy}>Copy values</B>
+        <span role="status">{status}</span>
+      </div>
+    </>
+  );
+}
+
 export function CodeEditor({ host, opened, root, loadInspector }) {
   const rail = useRailResize({
     side: "right",
@@ -210,6 +234,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   const [kept, setKept] = state(null);
   const [busy, setBusy] = state("");
   const [trouble, setTrouble] = state(opened.conflict ?? "");
+  const conflict = typeof trouble === "object" ? trouble : null;
   const keeping = ref(false);
   const [frameProblem, setFrameProblem] = state("");
   const [frameRun, restartFrame] = state(0);
@@ -549,14 +574,14 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       setBusy("");
     }
   };
-  const again = async (next) => {
+  const again = async (next, without) => {
     if (opening.current) return;
     select(null, NONE);
     opening.current = true;
     setBusy("Opening the code again");
     try {
       if (next) host.commit(next);
-      const fresh = await host.load(true);
+      const fresh = await host.load(true, without);
       past.current = [];
       future.current = [];
       current.current = fresh.doc;
@@ -570,9 +595,9 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       setBusy("");
     }
   };
-  const reopen = async () => {
-    try { note((await again()) ?? "Opened the code as it is now"); }
-    catch (error) { setTrouble(error.message); open("reopen"); }
+  const reopen = async (without) => {
+    try { note((await again(undefined, without)) ?? "Opened the code as it is now"); }
+    catch (error) { setTrouble(error.conflict ?? error.message); open("reopen"); }
   };
   /** Someone else opened this design on newer code. Only the page is missing, so the document stays as it is here. */
   const follow = async () => {
@@ -746,7 +771,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   }, [modal]);
   const trap = (e) => {
     if (e.key !== "Tab") return;
-    const all = [...dialog.current.querySelectorAll("button:not(:disabled), input")];
+    const all = [...dialog.current.querySelectorAll("button:not(:disabled), input, textarea")];
     const end = e.shiftKey ? all[0] : all.at(-1);
     if (document.activeElement !== end) return;
     e.preventDefault();
@@ -861,7 +886,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
               <B i={Camera} onClick={() => open("saved")}>
                 Captures ({doc.captures.length})
               </B>
-              {!host.continueInStudio && <B i={RotateCcw} disabled={!!busy} onClick={reopen}>
+              {!host.continueInStudio && <B i={RotateCcw} disabled={!!busy} onClick={() => reopen()}>
                 Open the code again
               </B>}
               <B i={CircleHelp} onClick={() => open("help")}>
@@ -1217,9 +1242,9 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
               <h2 id="modal-title">
                 {{
                   review: approved ? "Approved" : "Review the change",
-                  moved: host.approve ? "The code moved on" : "Couldn’t keep this draft",
+                  moved: conflict ? "Some edits no longer fit" : host.approve ? "The code moved on" : "Couldn’t keep this draft",
                   retry: "Couldn’t keep this draft",
-                  reopen: "Couldn’t reopen the code",
+                  reopen: conflict ? "Some edits no longer fit" : "Couldn’t reopen the code",
                   capture: "Capture this moment",
                   saved: "Captures",
                   state: "Preview state",
@@ -1289,14 +1314,18 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
             )}
             {["moved", "retry", "reopen"].includes(modal) && (
               <>
-                <p role="alert">{trouble}</p>
-                <div className="foot">
+                <p role="alert">{conflict?.message ?? trouble}</p>
+                {conflict && <LostValues key={conflict.confirmation} values={conflict.values} />}
+                <div className={conflict ? "foot code-choices" : "foot"}>
                   <B onClick={() => show("")}>{host.approve ? "Not now" : "Keep editing"}</B>
                   {!host.continueInStudio && (modal === "retry" ?
                     <B className="ink" i={RotateCcw} disabled={!!busy} onClick={() => { show(""); keep(); }}>Retry Keep</B> :
-                    <B className="ink" i={RotateCcw} disabled={!!busy} onClick={reopen}>
+                    <B className="ink" i={RotateCcw} disabled={!!busy} onClick={() => reopen()}>
                       {modal === "reopen" ? "Retry opening" : "Open it again"}
                     </B>)}
+                  {conflict && <B disabled={!!busy} onClick={() => reopen(conflict.confirmation)}>
+                    Open without these edits
+                  </B>}
                 </div>
               </>
             )}

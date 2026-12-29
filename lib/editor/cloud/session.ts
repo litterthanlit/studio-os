@@ -5,9 +5,9 @@ import { validPath } from "@/lib/cloud/runner/plan";
 import type { CloudLink } from "@/lib/cloud/store";
 import type { RenderInput } from "@/lib/cloud/types";
 import { component } from "../component";
-import type { EditorDoc } from "../document";
+import { linesOf, type EditorDoc } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
-import { DesignError, designRequest, designSession, propValues, refreshed, type DesignRequest } from "../session";
+import { DesignError, designRequest, designSession, pageRequest, propValues, refreshed, type DesignRecord, type DesignRequest } from "../session";
 import { componentsIn } from "../source/exports";
 import { inspectComponents, type Prop } from "../source/props";
 import { issues } from "../source/issues";
@@ -25,6 +25,8 @@ const ownerInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default("") }).strict(),
   z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64),
     props: propValues.default({}), fresh: z.boolean().optional() }).strict(),
+  pageRequest.omit({ page: true }).extend({ projectId, again: z.literal(true), at: z.literal(0).default(0),
+    without: z.string().regex(/^[a-f0-9]{64}$/) }),
 ]);
 export const hostedRequest = z.union([ownerInput, designRequest]);
 type Input = z.infer<typeof hostedRequest>;
@@ -130,15 +132,39 @@ async function build(services: WorkshopServices, link: CloudLink, files: Files, 
 
 const drawing = ({ source }: EditorDoc): Drawing => ({ ...entry.parse(source.entry), ...(source.drawn?.props ? { props: source.drawn.props } : {}) });
 
+export type ReopenConflict = { message: string; values: string; confirmation: string };
+
+// carry() keeps variants and captures in order. Compare their edit maps so
+// duplicate element names and edits that exist only in a capture stay distinct.
+function missingEdits(record: DesignRecord, next: EditorDoc, link: CloudLink, message: string): ReopenConflict {
+  const saved = component.parse(record.doc);
+  const lost = (["variants", "captures"] as const).flatMap(group =>
+    saved[group].flatMap((version, index) => Object.entries(version.edits).flatMap(([id, edit]) => {
+      if (Object.hasOwn(next[group][index].edits, id)) return [];
+      const part = saved.parts[id];
+      const where = part ? `${part.name} <${part.tag}> (${part.file}:${part.line})` : id;
+      const name = group === "captures" ? "Capture “" + version.name + "”" : version.name;
+      return [{ group, version: version.id, id, label: name + " · " + where, edit }];
+    })));
+  return {
+    message: message + " Your previous component is still saved. Copy any values you need before opening without them.",
+    values: lost.map(({ label, edit }) => [label, ...linesOf(edit)].join("\n")).join("\n\n"),
+    confirmation: digest([record.designId, record.revision, link, lost]),
+  };
+}
+
 /** Builds a saved component from the project's commit now, and puts the edits made so far on it. */
-async function reopen(services: WorkshopServices, designId: string, link: CloudLink, built: Built) {
+async function reopen(services: WorkshopServices, designId: string, link: CloudLink, built: Built, without?: string) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const record = await services.store.read(designId);
     if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
     const { doc, left } = refreshed(record, built.doc);
-    // Replacing the stored design would permanently discard unmatched edits
-    // and captures. Keep the last editable page intact until the code fits.
-    if (left) return { note: left + " Studio kept your previous component and edits. Retry after the code is updated." };
+    // A changed checkout or an edit during the build invalidates the choice.
+    // The atomic reopen below also checks this exact revision and pin.
+    if (left) {
+      const conflict = missingEdits(record, doc, link, left);
+      if (without !== conflict.confirmation) return { conflict };
+    }
     const saved = await services.store.reopen(record, { ...built, doc }, link);
     if (saved) return { initial: saved.initial };
   }
@@ -211,8 +237,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       const { designId, initial } = await store.create(built, link);
       return { designId, initial };
     }
-    const { note, initial } = await reopen(services, before, link, built);
-    return { designId: before, initial, ...(note ? { note } : {}) };
+    return { designId: before, ...await reopen(services, before, link, built) };
   }
   if (input.action === "page") {
     if (input.again) {
@@ -222,9 +247,9 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       const link = await store.link();
       const { files, plan: { omitted } } = await ownerSource(services, link);
       const built = await build(services, link, files, drawing(component.parse(record.doc)), omitted);
-      const { note, initial } = await reopen(services, input.designId, link, built);
-      if (!initial) throw new DesignError(note, 409);
-      return { ...initial, omitted };
+      const { conflict, initial } = await reopen(services, input.designId, link, built,
+        "without" in input ? input.without : undefined);
+      return conflict ? { conflict, omitted } : { ...initial, omitted };
     }
     if (role === "owner" && !input.page && !input.at) return ownerPage(store, input.designId);
     return store.page(input.designId, input.page, input.at);

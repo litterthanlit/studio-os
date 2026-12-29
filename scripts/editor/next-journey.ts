@@ -32,14 +32,25 @@ async function sizeOf(element: Locator, px: number) {
 // A declared family and a loaded font can still fall back for every glyph.
 // Ask Chromium which font actually rendered the selected text.
 async function renderedFonts(page: Page, selector: string) {
-  const cdp = await page.context().newCDPSession(page);
+  let cdp = await page.context().newCDPSession(page);
   try {
     await cdp.send("DOM.enable");
-    await cdp.send("CSS.enable");
     const { root } = await cdp.send("DOM.getDocument", { depth: -1, pierce: true });
     const frame = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: ".object iframe" });
     const { node } = await cdp.send("DOM.describeNode", { nodeId: frame.nodeId, pierce: true });
-    const text = await cdp.send("DOM.querySelector", { nodeId: node.contentDocument!.nodeId, selector });
+    let doc = node.contentDocument;
+    if (!doc) {
+      // Full Chromium can give an opaque sandbox its own renderer process.
+      const child = await (await page.locator(".object iframe").elementHandle()).contentFrame();
+      assert(child);
+      const separate = await page.context().newCDPSession(child);
+      await cdp.detach();
+      cdp = separate;
+      await cdp.send("DOM.enable");
+      doc = (await cdp.send("DOM.getDocument")).root;
+    }
+    await cdp.send("CSS.enable");
+    const text = await cdp.send("DOM.querySelector", { nodeId: doc.nodeId, selector });
     return (await cdp.send("CSS.getPlatformFontsForNode", text)).fonts;
   } finally { await cdp.detach(); }
 }

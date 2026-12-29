@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { parse } from "@babel/parser";
 import { z } from "zod";
 import { KEY_FILE } from "../../repo/repo-file-filter";
 import { CloudError, digest } from "../edits";
@@ -143,14 +144,72 @@ function workspace(files: Files, root: string, framework: string, list: string[]
   return { metadata, workspaces, sources, fingerprint };
 }
 
+// A standalone client preview runs Vite, never the Next compiler, linter or
+// type checker. Only elide those tools when nothing in the project needs them.
+// Unknown dependencies, generators, loaders and non-static imports take the
+// original install path. This decision never grants access to additional files.
+const client = new Set(["react", "react-dom", "tailwindcss", "@tailwindcss/turbopack"]);
+const tooling = new Set(["next", "eslint", "eslint-config-next", "typescript", "@types/node", "@types/react", "@types/react-dom"]);
+function clientOnly(sources: Files) {
+  let total = 0;
+  for (const [file, bytes] of Object.entries(sources)) {
+    if (/(^|\/)(?:postcss|tailwind)\.config\.|\.(?:scss|sass|less|styl|mdx)$/.test(file)) return false;
+    if (!/\.(?:[cm]?[jt]sx?|css)$/.test(file)) continue;
+    if ((total += bytes.length) > 400_000) return false;
+    const code = Buffer.from(bytes).toString();
+    if (file.endsWith(".css")) {
+      if (/@(?:plugin|config)\b|@import\s+(?!["'](?:tailwindcss["']|\.))/i.test(code)) return false;
+      continue;
+    }
+    if (/\brequire\b|\bimport\s*[(\/]|\bnode_modules\b/.test(code)) return false;
+    const { body } = parse(code, { sourceType: "module", plugins: ["typescript", "jsx"] }).program;
+    for (const node of body) {
+      if (node.type === "ImportDeclaration" && node.importKind === "type") continue;
+      if (node.type !== "ImportDeclaration" && node.type !== "ExportNamedDeclaration" && node.type !== "ExportAllDeclaration") continue;
+      const id = node.source?.value;
+      if (id && !/^(?:\.\.?\/|@\/|react(?:-dom)?(?:\/|$)|next\/(?:link|image|navigation|font\/(?:local|google))$)/.test(id)) return false;
+    }
+  }
+  return true;
+}
+
+function clientInstall({ pkg, lock, generators }: ReturnType<typeof prepare>, sources: Files) {
+  const all = lock.packages, pinned = all[""];
+  if (!pkg.dependencies?.next || !pkg.dependencies.react || !pkg.dependencies["react-dom"] ||
+      generators.length || pkg.optionalDependencies || pinned.optionalDependencies || pinned.peerDependencies ||
+      pkg.dependencies.next !== all["node_modules/next"]?.version ||
+      !isDeepStrictEqual(pkg.dependencies, pinned.dependencies) || !isDeepStrictEqual(pkg.devDependencies, pinned.devDependencies) ||
+      required(pkg).some(name => (!client.has(name) && !tooling.has(name)) || !all["node_modules/" + name])) return;
+  try {
+    if (!clientOnly(sources)) return;
+    const keep = (deps: Entry["dependencies"]) => Object.fromEntries(Object.entries(deps ?? {}).filter(([name]) => client.has(name)));
+    const root = { dependencies: keep(pkg.dependencies), devDependencies: keep(pkg.devDependencies) };
+    const packages: Record<string, Entry> = { "": root };
+    const paths = new Set([""]);
+    for (const path of paths) {
+      for (const { key } of dependencies(all, path, packages[path])) {
+        packages[key] = all[key];
+        paths.add(key);
+      }
+    }
+    return { pkg: root, lock: { lockfileVersion: 3, packages } };
+  } catch {
+    // A parse error or incomplete dependency graph leaves npm ci in charge.
+    return;
+  }
+}
+
 function standalone(files: Files, root: string) {
   const prefix = root ? root + "/" : "";
   const sources = Object.fromEntries(Object.entries(files).filter(([path]) => path.startsWith(prefix) && clean(path)));
-  const { pkg, lock, plan } = prepare(sources, root);
-  if (!lock.packages["node_modules/react"] || !lock.packages["node_modules/react-dom"])
+  // Validate *every* original registry URL, integrity and dependency first.
+  // Keep the full consent fingerprint and original files for the offline build.
+  const full = prepare(sources, root);
+  if (!full.lock.packages["node_modules/react"] || !full.lock.packages["node_modules/react-dom"])
     throw new CloudError("Choose a React app with Vite or Next.js in its npm lockfile.", 422);
+  const { pkg, lock } = clientInstall(full, sources) ?? full;
   const metadata: Metadata = { [prefix + manifest]: pkg, [prefix + rootLock]: lock };
-  return { metadata, workspaces: [] as string[], sources, fingerprint: plan.digest };
+  return { metadata, workspaces: [] as string[], sources, fingerprint: full.plan.digest };
 }
 
 /** Shared by catalog, initial build, reopen and Keep. Only metadata goes into

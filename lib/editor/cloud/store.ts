@@ -65,13 +65,16 @@ export function cloudStore(db: Client, access: Access) {
     async create(built: Built, pin: CloudLink) {
       const designId = crypto.randomUUID();
       const doc = component.parse(built.doc);
-      await db.mutation(api.editorDesigns.create, { ...access, pin, designId, ...await packed({ ...built, doc }, { hand: {}, agent: {}, notes: [] }) });
-      return snapshot(designId, 1, doc);
+      const saved = await packed({ ...built, doc }, { hand: {}, agent: {}, notes: [] });
+      await db.mutation(api.editorDesigns.create, { ...access, pin, designId, ...saved });
+      return { ...snapshot(designId, 1, doc), initial: { page: saved.page, text: saved.packed, doc, revision: 1 } };
     },
     /** Puts a saved design on a fresh build of its component. Resolves nothing when an edit landed meanwhile. */
     async reopen({ designId, revision, hand, agent, notes }: DesignRecord, built: Built, pin: CloudLink) {
-      const done = await db.mutation(api.editorDesigns.reopen, { ...access, pin, designId, expected: revision, ...await packed(built, { hand, agent, notes }) });
-      return done ? snapshot(designId, revision + 1, built.doc) : undefined;
+      const saved = await packed(built, { hand, agent, notes });
+      const done = await db.mutation(api.editorDesigns.reopen, { ...access, pin, designId, expected: revision, ...saved });
+      return done ? { ...snapshot(designId, revision + 1, built.doc),
+        initial: { page: saved.page, text: saved.packed, doc: built.doc, revision: revision + 1 } } : undefined;
     },
     async page(designId: string, page?: string, at = 0): Promise<PagePiece & Partial<DesignSnapshot>> {
       const row = await db.query(api.editorDesigns.page, { ...access, designId, page, at });
@@ -79,10 +82,11 @@ export function cloudStore(db: Client, access: Access) {
       const { text, next } = row;
       return { ...snapshot(designId, row.revision, JSON.parse(row.state).doc), text, page: row.page, ...(next ? { next } : {}) };
     },
-    async keep(designId: string, revision: number, { html, ...change }: Change & { html: string }): Promise<Change & PagePiece> {
+    async keep(designId: string, revision: number, { html, ...change }: Change & { html: string }, whole = false): Promise<Change & PagePiece> {
       const page = crypto.randomUUID(), packed = await packedPage(html);
       await db.mutation(api.editorDesigns.keep, { ...access, designId, revision, page, packed, change: JSON.stringify(change) });
-      return { ...change, page, text: packed.slice(0, PIECE), ...(packed.length > PIECE ? { next: PIECE } : {}) };
+      return whole ? { ...change, page, text: packed }
+        : { ...change, page, text: packed.slice(0, PIECE), ...(packed.length > PIECE ? { next: PIECE } : {}) };
     },
     async draft(designId: string) {
       const row = await db.query(api.editorDesigns.draft, { ...access, designId });

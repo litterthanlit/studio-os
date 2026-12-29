@@ -3438,7 +3438,7 @@ export async function mount(root, host) {
   const view = createRoot(root);
   view.render(
     opened.html ? (
-      <CodeEditor host={host} opened={opened} root={root} />
+      <CodeEditor host={host} opened={opened} root={root} loadInspector={() => FullInspector} />
     ) : (
       <App
         host={host}

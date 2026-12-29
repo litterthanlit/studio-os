@@ -25,6 +25,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
   };
   let stops = 0;
   const installs: string[] = [];
+  let finished = 0;
   const times = { appMs: 0, toolsMs: 0, viteMs: 0, installWallMs: 0 };
   let firstInstall = 0;
   const sources: string[] = [];
@@ -34,6 +35,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
     async update({ networkPolicy }: { networkPolicy: string }) {
       assert.equal(networkPolicy, "deny-all");
       assert.deepEqual(installs, options?.framework === "vite" ? [project] : [home + "/studio", project]);
+      assert.equal(finished, installs.length, "Every install must finish before isolation and upload");
       this.networkPolicy = networkPolicy;
     },
     async writeFiles(files: { path: string; content: Buffer }[]) {
@@ -67,6 +69,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
         const start = performance.now();
         firstInstall ||= start;
         await execute("npm", installArgs, { cwd: local(cwd), timeout: 90_000 });
+        finished++;
         times[cwd === project ? "appMs" : "toolsMs"] = performance.now() - start;
         times.installWallMs = performance.now() - firstInstall;
       } else if (run[0] === "cp") {

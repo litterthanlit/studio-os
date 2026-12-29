@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { LoaderCircle, Component, Check, ChevronRight } from "lucide-react";
 import { chatHost, type SyncReply } from "@/lib/editor/chat";
 import { chatCodeHost, type ChatCodeHost } from "@/lib/editor/chat-code";
@@ -14,15 +14,17 @@ import styles from "./workshop.module.css";
 
 type Post = (input: object) => Promise<object>;
 /** `note` names the edits that no longer have a place in the code. */
-type Built = { designId: string; note?: string };
+type Built = { designId: string; note?: string; initial?: object };
 type Props = { projectId: string; post: Post };
+// The signed-in page can fetch this on demand. The single-file chat already includes it.
+const loadInspector = async () => (await import("@/prototypes/matter-editor/FullInspector")).FullInspector;
 const reason = (error: unknown) => error instanceof Error ? error.message : "Couldn’t open this component.";
 
 export function Status({ children }: { children: ReactNode }) {
   return <div className={styles.stage}><div className={styles.status} role="status">{children}</div></div>;
 }
 
-function Design({ projectId, designId, post, note }: Props & { designId: string; note?: string }) {
+function Design({ projectId, designId, post, note, initial }: Props & { designId: string; note?: string; initial: RefObject<object | undefined> }) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> }>();
   const [error, setError] = useState("");
@@ -37,22 +39,28 @@ function Design({ projectId, designId, post, note }: Props & { designId: string;
         ask: async () => false,
         tell() {},
       },
-    }), (tool, args) => call(tool === "app_load_design" ? "page" : "keep", args), { reviewOnly: true });
+    }), (tool, args) => {
+      if (tool === "app_load_design" && initial.current && !Object.keys(args).length) return Promise.resolve(initial.current);
+      return call(tool === "app_load_design" ? "page" : "keep", args);
+    }, { reviewOnly: true });
 
     void host.load().then(opened => {
-      if (!closed) setView({ host, opened: note ? { ...opened, note } : opened });
+      if (!closed) {
+        initial.current = undefined;
+        setView({ host, opened: note ? { ...opened, note } : opened });
+      }
     }).catch(err => {
       host.close();
       if (!closed) setError(reason(err));
     });
     return () => { closed = true; host.close(); };
-  }, [projectId, designId, post, note]);
+  }, [projectId, designId, post, note, initial]);
 
   if (error) return <Status>{error} <a href={"?projectId=" + encodeURIComponent(projectId)}>Choose a component</a></Status>;
   if (!view) return <Status>Opening your saved design…</Status>;
   return <div className={styles.editor} data-component-editor="">
     <div id="app" ref={setRoot}>
-      {root && <CodeEditor {...view} root={root} />}
+      {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} />}
     </div>
   </div>;
 }
@@ -69,11 +77,13 @@ export function Workshop({ query, post }: { query: string; post: Post }) {
   const params = new URLSearchParams(query);
   const projectId = params.get("projectId")!;
   const [{ designId, note }, open] = useState<{ designId: string | null; note?: string }>({ designId: params.get("designId") });
-  if (designId) return <Design {...{ projectId, designId, post, note }} />;
+  const initial = useRef<object | undefined>(undefined);
+  if (designId) return <Design {...{ projectId, designId, post, note, initial }} />;
   return <Chooser projectId={projectId} post={post} params={params} onBuilt={built => {
     // Replace the consent link so reload always returns to the saved design.
     window.history.replaceState(null, "", "/cloud/editor?" + new URLSearchParams({ projectId, designId: built.designId }));
-    open(built);
+    initial.current = built.initial;
+    open({ designId: built.designId, note: built.note });
   }} />;
 }
 

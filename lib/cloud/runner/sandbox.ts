@@ -296,8 +296,6 @@ export async function runIsolated(
         await session.writeFiles(await Promise.all(["package.json", "package-lock.json"].map(async name => ({
           path: tools + "/" + name, content: await readFile(join(base, name)),
         }))), { signal });
-        await run("npm", installArgs, tools);
-        await run("chmod", ["-R", "go-w,a+rX", tools]);
       } else if (!editor) {
         const trusted: { path: string; content: Buffer; mode?: number }[] = await toolchain();
         if (editing) trusted.push({
@@ -330,8 +328,18 @@ export async function runIsolated(
         );
       }
       await run("chown", ["-R", "studioapp", project], home, true);
-      if (runtime.kind !== "static")
-        await asApp(["npm", ...installArgs], false, runtime.kind === "component" && runtime.workspaces.length ? project : app);
+      if (runtime.kind !== "static") {
+        const install = () => asApp(["npm", ...installArgs], false, runtime.kind === "component" && runtime.workspaces.length ? project : app);
+        if (nextComponent) {
+          // Separate accounts, directories and lockfiles. Both jobs must finish
+          // before we revoke registry access, upload any source or stop the VM.
+          const [builder, client] = await Promise.allSettled([run("npm", installArgs, tools), install()]);
+          if (client.status === "rejected") throw client.reason;
+          reason = "Unable to install the offline component builder.";
+          if (builder.status === "rejected") throw builder.reason;
+          await run("chmod", ["-R", "go-w,a+rX", tools]);
+        } else await install();
+      }
       reason = "Could not confirm private sandbox isolation.";
       await session.update({ networkPolicy: "deny-all" }, { signal });
       if (session.networkPolicy !== "deny-all" || session.routes.length) throw new Error();

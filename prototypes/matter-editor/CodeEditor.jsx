@@ -47,7 +47,6 @@ import {
 } from "../../lib/editor/document";
 import { openFrame, shownIn, SILENT } from "../../lib/editor/frame";
 import { B, Slider, clamp, ic } from "./controls";
-import { FullInspector } from "./FullInspector.jsx";
 import { Segmented } from "./Segmented";
 import { changed, isUse, nodeOf, pick, scopesOf } from "./parts.mjs";
 import { useGlide, useSelectionGlide, useStable } from "./smooth.mjs";
@@ -69,7 +68,7 @@ const withActive = (doc, edits) => ({
 });
 
 /** The component itself, running in a page of its own. `line` is how the editor talks to it. */
-function Live({ html, shown, line, hear, width, height, title, inert, theme }) {
+function Live({ html, shown, line, hear, width, height, title, inert, theme, dragging }) {
   const frame = ref(null);
   const own = ref(null);
   const on = useStable({ hear: hear ?? (() => {}) });
@@ -88,7 +87,9 @@ function Live({ html, shown, line, hear, width, height, title, inert, theme }) {
       if (line?.current === live) line.current = null;
     };
   }, [html, line, on]);
-  effect(() => own.current?.show(shown, false), [shown, html]);
+  effect(() => {
+    if (!dragging) own.current?.show(shown, false);
+  }, [shown, html, dragging]);
   effect(() => {
     if (theme) own.current?.send({ type: "theme", theme });
   }, [theme, html]);
@@ -145,7 +146,7 @@ function Small({ html, shown, width, title, theme }) {
 
 const NONE = [];
 
-export function CodeEditor({ host, opened, root }) {
+export function CodeEditor({ host, opened, root, loadInspector }) {
   const rail = useRailResize({
     side: "right",
     storageKey: "matter-inspector-width",
@@ -182,7 +183,10 @@ export function CodeEditor({ host, opened, root }) {
   const [notice, announce] = state(opened.note ?? "");
   const [modal, show] = state("");
   const [full, setFull] = state(false);
-  const [scrubbing, setScrubbing] = state(false);
+  const [FullInspector, setInspector] = state(null);
+  const [loading, setLoading] = state(false);
+  const [inspectorFailed, setInspectorFailed] = state(false);
+  const scrubbing = ref(false);
   const [rounding, setRounding] = state(false);
   const [device, setDevice] = state(null);
   const [text, write] = state("");
@@ -237,16 +241,19 @@ export function CodeEditor({ host, opened, root }) {
 
   /* The document and its history */
 
+  const remember = (before) => {
+    past.current.push(before);
+    if (past.current.length > 80) past.current.shift();
+    future.current = [];
+  };
   const put = (next, how) => {
-    if (how === "drag") first.current ??= current.current;
-    else if (how === "add") {
-      past.current.push(current.current);
-      if (past.current.length > 80) past.current.shift();
-      future.current = [];
-    }
+    if (how === "drag") {
+      first.current ??= current.current;
+      // Send directly to the running frame. A React render mustn't queue a
+      // second, non-live draw behind it or turn transitions back on mid-drag.
+      line.current?.show(shownIn(next), true);
+    } else if (how === "add") remember(current.current);
     current.current = next;
-    // Before React hears of it, so the component keeps up with the hand.
-    line.current?.show(shownIn(next), how === "drag");
     save(next);
     if (how !== "drag") host.commit(next);
   };
@@ -255,19 +262,17 @@ export function CodeEditor({ host, opened, root }) {
     if (!first.current) return;
     const before = first.current;
     first.current = null;
-    if (!same(before, current.current)) {
-      past.current.push(before);
-      future.current = [];
+    // A gesture edits variants only. Don't sort and serialize every source part.
+    if (!same(before.variants, current.current.variants)) {
+      remember(before);
       host.commit(current.current);
     }
-    line.current?.show(shownIn(current.current), false);
     save({ ...current.current });
   };
   const cancel = () => {
     if (!first.current) return;
     current.current = first.current;
     first.current = null;
-    line.current?.show(shownIn(current.current), false);
     save(current.current);
   };
   const change = (ops, how = "add") => {
@@ -694,6 +699,19 @@ export function CodeEditor({ host, opened, root }) {
 
   /* The panel's few controls */
 
+  async function allProperties() {
+    if (FullInspector) return setFull(true);
+    setLoading(true);
+    try {
+      const inspector = await loadInspector();
+      setInspector(() => inspector);
+      setFull(true);
+    } catch {
+      setInspectorFailed(true);
+      note("Couldn’t load all properties. Try again.");
+    } finally { setLoading(false); }
+  }
+
   const look = seen && { ...seen.look, ...mine?.style, padding: { ...seen.look.padding, ...mine?.style.padding } };
   const sides = look ? Object.values(look.padding) : [];
   const words = part?.words && (seen?.text || mine?.text !== undefined);
@@ -854,7 +872,8 @@ export function CodeEditor({ host, opened, root }) {
               transform: "translateX(-50%) scale(" + G.factor + ")",
             }}
           >
-            <Live html={html} shown={shown} line={line} hear={hear} width={pageWidth} title={title} inert={edit} theme={scheme} />
+            <Live html={html} shown={shown} line={line} hear={hear} width={pageWidth}
+              dragging={!!first.current} height={first.current ? fit : undefined} title={title} inert={edit} theme={scheme} />
           </div>
           {!mobile && (
             <div
@@ -991,10 +1010,10 @@ export function CodeEditor({ host, opened, root }) {
                   key={variant.id + spot.part}
                   node={nodeOf(spot.part, part.name, seen.look, mine, words ? seen.text : "")}
                   zoom={G.factor}
-                  dragging={!!first.current && !scrubbing}
+                  dragging={!!first.current && !scrubbing.current}
                   onScrub={(on) => {
-                    setScrubbing(on);
-                    if (!on) host.commit(current.current);
+                    scrubbing.current = on;
+                    if (!on) finish();
                   }}
                   dark={dark}
                   forced={forced}
@@ -1004,7 +1023,7 @@ export function CodeEditor({ host, opened, root }) {
                     const ops = [];
                     if (Object.keys(set).length) ops.push({ op: "style", part: spot.part, set });
                     if (before.content?.text !== after.content?.text) ops.push({ op: "text", part: spot.part, text: after.content.text });
-                    if (ops.length) change(ops, firstEdit ? "add" : "quiet");
+                    if (ops.length) change(ops, scrubbing.current ? "drag" : firstEdit ? "add" : "quiet");
                   }}
                 />
               </>
@@ -1037,8 +1056,8 @@ export function CodeEditor({ host, opened, root }) {
                   {slide("opacity", "Opacity", Math.round((look.opacity ?? 1) * 100), 100, (v) => ({ opacity: v / 100 }))}
                 </div>
                 <div className="drill">
-                  <B i={SlidersHorizontal} size={16} onClick={() => setFull(true)}>
-                    All properties
+                  <B i={SlidersHorizontal} size={16} disabled={loading} onClick={allProperties}>
+                    {loading ? "Loading properties…" : inspectorFailed ? "Retry all properties" : "All properties"}
                     {ic(ChevronRight, 15)}
                   </B>
                 </div>

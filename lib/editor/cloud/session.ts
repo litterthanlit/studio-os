@@ -128,6 +128,18 @@ async function reopen(services: WorkshopServices, designId: string, link: CloudL
   throw new DesignError("The design is changing quickly. Try again.", 409);
 }
 
+// The owner endpoint can return the whole bounded page (at most 2.4 MB).
+// Pin every subsequent read to the first page ID. Chat keeps its smaller pieces.
+async function ownerPage(store: CloudDesignStore, designId: string, page?: string) {
+  const { next, ...first } = await store.page(designId, page);
+  for (let at = next; at !== undefined;) {
+    const piece = await store.page(designId, first.page, at);
+    first.text += piece.text;
+    at = piece.next;
+  }
+  return first;
+}
+
 async function keep(services: WorkshopServices, input: Extract<DesignRequest, {action: "keep"}>) {
   const { store } = services;
   const { designId, revision, lost } = input;
@@ -146,13 +158,13 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   const draft = await store.draft(designId);
   if (draft && draft.revision === revision && draft.change.id === change.id) {
     await current(services, link);
-    return { kept: draft.change, ...await store.page(designId, draft.page) };
+    return { kept: draft.change, ...await ownerPage(store, designId, draft.page) };
   }
   const paths = Object.keys(doc.source.files).map(file => pathIn(link.rootPath, file));
   const after = applyEdits(files, { rootPath: link.rootPath, paths }, change.edits);
   const { html } = await build(services, link, after, drawing(doc));
   // A concurrent edit or relink while Vite ran invalidates the save atomically.
-  const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html });
+  const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html }, true);
   return { kept, page, text, next };
 }
 
@@ -177,9 +189,13 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     if (saved && component.parse(saved.doc).source.commit === link.baseSha) return { designId: saved.designId };
     const wanted = { ...input.entry, ...(Object.keys(input.props).length ? { props: input.props } : {}) };
     const built = await build(services, link, files, wanted);
-    if (!before) return { designId: (await store.create(built, link)).designId };
-    const { note } = await reopen(services, before, link, built);
-    return { designId: before, ...(note ? { note } : {}) };
+    // Reuse the exact bytes just committed instead of fetching them again.
+    if (!before) {
+      const { designId, initial } = await store.create(built, link);
+      return { designId, initial };
+    }
+    const { note, initial } = await reopen(services, before, link, built);
+    return { designId: before, initial, ...(note ? { note } : {}) };
   }
   if (input.action === "page") {
     if (input.again) {
@@ -188,9 +204,10 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
       const link = await store.link();
       const built = await build(services, link, await services.source(link), drawing(component.parse(record.doc)));
-      const { note } = await reopen(services, input.designId, link, built);
-      return { ...await store.page(input.designId), ...(note ? { note } : {}) };
+      const { note, initial } = await reopen(services, input.designId, link, built);
+      return { ...initial, ...(note ? { note } : {}) };
     }
+    if (role === "owner" && !input.page && !input.at) return ownerPage(store, input.designId);
     return store.page(input.designId, input.page, input.at);
   }
   if (input.action === "find") {

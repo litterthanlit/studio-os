@@ -64,7 +64,9 @@ export function chatHost<Doc>(
   let asked = Date.now();
   let failures = 0;
   let closed = false;
-  let pressed = false;
+  const pointers = new Set<number>();
+  let resume: (() => void) | undefined;
+  let deferredTell = false;
   let status: ChatStatus = "saved";
   let seen = new Set(base ? kind.changes(base) : []);
   const remotes = new Set<(update: EditorRemote<Doc>) => void>();
@@ -79,7 +81,7 @@ export function chatHost<Doc>(
 
   function plan(delay?: number) {
     clearTimeout(timer);
-    if (closed || held || pressed) return;
+    if (closed || held || pointers.size) return;
     const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
     if (hidden && !pending()) return;
     const wait = failures ? Math.min(30_000, 1_000 * 2 ** failures) : Date.now() - asked < 120_000 ? ANSWER : Date.now() - awake < 600_000 ? EDITING : IDLE;
@@ -87,7 +89,7 @@ export function chatHost<Doc>(
   }
 
   function sync(): Promise<void> {
-    if (closed || held) return Promise.resolve();
+    if (closed || held || pointers.size) return Promise.resolve();
     return (running ??= round().finally(() => { running = undefined; plan(pending() ? 0 : undefined); }));
   }
 
@@ -109,9 +111,11 @@ export function chatHost<Doc>(
       if (change.length || failures > 1) setStatus("offline");
       return;
     }
+    // A reply already in flight can contain agent edits. Applying one calls
+    // finish() in the editor, so wait for the local gesture to finish first.
+    if (pointers.size && !closed) await new Promise<void>(done => { resume = done; });
+    if (closed || from !== starts) return;
     failures = 0;
-    // This answers for a document that is no longer the one on screen.
-    if (from !== starts) return;
     if (reply.doc === undefined || (sent && same(reply.doc, sent))) {
       revision = reply.revision;
       base = sent;
@@ -158,6 +162,7 @@ export function chatHost<Doc>(
     clearTimeout(telling);
     telling = setTimeout(() => {
       if (!base || closed) return;
+      if (pointers.size) { deferredTell = true; return; }
       const all = kind.changes(base);
       const fresh = all.filter((line) => !seen.has(line));
       const text = [
@@ -177,9 +182,20 @@ export function chatHost<Doc>(
   const onVisible = () => { if (document.visibilityState === "visible") { awake = asked = Date.now(); plan(0); } };
   const wake = () => { const away = Date.now() - awake; awake = Date.now(); if (away > 600_000) plan(0); };
   // Nothing is sent or received while a finger or button is down.
-  const press = () => { wake(); pressed = true; clearTimeout(timer); };
-  const lift = () => { if (pressed) { pressed = false; plan(pending() ? 0 : undefined); } };
-  const hover = (event: PointerEvent) => { if (!event.buttons) lift(); };
+  const press = (event: PointerEvent) => { pointers.add(event.pointerId); wake(); clearTimeout(timer); };
+  const lift = (event?: PointerEvent) => {
+    if (!pointers.size) return;
+    if (event) pointers.delete(event.pointerId);
+    else pointers.clear();
+    if (pointers.size) return;
+    // Run after pointerup and lostpointercapture have committed the final value.
+    if (resume) setTimeout(() => {
+      if (!pointers.size) { resume?.(); resume = undefined; }
+    }, 0);
+    if (deferredTell) { deferredTell = false; tell(); }
+    plan(pending() ? 0 : undefined);
+  };
+  const hover = (event: PointerEvent) => { if (!event.buttons) lift(event); };
   // Focus leaving the panel usually means someone is writing to their agent.
   const leave = () => { lift(); awake = asked = Date.now(); plan(); };
   const events: [string, (event: never) => void][] = [
@@ -189,7 +205,7 @@ export function chatHost<Doc>(
     document.addEventListener("visibilitychange", onVisible);
     for (const [name, on] of events) window.addEventListener(name, on as EventListener, true);
   }
-  plan();
+  if (start) plan();
 
   return {
     kind: "chat",
@@ -226,12 +242,13 @@ export function chatHost<Doc>(
       // Clicking around quickly should save once.
       plan(400);
     },
-    ask: (text) => { asked = Date.now(); return link.ask(text); },
+    ask: (text) => { asked = Date.now(); return pointers.size ? Promise.resolve(false) : link.ask(text); },
     async keep(doc) {
       mine = doc;
       await sync();
     },
     async settle(doc) {
+      if (pointers.size) throw new Error("Finish the drag before keeping.");
       mine = doc;
       // A save that is already on its way may not have this in it.
       for (let i = 0; i < 4 && (i === 0 || pending() || held); i++) await sync();
@@ -246,12 +263,15 @@ export function chatHost<Doc>(
       held = undefined;
       seen = new Set(kind.changes(base));
       tell();
+      plan();
     },
     mention(line) { mentioned = line; tell(); },
     saved: () => status === "offline" ? "Not saved yet. Studio keeps trying." : "Work is saved to your Studio project.",
     wake,
     close() {
       closed = true;
+      resume?.();
+      resume = undefined;
       clearTimeout(timer);
       clearTimeout(telling);
       if (typeof document === "undefined") return;

@@ -1,0 +1,50 @@
+/** Validate the full lock before minimizing a standalone Next client install. */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { prepareEditor } from "../../lib/cloud/runner/editor-plan";
+import { installArgs } from "../../lib/cloud/runner/plan";
+
+const prefix = "apps/demo/";
+const read = (file: string) => readFileSync("scripts/editor/fresh-next/" + file);
+const json = (value: unknown) => Buffer.from(JSON.stringify(value));
+const manifest = prefix + "package.json", lockfile = prefix + "package-lock.json";
+const pkg = JSON.parse(read("package.json").toString()), lock = JSON.parse(read("package-lock.json").toString());
+const files = {
+  [manifest]: json(pkg), [lockfile]: json(lock),
+  [prefix + "app/page.tsx"]: read("app/page.tsx"),
+  [prefix + "app/layout.tsx"]: read("app/layout.tsx.fixture"),
+  [prefix + "app/globals.css"]: read("app/globals.css"),
+  [prefix + "next.config.ts"]: read("next.config.ts"),
+};
+const plan = (more: Record<string, Buffer> = {}) => prepareEditor({ ...files, ...more }, "apps/demo");
+const packages = (extra = {}) => (plan(extra).metadata[lockfile] as typeof lock).packages;
+const chosen = packages();
+assert.equal(plan().install, "npm " + installArgs.join(" "));
+assert(installArgs.includes("--ignore-scripts"));
+assert.equal(plan().sources[lockfile], files[lockfile]);
+assert.equal(plan().sources[manifest], files[manifest]);
+assert(!chosen["node_modules/next"] && !chosen["node_modules/typescript"]);
+assert(chosen["node_modules/react-dom"] && chosen["node_modules/scheduler"]);
+assert(chosen["node_modules/@tailwindcss/oxide"] && chosen["node_modules/@tailwindcss/turbopack"]);
+for (const [path, entry] of Object.entries(chosen)) {
+  if (!path) continue;
+  const original = lock.packages[path];
+  assert.equal((entry as {integrity: string}).integrity, original.integrity);
+  assert.equal((entry as {resolved: string}).resolved, original.resolved);
+}
+const full = (extra: Record<string, Buffer>) => assert.equal(Object.keys(packages(extra)).length, Object.keys(lock.packages).length);
+for (const text of ['import dynamic from "next/dynamic"', 'import "./a"; import("next")', 'require("next")',
+  'export * from "typescript"', 'import { parse } from "parser"', "invalid source!"]) {
+  full({ [prefix + "lib.ts"]: Buffer.from(text) });
+}
+full({ [prefix + "postcss.config.js"]: Buffer.from("export default {}") });
+full({ [prefix + "app/card.css"]: Buffer.from('@plugin "daisyui"') });
+full({ [manifest]: json({ ...pkg, scripts: { ...pkg.scripts, predev: "node generate.mjs" } }), [prefix + "generate.mjs"]: Buffer.from("") });
+full({ [manifest]: json({ ...pkg, dependencies: { ...pkg.dependencies, lodash: "1.0.0" } }) });
+full({ [manifest]: json({ ...pkg, dependencies: { ...pkg.dependencies, next: "15.0.0" } }) });
+const changed = structuredClone(lock);
+changed.packages["node_modules/typescript"].integrity = "sha512-" + "A".repeat(86) + "==";
+assert.notEqual(plan({ [lockfile]: json(changed) }).pin, plan().pin, "Even omitted packages contribute to the consent pin");
+changed.packages["node_modules/typescript"].resolved = "https://example.invalid/typescript.tgz";
+assert.throws(() => plan({ [lockfile]: json(changed) }), /public npm tarballs/);
+console.log("PASS full Next lock validated, pinned client dependency closure, full install on uncertainty");

@@ -71,6 +71,8 @@ Shell type is Geist only. Titles are 20 to 24px at weight 500, body is 14px and 
 
 ## Editor (split)
 
+The planned look for editing real components is in [Editor look for UI work](docs/editor-look.md). It is not built yet. This section describes the current editor.
+
 The editor look is soft white floating containers with crisp 4px controls. Tokens live in `designTokens.editor` and the `--ed-*` CSS variables. They are declared on `:root`, `[data-theme="dark"]` and both `.editor-shell` themes, because the editor follows its own theme preference. Inside `.editor-shell`, the older variables (`--topbar-bg`, `--inspector-*`, `--surface-float-*`, `--text-*`) point at them, so panels that have no per-file edit still follow. Components use tokens, never per-component hex values. Shell pages never read them.
 
 | Token (TS) | CSS var | Light | Dark | Use |

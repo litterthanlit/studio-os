@@ -259,6 +259,13 @@ export function CodeEditor({ host, opened, root }) {
     line.current?.show(shownIn(current.current), false);
     save({ ...current.current });
   };
+  const cancel = () => {
+    if (!first.current) return;
+    current.current = first.current;
+    first.current = null;
+    line.current?.show(shownIn(current.current), false);
+    save(current.current);
+  };
   const change = (ops, how = "add") => {
     const { doc: next, refused } = applyOps(current.current, ops);
     if (refused.length) note(refused[0].why);
@@ -657,6 +664,7 @@ export function CodeEditor({ host, opened, root }) {
       value={value}
       change={(v) => adjust(set(v))}
       finish={finish}
+      cancel={cancel}
       {...more}
     />
   );
@@ -735,7 +743,7 @@ export function CodeEditor({ host, opened, root }) {
               <B i={Camera} onClick={() => open("saved")}>
                 Captures ({doc.captures.length})
               </B>
-              {host.approve && <B i={RotateCcw} disabled={!!busy} onClick={() => again().then((said) => note(said ?? "Opened the code as it is now"), (e) => note(e.message))}>
+              {!host.continueInStudio && <B i={RotateCcw} disabled={!!busy} onClick={() => again().then((said) => note(said ?? "Opened the code as it is now"), (e) => note(e.message))}>
                 Open the code again
               </B>}
               <B i={CircleHelp} onClick={() => open("help")}>
@@ -1155,7 +1163,7 @@ export function CodeEditor({ host, opened, root }) {
                 <p>{trouble}</p>
                 <div className="foot">
                   <B onClick={() => show("")}>{host.approve ? "Not now" : "Keep editing"}</B>
-                  {host.approve && <B className="ink" i={RotateCcw} disabled={!!busy} onClick={() => again().then((said) => said && note(said), (e) => note(e.message))}>
+                  {!host.continueInStudio && <B className="ink" i={RotateCcw} disabled={!!busy} onClick={() => again().then((said) => said && note(said), (e) => note(e.message))}>
                     Open it again
                   </B>}
                 </div>

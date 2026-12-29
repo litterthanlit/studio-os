@@ -65,6 +65,10 @@ async function main() {
     assert.deepEqual(actions, ["open"]);
     assert.ok((await call("open_design_editor", { component: { file, example: "export default 1" } })).isError);
     assert.ok((await call("open_design_editor", { component: { file: "../Checkout.jsx" } })).isError);
+    const values = await call("open_design_editor", { fresh: true, component: { file: "src/ConfidenceBadge.tsx", name: "ConfidenceBadge", props: { confidence: 0.85 } } });
+    const suggested = new URL((values.structuredContent as { sessionUrl: string }).sessionUrl).searchParams;
+    assert.deepEqual([suggested.get("props"), suggested.get("fresh")], ['{"confidence":0.85}', "1"]);
+    assert.ok((await call("open_design_editor", { component: { file, name, props: { text: "x".repeat(2000) } } })).isError);
     await request.context.close();
 
     // Simulate the signed-in owner completing the approved build in Studio. The fixture is local and trusted.
@@ -104,6 +108,19 @@ async function main() {
     assert.match(JSON.stringify((await call("read_open_design", { designId })).content), /30px/);
     assert.deepEqual([chat.errors, chat.requests], [[], []]);
     await chat.context.close();
+
+    // The first load fails. Asking for the same design again brings it back in the same view.
+    let broken = true;
+    const flaky = await openChat(browser, { html: studio.html, call: async (name, args) => {
+      if (broken && name === "app_load_design") return { isError: true, content: [{ type: "text", text: "Studio is busy." }] };
+      return call(name, args);
+    } }, { width: 1440, height: 900, panel: true });
+    await flaky.open({ designId });
+    await flaky.view.getByRole("heading", { name: "Continue in Studio" }).waitFor();
+    broken = false;
+    await flaky.open({ designId });
+    await flaky.view.frameLocator(".object iframe").getByText("Your order", { exact: true }).waitFor();
+    await flaky.context.close();
 
     // A fresh panel restores the same design and hand edits without another build or local state.
     const phone = await openChat(browser, studio, { width: 390, height: 844, panel: true });

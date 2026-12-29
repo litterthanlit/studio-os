@@ -28,6 +28,13 @@ const input: EditorBuildInput = {
   rootPath, wanted: { file }, repo: "owner/shop", commit: "a".repeat(40),
 };
 
+// Asks for a value, as most real components do.
+const badge = "src/ConfidenceBadge.tsx";
+input.files[rootPath + "/" + badge] = Buffer.from(`import { step } from "./made.js";
+export function ConfidenceBadge({ confidence }: { confidence: number }) {
+  return <span className="confidence-badge" style={{ fontSize: 11 }}>{step}{Math.round(confidence * 100)}%</span>;
+}
+`);
 type Fault = "port" | "network" | "cancel" | "failure" | "large" | "wrong-source" | "wrong-part" | "shutdown";
 
 // Only locally checked-in fixture code runs. Use the actual Next build helper
@@ -40,7 +47,7 @@ async function proof() {
   symlinkSync(resolve("node_modules"), join(app, "node_modules"), "dir");
   let raw: Buffer | undefined;
   try {
-    const run = async (fault?: Fault, files = input.files) => {
+    const run = async (fault?: Fault, files = input.files, wanted = input.wanted) => {
       const controller = new AbortController();
       let stops = 0, installs = 0, builds = 0;
       const session = {
@@ -77,7 +84,11 @@ async function proof() {
             assert(args.includes("--ignore-scripts"));
             installs++;
           }
-          if (args.includes("node")) {
+          if (args.includes("prepare.mjs")) {
+            assert.equal(this.networkPolicy, "deny-all");
+            assert.equal(builds, 0, "The app prepares its files before the component is built");
+            execFileSync(process.execPath, ["prepare.mjs"], { cwd: app, env: { PATH: process.env.PATH, NODE_ENV: "production" } });
+          } else if (args.includes("node")) {
             assert.equal(cmd, "runuser");
             assert.deepEqual(args.slice(0, 5), ["-u", "studioapp", "--", "env", "-i"]);
             assert.equal(this.networkPolicy, "deny-all");
@@ -98,11 +109,12 @@ async function proof() {
           const reply = JSON.parse(raw.toString());
           if (fault === "wrong-source") reply.doc.source.files[file] = "0".repeat(64);
           if (fault === "wrong-part") reply.doc.parts.fake = { file };
+          reply.doc.source.drawn = { props: { confidence: 0 }, example: "forged" };
           reply.doc.variants[0].edits.forged = { style: { padding: 88 } };
           return Readable.from([Buffer.from(JSON.stringify(reply))]);
         },
       };
-      const built = buildHostedComponent({ ...input, files, signal: controller.signal }, async options => {
+      const built = buildHostedComponent({ ...input, files, wanted, signal: controller.signal }, async options => {
         assert.equal(options.persistent, false);
         assert.deepEqual(options.ports, []);
         assert.deepEqual(options.networkPolicy, { allow: ["registry.npmjs.org"] });
@@ -127,6 +139,10 @@ async function proof() {
     for (const wanted of [{ file: "../../other/Checkout.jsx" }, { file, example: "test" }, { file, name: "Missing" }])
       await assert.rejects(buildHostedComponent({ ...input, wanted }, none));
     await assert.rejects(buildHostedComponent({ ...input, files: { ...input.files, [rootPath + "/package-lock.json"]: Buffer.from("{}") } }, none));
+    const next = JSON.parse(input.files[rootPath + "/package.json"].toString());
+    await assert.rejects(buildHostedComponent({ ...input, files: { ...input.files,
+      [rootPath + "/package.json"]: Buffer.from(JSON.stringify({ ...next, scripts: { dev: "next dev" } })) } }, none),
+      (e: Error) => !/drawing/.test(e.message));
     assert.equal(creates, 0);
 
     const opened = await run();
@@ -135,6 +151,11 @@ async function proof() {
     assert.equal(opened.doc.source.commit, input.commit);
     assert.equal(opened.doc.source.root, rootPath);
     assert.equal(opened.doc.source.entry.file, file);
+    assert.equal(opened.doc.source.drawn, undefined, "What the sandbox says it drew is never stored");
+    const prepared = { ...input.files, [rootPath + "/prepare.mjs"]: Buffer.from('import { writeFileSync } from "node:fs"; writeFileSync("src/made.js", "export const step = \\"≈ \\";");'),
+      [rootPath + "/package.json"]: Buffer.from(JSON.stringify({ ...next, scripts: { ...next.scripts, predev: "node prepare.mjs" } })) };
+    const filled = await run(undefined, prepared, { file: badge, name: "ConfidenceBadge", props: { confidence: 0.85 } });
+    assert.deepEqual(filled?.doc.source.drawn, { props: { confidence: 0.85 } });
     for (const fault of ["port", "network", "cancel", "failure", "large", "wrong-source", "wrong-part", "shutdown"] as const)
       await run(fault);
     const browser = await launchBrowser();
@@ -148,6 +169,9 @@ async function proof() {
       await page.goto("https://studio.invalid/");
       await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, opened.html);
       const frame = page.frameLocator("iframe");
+      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, filled!.html);
+      assert.equal(await frame.locator(".confidence-badge").innerText({ timeout: 5000 }), "≈ 85%");
+      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, opened.html);
       const button = frame.locator("#place-order");
       const id = await button.getAttribute("data-studio-part", { timeout: 5000 });
       assert(id && opened.doc.parts[id].file === file);

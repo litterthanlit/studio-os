@@ -11,6 +11,7 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@react-pdf/renderer"],
   // Vercel runs glibc Linux; sharp's musl (Alpine) binaries are dead weight in every function using sharp.
   outputFileTracingIncludes: {
+    "/cloud/editor": ["./prototypes/matter-editor/*.css"],
     "/api/cloud/editor": ["./build/editor-runner.mjs"],
     "/api/cloud": ["./lib/cloud/runner/capture.mjs", "./lib/cloud/runner/tools/*", "./lib/cloud/layout-live/extract.mjs", "./packages/instrument/src/page/runtime.ts", "./packages/instrument/src/page/still.ts"],
   },

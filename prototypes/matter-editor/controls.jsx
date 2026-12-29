@@ -1,5 +1,5 @@
 // The buttons and sliders both editors are made of.
-import { useState as state } from "react";
+import { useRef as ref, useState as state } from "react";
 import { labels, unit } from "./model.mjs";
 
 export const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
@@ -28,13 +28,28 @@ export function B({ i: I, children, label, className = "", size = 17, ...rest })
     </button>
   );
 }
-export function Slider({ id, label, min, max, value, change, finish, mixed }) {
+/** "40", "40px" and "40 px" are all 40. Anything else is not a number for this control. */
+const typed = (text, suffix) => {
+  const [, digits, tail] = /^\s*(-?\d*\.?\d+)\s*(\D*?)\s*$/.exec(text) ?? [];
+  return digits && (!tail || tail.toLowerCase() === suffix) ? Math.round(+digits) : undefined;
+};
+export function Slider({ id, label, min, max, value, change, finish, cancel, mixed }) {
   const [typing, setTyping] = state(null);
-  const commit = (str) => {
-    if (str !== "" && Number.isFinite(+str)) {
-      change(clamp(Math.round(+str), min, max));
-      finish();
-    }
+  const start = ref("");
+  const undo = ref(false);
+  const suffix = unit(id);
+  const type = (text) => {
+    setTyping(text);
+    if (mixed) return;
+    // Until it is a number this control can show, such as the 4 of 40, the part looks as it did.
+    const next = typed(text, suffix);
+    if (text !== start.current && next >= min && next <= max) change(next);
+    else cancel();
+  };
+  const leave = () => {
+    const next = typing === null || typing === start.current ? undefined : typed(typing, suffix);
+    if (next !== undefined) change(clamp(next, min, max));
+    finish();
     setTyping(null);
   };
   return (
@@ -60,28 +75,38 @@ export function Slider({ id, label, min, max, value, change, finish, mixed }) {
           value={typing ?? (mixed ? "–" : value)}
           title={mixed ? "Mixed. Type a number to set every side." : undefined}
           onFocus={(e) => {
-            setTyping(String(value));
+            // Mixed starts empty, so typing the first side's own number still sets them all.
+            start.current = mixed ? "" : String(value);
+            setTyping(start.current);
             e.target.select();
           }}
-          onBlur={(e) => commit(e.target.value)}
-          onChange={(e) => setTyping(e.target.value)}
+          onBlur={() => {
+            if (undo.current) setTyping(null);
+            else leave();
+            undo.current = false;
+          }}
+          onChange={(e) => type(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") e.target.blur();
             if (e.key === "ArrowUp" || e.key === "ArrowDown") {
               e.preventDefault();
               const by = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 4 : 1);
-              const next = clamp((Number(typing) || value) + by, min, max);
-              setTyping(String(next));
+              const next = clamp((typed(typing ?? "", suffix) ?? value) + by, min, max);
+              start.current = String(next);
+              setTyping(start.current);
               change(next);
               finish();
             }
             if (e.key === "Escape") {
-              e.target.value = value;
+              // Only the number goes back. The part stays selected.
+              e.stopPropagation();
+              cancel();
+              undo.current = true;
               e.target.blur();
             }
           }}
         />
-        <span>{unit(id)}</span>
+        <span>{suffix}</span>
       </div>
     </div>
   );

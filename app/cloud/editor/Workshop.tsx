@@ -9,6 +9,7 @@ import type { EditorDoc } from "@/lib/editor/document";
 import type { EditorLoad } from "@/lib/editor/host";
 import type { Candidate, Catalog } from "@/lib/editor/cloud/session";
 import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
+import { Values, readValues, type Given } from "./Values";
 import styles from "./workshop.module.css";
 
 type Post = (input: object) => Promise<object>;
@@ -54,6 +55,14 @@ function Design({ projectId, designId, post }: Props & { designId: string }) {
   </div>;
 }
 
+/** The values in an agent's link. The owner sees them, and can change them, before anything runs. */
+function suggested(text: string | null): Given {
+  try {
+    const it: unknown = JSON.parse(text ?? "{}");
+    return it && typeof it === "object" && !Array.isArray(it) ? it as Given : {};
+  } catch { return {}; }
+}
+
 export function Workshop({ query, post }: { query: string; post: Post }) {
   const params = new URLSearchParams(query);
   const projectId = params.get("projectId")!;
@@ -69,6 +78,8 @@ export function Workshop({ query, post }: { query: string; post: Post }) {
 function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSearchParams; onBuilt(id: string): void }) {
   const file = params.get("file");
   const name = params.get("name");
+  const [given] = useState(() => suggested(params.get("props")));
+  const givenTo = (it: Candidate) => it.file === file && (!name || name === it.name) ? given : {};
   const [words, search] = useState(params.get("words") ?? file ?? "");
   const [catalog, show] = useState<Catalog>();
   const [selected, choose] = useState<Candidate>();
@@ -94,13 +105,14 @@ function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSear
     return () => controller.abort();
   }, [find, initial]);
 
-  async function run() {
+  async function run(form: HTMLFormElement) {
     if (!selected || busy) return;
     wait("build");
     report("");
     try {
-      const { pin, ...entry } = selected;
-      const result = await post({ action: "build", projectId, pin, entry }) as {designId: string};
+      const { pin, file, name, props } = selected;
+      const result = await post({ action: "build", projectId, pin, entry: { file, name },
+        props: readValues(form, props, givenTo(selected)), ...(params.has("fresh") ? { fresh: true } : {}) }) as {designId: string};
       onBuilt(result.designId);
     } catch (e) { report(reason(e)); wait(null); }
   }
@@ -110,7 +122,7 @@ function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSear
       <header><Component size={18} aria-hidden /> Studio OS</header>
       <h1 id="component-title">Open a component</h1>
       {catalog && <p className={styles.repo}>{catalog.repo}{catalog.root && " / " + catalog.root} · {catalog.commit.slice(0, 8)}</p>}
-      <form onSubmit={event => {
+      <form className={styles.search} onSubmit={event => {
         event.preventDefault();
         if (busy) return;
         report("");
@@ -133,15 +145,16 @@ function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSear
             </button>)}
           </div>}
         {catalog.more && <p>Showing the first 60. Search to narrow the list.</p>}
-        {selected && <>
+        {selected && <form key={selected.pin} className={styles.chosen} onSubmit={event => { event.preventDefault(); void run(event.currentTarget); }}>
+          <Values props={selected.props} given={givenTo(selected)} disabled={!!busy} />
           <p>Studio runs this app in an isolated sandbox. Agents with access to this project can see the running component, its bundled code and your edits.</p>
           <details><summary>What runs</summary><code>{catalog.install}</code>
             <p>Studio turns off network access before adding the app files and running Vite. Keep rebuilds a copy for review. Your repository stays unchanged.</p>
           </details>
-          <button type="button" className={styles.run} disabled={!!busy} onClick={run}>
+          <button className={styles.run} disabled={!!busy}>
             {busy === "build" ? <><LoaderCircle size={16} /> Building your component…</> : "Run & share in Studio"}
           </button>
-        </>}
+        </form>}
       </>}
       {error && <p role="alert">{error}</p>}
     </section>

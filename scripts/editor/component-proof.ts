@@ -97,6 +97,18 @@ async function round(browser: Browser) {
     await until("the running component follows the hand", async () => await css("h1", "font-size") === "30px");
     const text = await heard(/Selected: “Team” \(part src\/Team\.tsx#Team\.h1\.1\).*since your last edit:\n- “Team”, font-size: 30px/);
 
+    // Typing shows at once. The unit is welcome, nonsense changes nothing, and Escape goes back.
+    const size = view.getByLabel("Type size value", { exact: true });
+    for (const [text, px] of [["3", "30px"], ["36", "36px"], ["36 px", "36px"], ["36em", "30px"], ["33px", "33px"]]) {
+      await size.fill(text);
+      await until(`“${text}” shows as ${px}`, async () => await css("h1", "font-size") === px);
+    }
+    await page.keyboard.press("Escape");
+    await until("Escape puts it back", async () => await css("h1", "font-size") === "30px" && await size.inputValue() === "30");
+    await size.fill("34px");
+    await page.keyboard.press("Tab");
+    await until("leaving the field keeps it", async () => await css("h1", "font-size") === "34px" && await size.inputValue() === "34");
+
     // The agent answers with something of its own, and with one thing the person has just set.
     await view.getByLabel("Type size value", { exact: true }).fill("28");
     await page.keyboard.press("Enter");

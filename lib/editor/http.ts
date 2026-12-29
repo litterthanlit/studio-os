@@ -12,6 +12,7 @@ import { readGuardedJson } from "@/lib/security/api-guard";
 import { DesignError, designRequest, designSession } from "./session";
 
 const headers = { "Cache-Control": "private, no-store" };
+const firstFrame = (error: unknown) => (error instanceof Error && /^\s+at .*$/m.exec(error.stack ?? "")?.[0].trim()) || "";
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status, headers });
 
 export { designStore };
@@ -71,7 +72,10 @@ export async function editorRoute(req: NextRequest, runner?: Runner) {
       case "UNAUTHORIZED":
       case "FORBIDDEN": return fail("Access to this project was revoked.", 403);
       case "DESIGN_LIMIT": return fail("There’s no room for more in this project. Open an existing design.", 413);
+      case "SAMPLE_DESIGN": return fail("That design is the sample screen. This Studio opens your project’s own components.", 409);
       default:
+        // Enough to find the failure. A message can hold source text, a command or a token.
+        console.error("[editor] unexpected", error instanceof Error ? error.name : typeof error, getConvexErrorCode(error) ?? (error as { code?: unknown } | null)?.code ?? "", firstFrame(error));
         return fail("Couldn’t save or open the design. Try again.", 500);
     }
   }

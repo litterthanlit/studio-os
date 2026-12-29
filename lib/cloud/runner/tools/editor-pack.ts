@@ -19,8 +19,8 @@ export async function buildEditorRunner(root: string) {
         import { openComponent } from "./lib/editor/source/open";
         import { readFile, writeFile } from "node:fs/promises";
         const [request, result] = process.argv.slice(2);
-        const { file, name } = JSON.parse(await readFile(request, "utf8"));
-        const built = await openComponent({ folder: process.cwd(), file, name }, ${JSON.stringify(runtime)});
+        const { file, name, props } = JSON.parse(await readFile(request, "utf8"));
+        const built = await openComponent({ folder: process.cwd(), file, name, props }, ${JSON.stringify(runtime)});
         await writeFile(result, JSON.stringify(built));
       `,
     },

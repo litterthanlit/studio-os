@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { testStore } from "../cloud/test-store";
 import { cloudStore, designStore } from "../../lib/editor/cloud/store";
 import { newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
-import { designSession } from "../../lib/editor/session";
+import { designSession, refreshed } from "../../lib/editor/session";
 import { unpack, PIECE } from "../../lib/editor/workshop";
 import type { Change } from "../../lib/editor/source/change";
 import { diff } from "../../lib/editor/patch";
@@ -59,6 +59,15 @@ async function proof() {
   const forged = structuredClone(record);
   (forged.doc as unknown as EditorDoc).source.root = "other";
   await assert.rejects(agent().write({ ...forged, revision: 2 }, 1), /LINK_CHANGED/);
+  // The same component with other values is another design. Without values, the latest of either will do.
+  const drawnWith = (props: Record<string, unknown>) => ({ ...built, doc: { ...doc, source: { ...doc.source, drawn: { props } } } });
+  const { designId: filled } = await owner().create(drawnWith({ tone: "calm", at: { x: 1, y: 2 } }), pin);
+  assert.equal(await agent().latest({ ...entry, props: { at: { y: 2, x: 1 }, tone: "calm" } }), filled);
+  assert.equal(await agent().latest({ ...entry, props: { tone: "loud" } }), undefined);
+  assert.equal(await agent().latest({ ...entry, props: {} }), designId);
+  assert.equal(await agent().latest(entry), filled);
+  const { designId: money } = await designSession(sample, { projectId, action: "open", fresh: true }) as { designId: string };
+  await assert.rejects(owner().read(money), /SAMPLE_DESIGN/);
   console.log("PASS a new server resumes the named export, document and compressed page under the same owner and pin");
 
   const draft: Change = { ok: true, id: "c".repeat(64), edits: [{ path: "client/" + file, find: "a", replace: "b" }],
@@ -103,11 +112,30 @@ async function proof() {
   });
   assert.equal(await agent().latest(), undefined);
   await assert.rejects(owner().start(await owner().link()), /START_LIMIT/);
-  await assert.rejects(owner().page(designId, first.page, PIECE), /LINK_CHANGED/);
   await assert.rejects(agent().read(designId), /LINK_CHANGED/);
+  await assert.rejects(agent().page(designId, first.page, PIECE), /LINK_CHANGED/);
+  assert.equal((await owner().page(designId, first.page, PIECE)).text, pieces[1], "The owner still sees the page and their edits");
   await assert.rejects(owner().create(built, pin), /LINK_CHANGED/);
   await assert.rejects(owner().create(built, await owner().link()), /LINK_CHANGED/);
   await assert.rejects(owner().keep(designId, 3, changed), /LINK_CHANGED/);
+
+  const moved = await owner().link();
+  const newer = { doc: { ...doc, source: { ...doc.source, commit: moved.baseSha } }, html: "<p>Newer</p>" };
+  const mine = (await owner().read(designId))!;
+  await assert.rejects(agent().reopen(mine, newer, moved), /FORBIDDEN/);
+  await assert.rejects(owner().reopen(mine, built, pin), /LINK_CHANGED/);
+  await assert.rejects(owner().reopen(mine, { ...newer, doc: { ...newer.doc, source: { ...newer.doc.source, entry: { file, name: "Other" } } } }, moved), /FORBIDDEN/);
+  assert.equal(await owner().reopen({ ...mine, revision: 2 }, newer, moved), undefined, "An edit that landed meanwhile isn't overwritten");
+  assert.deepEqual(await owner().read(designId), mine);
+  const { doc: carried } = refreshed(mine, newer.doc);
+  assert.equal((await owner().reopen(mine, { ...newer, doc: carried }, moved))?.revision, 4);
+  const back = (await agent().read(designId))!;
+  assert.deepEqual((back.doc as unknown as EditorDoc).variants[0].edits.notice.style, { gap: 8, fontSize: 20 });
+  assert.deepEqual([back.hand, back.agent], [mine.hand, mine.agent]);
+  assert.equal(await unpack([(await agent().page(designId)).text]), newer.html);
+  await assert.rejects(owner().page(designId, first.page, PIECE), /DESIGN_MISSING/);
+  assert.equal(await agent().latest(), designId);
+  console.log("PASS the owner puts saved edits on the new commit, once, and the agent sees it only after that");
   console.log("PASS revoked installation, moved commit and exhausted shared Play quota all fail closed");
 }
 

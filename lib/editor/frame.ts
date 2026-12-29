@@ -20,6 +20,19 @@ export const shownIn = (doc: EditorDoc): Shown[] =>
 
 export const SILENT = "Your component didn’t start here. This app may block it, or its code may be waiting for something.";
 
+/**
+ * A sandboxed page can still send itself to another address, with whatever it knows in the link. Its own policy
+ * can't stop that, only the page around it can. A page written into the frame, as ours is, still opens.
+ */
+function keepFramesHere() {
+  if (document.head.querySelector("meta[data-studio-frames]")) return;
+  const rule = document.createElement("meta");
+  rule.httpEquiv = "Content-Security-Policy";
+  rule.content = "frame-src 'none'";
+  rule.dataset.studioFrames = "";
+  document.head.append(rule);
+}
+
 /** Runs the page in `frame` on an origin of its own. It can run its scripts and nothing else. */
 export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message: FromPage) => void): Live {
   const channel = new MessageChannel();
@@ -68,6 +81,7 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
     frame.contentWindow!.postMessage({ studio: "edit" }, "*", [channel.port2]);
   };
   window.addEventListener("message", greet);
+  keepFramesHere();
   frame.setAttribute("sandbox", "allow-scripts");
   frame.referrerPolicy = "no-referrer";
   frame.srcdoc = html;

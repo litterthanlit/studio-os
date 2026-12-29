@@ -61,7 +61,8 @@ app.ontoolresult = (result) => {
     return;
   }
   if (!opened?.designId || !opened.projectId) return;
-  if (view.opened?.designId === opened.designId) return;
+  // After a failure, asking for the same design again is how a person gets it back.
+  if (view.opened?.designId === opened.designId && !view.error) return;
   view.host?.close();
   const target = { projectId: opened.projectId, designId: opened.designId };
   const call = async (name: string, args: Record<string, unknown>) => {

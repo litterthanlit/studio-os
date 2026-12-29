@@ -13,3 +13,7 @@ export async function listen() {
 
 export const callsOut = (port: number) =>
   `try{const p=new (window.RTCPeerConnection||window.webkitRTCPeerConnection)({iceServers:[{urls:"stun:127.0.0.1:${port}"}]});p.createDataChannel("x");p.createOffer().then(o=>p.setLocalDescription(o))}catch{}`;
+
+/** Starts the page's own module again, alone, in a frame inside the page. */
+export const CLONE =
+  "if(document.title!=='inner'){const f=document.createElement('iframe');f.srcdoc='<title>inner</title><script type=module>'+document.querySelector('script[type=module]').textContent+'<'+'/script>';document.body.append(f)}";

@@ -103,6 +103,13 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // A component runs here in a page written into its frame. Nothing may take that frame to another address.
+        source: "/cloud/editor",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'; frame-src 'none'" },
+        ],
+      },
+      {
         source: "/embed/:path*",
         headers: [
           { key: "Content-Security-Policy", value: `frame-ancestors ${embedFrameAncestors}` },

@@ -7,8 +7,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { hostedRequest, hostedSession } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
-import { lockPage } from "../../lib/editor/lock";
-import { openComponent } from "../../lib/editor/source/open";
+import { writePage } from "../../lib/editor/lock";
+import { openParts } from "../../lib/editor/source/open";
 import { testStore } from "../cloud/test-store";
 import { launchBrowser, openChat } from "./browser";
 
@@ -74,11 +74,12 @@ async function main() {
 
     // Simulate the signed-in owner completing the approved build in Studio. The fixture is local and trusted.
     const pin = await owner.link();
-    const built = await openComponent({ folder: resolve("scripts/fixtures/editor/plain"), file, name,
+    const { doc: drawn, page: parts } = await openParts({ folder: resolve("scripts/fixtures/editor/plain"), file, name,
       repo: pin.repoKey, commit: pin.baseSha, root: pin.rootPath });
     // Include a local font so the page exceeds a single MCP reply even with aggressive compression.
     const font = readFileSync("prototypes/matter-editor/geist.woff2").toString("base64");
-    built.html = built.html.replace("</head>", `<style>@font-face{font-family:Fixture;src:url(data:font/woff2;base64,${font})}</style></head>`);
+    parts.styles.push(`@font-face{font-family:Fixture;src:url(data:font/woff2;base64,${font})}`);
+    const built = { doc: drawn, html: writePage(parts) };
     // A large class map and the first page piece would exceed the chat's response limit together.
     for (let i = 0; i < 1600; i++) built.doc.source.look.classes["fixture-" + i] = { base: ["padding"] };
     const { designId } = await owner.create(built, pin);
@@ -151,7 +152,7 @@ async function main() {
     const mine = (await owner.read(designId))!;
     const doc = { ...(mine.doc as unknown as typeof built.doc) };
     doc.source = { ...doc.source, commit: lastSyncedRef };
-    const newer = lockPage(built.html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, "").replaceAll("Your order", "Your basket"));
+    const newer = writePage({ ...parts, main: parts.main.replaceAll("Your order", "Your basket") });
     let arrive = () => {};
     slow = new Promise<void>((done) => { arrive = done; });
     assert.ok(await owner.reopen(mine, { doc, html: newer }, await owner.link()));

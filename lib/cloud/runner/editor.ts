@@ -4,7 +4,7 @@ import { z } from "zod";
 import { newDoc, type Part } from "../../editor/document";
 import { componentsIn } from "../../editor/source/exports";
 import { readFile as readParts } from "../../editor/source/read";
-import { lockPage } from "../../editor/lock";
+import { writePage, type PageParts } from "../../editor/lock";
 import type { Built, Wanted } from "../../editor/workshop";
 import { CloudError, editable } from "../edits";
 import { KEY_FILE } from "../../repo/repo-file-filter";
@@ -22,7 +22,7 @@ export type EditorBuildInput = {
 
 const properties = z.array(z.string().max(128)).max(256).optional();
 const result = z.object({
-  html: z.string().min(1),
+  page: z.object({ html: z.string(), body: z.string(), styles: z.array(z.string()), runtime: z.string(), scripts: z.array(z.string()).max(64), main: z.string().min(1) }),
   doc: z.object({
     source: z.object({
       entry: z.object({ file: z.string(), name: z.string() }),
@@ -39,8 +39,8 @@ const result = z.object({
 
 function checked(input: EditorBuildInput, entry: { file: string; name: string }, raw: unknown, props?: Wanted["props"]): Built {
   const { repo, commit, rootPath: root, files } = input;
-  const { html, doc } = result.parse(raw);
-  if (Buffer.byteLength(html) > 5_500_000 || Buffer.byteLength(JSON.stringify(doc)) > 250_000)
+  const { page, doc } = result.parse(raw);
+  if (Buffer.byteLength(JSON.stringify(page)) > 5_500_000 || Buffer.byteLength(JSON.stringify(doc)) > 250_000)
     throw new CloudError("Choose a smaller component to open.", 413);
   const mismatch = () => new CloudError("The component doesn't match its pinned source. Reopen it from the project.", 409);
   const source = doc.source;
@@ -74,9 +74,17 @@ function checked(input: EditorBuildInput, entry: { file: string; name: string },
     throw new CloudError("Choose a smaller component to open.", 413);
   return {
     doc: design,
-    // The app can replace the build process and every byte of its answer, so the page is locked again out here.
-    html: lockPage(html),
+    // The app can replace the build process and every byte of its answer, so its page is written out here.
+    html: safePage(page),
   };
+}
+
+function safePage(page: PageParts) {
+  try {
+    return writePage(page);
+  } catch (error) {
+    throw new CloudError((error as Error).message, 422);
+  }
 }
 
 /** A fresh offline VM for each owner-authorized build, including the rebuild at Keep.

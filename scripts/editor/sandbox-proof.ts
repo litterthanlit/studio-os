@@ -11,7 +11,8 @@ import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { applyOps } from "../../lib/editor/document";
 import { changeFor } from "../../lib/editor/source/write";
 import { launchBrowser } from "../cloud/runner/browser";
-import { callsOut, listen } from "./outside";
+import type { PageParts } from "../../lib/editor/lock";
+import { callsOut, CLONE, listen } from "./outside";
 
 const fixture = "scripts/cloud/runner/vite";
 const file = "src/Checkout.jsx";
@@ -46,7 +47,7 @@ async function proof() {
   const app = join(temp, "project", rootPath);
   mkdirSync(app, { recursive: true });
   symlinkSync(resolve("node_modules"), join(app, "node_modules"), "dir");
-  let raw: Buffer | undefined, planted = "";
+  let raw: Buffer | undefined, planted: ((page: PageParts) => void) | undefined;
   try {
     const run = async (fault?: Fault, files = input.files, wanted = input.wanted) => {
       const controller = new AbortController();
@@ -111,7 +112,8 @@ async function proof() {
           if (fault === "wrong-source") reply.doc.source.files[file] = "0".repeat(64);
           if (fault === "wrong-part") reply.doc.parts.fake = { file };
           reply.doc.source.drawn = { props: { confidence: 0 }, example: "forged" };
-          reply.html = reply.html.replace('<div id="root">', () => planted + '<div id="root">');
+          reply.html = "<script>forged</script>";
+          planted?.(reply.page);
           reply.doc.variants[0].edits.forged = { style: { padding: 88 } };
           return Readable.from([Buffer.from(JSON.stringify(reply))]);
         },
@@ -148,11 +150,17 @@ async function proof() {
     assert.equal(creates, 0);
 
     const outside = await listen();
-    // A build that has been taken over answers with a page of its own.
-    const hidden = callsOut(outside.port).replaceAll('"', "&quot;");
-    planted = `<iframe srcdoc="<script >${hidden}</script >"></iframe><iframe srcdoc='<script>${hidden}</script>'></iframe><script>${callsOut(outside.port)}</script>`;
+    // A build that has been taken over answers with whatever it likes. See lock-proof.ts for each way out on its own.
+    planted = page => {
+      const call = callsOut(outside.port), frame = `<iframe srcdoc='<script>function globalThis(){}${call}</script>'></iframe>`;
+      page.scripts.push(`function globalThis(){}${call}`, `let Object;${call}`, `}catch{}let globalThis;try{${call}`);
+      page.styles.push(`</style>${frame}`);
+      page.html += `>${frame}`;
+      page.body += ` x="">${frame}`;
+      page.main = `${CLONE}${call};${page.main}`;
+    };
     const taken = await run();
-    planted = "";
+    planted = undefined;
     const opened = await run();
     assert(opened);
     assert.deepEqual(opened.doc.variants[0].edits, {});

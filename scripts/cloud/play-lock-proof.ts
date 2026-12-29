@@ -2,7 +2,8 @@
  * Everything stays on this machine. The data is made up and the listener is on 127.0.0.1. */
 import assert from "node:assert/strict";
 import { build } from "esbuild";
-import type { Browser, Page } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
+import sharp from "sharp";
 import type { Adaptive, startAdaptive } from "../../app/cloud/adaptive-host";
 import { preparePlan } from "../../lib/cloud/runner/plan";
 import { cloudSession, type CloudServices } from "../../lib/cloud/session";
@@ -78,6 +79,18 @@ const start = (page: Page, html: string) => page.evaluate(html => new Promise<bo
   document.body.append(frame);
 }), html);
 
+/** Reads the screen. In full Chrome the app's frame is another process, which Playwright can't look into. */
+async function painted(target: Locator, colors: number[][]) {
+  const end = Date.now() + 10_000;
+  while (Date.now() < end) {
+    const pixels = await sharp(await target.screenshot()).removeAlpha().raw().toBuffer();
+    for (const color of colors)
+      for (let i = 0; i < pixels.length; i += 3) if (color.every((c, n) => pixels[i + n] === c)) return color;
+    await new Promise(done => setTimeout(done, 100));
+  }
+}
+const good = [0, 201, 3], bad = [203, 0, 5];
+
 async function attacks(browser: Browser, host: string, runtime: string, outside: Outside) {
   // The listener has to hear a page without the lock, or silence would prove nothing.
   const control = await studio(browser, host);
@@ -111,32 +124,34 @@ async function attacks(browser: Browser, host: string, runtime: string, outside:
 /** Things an ordinary design does that the lock has to leave alone. */
 async function ordinary(browser: Browser, host: string, runtime: string) {
   const page = await studio(browser, host);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
+  const expected = {
+    strict: true, sloppy: true, total: 6, html: "dark", a: "1 & 2", loaded: "loadtrue", hit: "pointerdown", text: "</script>string",
+    color: "rgb(1, 2, 3)", mode: "CSS1Compat", data: '{"a":"<b>"}', shader: "void main(){}",
+  };
+  // The page checks itself, then says so in color.
+  const check = `addEventListener("load",()=>setTimeout(()=>{
+    const canvas=document.querySelector("canvas"),b=document.querySelector("b");
+    canvas.dispatchEvent(new PointerEvent("pointerdown"));
+    const found=JSON.stringify({strict,sloppy,total:count,html:document.documentElement.className,a:document.body.dataset.a,
+      loaded:document.body.dataset.loaded,hit:canvas.dataset.hit,text:b.textContent,color:getComputedStyle(b).color,mode:document.compatMode,
+      data:document.getElementById("data").textContent,shader:document.getElementById("shader").textContent});
+    const same=!errors.length&&found===atob("${btoa(JSON.stringify(expected))}");
+    if(!same)document.body.textContent=errors.join()+found;
+    document.body.style.background=same?"rgb(${good})":"rgb(${bad})";
+  },300))`;
   assert(await start(page, `<!doctype html>${runtime}<html class="dark"><head><style>b{color:rgb(1, 2, 3)}</style>
+    ${script("var errors=[];addEventListener('error',e=>errors.push(e.message))")}
     <script type="application/json" id="data">{"a":"<b>"}</script><script type="x-shader/x-vertex" id="shader">void main(){}</script>
     ${script("// A comment\n'use strict';\nvar strict=(function(){return this===undefined})();let count=1;function add(){count++}")}
     ${script("sloppy=(function(){return this===window})();add();")}</head>
     <body data-a="1 &amp; 2" onload="add();document.body.dataset.loaded=event.type+(this===window)">
     <canvas onpointerdown="this.dataset.hit=event.type;add()"></canvas><svg><script>add(1 &lt; 2)</script></svg><b></b>
     ${script('const {x}=await Promise.resolve({x:"</"+"script>"});document.querySelector("b").textContent=x+typeof import.meta.url', " type=module")}
-    ${script("add();window.total=()=>count")}</body></html>`));
-  const app = page.frames().at(-1)!;
-  await app.waitForFunction(() => document.body.dataset.loaded && document.querySelector("b")!.textContent);
-  assert.deepEqual(await app.evaluate(() => {
-    document.querySelector("canvas")!.dispatchEvent(new PointerEvent("pointerdown"));
-    const all = window as unknown as { strict: boolean; sloppy: boolean; total: () => number };
-    return {
-      strict: all.strict, sloppy: all.sloppy, total: all.total(), html: document.documentElement.className, a: document.body.dataset.a,
-      loaded: document.body.dataset.loaded, hit: document.querySelector("canvas")!.dataset.hit, text: document.querySelector("b")!.textContent,
-      color: getComputedStyle(document.querySelector("b")!).color, mode: document.compatMode,
-      data: document.getElementById("data")!.textContent, shader: document.getElementById("shader")!.textContent,
-    };
-  }), {
-    strict: true, sloppy: true, total: 6, html: "dark", a: "1 & 2", loaded: "loadtrue", hit: "pointerdown", text: "</script>string",
-    color: "rgb(1, 2, 3)", mode: "CSS1Compat", data: '{"a":"<b>"}', shader: "void main(){}",
-  });
-  assert.deepEqual(errors, []);
+    ${script("add()")}${script(check)}</body></html>`));
+  const result = await painted(page.locator("iframe"), [good, bad]);
+  if (result !== good && process.env.STUDIO_CLOUD_EVIDENCE)
+    await page.screenshot({ path: process.env.STUDIO_CLOUD_EVIDENCE + "/play-lock-ordinary.png" });
+  assert.equal(result, good, "The lock changed an ordinary page. Set STUDIO_CLOUD_EVIDENCE to a folder to see what it found.");
   await page.close();
   console.log("PASS an ordinary page keeps its strict and shared scripts, modules, handlers, data and styles");
 }
@@ -146,7 +161,7 @@ async function screen(browser: Browser, outside: Outside) {
   const before = outside.packets();
   // It waits for Play, because the build check on this machine isn't offline like the real one.
   const poster = await paintedPoster(script(
-    `if(window.parent!==window)addEventListener("load",()=>{${makesFrame(script(callsOut(outside.port)))}document.title="tried"})`));
+    `if(window.parent!==window)addEventListener("load",()=>{${makesFrame(script(callsOut(outside.port)))}document.body.style.background="rgb(${good})"})`));
   const sha = "a".repeat(40);
   const { store, projectId } = await testStore(sha, "studio/field", "");
   const services: CloudServices = {
@@ -189,8 +204,7 @@ async function screen(browser: Browser, outside: Outside) {
     await page.getByTestId("cloud-discover").click();
     await page.getByTestId("cloud-start-live").click();
     await page.locator('[data-testid="live-player"][data-state="ready"]').waitFor({ timeout: 15_000 });
-    const app = page.frames().find(frame => frame.parentFrame()?.parentFrame() === page.mainFrame())!;
-    await app.waitForFunction(() => document.title === "tried");
+    assert(await painted(page.getByTestId("live-screen"), [good]), "The drawing never tried to send anything");
     await page.waitForTimeout(3000);
     if (process.env.STUDIO_CLOUD_EVIDENCE) await page.screenshot({ path: process.env.STUDIO_CLOUD_EVIDENCE + "/play-lock.png" });
     assert.equal(outside.packets(), before, "The Play screen let the app reach the network");

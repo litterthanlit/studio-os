@@ -3,8 +3,9 @@ import { readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { Sandbox, Session } from "@vercel/sandbox";
 import { z } from "zod";
+import { issues } from "../../editor/source/issues";
 import { CloudError, editable } from "../edits";
-import { likelySecretPath } from "@/lib/repo/repo-file-filter";
+import { likelySecretPath, privateCloudPath } from "@/lib/repo/repo-file-filter";
 import { likelySecretContent } from "../secret-files";
 import { maxCloudFrameBytes as maxFrame } from "../frame-parts";
 import { seekableCanvas } from "../instrument";
@@ -119,24 +120,15 @@ async function toolchain() {
   ];
 }
 
-function sourceFiles(input: RenderInput, prefix: string, styles: string[]) {
+function sourceFiles(input: RenderInput, prefix: string, styles: string[], editor = false) {
   const items = [];
   let size = 0;
   for (const [path, content] of Object.entries(input.files)) {
     if (!path.startsWith(prefix) && !styles.includes(path)) continue;
     const name = path;
     if (!validPath(name)) throw new CloudError("Invalid source path.");
-    if (
-      likelySecretPath(name) || likelySecretContent(name, content) ||
-      name
-        .split("/")
-        .some((part) =>
-          /^(?:node_modules|\.git|\.next|\.vercel)$/i.test(
-            part,
-          ),
-        )
-    )
-      continue;
+    if (/(?:^|\/)(?:node_modules|\.git|\.next|\.vercel)(?:\/|$)/i.test(name)) continue;
+    if (editor ? likelySecretPath(name) || likelySecretContent(name, content) : privateCloudPath(name)) continue;
     size += content.byteLength;
     if (items.length >= 5000 || size > 32_000_000 || content.byteLength > 4_000_000) {
       throw new CloudError("Choose a smaller app root for this preview.");
@@ -186,7 +178,7 @@ export async function runIsolated(
   ] : runtime.kind === "scene" ? [
     ...sourceFiles({ ...input, files: Object.fromEntries(runtime.scene.paths.map(p => [p, input.files[p]])) }, prefix, []),
     upload(runtime.scene.entry.path, runtime.scene.entry.content),
-  ] : runtime.kind === "component" ? sourceFiles({ ...input, files: runtime.sources }, "", [])
+  ] : runtime.kind === "component" ? sourceFiles({ ...input, files: runtime.sources }, "", [], true)
     : sourceFiles(input, prefix, [...runtime.styles, ...runtime.modules]);
   const generators = runtime.kind === "app" || runtime.kind === "component" ? runtime.generators : [];
   const app = input.rootPath ? project + "/" + input.rootPath : project;
@@ -357,7 +349,7 @@ export async function runIsolated(
         if (!editor) throw new Error();
         // The build runs as studioapp. Give it one writable
         // result file in a directory it cannot modify or swap out for a symlink.
-        reason = "Could not build this component. Check its imports and required props.";
+        reason = issues.build;
         const bundle = (nextComponent ? tools : home) + "/editor-runner.mjs";
         const target = home + "/component.json";
         const result = home + "/result.json";

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { applyEdits, digest, editable } from "@/lib/cloud/edits";
+import { applyEdits, CloudError, digest, editable } from "@/lib/cloud/edits";
 import { editorInput } from "@/lib/cloud/runner/editor-plan";
 import { validPath } from "@/lib/cloud/runner/plan";
 import type { CloudLink } from "@/lib/cloud/store";
@@ -106,11 +106,18 @@ async function current({ head, signal }: WorkshopServices, link: CloudLink) {
     throw new DesignError("The branch moved. Re-sync this project before building. Your saved design is unchanged.", 409);
 }
 
-async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing) {
+async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, omitted: string[]) {
   const { store, signal } = services;
   await current(services, link);
   await store.start(link);
-  const built = await services.build({ files, wanted, repo: link.repoKey, commit: link.baseSha, rootPath: link.rootPath, signal });
+  const built = await services.build({ files, wanted, repo: link.repoKey, commit: link.baseSha, rootPath: link.rootPath, signal })
+    .catch(error => {
+      // Only name paths from the owner's scoped snapshot. A compiler or a
+      // sandbox can put arbitrary text in its errors, including source bytes.
+      if (!omitted.length || !(error instanceof CloudError) || error.message !== issues.build) throw error;
+      throw new CloudError(error.message + " Studio left out " + omitted.join(", ") +
+        ". Check whether the app imports any of these files.", error.status);
+    });
   const doc = component.parse(built.doc);
   const { source } = doc;
   if (source.repo !== link.repoKey || source.commit !== link.baseSha || source.root !== link.rootPath ||
@@ -172,7 +179,7 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   }
   const paths = Object.keys(doc.source.files).map(file => pathIn(link.rootPath, file));
   const after = applyEdits(files, { rootPath: link.rootPath, paths }, change.edits);
-  const { html } = await build(services, link, after, drawing(doc));
+  const { html } = await build(services, link, after, drawing(doc), omitted);
   // A concurrent edit or relink while Vite ran invalidates the save atomically.
   const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html }, true);
   return { kept, page, text, next, omitted };
@@ -198,7 +205,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     // Nothing moved, so there is nothing to build, and a kept draft stays.
     if (saved && component.parse(saved.doc).source.commit === link.baseSha) return { designId: saved.designId };
     const wanted = { ...input.entry, ...(Object.keys(input.props).length ? { props: input.props } : {}) };
-    const built = await build(services, link, files, wanted);
+    const built = await build(services, link, files, wanted, plan.omitted);
     // Reuse the exact bytes just committed instead of fetching them again.
     if (!before) {
       const { designId, initial } = await store.create(built, link);
@@ -214,7 +221,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
       const link = await store.link();
       const { files, plan: { omitted } } = await ownerSource(services, link);
-      const built = await build(services, link, files, drawing(component.parse(record.doc)));
+      const built = await build(services, link, files, drawing(component.parse(record.doc)), omitted);
       const { note, initial } = await reopen(services, input.designId, link, built);
       if (!initial) throw new DesignError(note, 409);
       return { ...initial, omitted };

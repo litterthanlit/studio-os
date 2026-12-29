@@ -91,7 +91,10 @@ async function proof() {
   const snapshot = await unpackEditor(archive(), root, omitted);
   assert.deepEqual(omitted, paths);
   assert.deepEqual(Object.keys(snapshot).sort(), safe);
-  assert.deepEqual(Object.keys(await unpack(archive(), "")).sort(), safe);
+  // Passing the omission list selects the editor's filtering at extraction.
+  const extracted: string[] = [];
+  assert.deepEqual(Object.keys(await unpack(archive(), "", extracted)).sort(), safe);
+  assert(paths.every(path => extracted.includes(path)));
   const plan = prepareEditor(files, root);
   assert.deepEqual(plan.omitted, paths);
   assert.equal(plan.pin, prepareEditor(snapshot, root).pin);

@@ -1,20 +1,55 @@
 import { likelySecretPath } from "../repo/repo-file-filter";
 import type { RenderInput } from "./types";
 
-/** A downloaded service account often has a random project/ID filename.
- * Recognize the file by its fields as well, even after a rename. These
- * heuristics never return or log matching values. */
+const credentialField = /(?:^|[_-])(?:private[_-]?key|client[_-]?secret|api[_-]?key|(?:aws[_-]?)?secret(?:[_-]?access)?[_-]?key|password|(?:refresh|access|auth)?[_-]?token|secret)$/i;
+
+// Field names alone commonly describe labels, npm dependencies and API schemas.
+function credential(key: string, value: string) {
+  if (key === "type" && /^service[_-]account$/i.test(value)) return true;
+  if (!credentialField.test(key) || value.length < 8 || /\s/.test(value)) return false;
+  if (/^[~^<>=]*v?\d+(?:\.[\dx*]+){1,3}(?:[-+][\w.+-]+)?$/i.test(value) ||
+      /^(?:\$\{|\{\{|<|\*+$|x+$|undefined$|changeme$|redacted$|placeholder$)/i.test(value) ||
+      value.replace(/[-_]/g, "").toLowerCase() === key.replace(/[-_]/g, "").toLowerCase()) return false;
+  return /[a-z]/i.test(value) && (value.length >= 20 || /[\d+/=_!@#$%&*?.-]/.test(value));
+}
+
+function structuredSecret(root: unknown) {
+  // Iterative traversal also handles deeply nested data from untrusted repos.
+  const pending = [root];
+  while (pending.length) {
+    const item = pending.pop();
+    if (!item || typeof item !== "object") continue;
+    for (const [key, value] of Object.entries(item)) {
+      if (typeof value === "string" && credential(key, value)) return true;
+      if (value && typeof value === "object") pending.push(value);
+    }
+  }
+  return false;
+}
+
+/** Recognize renamed service accounts and credential files without logging
+ * their contents. An assignment inside a JSON string isn't a config field. */
 export function likelySecretContent(path: string, value: Uint8Array) {
   const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
   if (bytes.includes("PRIVATE KEY-----") && /-----BEGIN (?:[\w-]+ )*PRIVATE KEY-----/.test(bytes.toString())) return true;
-  // Skip decoding ordinary source and binary assets. A JSON key file may
-  // have no extension, leading whitespace or a UTF-8 byte order mark.
   let start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
   while (start < bytes.length && bytes[start] <= 32) start++;
-  if (bytes[start] !== 123 && bytes[start] !== 91 && !/\.(?:json\w*|ya?ml|toml|ini|conf|properties)$/i.test(path)) return false;
+  const json = bytes[start] === 123 || bytes[start] === 91;
+  const passwords = /(?:^|\/)passwords?\.txt$/i.test(path);
+  if (!json && !passwords && !/\.(?:json\w*|ya?ml|toml|ini|conf|properties|tfvars)$/i.test(path)) return false;
   const text = bytes.toString("utf8", start);
-  return /["']?\btype["']?\s*:\s*["']?service[_-]account\b/i.test(text) ||
-    /["']?\b(?:private[_-]?key|client[_-]?secret|api[_-]?key|(?:aws_)?secret_access_key|refresh_token|access_token)["']?\s*[:=]\s*["']?[^\s"'}\],]/i.test(text);
+  if (json) {
+    try { return structuredSecret(JSON.parse(text)); }
+    catch { /* INI sections and commented config can also start with [ or {. */ }
+  }
+  for (const line of text.split(/\r?\n/)) {
+    const row = line.trim();
+    if (!row || row.startsWith("#") || row.startsWith("//")) continue;
+    const field = /^(?:-\s+)?["']?([\w.-]+)["']?\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s#{}[\],]+))/.exec(row);
+    if (field && credential(field[1], field[2] ?? field[3] ?? field[4])) return true;
+    if (passwords && credential("password", row.split(/[:=\s]+/).at(-1)!)) return true;
+  }
+  return false;
 }
 
 export function withoutSecrets(files: RenderInput["files"], omitted: string[] = []) {

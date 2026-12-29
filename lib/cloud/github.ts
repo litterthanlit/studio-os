@@ -5,7 +5,7 @@ import { createGunzip } from "node:zlib";
 import { extract } from "tar-stream";
 import { mintReadOnlyInstallationToken, validateGithubFullName } from "../repo/github-app";
 import { CloudError, editable } from "./edits";
-import { likelySecretPath } from "@/lib/repo/repo-file-filter";
+import { likelySecretPath, privateCloudPath } from "@/lib/repo/repo-file-filter";
 import { likelySecretContent } from "./secret-files";
 import { sameLink, type CloudLink } from "./store";
 import type { CloudServices } from "./session";
@@ -26,9 +26,10 @@ function limit(max: number) {
   });
 }
 
-// No checkout, scripts or writes on the Studio server. Skip secrets and reject
-// links, collisions and non-regular entries before crossing into a sandbox.
+// Only the editor collects omitted paths. Keep Play's existing file scope
+// until it can show an equivalent notice. Neither mode accepts links.
 export async function unpack(body: Readable, root: string, omitted?: string[]) {
+  const exclude = omitted ? likelySecretPath : privateCloudPath;
   const files: RenderInput["files"] = Object.create(null);
   const archive = extract();
   const seen = new Set<string>();
@@ -56,7 +57,7 @@ export async function unpack(body: Readable, root: string, omitted?: string[]) {
       return;
     }
     if (candidate) seen.add(path);
-    const include = candidate && !likelySecretPath(path);
+    const include = candidate && !exclude(path);
     if (candidate && !include) omitted?.push(path);
     const chunks: Buffer[] = [];
     stream.on("data", (chunk) => {
@@ -65,7 +66,7 @@ export async function unpack(body: Readable, root: string, omitted?: string[]) {
     stream.on("end", () => {
       if (include) {
         const content = Buffer.concat(chunks);
-        if (likelySecretContent(path, content)) omitted?.push(path);
+        if (omitted && likelySecretContent(path, content)) omitted.push(path);
         else files[path] = content;
       }
       next();

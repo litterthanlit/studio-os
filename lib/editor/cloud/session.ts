@@ -33,7 +33,7 @@ export const hostedRequest = z.union([ownerInput, designRequest]);
 type Input = z.infer<typeof hostedRequest>;
 type Entry = z.infer<typeof entry>;
 /** `props` are the values it asks for, so the owner can fill them in before it runs. */
-export type Candidate = Entry & { pin: string; props: Prop[]; problem?: string };
+export type Candidate = Entry & { label?: string; pin: string; props: Prop[]; problem?: string };
 export type Recent = Awaited<ReturnType<CloudDesignStore["recent"]>>[number];
 type Drawing = Entry & { props?: Record<string, unknown> };
 export type Catalog = {
@@ -58,6 +58,13 @@ function ownerLink(origin: string, projectId: string, params: Record<string, str
   return new URL(editorPath(projectId, params), origin).href;
 }
 
+// app/page.tsx can export Home. This is only a search label. The pin and the
+// build still use "default", and anonymous exports still use the filename.
+function defaultLabel(source: string) {
+  return /^export\s+default\s+(?:async\s+)?(?:function|class)\s+([A-Z]\w{0,79})\b/m.exec(source)?.[1]
+    ?? /^export\s+default\s+([A-Z]\w{0,79})[ \t]*(?:;|$)/m.exec(source)?.[1];
+}
+
 // The owner alone can enumerate a private repo. Search is static. No npm, Vite,
 // sandbox or source transfer to a connected chat happens at this point.
 function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): Catalog {
@@ -70,11 +77,13 @@ function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): C
     const file = path.slice(prefix.length);
     if ((exact && file !== exact.file) || !validFile(file) ||
         /(?:^|\/)(?:dist|coverage|public|out|build)\/|\.(?:stories|test|spec)\./.test(file)) continue;
-    const names = new Set(componentsIn(Buffer.from(bytes).toString()));
-    for (const name of names) {
-      if ((exact && name !== exact.name) || !entry.safeParse({ file, name }).success || !targets(file, name, words)) continue;
+    const source = Buffer.from(bytes).toString();
+    for (const name of componentsIn(source)) {
+      if ((exact && name !== exact.name) || !entry.safeParse({ file, name }).success) continue;
+      const label = name === "default" ? defaultLabel(source) : undefined;
+      if (!targets({ file, name, label }, words)) continue;
       const pin = digest([repo, link.repoId, link.installationId, link.branch, root, commit, plan.pin, file, name]);
-      candidates.push({ file, name, pin });
+      candidates.push({ file, name, pin, ...(label ? { label } : {}) });
     }
   }
   candidates.sort((a, b) => a.file.length - b.file.length || a.file.localeCompare(b.file));
@@ -196,7 +205,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     const recent = id && await store.read(id);
     const last = recent && component.parse(recent.doc).source.entry;
     return {
-      components: last && targets(last.file, last.name, input.words) ? [{ file: last.file, names: [last.name] }] : [],
+      components: last && targets(last, input.words) ? [{ file: last.file, names: [last.name] }] : [],
       sessionUrl: ownerLink(origin, projectId, { words: input.words }),
     };
   }

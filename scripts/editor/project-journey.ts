@@ -51,7 +51,7 @@ export async function projectJourney(page: Page, base: string, projectId: string
     ...manifest,
     [file]: readFileSync(join(folder, file)),
     "src/Orders.tsx": Buffer.from("export default async function Orders() { return <p>Server data</p> }"),
-    "src/shop/ProductCard.tsx": Buffer.from("export function ProductCard() { return <article>Tea</article> }"),
+    "src/shop/tiles.tsx": Buffer.from("export default function ProductCard() { return <article>Tea</article> }"),
   };
   let builds = 0;
   let mode: "normal" | "error" | "empty" | "expired" | "offline" = "normal";
@@ -119,11 +119,24 @@ export async function projectJourney(page: Page, base: string, projectId: string
   await page.getByText("Looking for saved work…").waitFor({ state: "hidden" });
   await shot("picker-phone");
   const search = page.getByRole("textbox", { name: /Find a component/ });
-  await search.fill("shop/Product");
+  await search.fill("shop/tiles");
   assert.equal(await checkout.count(), 0);
-  await page.getByRole("button", { name: /ProductCard/ }).waitFor();
+  const product = page.getByRole("button", { name: /ProductCard.*tiles.tsx/ });
+  await product.waitFor();
+  await search.fill("productcard");
+  await search.press("Enter");
+  await page.getByRole("button", { name: "Find", exact: true }).click({ trial: true });
+  await product.waitFor();
+  await product.press("Enter");
+  await page.getByRole("button", { name: "Components", exact: true }).click();
+  assert(await product.evaluate(el => el === document.activeElement));
+  await search.fill("");
+  await checkout.waitFor();
   await search.fill("missing");
   await page.getByText("No matching components.", { exact: false }).waitFor();
+  await search.fill("product");
+  await product.waitFor();
+  assert(await search.evaluate(el => el === document.activeElement), "Filtering must not steal focus");
   await search.fill("checkout");
   await search.press("Enter");
   await page.getByRole("button", { name: "Find", exact: true }).click({ trial: true });

@@ -12,8 +12,8 @@ import styles from "./workshop.module.css";
 
 type Props = { projectId: string; post: Post; params: URLSearchParams; onBuilt(built: Built): void };
 
-function title({ file, name }: Pick<Candidate, "file" | "name">) {
-  return name === "default" ? file.split("/").pop()!.replace(/\.[jt]sx$/, "") : name;
+function title({ file, name, label }: Pick<Candidate, "file" | "name" | "label">) {
+  return label ?? (name === "default" ? file.split("/").pop()!.replace(/\.[jt]sx$/, "") : name);
 }
 
 function reason(error: unknown) {
@@ -74,7 +74,7 @@ function Confirm({ selected, catalog, back, post, projectId, onBuilt, params }: 
 }
 
 /** Load saved designs independently. Reopening one doesn't need GitHub or another build. */
-function RecentList({ projectId, post, words }: Pick<Props, "projectId" | "post"> & { words: string }) {
+function RecentList({ projectId, post, words, catalog }: Pick<Props, "projectId" | "post"> & { words: string; catalog?: Catalog }) {
   const [items, show] = useState<Recent[]>();
   const [error, report] = useState("");
   const [attempt, retry] = useState(0);
@@ -97,7 +97,9 @@ function RecentList({ projectId, post, words }: Pick<Props, "projectId" | "post"
     {error} <StudioButton variant="secondary" aria-label="Try again to load recent components" onClick={() => { report(""); retry(attempt + 1); }}>Try again</StudioButton>
   </p>;
   if (!items) return <p role="status">Looking for saved work…</p>;
-  const matches = items.filter(item => targets(item.file, item.name, words));
+  const matches = items.map(item => ({
+    ...item, label: catalog?.candidates.find(c => c.file === item.file && c.name === item.name)?.label,
+  })).filter(item => targets(item, words));
   if (!matches.length) return null;
   return <section aria-labelledby="recent-title">
     <h2 id="recent-title">Recent</h2>
@@ -122,7 +124,7 @@ export function Picker(props: Props) {
   const [request, find] = useState({ words: initial, fromLink: true });
   const [catalog, show] = useState<Catalog>();
   const [selected, choose] = useState<Candidate>();
-  const [previous, remember] = useState("");
+  const returnTo = useRef<string | null>(null);
   const [error, report] = useState("");
   const [busy, wait] = useState(true);
   const input = useRef<HTMLInputElement>(null);
@@ -151,7 +153,7 @@ export function Picker(props: Props) {
   function submit(text: string) {
     report("");
     wait(true);
-    remember("");
+    show(undefined);
     find({ words: text, fromLink: false });
   }
   function clear() {
@@ -161,11 +163,11 @@ export function Picker(props: Props) {
   }
 
   if (selected && catalog) return <Confirm {...props} selected={selected} catalog={catalog} back={() => {
-    remember(selected.pin);
+    returnTo.current = selected.pin;
     choose(undefined);
   }} />;
 
-  const matches = catalog?.candidates.filter(c => targets(c.file, c.name, words))
+  const matches = catalog?.candidates.filter(c => targets(c, words))
     .sort((a, b) => Number(!!a.problem) - Number(!!b.problem)) ?? [];
   const partial = !!catalog && (catalog.more || !!request.words) && words !== request.words;
   return <section className={styles.box} aria-labelledby="component-title">
@@ -180,7 +182,7 @@ export function Picker(props: Props) {
       </div>
       <StudioButton type="submit" disabled={busy}>Find</StudioButton>
     </form>
-    {!params.has("fresh") && <RecentList {...{ projectId, post, words }} />}
+    {!params.has("fresh") && <RecentList {...{ projectId, post, words, catalog }} />}
     <section aria-labelledby="repo-title">
       <h2 id="repo-title">All components</h2>
       {busy && <p role="status">Finding components…</p>}
@@ -191,7 +193,12 @@ export function Picker(props: Props) {
       {catalog && <>
         <ul className={styles.list}>
           {matches.map(c => <li key={c.pin}>
-            <button type="button" className={styles.row} ref={previous === c.pin ? focus : undefined}
+            <button type="button" className={styles.row} ref={el => {
+              if (el && returnTo.current === c.pin) {
+                returnTo.current = null;
+                el.focus();
+              }
+            }}
               aria-disabled={!!c.problem} onClick={() => { if (!c.problem) choose(c); }}>
               <span>{title(c)}<small>{c.file}</small>
                 {c.problem && <small className={styles.problem}><CircleAlert size={14} aria-hidden />{c.problem}</small>}

@@ -22,7 +22,7 @@ const description =
   "Point at a part of the web app running on your computer and ask your coding agent for three ideas. Try them in place and keep the one that looks right.";
 
 // Other apps keep a link preview by its address. Raise the number when the picture changes, so they fetch it again.
-const preview = "/og-image.png?v=2";
+const preview = "/og-image.png?v=3";
 
 export const metadata: Metadata = {
   title: {

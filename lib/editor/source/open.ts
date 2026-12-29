@@ -7,6 +7,8 @@ import { ownFile } from "@/packages/instrument/src/app";
 import { newDoc, type EditorDoc, type Part } from "../document";
 import { lookOf } from "./css";
 import { nextApp } from "./next";
+import { ComponentIssue } from "./issues";
+import { inspectComponents } from "./props";
 import { readFile, type ReadPart } from "./read";
 import { hashOf } from "./write";
 import { writePage, type PageParts } from "../lock";
@@ -81,6 +83,10 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
   const folder = realpathSync(at);
   if (ownFile(folder, join(folder, file)) !== file || !/\.[jt]sx$/.test(file) || !existsSync(join(folder, file))) throw new Error(`${file} isn't a component in this app.`);
   const entry = name ?? exportOf(readFileSync(join(folder, file), "utf8"), file);
+  if (next) {
+    const { issue } = inspectComponents(readFileSync(join(folder, file), "utf8"), file)(entry);
+    if (issue) throw new ComponentIssue(issue);
+  }
   const adapter = next ? nextApp(folder) : undefined;
   const vite = adapter ? await import("vite") as unknown as Vite : await viteFor(folder);
   const theirs: Config = adapter ? {
@@ -143,13 +149,14 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
       write: false, target: "es2022", modulePreload: false, cssCodeSplit: false, cssMinify: false, assetsInlineLimit: 100_000_000, reportCompressedSize: false,
       rollupOptions: { input: { [START]: START }, output: { format: "es", ...(vite.rolldownVersion ? { codeSplitting: false } : { inlineDynamicImports: true }) } },
     },
-  });
+  }).catch(error => { throw adapter?.failure() ?? error; });
   const output = [built].flat().flatMap((b) => (b as { output: Output[] }).output);
   const script = output.filter((o) => o.type === "chunk").map((o) => o.code).join("\n");
   const styles = output.filter((o) => o.type === "asset" && o.fileName.endsWith(".css")).map((o) => (typeof o.source === "string" ? o.source : Buffer.from(o.source!).toString("utf8"))).join("\n");
 
   // What the build left out isn't on screen and can't be taken hold of.
   const used = [...parts.values()].filter((p) => script.includes(p.id));
+  if (next && !used.some(p => p.file === file)) throw new ComponentIssue("empty");
   const names = new Set(used.flatMap((p) => (p.classes.how === "written" ? p.classes.words.flatMap((w) => w.text.split(/\s+/)) : [])));
   const look = lookOf(styles, names);
   const usedFiles = new Set(used.map((p) => p.file));
@@ -162,7 +169,7 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
   const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent, ...(p.copy ? { words: true } : {}), ...(look.tailwind && p.classes.how === "code" ? { made: true } : {}) }]));
   const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look, ...(example !== undefined ? { drawn: { example } } : Object.keys(props).length ? { drawn: { props } } : {}) }, table);
   const { html, body, scripts } = page;
-  return { doc, page: { html, body, scripts, styles: [adapter ? adapter.css(styles) : styles], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start();`, main: script } };
+  return { doc, page: { html, body, scripts, styles: [adapter ? adapter.css(styles) : styles], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start(${!!runtime || !!adapter});`, main: script } };
 }
 
 async function buildRuntime() {

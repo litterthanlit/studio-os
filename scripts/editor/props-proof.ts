@@ -1,7 +1,7 @@
 /** Which components a file has and which values each one asks for, read without running it. */
 import assert from "node:assert/strict";
 import { componentsIn } from "../../lib/editor/source/exports";
-import { propsIn } from "../../lib/editor/source/props";
+import { inspectComponents, propsIn } from "../../lib/editor/source/props";
 import { hostedRequest } from "../../lib/editor/cloud/session";
 
 assert.deepEqual(componentsIn("function Card() {}\nconst helper = 1;\nexport { Card };"), ["Card"]);
@@ -22,6 +22,15 @@ assert.deepEqual(brief("export const Card: React.FC<{ size: 1 | 2 }> = (props) =
 assert.deepEqual(brief("import type { Props } from './types'; export function Card({ total, big = false, onOpen }: Props) { return null }", "Card"), [["total", "other", false], ["big", "switch", false]]);
 assert.deepEqual(brief("export default ({ label = 'Go', count }) => null", "default", "Card.jsx"), [["label", "text", false], ["count", "other", false]]);
 assert.deepEqual(brief("export function Card( {", "Card"), []);
+
+const issue = (source: string, name = "Card") => inspectComponents(source, "Card.tsx")(name).issue;
+assert.equal(issue("export default async function Page() { return <div/> }", "default"), "async");
+assert.equal(issue("const Item = async () => <div/>; export { Item as Card };"), "async");
+assert.equal(issue("export const Card = memo(async () => <div/>);"), "async");
+assert.equal(issue("async function load() {} export function Card(){ return <div/> }"), undefined);
+assert.equal(issue("import type { Foo } from 'next/server'; export const Card=()=> <div/>"), undefined);
+for (const statement of ["'use server';", "import 'server-only';", "import {headers} from 'next/headers';", "import fs from 'node:fs';"])
+  assert.equal(issue(statement + " export function Card(){ return <div/> }"), "server");
 
 const build = (props: unknown) => hostedRequest.safeParse({ action: "build", projectId: "p", entry: { file: "src/Card.tsx", name: "Card" }, pin: "a".repeat(64), props }).success;
 assert.ok(build({ confidence: 0.85, "aria-label": "Sure", rows: [{ id: 1 }], none: null }));

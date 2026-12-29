@@ -8,7 +8,7 @@ const USE = "data-studio-use";
 const FORCE = "data-studio-force";
 const PSEUDO = { hover: ":hover", active: ":active", focus: ":focus-visible" };
 
-export function start() {
+export function start(hosted = false) {
   let port: MessagePort | undefined;
   let shown: Shown[] = [];
   let live = false;
@@ -17,6 +17,40 @@ export function start() {
   let last = "";
   let size = "";
   const say = (message: FromPage) => port?.postMessage(message);
+  let stopped = false;
+  let notice: HTMLElement | undefined;
+  let emptySince = 0;
+  const failed = "The component stopped while rendering. Check its values and whether it needs a provider, sign-in or a server.";
+  const empty = "This component drew nothing. Try different values or open a visible client component.";
+
+  // An error may arrive before the MessagePort, or a component can return
+  // null without an error. Leave the explanation visible until content appears.
+  function heightOf(drawn: HTMLElement) {
+    const height = Math.ceil(drawn.getBoundingClientRect().height);
+    if (!hosted) return height;
+    // A fixed dialog has a zero-height parent. Collapsing its viewport would
+    // hide the dialog, even though React mounted it successfully.
+    const fixed = !height && [...document.querySelectorAll("[" + PART + "],[" + USE + "]")].some(el => {
+      const box = el.getBoundingClientRect();
+      return box.width && box.height && getComputedStyle(el).visibility !== "hidden";
+    });
+    if (height || fixed) {
+      emptySince = 0;
+      notice?.remove();
+      notice = undefined;
+      return height || window.innerHeight;
+    }
+    emptySince ||= performance.now();
+    if (!stopped && performance.now() - emptySince < 800) return window.innerHeight;
+    if (!notice) {
+      notice = document.createElement("p");
+      notice.setAttribute("role", "alert");
+      notice.style.cssText = "display:block;margin:0;padding:24px;color:#262626;background:white;font:16px/1.5 system-ui";
+      document.body.append(notice);
+    }
+    if (notice.textContent !== (stopped ? failed : empty)) notice.textContent = stopped ? failed : empty;
+    return Math.ceil(notice.getBoundingClientRect().height);
+  }
 
   // A sandboxed page has no storage, and code that only remembers a theme shouldn't fail for that.
   for (const name of ["localStorage", "sessionStorage"]) {
@@ -222,7 +256,7 @@ export function start() {
     const root = document.documentElement;
     // The app's page is often as tall as its window. What it drew says how tall this one has to be.
     const drawn = document.getElementById("root") ?? document.body;
-    const now = { type: "size" as const, width: root.scrollWidth, height: Math.ceil(drawn?.getBoundingClientRect().height ?? 0) };
+    const now = { type: "size" as const, width: root.scrollWidth, height: heightOf(drawn) };
     if (JSON.stringify(now) !== size) (size = JSON.stringify(now)), say(now);
     if (!selected) return;
     const copies = every(selected.part);
@@ -269,8 +303,12 @@ export function start() {
   }
 
   document.head.append(sheet, forced);
-  addEventListener("error", (e) => say({ type: "problem", message: String(e.message || "The component stopped.") }));
-  addEventListener("unhandledrejection", (e) => say({ type: "problem", message: String((e.reason as Error)?.message ?? e.reason) }));
+  const problem = (message: string) => {
+    stopped = true;
+    say({ type: "problem", message: hosted ? failed : message });
+  };
+  addEventListener("error", (e) => problem(String(e.message || "The component stopped.")));
+  addEventListener("unhandledrejection", (e) => problem(String((e.reason as Error)?.message ?? e.reason)));
   addEventListener("message", (event) => {
     if (event.source !== window.parent || event.data?.studio !== "edit" || !event.ports[0] || port) return;
     event.stopImmediatePropagation();

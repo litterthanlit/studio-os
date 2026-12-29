@@ -9,7 +9,8 @@ import type { EditorDoc } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
 import { DesignError, designRequest, designSession, propValues, refreshed, type DesignRequest } from "../session";
 import { componentsIn } from "../source/exports";
-import { propsIn, type Prop } from "../source/props";
+import { inspectComponents, type Prop } from "../source/props";
+import { issues } from "../source/issues";
 import { changeFor, pathIn } from "../source/write";
 import type { Built } from "../workshop";
 import { drawnKey, type CloudDesignStore } from "./store";
@@ -29,7 +30,7 @@ export const hostedRequest = z.union([ownerInput, designRequest]);
 type Input = z.infer<typeof hostedRequest>;
 type Entry = z.infer<typeof entry>;
 /** `props` are the values it asks for, so the owner can fill them in before it runs. */
-export type Candidate = Entry & { pin: string; props: Prop[] };
+export type Candidate = Entry & { pin: string; props: Prop[]; problem?: string };
 type Drawing = Entry & { props?: Record<string, unknown> };
 export type Catalog = {
   repo: string; root: string; commit: string; candidates: Candidate[];
@@ -80,12 +81,13 @@ function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): C
     }
   }
   candidates.sort((a, b) => a.file.length - b.file.length || a.file.localeCompare(b.file));
-  const read = new Map<string, (name: string) => Prop[]>();
+  const read = new Map<string, ReturnType<typeof inspectComponents>>();
   const listed = candidates.slice(0, 60).map(it => {
     const bytes = sources[prefix + it.file];
     // A file this long is generated. Reading it would hold up the list for everyone else.
-    if (!read.has(it.file)) read.set(it.file, bytes.length > 200_000 ? () => [] : propsIn(Buffer.from(bytes).toString(), it.file));
-    return { ...it, props: read.get(it.file)!(it.name) };
+    if (!read.has(it.file)) read.set(it.file, bytes.length > 200_000 ? () => ({ props: [] }) : inspectComponents(Buffer.from(bytes).toString(), it.file));
+    const { props, issue } = read.get(it.file)!(it.name);
+    return { ...it, props, ...(plan.framework === "next" && issue ? { problem: issues[issue] } : {}) };
   });
   return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install,
     prepare: plan.generators, workspaces: plan.workspaces, next: plan.framework === "next" };
@@ -167,6 +169,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     if (input.action === "catalog") return catalog(files, link, input.words);
     const [selected] = catalog(files, link, "", input.entry).candidates;
     if (!selected || selected.pin !== input.pin) throw new DesignError("The component changed. Choose it again.", 409);
+    if (selected.problem) throw new DesignError(selected.problem, 422);
     // The same component keeps the work already done on it, as it does on a computer.
     const before = input.fresh ? undefined : await store.latest({ ...input.entry, props: input.props });
     const saved = before ? await store.read(before) : undefined;

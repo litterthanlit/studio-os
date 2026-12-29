@@ -147,7 +147,8 @@ function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSear
             </button>)}
           </div>}
         {catalog.more && <p>Showing the first 60. Search to narrow the list.</p>}
-        {selected && <form key={selected.pin} className={styles.chosen} onSubmit={event => { event.preventDefault(); void run(event.currentTarget); }}>
+        {selected?.problem && <p role="alert">{selected.problem}</p>}
+        {selected && !selected.problem && <form key={selected.pin} className={styles.chosen} onSubmit={event => { event.preventDefault(); void run(event.currentTarget); }}>
           <Values props={selected.props} given={givenTo(selected)} disabled={!!busy} />
           <p>Studio runs this app in an isolated sandbox. Agents with access to this project can see the running component, its bundled code and your edits.</p>
           {!!catalog.workspaces.length && <p>Included workspaces · {catalog.workspaces.join(", ")}</p>}

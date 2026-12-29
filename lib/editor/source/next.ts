@@ -3,6 +3,7 @@ import { dirname, extname, join, sep } from "node:path";
 import { parse } from "@babel/parser";
 import type { Node, Program } from "@babel/types";
 import { nextFonts } from "./next-font";
+import { ComponentIssue, serverImport, serverModule, type Issue } from "./issues";
 
 // These modules are bundled into the sealed page. Preserve React props, refs
 // and Studio's part markers without prefetch, navigation or an image server.
@@ -91,6 +92,11 @@ function publicAsset(folder: string, url: string) {
 
 export function nextApp(folder: string) {
   const fonts = nextFonts(folder);
+  let issue: ComponentIssue | undefined;
+  const stop = (why: Issue): never => { throw (issue = new ComponentIssue(why)); };
+  const readFonts = (program: Program, file: string, code: string) => {
+    try { return fonts.read(program, file, code); } catch { return stop("font"); }
+  };
   const styles: string[] = [];
   const page = { styles, scripts: [] as string[], html: "", body: "" };
   // Only inspect the layout. Running it would also run its providers, data
@@ -105,13 +111,14 @@ export function nextApp(folder: string) {
       const path = it.source.value;
       styles.push(path.startsWith(".") ? join(dirname(layout), path) : path);
     }
-    Object.assign(page, attributes(program, fonts.read(program, layout, source).values));
+    Object.assign(page, attributes(program, readFonts(program, layout, source).values));
   }
 
   const virtual = new Map(Object.entries(modules).map(([id, code]) => [join(folder, "studio-" + id.replace("/", "-") + ".js"), code]));
   const plugin = {
     name: "studio-next", enforce: "pre" as const,
     resolveId(id: string) {
+      if (serverImport(id)) stop("server");
       const name = id.replace(/\.js$/, "");
       if (Object.hasOwn(modules, name)) return join(folder, "studio-" + name.replace("/", "-") + ".js");
     },
@@ -119,7 +126,8 @@ export function nextApp(folder: string) {
     transform(code: string, id: string) {
       if (!/\.[cm]?[jt]sx?$/.test(id) || virtual.has(id) || id.includes("/node_modules/")) return;
       let result = code;
-      if (code.includes("next/font/")) result = fonts.read(programOf(code), id, code).source;
+      if (code.includes("use server") && serverModule(programOf(code))) stop("server");
+      if (code.includes("next/font/")) result = readFonts(programOf(code), id, code).source;
       result = result.replace(/(\bsrc\s*=\s*\{?\s*)(["'])(\/[^"'\s]+)\2/g, (all, before, quote, url) => {
         const data = publicAsset(folder, url);
         return data ? before + quote + data + quote : all;
@@ -129,5 +137,6 @@ export function nextApp(folder: string) {
   };
   const css = (built: string) => [...fonts.css, built.replace(/url\(\s*(['"]?)(\/[^)'"]+)\1\s*\)/g,
     (all, _, url) => { const data = publicAsset(folder, url); return data ? "url(" + data + ")" : all; })].join("\n");
-  return { page, plugin, css };
+  // Vite may wrap or replace a plugin's error.
+  return { page, plugin, css, failure: () => issue ?? new ComponentIssue("build") };
 }

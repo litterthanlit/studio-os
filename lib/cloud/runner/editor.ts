@@ -3,6 +3,7 @@ import { Sandbox } from "@vercel/sandbox";
 import { z } from "zod";
 import { newDoc, type Part } from "../../editor/document";
 import { componentsIn } from "../../editor/source/exports";
+import { issues } from "../../editor/source/issues";
 import { readFile as readParts } from "../../editor/source/read";
 import { writePage, type PageParts } from "../../editor/lock";
 import type { Built, Wanted } from "../../editor/workshop";
@@ -38,6 +39,9 @@ const result = z.object({
 
 function checked(input: EditorBuildInput, entry: { file: string; name: string }, raw: unknown, props?: Wanted["props"]): Built {
   const { repo, commit, rootPath: root, files } = input;
+  const failure = z.object({ issue: z.string() }).strict().safeParse(raw);
+  if (failure.success && Object.hasOwn(issues, failure.data.issue))
+    throw new CloudError(issues[failure.data.issue as keyof typeof issues], 422);
   const { page, doc } = result.parse(raw);
   if (Buffer.byteLength(JSON.stringify(page)) > 5_500_000 || Buffer.byteLength(JSON.stringify(doc)) > 250_000)
     throw new CloudError("Choose a smaller component to open.", 413);

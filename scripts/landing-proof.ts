@@ -30,6 +30,14 @@ function words() {
   for (const said of ["Why this one? (optional)", "This is how it is today.", " · shaped", "It’s in "]) {
     assert.ok(demo.includes(said) && panel.includes(said), `The panel and the sample both say “${said}”`);
   }
+  // The panel has the helper's own colors, light and dark.
+  const colors = (css: string, start: string) => Object.fromEntries([...css.slice(css.indexOf(start)).split("}")[0]!.matchAll(/--([\w-]+):\s*([^;}]+)/g)].map(([, name, value]) => [name, value!.trim()]));
+  const styles = read("components/marketing-cursor/idea-demo.module.css");
+  for (const [mine, theirs] of [["\n.dock { --panel", ".all{--panel"], [':global([data-theme="dark"]) .dock {', ".all.dark{--panel"]] as const) {
+    const [here, there] = [colors(styles, mine), colors(panel, theirs)];
+    for (const name of ["panel", "group", "fill", "text", "second", "muted", "ink", "on", "tint"]) assert.equal(here[name], there[name], `The panel and the sample share ${name}`);
+    assert.deepEqual([here.mark, here.lift], [there.accent, there.shadow]);
+  }
   // Each row stands for something the helper really tells the agent.
   const facts = { Part: "It is ${component.name}", File: ", in ${component.file}", Ideas: "Make three ideas that take different approaches.", Kept: "The builder kept ", "In the app": "It is in the app now: ", "Not chosen": "Not chosen: ", Why: "Why: " };
   assert.deepEqual([...demo.matchAll(/<Fact icon=\{\w+\} name="([^"]+)"/g)].map(([, name]) => name), Object.keys(facts));
@@ -40,8 +48,8 @@ const wide = { width: 1440, height: 900 };
 const narrow = { width: 390, height: 844 };
 
 async function walk(browser: Browser, url: string) {
-  const open = async (options: BrowserContextOptions, theme = "light", noRecord = false) => {
-    const context = await browser.newContext({ reducedMotion: "reduce", ...options });
+  const open = async (options: BrowserContextOptions, theme: "light" | "dark" = "light", noRecord = false) => {
+    const context = await browser.newContext({ reducedMotion: "reduce", colorScheme: theme, ...options });
     // Nobody joins the real waitlist from here, and nothing waits for another site.
     await context.route(/.*/, (route) => (route.request().url().startsWith(url) && route.request().method() === "GET" ? route.continue() : route.abort()));
     if (noRecord) await context.route("**/*.bin", (route) => route.abort());
@@ -49,8 +57,8 @@ async function walk(browser: Browser, url: string) {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(url);
-    await page.evaluate((name) => document.documentElement.setAttribute("data-theme", name), theme);
     await page.getByRole("radio", { name: "A · Galaxy" }).waitFor();
+    await page.locator(`html[data-theme="${theme}"]`).waitFor();
     return { page, done: async () => { assert.deepEqual(errors, []); await context.close(); } };
   };
   const sample = (page: Page) => page.getByRole("group", { name: /three ideas in a running app/ });
@@ -202,8 +210,24 @@ async function walk(browser: Browser, url: string) {
     await done();
   };
 
+  /** The page follows the system as it changes, until someone has chosen a theme in the app. */
+  const theme = async () => {
+    const { page, done } = await open({ viewport: wide }, "dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.locator('html[data-theme="light"]').waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem("theme")), null, "following the system is not a choice, so the app keeps its own default");
+    await page.evaluate(() => localStorage.setItem("theme", "dark"));
+    await page.reload();
+    await page.locator('html[data-theme="dark"]').waitFor();
+    await page.getByRole("radio", { name: "A · Galaxy" }).waitFor();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.emulateMedia({ colorScheme: "light" });
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark", "a chosen theme wins");
+    await done();
+  };
+
   /** Nothing hangs over the side, everything a thumb needs is big enough, and Studio's text can be read. */
-  const fits = async (width: number, theme: string) => {
+  const fits = async (width: number, theme: "light" | "dark") => {
     const { page, done } = await open({ viewport: { width, height: 900 }, hasTouch: width < 640, isMobile: width < 640 }, theme);
     const at = `at ${width}, ${theme}`;
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `nothing hangs over the side ${at}`);
@@ -230,8 +254,9 @@ async function walk(browser: Browser, url: string) {
     lookRight(),
     choices(),
     withoutDrawing(),
+    theme(),
     ...[320, 390, 768, 1024, 1440, 1920].map((width) => fits(width, "light")),
-    fits(1440, "dark"),
+    ...[390, 1440].map((width) => fits(width, "dark")),
   ]);
 }
 

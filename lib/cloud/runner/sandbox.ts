@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Sandbox, Session } from "@vercel/sandbox";
 import { z } from "zod";
 import { CloudError, editable } from "../edits";
+import { KEY_FILE } from "@/lib/repo/repo-file-filter";
 import { maxCloudFrameBytes as maxFrame } from "../frame-parts";
 import { seekableCanvas } from "../instrument";
 import type { CloudFrame, CloudOption, EditRun, RenderInput } from "../types";
@@ -124,10 +125,11 @@ function sourceFiles(input: RenderInput, prefix: string, styles: string[]) {
     const name = path;
     if (!validPath(name)) throw new CloudError("Invalid source path.");
     if (
+      KEY_FILE.test(name) ||
       name
         .split("/")
         .some((part) =>
-          /^(?:node_modules|\.git|\.next|\.env.*|\.npmrc|\.netrc|\.ssh|\.vercel|.*\.(?:pem|key|p12))$/i.test(
+          /^(?:node_modules|\.git|\.next|\.env.*|\.npmrc|\.netrc|\.ssh|\.vercel)$/i.test(
             part,
           ),
         )
@@ -148,7 +150,7 @@ function sourceFiles(input: RenderInput, prefix: string, styles: string[]) {
  * Only dependency metadata goes to npm. The app code runs as a separate user.
  */
 type Editing = { pool: PrivatePool; edit: EditRun };
-type ComponentRequest = { component: { file: string; name?: string }; accept: (result: unknown) => void };
+type ComponentRequest = { component: { file: string; name?: string; props?: Record<string, unknown> }; accept: (result: unknown) => void };
 export function runIsolated(input: RenderInput, create: Create, editing?: Editing, layout?: LayoutRequest): Promise<CloudFrame>;
 export function runIsolated(input: RenderInput, create: Create, editing: undefined, layout: undefined, request: AdaptiveRequest | ComponentRequest): Promise<void>;
 export async function runIsolated(
@@ -160,11 +162,12 @@ export async function runIsolated(
 ): Promise<CloudFrame | void> {
   const runtime = previewRuntime(input.files, input.rootPath, input.route);
   const { route } = runtime;
+  const editor = request && "component" in request ? request : undefined;
+  if (editor && !(runtime.kind === "app" && runtime.args[0] === "node_modules/vite/bin/vite.js"))
+    throw new CloudError("Select a component in a Vite app.", 422);
   if (request && (editing || layout || input.runtime || input.pressSelector ||
       !(runtime.kind === "static" || runtime.kind === "app" && runtime.args[0] === "node_modules/vite/bin/vite.js")))
     throw new CloudError("Open a fresh drawing or Vite screen to play its values.", 422);
-  const editor = request && "component" in request ? request : undefined;
-  if (editor && runtime.kind !== "app") throw new CloudError("Select a component in a Vite app.", 422);
   const adaptive = request && "paths" in request ? prepareAdaptive(input, request) : undefined;
   const timedCanvas = input.runtime ? seekableCanvas(input) : null;
   if (input.runtime && (!timedCanvas || input.pressSelector || input.runtime.seed !== undefined ||
@@ -324,6 +327,8 @@ export async function runIsolated(
       }
       await run("chmod", ["-R", "go-w,a+rX", incoming]);
       await asApp(["cp", "-R", incoming + "/.", "."], false, project);
+      reason = "The app's asset preparation failed. Check the reviewed Node scripts.";
+      for (const script of generators) await asApp(["node", script]);
       if (editor) {
         // The build runs the project's Vite config as studioapp. Give it one writable
         // result file in a directory it cannot modify or swap out for a symlink.
@@ -342,8 +347,6 @@ export async function runIsolated(
         signal.throwIfAborted();
         return editor.accept(built);
       }
-      reason = "The app's asset preparation failed. Check the reviewed Node scripts.";
-      for (const script of generators) await asApp(["node", script]);
       if (adaptive) {
         // Only now, after verified deny-all. The app user can read the
         // transforms but cannot change the probe, settings or browser tools.

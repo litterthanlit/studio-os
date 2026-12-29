@@ -4,11 +4,14 @@ import { prepare, validPath } from "@/lib/cloud/runner/plan";
 import type { CloudLink } from "@/lib/cloud/store";
 import type { RenderInput } from "@/lib/cloud/types";
 import { component } from "../component";
-import { DesignError, designRequest, designSession, type DesignRequest } from "../session";
+import type { EditorDoc } from "../document";
+import { MAX_LINK_PROPS } from "./enabled";
+import { DesignError, designRequest, designSession, propValues, refreshed, type DesignRequest } from "../session";
 import { componentsIn } from "../source/exports";
+import { propsIn, type Prop } from "../source/props";
 import { changeFor, pathIn } from "../source/write";
 import type { Built } from "../workshop";
-import type { CloudDesignStore } from "./store";
+import { drawnKey, type CloudDesignStore } from "./store";
 
 const validFile = (file: string) => validPath(file) && editable(file, "") && /\.[jt]sx$/.test(file);
 const entry = z.object({
@@ -18,14 +21,19 @@ const entry = z.object({
 const projectId = z.string().min(1).max(128);
 const ownerInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default("") }).strict(),
-  z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64) }).strict(),
+  z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64),
+    props: propValues.default({}), fresh: z.boolean().optional() }).strict(),
 ]);
 export const hostedRequest = z.union([ownerInput, designRequest]);
 type Input = z.infer<typeof hostedRequest>;
 type Entry = z.infer<typeof entry>;
-export type Candidate = Entry & { pin: string };
+/** `props` are the values it asks for, so the owner can fill them in before it runs. */
+export type Candidate = Entry & { pin: string; props: Prop[] };
+type Drawing = Entry & { props?: Record<string, unknown> };
 export type Catalog = {
   repo: string; root: string; commit: string; candidates: Candidate[];
+  /** The app's own scripts, which run before the build. */
+  prepare: string[];
   install: string; more: boolean;
 };
 
@@ -36,7 +44,7 @@ export type WorkshopServices = {
   role: "owner" | "agent";
   source(link: CloudLink): Promise<Files>;
   head(link: CloudLink): Promise<string>;
-  build(input: { files: Files; rootPath: string; repo: string; commit: string; wanted: Entry; signal?: AbortSignal }): Promise<Built>;
+  build(input: { files: Files; rootPath: string; repo: string; commit: string; wanted: Drawing; signal?: AbortSignal }): Promise<Built>;
   signal?: AbortSignal;
 };
 
@@ -55,10 +63,10 @@ function targets(file: string, name: string, words: string) {
 // sandbox or source transfer to a connected chat happens at this point.
 function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): Catalog {
   const { rootPath: root, repoKey: repo, baseSha: commit } = link;
-  const { plan, prefix, args, lock } = prepare(files, root);
+  const { plan, prefix, args, lock, generators: prepareWith } = prepare(files, root);
   if (!args[0].includes("/vite/") || !lock.packages["node_modules/react"] || !lock.packages["node_modules/react-dom"])
     throw new DesignError("Choose a Vite React app with its own npm lockfile.", 422);
-  const candidates: Candidate[] = [];
+  const candidates: Omit<Candidate, "props">[] = [];
   for (const [path, bytes] of Object.entries(files)) {
     if (!path.startsWith(prefix) || bytes.length > 1_000_000) continue;
     const file = path.slice(prefix.length);
@@ -72,7 +80,14 @@ function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): C
     }
   }
   candidates.sort((a, b) => a.file.length - b.file.length || a.file.localeCompare(b.file));
-  return { repo, root, commit, candidates: candidates.slice(0, 60), more: candidates.length > 60, install: plan.install };
+  const read = new Map<string, (name: string) => Prop[]>();
+  const listed = candidates.slice(0, 60).map(it => {
+    const bytes = files[prefix + it.file];
+    // A file this long is generated. Reading it would hold up the list for everyone else.
+    if (!read.has(it.file)) read.set(it.file, bytes.length > 200_000 ? () => [] : propsIn(Buffer.from(bytes).toString(), it.file));
+    return { ...it, props: read.get(it.file)!(it.name) };
+  });
+  return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install, prepare: prepareWith };
 }
 
 async function current({ head, signal }: WorkshopServices, link: CloudLink) {
@@ -81,7 +96,7 @@ async function current({ head, signal }: WorkshopServices, link: CloudLink) {
     throw new DesignError("The branch moved. Re-sync this project before building. Your saved design is unchanged.", 409);
 }
 
-async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Entry) {
+async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing) {
   const { store, signal } = services;
   await current(services, link);
   await store.start(link);
@@ -89,10 +104,25 @@ async function build(services: WorkshopServices, link: CloudLink, files: Files, 
   const doc = component.parse(built.doc);
   const { source } = doc;
   if (source.repo !== link.repoKey || source.commit !== link.baseSha || source.root !== link.rootPath ||
-      source.entry.file !== wanted.file || source.entry.name !== wanted.name || source.drawn || !built.html)
+      source.entry.file !== wanted.file || source.entry.name !== wanted.name || source.drawn?.example !== undefined ||
+      drawnKey(source.drawn?.props) !== drawnKey(wanted.props) || !built.html)
     throw new DesignError("The build didn’t match the component you chose.", 409);
   await current(services, link);
   return { doc, html: built.html };
+}
+
+const drawing = ({ source }: EditorDoc): Drawing => ({ ...entry.parse(source.entry), ...(source.drawn?.props ? { props: source.drawn.props } : {}) });
+
+/** Builds a saved component from the project's commit now, and puts the edits made so far on it. */
+async function reopen(services: WorkshopServices, designId: string, link: CloudLink, built: Built) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const record = await services.store.read(designId);
+    if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
+    const { doc, left } = refreshed(record, built.doc);
+    const saved = await services.store.reopen(record, { ...built, doc }, link);
+    if (saved) return { ...saved, ...(left ? { note: left } : {}) };
+  }
+  throw new DesignError("The design is changing quickly. Try again.", 409);
 }
 
 async function keep(services: WorkshopServices, input: Extract<DesignRequest, {action: "keep"}>) {
@@ -104,7 +134,7 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   const doc = component.parse(record.doc);
   const link = await store.link();
   if (doc.source.commit !== link.baseSha || doc.source.root !== link.rootPath || doc.source.repo !== link.repoKey)
-    throw new DesignError("The project changed. Open the component again.", 409);
+    return { kept: { ok: false, why: "The project moved to newer code since you opened this. Your edits are saved. Open it again to put them on the new code." } };
   // Start with untouched GitHub bytes, never a diff or file supplied by the panel.
   const files = await services.source(link);
   const change = changeFor(doc, files, lost);
@@ -117,7 +147,7 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   }
   const paths = Object.keys(doc.source.files).map(file => pathIn(link.rootPath, file));
   const after = applyEdits(files, { rootPath: link.rootPath, paths }, change.edits);
-  const { html } = await build(services, link, after, entry.parse(doc.source.entry));
+  const { html } = await build(services, link, after, drawing(doc));
   // A concurrent edit or relink while Vite ran invalidates the save atomically.
   const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html });
   return { kept, page, text, next };
@@ -136,11 +166,27 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     if (input.action === "catalog") return catalog(files, link, input.words);
     const [selected] = catalog(files, link, "", input.entry).candidates;
     if (!selected || selected.pin !== input.pin) throw new DesignError("The component changed. Choose it again.", 409);
-    const result = await store.create(await build(services, link, files, input.entry), link);
-    return { designId: result.designId, revision: result.revision, title: result.title };
+    // The same component keeps the work already done on it, as it does on a computer.
+    const before = input.fresh ? undefined : await store.latest({ ...input.entry, props: input.props });
+    const saved = before ? await store.read(before) : undefined;
+    // Nothing moved, so there is nothing to build, and a kept draft stays.
+    if (saved && component.parse(saved.doc).source.commit === link.baseSha) return { designId: saved.designId };
+    const wanted = { ...input.entry, ...(Object.keys(input.props).length ? { props: input.props } : {}) };
+    const built = await build(services, link, files, wanted);
+    if (!before) return { designId: (await store.create(built, link)).designId };
+    const { note } = await reopen(services, before, link, built);
+    return { designId: before, ...(note ? { note } : {}) };
   }
   if (input.action === "page") {
-    if (input.again) throw new DesignError("Choose and run the component in Studio to rebuild.", 403);
+    if (input.again) {
+      if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
+      const record = await store.read(input.designId);
+      if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
+      const link = await store.link();
+      const built = await build(services, link, await services.source(link), drawing(component.parse(record.doc)));
+      const { note } = await reopen(services, input.designId, link, built);
+      return { ...await store.page(input.designId), ...(note ? { note } : {}) };
+    }
     return store.page(input.designId, input.page, input.at);
   }
   if (input.action === "find") {
@@ -154,16 +200,22 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
   }
   if (input.action === "open") {
     const { component: asked, words, fresh } = input;
-    if (asked && (!validFile(asked.file) || asked.props || asked.example !== undefined ||
-        (asked.name !== undefined && !entry.safeParse(asked).success)))
-      throw new DesignError("Choose an exported component inside the app, without extra code or props.", 400);
+    if (asked && (!validFile(asked.file) || asked.example !== undefined ||
+        (asked.name !== undefined && !entry.shape.name.safeParse(asked.name).success)))
+      throw new DesignError("Choose an exported component inside the app, without extra code.", 400);
+    const values = asked?.props && JSON.stringify(propValues.parse(asked.props));
+    if (values && values.length > MAX_LINK_PROPS)
+      throw new DesignError("Those values are too long for a link. Send fewer, or ask the owner to fill them in.", 400);
     if ((input.designId && (fresh || words || asked)) || (asked && words))
       throw new DesignError("Choose one design or one component.", 400);
     // A natural-language request is a search, never permission to pick the
     // last unrelated design. Only the owner chooses among possible matches.
     const designId = input.designId ?? (!fresh && !words ? await store.latest(asked) : undefined);
     if (!designId) {
-      const search: Record<string, string> = asked ? { file: asked.file, ...(asked.name ? { name: asked.name } : {}) } : { words: words ?? "" };
+      const search: Record<string, string> = {
+        ...(asked ? { file: asked.file, ...(asked.name ? { name: asked.name } : {}) } : { words: words ?? "" }),
+        ...(values ? { props: values } : {}), ...(fresh ? { fresh: "1" } : {}),
+      };
       return { needsConsent: true, sessionUrl: ownerLink(origin, projectId, search),
         next: "Open the link to choose and run the component. Then resume the design in this project." };
     }

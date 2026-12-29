@@ -113,7 +113,7 @@ export function chatPage({ html, call, theme = "light", panel = false, suggestio
       if (!frame.isConnected) {
         frame.srcdoc = html.replace("<head>", () => `<head><meta http-equiv="Content-Security-Policy" content="${CSP}">`);
         document.body.append(frame);
-      }
+      } else post({ method: "ui/notifications/tool-result", params: result });
       place();
       return result;
     },

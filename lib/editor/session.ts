@@ -53,9 +53,12 @@ const json: z.ZodType<Json> = z.json() as z.ZodType<Json>;
 const stepSchema = z.object({ path: z.array(z.string().max(MAX_PART)).min(1).max(12), value: json.optional() }).strict();
 const selection = z.object({ id: z.string().max(MAX_PART), label: z.string().max(120) }).strict().nullable();
 
+/** Plain values only. They become part of the code that draws the component. */
+export const propValues = z.record(z.string().regex(/^[A-Za-z_$][\w$-]{0,79}$/), json)
+  .refine((props) => JSON.stringify(props).length <= 20_000, "Choose fewer or shorter values.");
 const wanted = z.object({
   file: z.string().min(1).max(260), name: z.string().max(80).optional(),
-  props: z.record(z.string(), json).optional(), example: z.string().max(20_000).optional(),
+  props: propValues.optional(), example: z.string().max(20_000).optional(),
 }).strict();
 
 export const designRequest = z.discriminatedUnion("action", [
@@ -91,7 +94,12 @@ const MAX_PATHS = 800;
 export type Bench = { workshop: Workshop; pages: Pages };
 
 export async function designSession(store: DesignStore, input: DesignRequest, { id = () => crypto.randomUUID(), code }: { id?: () => string; code?: Bench } = {}) {
-  if (input.action === "find") return { components: await bench(code).workshop.find(input.words) };
+  if (input.action === "find") {
+    const { workshop } = bench(code);
+    const components = await workshop.find(input.words);
+    if (components.length || (input.words && (await workshop.find("")).length)) return { components };
+    return { components, note: "This app has no React components to open. Studio’s editor needs .jsx or .tsx files that export one. An artwork drawn with plain JavaScript or a canvas has none." };
+  }
   if (input.action === "page" || input.action === "keep" || input.action === "approve" || input.action === "write") return onCode(store, input, bench(code));
   if (input.action === "open" && (input.component || code)) return openCode(store, input, id, bench(code));
   if (input.action === "open") {
@@ -206,6 +214,13 @@ async function openCode(store: DesignStore, input: Extract<DesignRequest, { acti
   return snapshot(record);
 }
 
+const lostNote = (left: string[]) => (left.length ? `The code changed. Edits to ${left.join(", ")} no longer have a place in it.` : undefined);
+/** A saved design on a fresh build of its component. */
+export function refreshed(record: DesignRecord, fresh: EditorDoc) {
+  const { doc, left } = carry(fresh, partsOf(record));
+  return { doc, left: lostNote(left) };
+}
+
 /** Puts the saved edits on the code as it is now. */
 async function refresh(store: DesignStore, designId: string, fresh: EditorDoc) {
   let left: string[] = [];
@@ -236,7 +251,7 @@ async function onCode(store: DesignStore, input: Extract<DesignRequest, { action
     }
     return {
       ...identity(record), doc: record.doc, ...pages.piece(pages.shown(record.designId, partsOf(record))!)!,
-      ...(left.length ? { note: `The code changed. Edits to ${left.join(", ")} no longer have a place in it.` } : {}),
+      ...(left.length ? { note: lostNote(left) } : {}),
     };
   }
   if (input.action === "keep") {

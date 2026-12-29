@@ -61,7 +61,11 @@ app.ontoolresult = (result) => {
     return;
   }
   if (!opened?.designId || !opened.projectId) return;
-  if (view.opened?.designId === opened.designId) return;
+  if (view.host && view.opened?.designId === opened.designId) {
+    // After a failure, asking for the same design again loads it again. The host stays, with any edit not saved yet.
+    if (view.error) set({ error: undefined });
+    return;
+  }
   view.host?.close();
   const target = { projectId: opened.projectId, designId: opened.designId };
   const call = async (name: string, args: Record<string, unknown>) => {
@@ -141,6 +145,7 @@ function Card({ host, title, kind, sessionUrl }: { host: Host; title: string; ki
       const next = update.onto(host.current()!);
       setDoc(next);
       host.commit(next);
+      if (host.stale?.()) void host.load("page").then((loaded) => { if (!gone) { setDoc(loaded.doc); setHtml(loaded.html); } }, () => {});
     });
     return () => { gone = true; stop(); };
   }, [host]);

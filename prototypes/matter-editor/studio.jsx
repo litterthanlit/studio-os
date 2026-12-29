@@ -1827,6 +1827,7 @@ function App({ host, initial, root, focused, startDark = false }) {
       }
       change={(v) => adjust(k, v)}
       finish={finish}
+      cancel={cancelDrag}
     />
   );
   function beginMove(e, k, source) {
@@ -2053,6 +2054,7 @@ function App({ host, initial, root, focused, startDark = false }) {
           value={b.layout.gap}
           change={(v) => patch((a) => (a.layout.gap = v), "drag")}
           finish={finish}
+          cancel={cancelDrag}
         />
       </div>
       {mobile && widthSwitch}
@@ -2657,6 +2659,7 @@ function App({ host, initial, root, focused, startDark = false }) {
                           value={readField(b, repeat, key)}
                           change={(v) => changeRepeat(key, v)}
                           finish={finish}
+                          cancel={cancelDrag}
                         />
                       ),
                     )}

@@ -4,23 +4,30 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { CloudLink } from "@/lib/cloud/store";
 import type { getConvexClient } from "@/lib/convex/server";
+import { digest } from "@/lib/cloud/edits";
 import { component } from "../component";
 import type { EditorDoc } from "../document";
 import type { Json } from "../patch";
-import type { DesignHead, DesignSnapshot, DesignState, DesignStore } from "../session";
+import type { DesignHead, DesignRecord, DesignSnapshot, DesignState, DesignStore } from "../session";
 import type { Change } from "../source/change";
 import { PIECE, type Built, type PagePiece } from "../workshop";
 
 type Client = Pick<NonNullable<ReturnType<typeof getConvexClient>>, "query" | "mutation">;
 type Access = { projectId: Id<"projects">; serviceSecret: string; actingUserId?: Id<"users"> };
-type About = { file: string; name?: string };
+/** Without `props`, whichever values it was last drawn with. */
+type About = { file: string; name?: string; props?: Record<string, unknown> };
+
+const sorted = (it: unknown): unknown => Array.isArray(it) ? it.map(sorted)
+  : it && typeof it === "object" ? Object.fromEntries(Object.entries(it).sort(([a], [b]) => a < b ? -1 : 1).map(([k, v]) => [k, sorted(v)])) : it;
+/** Two components drawn with the same values are the same picture. No values is the empty string. */
+export const drawnKey = (props: Record<string, unknown> = {}) => Object.keys(props).length ? digest(sorted(props)) : "";
 const compress = promisify(gzip);
 const packedPage = async (html: string) => (await compress(html)).toString("base64");
 
 export function designStore(db: Client, access: Access & { cloud?: boolean }) {
   return {
     latest: async (about?: About) => (await db.query(api.editorDesigns.head, {
-      ...access, file: about?.file, name: about?.name,
+      ...access, file: about?.file, name: about?.name, ...(about?.props ? { drawn: drawnKey(about.props) } : {}),
     }))?.designId,
     head: async (designId) => (await db.query(api.editorDesigns.head, { ...access, designId })) as DesignHead | null ?? undefined,
     async read(designId) {
@@ -41,6 +48,11 @@ function snapshot(designId: string, revision: number, doc: EditorDoc): DesignSna
   return { designId, kind: "component", title: component.title(doc), revision, doc: doc as unknown as Json, changed: component.changes(doc) };
 }
 
+const packed = async (built: Built, state: Omit<DesignState, "doc">) => ({
+  page: crypto.randomUUID(), packed: await packedPage(built.html), drawn: drawnKey(built.doc.source.drawn?.props),
+  state: JSON.stringify({ doc: built.doc, ...state }),
+});
+
 /** A web instance holds no page cache. Each piece and the corresponding design
  * survive restarts, while the initial document and base page are saved atomically. */
 export function cloudStore(db: Client, access: Access) {
@@ -53,9 +65,13 @@ export function cloudStore(db: Client, access: Access) {
     async create(built: Built, pin: CloudLink) {
       const designId = crypto.randomUUID();
       const doc = component.parse(built.doc);
-      await db.mutation(api.editorDesigns.create, { ...access, pin, designId, page: crypto.randomUUID(),
-        packed: await packedPage(built.html), state: JSON.stringify({ doc, hand: {}, agent: {}, notes: [] }) });
+      await db.mutation(api.editorDesigns.create, { ...access, pin, designId, ...await packed({ ...built, doc }, { hand: {}, agent: {}, notes: [] }) });
       return snapshot(designId, 1, doc);
+    },
+    /** Puts a saved design on a fresh build of its component. Resolves nothing when an edit landed meanwhile. */
+    async reopen({ designId, revision, hand, agent, notes }: DesignRecord, built: Built, pin: CloudLink) {
+      const done = await db.mutation(api.editorDesigns.reopen, { ...access, pin, designId, expected: revision, ...await packed(built, { hand, agent, notes }) });
+      return done ? snapshot(designId, revision + 1, built.doc) : undefined;
     },
     async page(designId: string, page?: string, at = 0): Promise<PagePiece & Partial<DesignSnapshot>> {
       const row = await db.query(api.editorDesigns.page, { ...access, designId, page, at });

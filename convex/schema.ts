@@ -179,6 +179,8 @@ export default defineSchema({
       ownerId: v.id("users"), repoKey: v.string(), baseSha: v.string(), rootPath: v.string(),
       installationId: v.number(), repoId: v.number(), branch: v.string(),
       file: v.string(), name: v.string(), page: v.string(),
+      // Which values it is drawn with, as a digest. The values are in the document.
+      drawn: v.optional(v.string()),
       kept: v.optional(v.object({ revision: v.number(), page: v.string() })),
     })),
   }).index("by_project_and_design", ["projectId", "designId"])

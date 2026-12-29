@@ -4,8 +4,10 @@ import { z } from "zod";
 import { newDoc, type Part } from "../../editor/document";
 import { componentsIn } from "../../editor/source/exports";
 import { readFile as readParts } from "../../editor/source/read";
+import { writePage, type PageParts } from "../../editor/lock";
 import type { Built, Wanted } from "../../editor/workshop";
 import { CloudError, editable } from "../edits";
+import { KEY_FILE } from "../../repo/repo-file-filter";
 import { validPath } from "./plan";
 import { runIsolated, type Create } from "./sandbox";
 
@@ -20,7 +22,7 @@ export type EditorBuildInput = {
 
 const properties = z.array(z.string().max(128)).max(256).optional();
 const result = z.object({
-  html: z.string().min(1),
+  page: z.object({ html: z.string(), body: z.string(), styles: z.array(z.string()), runtime: z.string(), scripts: z.array(z.string()).max(64), main: z.string().min(1) }),
   doc: z.object({
     source: z.object({
       entry: z.object({ file: z.string(), name: z.string() }),
@@ -35,14 +37,10 @@ const result = z.object({
   }),
 });
 
-// The app can replace the build process and every byte of its answer. Even
-// the CSP must come from outside the VM and precede the very first app tag.
-const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
-
-function checked(input: EditorBuildInput, entry: { file: string; name: string }, raw: unknown): Built {
+function checked(input: EditorBuildInput, entry: { file: string; name: string }, raw: unknown, props?: Wanted["props"]): Built {
   const { repo, commit, rootPath: root, files } = input;
-  const { html, doc } = result.parse(raw);
-  if (Buffer.byteLength(html) > 5_500_000 || Buffer.byteLength(JSON.stringify(doc)) > 250_000)
+  const { page, doc } = result.parse(raw);
+  if (Buffer.byteLength(JSON.stringify(page)) > 5_500_000 || Buffer.byteLength(JSON.stringify(doc)) > 250_000)
     throw new CloudError("Choose a smaller component to open.", 413);
   const mismatch = () => new CloudError("The component doesn't match its pinned source. Reopen it from the project.", 409);
   const source = doc.source;
@@ -69,13 +67,24 @@ function checked(input: EditorBuildInput, entry: { file: string; name: string },
     }
   }
   if (!Object.keys(parts).length || Object.keys(parts).length !== Object.keys(doc.parts).length) throw mismatch();
-  const design = newDoc({ repo, commit, root, entry, files: source.files, look: source.look }, parts);
+  const design = newDoc({ repo, commit, root, entry, files: source.files, look: source.look,
+    // As the owner asked for it. What the VM says it drew is never stored.
+    ...(props ? { drawn: { props } } : {}) }, parts);
   if (Buffer.byteLength(JSON.stringify(design)) > 250_000)
     throw new CloudError("Choose a smaller component to open.", 413);
   return {
     doc: design,
-    html: `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">${html.replace(/^<!doctype html>/i, "")}`,
+    // The app can replace the build process and every byte of its answer, so its page is written out here.
+    html: safePage(page),
   };
+}
+
+function safePage(page: PageParts) {
+  try {
+    return writePage(page);
+  } catch (error) {
+    throw new CloudError((error as Error).message, 422);
+  }
 }
 
 /** A fresh offline VM for each owner-authorized build, including the rebuild at Keep.
@@ -92,22 +101,23 @@ export async function buildHostedComponent(
   const { file } = wanted;
   const path = prefix + file;
   if (!repo || !/^[a-f0-9]{40}$/.test(commit) || !validPath(file) || !editable(path, rootPath)
-      || !/\.[jt]sx$/.test(file) || !Object.hasOwn(input.files, path) || wanted.props !== undefined || wanted.example !== undefined)
+      || !/\.[jt]sx$/.test(file) || !Object.hasOwn(input.files, path) || wanted.example !== undefined)
     throw new CloudError("Choose an exported JSX or TSX component from this app.", 422);
 
   const names = componentsIn(Buffer.from(input.files[path]).toString("utf8"));
   const name = wanted.name ?? (names.includes("default") ? "default" : names.length === 1 ? names[0] : undefined);
   if (!name || !names.includes(name)) throw new CloudError("Choose which component to open in this file.", 422);
-  const component = { file, name };
+  const props = Object.keys(wanted.props ?? {}).length ? wanted.props : undefined;
+  const component = { file, name, ...(props ? { props } : {}) };
   // Keep assets such as fonts but omit hidden directories, credentials, and
   // shared files outside the selected app even if the snapshot includes them.
   const files = Object.fromEntries(Object.entries(input.files).filter(([path]) =>
-    path.startsWith(prefix) && !/(^|\/)(?:\.|id_(?:rsa|ed25519)|[^/]*\.pfx$)/i.test(path)));
+    path.startsWith(prefix) && !/(^|\/)\./.test(path) && !KEY_FILE.test(path)));
   let built: Built | undefined;
   await runIsolated({ files, rootPath, signal, route: "/", theme: "light", reducedMotion: true },
     create, undefined, undefined, {
       component,
-      accept(raw) { built = checked({ ...input, rootPath, files }, component, raw); },
+      accept(raw) { built = checked({ ...input, rootPath, files }, { file, name }, raw, props); },
     });
   if (!built) throw new CloudError("The app did not return an editable component.", 422);
   return built;

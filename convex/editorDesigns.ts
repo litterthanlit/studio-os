@@ -3,7 +3,7 @@ import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/s
 import type { Doc, Id } from "./_generated/dataModel";
 import { assertServiceSecret } from "./authHelpers";
 import { authorizeCloud, chargeStart, cloudLink } from "./cloudSessions";
-import { sameLink } from "../lib/cloud/store";
+import { sameLink, type CloudLink } from "../lib/cloud/store";
 import { PIECE } from "../lib/editor/workshop";
 
 const access = { projectId: v.id("projects"), serviceSecret: v.string(), actingUserId: v.optional(v.id("users")) };
@@ -22,10 +22,13 @@ function fail(code: string): never {
 
 // A sample token may never be used to reopen a real component. On every cloud call,
 // even a poll or a single piece, check both the current installation and the stored pin.
+// After a re-sync the owner can still read and save their edits on the older commit, so
+// they can be put on the new code. An agent waits until the owner has opened it again.
 async function authorize(ctx: QueryCtx, args: Access & { cloud?: boolean }) {
   if (args.cloud) {
     const { ownerId, pinned } = await authorizeCloud(ctx, args);
-    return (row: Doc<"editorDesigns">) => row.component?.ownerId === ownerId && sameLink(row.component, pinned);
+    return ({ component }: Doc<"editorDesigns">) => component?.ownerId === ownerId &&
+      sameLink(args.actingUserId ? component : { ...component, baseSha: pinned.baseSha }, pinned);
   }
   assertServiceSecret(args.serviceSecret);
   if (!args.actingUserId) fail("FORBIDDEN");
@@ -39,7 +42,7 @@ async function headOf(ctx: QueryCtx, args: Access & Key & { cloud?: boolean }) {
   const allowed = await authorize(ctx, args);
   const row = await ctx.db.query("editorDesigns").withIndex("by_project_and_design", (q) =>
     q.eq("projectId", args.projectId).eq("designId", args.designId)).unique();
-  if (row && !allowed(row)) fail("LINK_CHANGED");
+  if (row && !allowed(row)) fail(args.cloud && row.kind === "matter" ? "SAMPLE_DESIGN" : "LINK_CHANGED");
   return row;
 }
 const stateOf = (ctx: QueryCtx, { projectId, designId }: Key) =>
@@ -49,7 +52,7 @@ const summary = ({ designId, kind, revision, selection }: Doc<"editorDesigns">) 
 
 /** The panel polls this, so it never touches the large row. */
 export const head = query({
-  args: { ...mode, designId: v.optional(v.string()), file: v.optional(v.string()), name: v.optional(v.string()) },
+  args: { ...mode, designId: v.optional(v.string()), file: v.optional(v.string()), name: v.optional(v.string()), drawn: v.optional(v.string()) },
   handler: async (ctx, args) => {
     if (args.designId) {
       const row = await headOf(ctx, { ...args, designId: args.designId });
@@ -59,7 +62,8 @@ export const head = query({
     const rows = await ctx.db.query("editorDesigns").withIndex("by_project_and_updated", (q) =>
       q.eq("projectId", args.projectId)).order("desc").take(MAX_DESIGNS);
     const latest = rows.find(row => allowed(row) && (!args.file || args.file === row.component?.file)
-      && (!args.name || args.name === row.component?.name));
+      && (!args.name || args.name === row.component?.name)
+      && (args.drawn === undefined || args.drawn === (row.component?.drawn ?? "")));
     return latest ? summary(latest) : null;
   },
 });
@@ -75,7 +79,17 @@ export const read = query({
 
 async function insert(ctx: MutationCtx, { projectId, designId }: Key, state: string, component?: Doc<"editorDesigns">["component"]) {
   const existing = await ctx.db.query("editorDesigns").withIndex("by_project_and_design", (q) => q.eq("projectId", projectId)).take(MAX_DESIGNS);
-  if (existing.length >= MAX_DESIGNS || bytes(state) > MAX_STATE) fail("DESIGN_LIMIT");
+  if (bytes(state) > MAX_STATE) fail("DESIGN_LIMIT");
+  if (existing.length >= MAX_DESIGNS) {
+    // Make room with the oldest component nobody has edited. Running it again brings it back.
+    const [unused] = existing.filter(row => row.component && row.revision === 1 && !row.component.kept).sort((a, b) => a.updatedAt - b.updatedAt);
+    if (!unused) fail("DESIGN_LIMIT");
+    const key = { projectId, designId: unused.designId };
+    for (const part of await pageRows(ctx, key, unused.component!.page).take(MAX_PIECES + 1)) await ctx.db.delete(part._id);
+    const body = await stateOf(ctx, key);
+    if (body) await ctx.db.delete(body._id);
+    await ctx.db.delete(unused._id);
+  }
   if (existing.some(row => row.designId === designId)) fail("REVISION_CONFLICT");
   await ctx.db.insert("editorDesigns", { projectId, designId, kind: component ? "component" : "matter", revision: 1,
     selection: null, updatedAt: Date.now(), ...(component ? { component } : {}) });
@@ -147,16 +161,46 @@ async function savePage(ctx: MutationCtx, { projectId, designId }: Key, page: st
   }
 }
 
+const build = { ...access, designId: v.string(), pin: cloudLink, state: v.string(), page: v.string(), packed: v.string(), drawn: v.string() };
+type Build = Access & Key & { pin: CloudLink; state: string; page: string; packed: string; drawn: string };
+
+/** What a finished build is bound to, once the project is still at the commit it was built from. */
+async function builtFrom(ctx: MutationCtx, args: Build) {
+  if (args.actingUserId) fail("FORBIDDEN");
+  const { ownerId, pinned } = await authorizeCloud(ctx, args);
+  const { source } = JSON.parse(args.state).doc;
+  if (!sameLink(pinned, args.pin) || source.repo !== pinned.repoKey ||
+      source.commit !== pinned.baseSha || source.root !== pinned.rootPath) fail("LINK_CHANGED");
+  return { ownerId, ...pinned, file: source.entry.file as string, name: source.entry.name as string, page: args.page,
+    ...(args.drawn ? { drawn: args.drawn } : {}) };
+}
+
 export const create = mutation({
-  args: { ...access, designId: v.string(), pin: cloudLink, state: v.string(), page: v.string(), packed: v.string() },
+  args: build,
   handler: async (ctx, args) => {
-    if (args.actingUserId) fail("FORBIDDEN");
-    const { ownerId, pinned } = await authorizeCloud(ctx, args);
-    const { source } = JSON.parse(args.state).doc;
-    if (!sameLink(pinned, args.pin) || source.repo !== pinned.repoKey ||
-        source.commit !== pinned.baseSha || source.root !== pinned.rootPath) fail("LINK_CHANGED");
-    await insert(ctx, args, args.state, { ownerId, ...pinned, file: source.entry.file, name: source.entry.name, page: args.page });
+    await insert(ctx, args, args.state, await builtFrom(ctx, args));
     await savePage(ctx, args, args.page, args.packed);
+  },
+});
+
+/** The same component on the code as it is now, with the edits made so far. Returns false when an edit got there first. */
+export const reopen = mutation({
+  args: { ...build, expected: v.number() },
+  handler: async (ctx, args) => {
+    const component = await builtFrom(ctx, args);
+    const row = await headOf(ctx, { ...args, cloud: true });
+    const body = row && await stateOf(ctx, args);
+    if (!row?.component || !body) fail("DESIGN_MISSING");
+    if (row.component.file !== component.file || row.component.name !== component.name || row.component.drawn !== component.drawn) fail("FORBIDDEN");
+    if (row.revision !== args.expected) return false;
+    if (bytes(args.state) > MAX_STATE) fail("DESIGN_LIMIT");
+    const { page, kept } = row.component;
+    for (const old of [page, ...(kept ? [kept.page] : [])])
+      for (const part of await pageRows(ctx, args, old).take(MAX_PIECES + 1)) await ctx.db.delete(part._id);
+    await savePage(ctx, args, args.page, args.packed);
+    await ctx.db.patch(row._id, { component, revision: row.revision + 1, updatedAt: Date.now() });
+    await ctx.db.patch(body._id, { state: args.state });
+    return true;
   },
 });
 
@@ -169,6 +213,7 @@ export const keep = mutation({
     if (!row?.component) fail("DESIGN_MISSING");
     const { projectId, designId, page, revision } = args;
     if (row.revision !== revision) fail("REVISION_CONFLICT");
+    if (!sameLink(row.component, (await authorizeCloud(ctx, args)).pinned)) fail("LINK_CHANGED");
     if (bytes(args.change) > MAX_STATE) fail("DESIGN_LIMIT");
     if (row.component.kept) {
       const old = await pageRows(ctx, args, row.component.kept.page).take(MAX_PIECES + 1);

@@ -11,6 +11,8 @@ import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { applyOps } from "../../lib/editor/document";
 import { changeFor } from "../../lib/editor/source/write";
 import { launchBrowser } from "../cloud/runner/browser";
+import type { PageParts } from "../../lib/editor/lock";
+import { callsOut, CLONE, listen } from "./outside";
 
 const fixture = "scripts/cloud/runner/vite";
 const file = "src/Checkout.jsx";
@@ -22,12 +24,19 @@ const input: EditorBuildInput = {
     "apps/tea/.env": Buffer.from("SECRET"),
     "apps/tea/.npmrc": Buffer.from("SECRET"),
     "apps/tea/.aws/credentials": Buffer.from("SECRET"),
-    "apps/tea/id_rsa": Buffer.from("SECRET"),
+    ...Object.fromEntries(["id_rsa", "id_ecdsa", "keys/AuthKey.p8", "upload.jks", "server.pfx"].map(path => [rootPath + "/" + path, Buffer.from("SECRET")])),
     "other/Checkout.jsx": Buffer.from("SECRET"),
   },
   rootPath, wanted: { file }, repo: "owner/shop", commit: "a".repeat(40),
 };
 
+// Asks for a value, as most real components do.
+const badge = "src/ConfidenceBadge.tsx";
+input.files[rootPath + "/" + badge] = Buffer.from(`import { step } from "./made.js";
+export function ConfidenceBadge({ confidence }: { confidence: number }) {
+  return <span className="confidence-badge" style={{ fontSize: 11 }}>{step}{Math.round(confidence * 100)}%</span>;
+}
+`);
 type Fault = "port" | "network" | "cancel" | "failure" | "large" | "wrong-source" | "wrong-part" | "shutdown";
 
 // Only locally checked-in fixture code runs. Use the actual Next build helper
@@ -38,9 +47,9 @@ async function proof() {
   const app = join(temp, "project", rootPath);
   mkdirSync(app, { recursive: true });
   symlinkSync(resolve("node_modules"), join(app, "node_modules"), "dir");
-  let raw: Buffer | undefined;
+  let raw: Buffer | undefined, planted: ((page: PageParts) => void) | undefined;
   try {
-    const run = async (fault?: Fault, files = input.files) => {
+    const run = async (fault?: Fault, files = input.files, wanted = input.wanted) => {
       const controller = new AbortController();
       let stops = 0, installs = 0, builds = 0;
       const session = {
@@ -77,7 +86,11 @@ async function proof() {
             assert(args.includes("--ignore-scripts"));
             installs++;
           }
-          if (args.includes("node")) {
+          if (args.includes("prepare.mjs")) {
+            assert.equal(this.networkPolicy, "deny-all");
+            assert.equal(builds, 0, "The app prepares its files before the component is built");
+            execFileSync(process.execPath, ["prepare.mjs"], { cwd: app, env: { PATH: process.env.PATH, NODE_ENV: "production" } });
+          } else if (args.includes("node")) {
             assert.equal(cmd, "runuser");
             assert.deepEqual(args.slice(0, 5), ["-u", "studioapp", "--", "env", "-i"]);
             assert.equal(this.networkPolicy, "deny-all");
@@ -98,11 +111,14 @@ async function proof() {
           const reply = JSON.parse(raw.toString());
           if (fault === "wrong-source") reply.doc.source.files[file] = "0".repeat(64);
           if (fault === "wrong-part") reply.doc.parts.fake = { file };
+          reply.doc.source.drawn = { props: { confidence: 0 }, example: "forged" };
+          reply.html = "<script>forged</script>";
+          planted?.(reply.page);
           reply.doc.variants[0].edits.forged = { style: { padding: 88 } };
           return Readable.from([Buffer.from(JSON.stringify(reply))]);
         },
       };
-      const built = buildHostedComponent({ ...input, files, signal: controller.signal }, async options => {
+      const built = buildHostedComponent({ ...input, files, wanted, signal: controller.signal }, async options => {
         assert.equal(options.persistent, false);
         assert.deepEqual(options.ports, []);
         assert.deepEqual(options.networkPolicy, { allow: ["registry.npmjs.org"] });
@@ -127,14 +143,35 @@ async function proof() {
     for (const wanted of [{ file: "../../other/Checkout.jsx" }, { file, example: "test" }, { file, name: "Missing" }])
       await assert.rejects(buildHostedComponent({ ...input, wanted }, none));
     await assert.rejects(buildHostedComponent({ ...input, files: { ...input.files, [rootPath + "/package-lock.json"]: Buffer.from("{}") } }, none));
+    const next = JSON.parse(input.files[rootPath + "/package.json"].toString());
+    await assert.rejects(buildHostedComponent({ ...input, files: { ...input.files,
+      [rootPath + "/package.json"]: Buffer.from(JSON.stringify({ ...next, scripts: { dev: "next dev" } })) } }, none),
+      (e: Error) => !/drawing/.test(e.message));
     assert.equal(creates, 0);
 
+    const outside = await listen();
+    // A build that has been taken over answers with whatever it likes. See lock-proof.ts for each way out on its own.
+    planted = page => {
+      const call = callsOut(outside.port), frame = `<iframe srcdoc='<script>function globalThis(){}${call}</script>'></iframe>`;
+      page.scripts.push(`function globalThis(){}${call}`, `let Object;${call}`, `}catch{}let globalThis;try{${call}`);
+      page.styles.push(`</style>${frame}`);
+      page.html += `>${frame}`;
+      page.body += ` x="">${frame}`;
+      page.main = `${CLONE}${call};${page.main}`;
+    };
+    const taken = await run();
+    planted = undefined;
     const opened = await run();
     assert(opened);
     assert.deepEqual(opened.doc.variants[0].edits, {});
     assert.equal(opened.doc.source.commit, input.commit);
     assert.equal(opened.doc.source.root, rootPath);
     assert.equal(opened.doc.source.entry.file, file);
+    assert.equal(opened.doc.source.drawn, undefined, "What the sandbox says it drew is never stored");
+    const prepared = { ...input.files, [rootPath + "/prepare.mjs"]: Buffer.from('import { writeFileSync } from "node:fs"; writeFileSync("src/made.js", "export const step = \\"≈ \\";");'),
+      [rootPath + "/package.json"]: Buffer.from(JSON.stringify({ ...next, scripts: { ...next.scripts, predev: "node prepare.mjs" } })) };
+    const filled = await run(undefined, prepared, { file: badge, name: "ConfidenceBadge", props: { confidence: 0.85 } });
+    assert.deepEqual(filled?.doc.source.drawn, { props: { confidence: 0.85 } });
     for (const fault of ["port", "network", "cancel", "failure", "large", "wrong-source", "wrong-part", "shutdown"] as const)
       await run(fault);
     const browser = await launchBrowser();
@@ -145,9 +182,21 @@ async function proof() {
       await page.route("**/*", route => route.request().url() === "https://studio.invalid/"
         ? route.fulfill({ contentType: "text/html", body: '<!doctype html><iframe sandbox="allow-scripts" style="width:390px;height:844px"></iframe>' })
         : route.abort());
+      page.on("pageerror", e => console.error("page:", e.message));
+      page.on("console", m => { if (m.type() === "error") console.error("console:", m.text()); });
+      page.on("crash", () => console.error("The page crashed"));
       await page.goto("https://studio.invalid/");
       await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, opened.html);
       const frame = page.frameLocator("iframe");
+      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, filled!.html);
+      assert.equal(await frame.locator(".confidence-badge").innerText({ timeout: 5000 }), "≈ 85%");
+      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, opened.html);
+      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, taken!.html);
+      await frame.locator("#place-order").waitFor({ timeout: 5000 });
+      await page.waitForTimeout(1000);
+      assert.equal(outside.heard(), 0, "A planted script reached the network");
+      outside.close();
+      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, opened.html);
       const button = frame.locator("#place-order");
       const id = await button.getAttribute("data-studio-part", { timeout: 5000 });
       assert(id && opened.doc.parts[id].file === file);

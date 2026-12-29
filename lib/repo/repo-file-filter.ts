@@ -32,11 +32,10 @@ const BLOCKED_EXACT_FILENAMES = new Set([
   "bun.lockb",
 ]);
 
+/** Private keys and the stores that hold them, by the names tools give them. */
+export const KEY_FILE = /(?:^|\/)(?:id_(?:rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*\.(?:pem|key|p12|p8|pfx|jks|keystore|ppk))(?:\/|$)/i;
+
 const BLOCKED_EXTENSIONS = new Set([
-  ".pem",
-  ".key",
-  ".p12",
-  ".pfx",
   ".png",
   ".jpg",
   ".jpeg",
@@ -124,7 +123,7 @@ export function isBlockedSecretPath(path: string): boolean {
     normalized = normalized.slice(2);
   }
   normalized = normalized.replace(/\/+$/, "");
-  if (!normalized) return true;
+  if (!normalized || KEY_FILE.test(normalized)) return true;
 
   const segments = normalized.split("/");
   for (const seg of segments) {
@@ -132,7 +131,6 @@ export function isBlockedSecretPath(path: string): boolean {
     const lower = seg.toLowerCase();
     if (BLOCKED_DIR_SEGMENTS.has(lower)) return true;
     if (lower === ".env" || lower.startsWith(".env.")) return true;
-    if (lower.startsWith("id_rsa") || lower.startsWith("id_ed25519")) return true;
     if (BLOCKED_EXACT_FILENAMES.has(lower)) return true;
   }
 

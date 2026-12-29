@@ -8,6 +8,7 @@ import { newDoc, type EditorDoc, type Part } from "../document";
 import { lookOf } from "./css";
 import { readFile, type ReadPart } from "./read";
 import { hashOf } from "./write";
+import { writePage, type PageParts } from "../lock";
 import { componentsIn } from "./exports";
 export { componentsIn } from "./exports";
 
@@ -28,6 +29,8 @@ export type Opening = {
   root?: string;
 };
 export type Opened = { doc: EditorDoc; html: string };
+/** What a build gives back before its page is written. Whoever shows the page writes it. */
+export type OpenedParts = { doc: EditorDoc; page: PageParts };
 
 type Plugin = { name: string; enforce?: "pre"; resolveId?(id: string): string | undefined; load?(id: string): string | undefined; transform?(code: string, id: string): { code: string; map: null } | undefined };
 type Config = Record<string, unknown> & { plugins?: unknown[] };
@@ -63,10 +66,15 @@ function inFolder<T>(folder: string, run: () => Promise<T>): Promise<T> {
   return now;
 }
 
-export const openComponent = (opening: Opening, runtime?: string): Promise<Opened> =>
+export const openParts = (opening: Opening, runtime?: string): Promise<OpenedParts> =>
   inFolder(realpathSync(opening.folder), () => build(opening, runtime));
 
-async function build({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "" }: Opening, runtime?: string): Promise<Opened> {
+export async function openComponent(opening: Opening): Promise<Opened> {
+  const { doc, page } = await openParts(opening);
+  return { doc, html: writePage(page) };
+}
+
+async function build({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "" }: Opening, runtime?: string): Promise<OpenedParts> {
   const folder = realpathSync(at);
   if (ownFile(folder, join(folder, file)) !== file || !/\.[jt]sx$/.test(file) || !existsSync(join(folder, file))) throw new Error(`${file} isn't a component in this app.`);
   const entry = name ?? exportOf(readFileSync(join(folder, file), "utf8"), file);
@@ -141,26 +149,14 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
   const known = Object.fromEntries(Object.entries(files).filter(([f]) => usedFiles.has(f) || (f.endsWith(".css") && !look.tailwind)));
   const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent, ...(p.copy ? { words: true } : {}), ...(look.tailwind && p.classes.how === "code" ? { made: true } : {}) }]));
   const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look, ...(example !== undefined ? { drawn: { example } } : Object.keys(props).length ? { drawn: { props } } : {}) }, table);
-  return { doc, html: htmlOf({ script, styles, page }, runtime ?? await buildRuntime()) };
+  const { html, body, scripts } = page;
+  return { doc, page: { html, body, scripts, styles: [styles], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start();`, main: script } };
 }
 
 async function buildRuntime() {
   const { build: bundle } = await import("esbuild");
   const { outputFiles } = await bundle({ entryPoints: [here("../page/runtime.ts")], bundle: true, write: false, format: "iife", globalName: "StudioEditable", target: "es2022", minify: true, legalComments: "none" });
   return outputFiles[0].text;
-}
-
-function htmlOf({ script, styles, page }: { script: string; styles: string; page: Page }, runtime: string) {
-  const js = (code: string) => code.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
-  const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
-  return [
-    `<!doctype html><html${page.html}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width, initial-scale=1">`,
-    // First on the page, so an edit wins over every other rule. See page/runtime.ts.
-    `<style>@layer studio;</style><script>${js(runtime)};StudioEditable.start();</script>`,
-    `<style>body{margin:0}</style><style>${styles.replace(/<\/(style)/gi, "<\\/$1")}</style>`,
-    ...page.scripts.map((s) => `<script>${js(s)}</script>`),
-    `</head><body${page.body}><div id="root"></div><script type="module">${js(script)}</script></body></html>`,
-  ].join("\n");
 }
 
 type Page = { styles: string[]; scripts: string[]; html: string; body: string };
@@ -178,8 +174,7 @@ function pageOf(folder: string): Page {
   const main = /<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/i.exec(index)?.[1].replace(/^\.?\//, "");
   const linked = [...index.matchAll(/<link\b[^>]*rel=["']stylesheet["'][^>]*>/gi)].flatMap(([tag]) => /href=["']([^"':]+)["']/.exec(tag)?.[1] ?? []).map((s) => join(folder, s)).filter(existsSync);
   const scripts = [...index.matchAll(/<script>([\s\S]*?)<\/script>/gi)].map(([, s]) => s);
-  // The body isn't there yet when these run, and the ones in the app's body may reach for it.
-  return { styles: [...linked, ...(main ? stylesIn(main) : [])], scripts: scripts.map((s) => `try{${s}}catch{}`).map((s) => (s.includes("document.body") ? `addEventListener("DOMContentLoaded",()=>{${s}});` : s)), html: attributes("html"), body: attributes("body") };
+  return { styles: [...linked, ...(main ? stylesIn(main) : [])], scripts, html: attributes("html"), body: attributes("body") };
 }
 
 /** The names a TypeScript app gives its own folders, for an app whose bundler reads them from there. */

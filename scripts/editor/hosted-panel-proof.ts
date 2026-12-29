@@ -7,7 +7,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { hostedRequest, hostedSession } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
-import { openComponent } from "../../lib/editor/source/open";
+import { writePage } from "../../lib/editor/lock";
+import { openParts } from "../../lib/editor/source/open";
 import { testStore } from "../cloud/test-store";
 import { launchBrowser, openChat } from "./browser";
 
@@ -65,15 +66,20 @@ async function main() {
     assert.deepEqual(actions, ["open"]);
     assert.ok((await call("open_design_editor", { component: { file, example: "export default 1" } })).isError);
     assert.ok((await call("open_design_editor", { component: { file: "../Checkout.jsx" } })).isError);
+    const values = await call("open_design_editor", { fresh: true, component: { file: "src/ConfidenceBadge.tsx", name: "ConfidenceBadge", props: { confidence: 0.85 } } });
+    const suggested = new URL((values.structuredContent as { sessionUrl: string }).sessionUrl).searchParams;
+    assert.deepEqual([suggested.get("props"), suggested.get("fresh")], ['{"confidence":0.85}', "1"]);
+    assert.ok((await call("open_design_editor", { component: { file, name, props: { text: "x".repeat(2000) } } })).isError);
     await request.context.close();
 
     // Simulate the signed-in owner completing the approved build in Studio. The fixture is local and trusted.
     const pin = await owner.link();
-    const built = await openComponent({ folder: resolve("scripts/fixtures/editor/plain"), file, name,
+    const { doc: drawn, page: parts } = await openParts({ folder: resolve("scripts/fixtures/editor/plain"), file, name,
       repo: pin.repoKey, commit: pin.baseSha, root: pin.rootPath });
     // Include a local font so the page exceeds a single MCP reply even with aggressive compression.
     const font = readFileSync("prototypes/matter-editor/geist.woff2").toString("base64");
-    built.html = built.html.replace("</head>", `<style>@font-face{font-family:Fixture;src:url(data:font/woff2;base64,${font})}</style></head>`);
+    parts.styles.push(`@font-face{font-family:Fixture;src:url(data:font/woff2;base64,${font})}`);
+    const built = { doc: drawn, html: writePage(parts) };
     // A large class map and the first page piece would exceed the chat's response limit together.
     for (let i = 0; i < 1600; i++) built.doc.source.look.classes["fixture-" + i] = { base: ["padding"] };
     const { designId } = await owner.create(built, pin);
@@ -105,14 +111,82 @@ async function main() {
     assert.deepEqual([chat.errors, chat.requests], [[], []]);
     await chat.context.close();
 
+    // The first load fails. Asking for the same design again brings it back in the same view.
+    let broken = true, offline = () => false, slow = Promise.resolve();
+    const flaky = await openChat(browser, { html: studio.html, call: async (name, args) => {
+      if (broken && name === "app_load_design") return { isError: true, content: [{ type: "text", text: "Studio is busy." }] };
+      if (offline() && name === "app_sync_design") throw new Error("offline");
+      if (name === "app_load_design") await slow;
+      return call(name, args);
+    } }, { width: 1440, height: 900, panel: true });
+    await flaky.open({ designId });
+    await flaky.view.getByRole("heading", { name: "Continue in Studio" }).waitFor();
+    broken = false;
+    await flaky.open({ designId });
+    await flaky.view.frameLocator(".object iframe").getByText("Your order", { exact: true }).waitFor();
+    // An error in between must not cost an edit that isn't saved yet.
+    let down = false;
+    const order = flaky.view.frameLocator(".object iframe").getByText("Your order", { exact: true });
+    const sizeOf = async (px: string) => { for (let i = 0; i < 200 && await order.evaluate((el) => getComputedStyle(el).fontSize).catch(() => "") !== px; i++) await flaky.page.waitForTimeout(30); return order.evaluate((el) => getComputedStyle(el).fontSize); };
+    offline = () => down;
+    await flaky.view.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    assert.equal(await sizeOf("30px"), "30px");
+    const place = (await order.boundingBox())!;
+    await flaky.page.mouse.click(place.x + 12, place.y + place.height / 2);
+    down = true;
+    await flaky.view.getByLabel("Type size value", { exact: true }).fill("34");
+    await flaky.page.keyboard.press("Enter");
+    await flaky.view.getByText("Not saved yet").waitFor();
+    await flaky.open({ component: { file: "../Checkout.jsx" } });
+    await flaky.view.getByRole("heading", { name: "Continue in Studio" }).waitFor();
+    await flaky.open({ designId });
+    assert.equal(await sizeOf("34px"), "34px", "The unsaved edit is still on screen");
+    down = false;
+    for (let i = 0; i < 200 && !/34px/.test(JSON.stringify((await call("read_open_design", { designId })).content)); i++) await flaky.page.waitForTimeout(100);
+    assert.match(JSON.stringify((await call("read_open_design", { designId })).content), /34px/);
+
+    // The owner opens it on newer code meanwhile. An open view follows, instead of drawing the old page.
+    const { linkedRepo } = (await db.run(ctx => ctx.db.get(projectId)))!;
+    const lastSyncedRef = "b".repeat(40);
+    await db.run(ctx => ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef } }));
+    const mine = (await owner.read(designId))!;
+    const doc = { ...(mine.doc as unknown as typeof built.doc) };
+    doc.source = { ...doc.source, commit: lastSyncedRef };
+    const newer = writePage({ ...parts, main: parts.main.replaceAll("Your order", "Your basket") });
+    let arrive = () => {};
+    slow = new Promise<void>((done) => { arrive = done; });
+    assert.ok(await owner.reopen(mine, { doc, html: newer }, await owner.link()));
+    // What the person does while the page is on its way stays. Nothing can be picked on the old page.
+    await flaky.view.getByText("Opening newer code…").waitFor({ timeout: 40_000 });
+    assert.equal(await flaky.view.getByLabel("Type size value", { exact: true }).count(), 0);
+    const old = (await order.boundingBox())!;
+    await flaky.page.mouse.click(old.x + 12, old.y + old.height / 2);
+    // It can't be saved yet either, so only this panel has it.
+    down = true;
+    await flaky.page.keyboard.press("Control+d");
+    await flaky.view.getByText(/· Version B$/).waitFor();
+    assert.equal(await flaky.view.getByLabel("Type size value", { exact: true }).count(), 0, "A part of the old page was picked");
+    arrive();
+    const basket = flaky.view.frameLocator(".object iframe").getByText("Your basket", { exact: true });
+    await basket.waitFor({ timeout: 40_000 });
+    await flaky.view.getByText(/· Version B$/).waitFor();
+    down = false;
+    const kept = async () => (await owner.read(designId))!.doc as unknown as typeof built.doc;
+    for (let i = 0; i < 100 && (await kept()).variants.length < 2; i++) await flaky.page.waitForTimeout(100);
+    assert.deepEqual([(await kept()).variants.length, (await kept()).source.commit], [2, lastSyncedRef], "The edit made while the page loaded was lost");
+    const now = (await basket.boundingBox())!;
+    await flaky.page.mouse.click(now.x + 12, now.y + now.height / 2);
+    await flaky.view.getByLabel("Type size value", { exact: true }).waitFor();
+    await flaky.context.close();
+
     // A fresh panel restores the same design and hand edits without another build or local state.
     const phone = await openChat(browser, studio, { width: 390, height: 844, panel: true });
     const resumed = await phone.open({}) as { structuredContent: { designId: string } };
     assert.equal(resumed.structuredContent.designId, designId);
-    const heading = phone.view.frameLocator(".object iframe").getByText("Your order", { exact: true });
+    const heading = phone.view.frameLocator(".object iframe").getByText("Your basket", { exact: true });
     const size = () => heading.evaluate((el) => getComputedStyle(el).fontSize);
-    for (let i = 0; i < 200 && await size() !== "30px"; i++) await phone.page.waitForTimeout(30);
-    assert.equal(await size(), "30px", "The new panel lost the hand edit");
+    for (let i = 0; i < 200 && await size() !== "34px"; i++) await phone.page.waitForTimeout(30);
+    assert.equal(await size(), "34px", "The new panel lost the hand edit");
     await phone.shot("cloud-editor-phone");
     const button = (await phone.view.getByRole("button", { name: "Open in Studio", exact: true }).boundingBox())!;
     assert.ok(button.height >= 44 && button.x >= 0 && button.x + button.width <= 390, JSON.stringify(button));

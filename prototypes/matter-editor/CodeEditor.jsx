@@ -198,6 +198,10 @@ export function CodeEditor({ host, opened, root }) {
   const timer = ref(null);
   const drag = ref(null);
   const asking = ref(false);
+  // While other code is opening, the page on screen names parts the document may not have.
+  const opening = ref(false);
+  const newer = ref(0);
+  const gone = ref(false);
   const area = () => {
     const r = root.getBoundingClientRect();
     return [r.width || innerWidth, r.height || innerHeight, r.left, r.top];
@@ -258,6 +262,13 @@ export function CodeEditor({ host, opened, root }) {
     }
     line.current?.show(shownIn(current.current), false);
     save({ ...current.current });
+  };
+  const cancel = () => {
+    if (!first.current) return;
+    current.current = first.current;
+    first.current = null;
+    line.current?.show(shownIn(current.current), false);
+    save(current.current);
   };
   const change = (ops, how = "add") => {
     const { doc: next, refused } = applyOps(current.current, ops);
@@ -336,8 +347,10 @@ export function CodeEditor({ host, opened, root }) {
     (e.clientY - T - G.top) / G.factor,
   ];
   // The app's own code runs in that page, so a part it names has to be one the code really has.
-  const under = async (e) =>
-    (await line.current?.at(...pointAt(e)))?.filter((s) => Object.hasOwn(doc.parts, s.part));
+  const under = async (e) => {
+    const found = await line.current?.at(...pointAt(e));
+    return opening.current ? undefined : found?.filter((s) => Object.hasOwn(current.current.parts, s.part));
+  };
   const over = async (e) => {
     if (asking.current || drag.current) return;
     asking.current = true;
@@ -489,6 +502,8 @@ export function CodeEditor({ host, opened, root }) {
     }
   };
   const again = async (next) => {
+    select(null, NONE);
+    opening.current = true;
     setBusy("Opening the code again");
     try {
       if (next) host.commit(next);
@@ -498,13 +513,33 @@ export function CodeEditor({ host, opened, root }) {
       current.current = fresh.doc;
       save(fresh.doc);
       setHtml(fresh.html);
-      select(null, NONE);
       setKept(null);
       show("");
       return fresh.note;
     } finally {
+      opening.current = false;
       setBusy("");
     }
+  };
+  /** Someone else opened this design on newer code. Only the page is missing, so the document stays as it is here. */
+  const follow = async () => {
+    newer.current++;
+    if (opening.current) return;
+    opening.current = true;
+    setBusy("Opening newer code");
+    // Picking stays off until the page is here, because an edit could land on the wrong part.
+    for (let failed = 0, seen; seen !== newer.current && !gone.current;) {
+      const next = newer.current;
+      try {
+        setHtml((await host.load("page")).html);
+        seen = next;
+      } catch {
+        await new Promise((done) => setTimeout(done, Math.min(30_000, 1000 * 2 ** failed++)));
+      }
+    }
+    opening.current = false;
+    setBusy("");
+    note("Opened on newer code");
   };
   const sayYes = async () => {
     try {
@@ -570,11 +605,26 @@ export function CodeEditor({ host, opened, root }) {
   const receive = useStable({
     remote: ({ onto, note: words }) => {
       finish();
-      put(onto(current.current), "add");
+      const next = onto(current.current);
+      const moved = !same(next.source, current.current.source);
+      put(next, "add");
       note(words);
+      if (moved) {
+        // The selection, the history and a kept draft all belong to the code before.
+        select(null, NONE);
+        past.current = [];
+        future.current = [];
+        setKept(null);
+        show((open) => (["review", "moved"].includes(open) ? "" : open));
+      }
+      if (host.stale?.()) follow();
     },
   }).remote;
   effect(() => host.onRemote(receive), [host, receive]);
+  effect(() => {
+    gone.current = false;
+    return () => { gone.current = true; };
+  }, []);
   effect(() => {
     const on = () => resize(area());
     const outside = (e) => e.target.closest?.("[data-menu]") || pop(null);
@@ -657,6 +707,7 @@ export function CodeEditor({ host, opened, root }) {
       value={value}
       change={(v) => adjust(set(v))}
       finish={finish}
+      cancel={cancel}
       {...more}
     />
   );
@@ -735,7 +786,7 @@ export function CodeEditor({ host, opened, root }) {
               <B i={Camera} onClick={() => open("saved")}>
                 Captures ({doc.captures.length})
               </B>
-              {host.approve && <B i={RotateCcw} disabled={!!busy} onClick={() => again().then((said) => note(said ?? "Opened the code as it is now"), (e) => note(e.message))}>
+              {!host.continueInStudio && <B i={RotateCcw} disabled={!!busy} onClick={() => again().then((said) => note(said ?? "Opened the code as it is now"), (e) => note(e.message))}>
                 Open the code again
               </B>}
               <B i={CircleHelp} onClick={() => open("help")}>
@@ -1155,7 +1206,7 @@ export function CodeEditor({ host, opened, root }) {
                 <p>{trouble}</p>
                 <div className="foot">
                   <B onClick={() => show("")}>{host.approve ? "Not now" : "Keep editing"}</B>
-                  {host.approve && <B className="ink" i={RotateCcw} disabled={!!busy} onClick={() => again().then((said) => said && note(said), (e) => note(e.message))}>
+                  {!host.continueInStudio && <B className="ink" i={RotateCcw} disabled={!!busy} onClick={() => again().then((said) => said && note(said), (e) => note(e.message))}>
                     Open it again
                   </B>}
                 </div>

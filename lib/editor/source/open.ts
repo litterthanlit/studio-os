@@ -1,4 +1,4 @@
-// Runs one real component from a repo. The app's own Vite, plugins and styles build it into a single page that
+// Runs one real component from a repo. Vite builds the component and its styles into a single page that
 // needs no server, and every element in that page carries the name of the code that draws it.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { ownFile } from "@/packages/instrument/src/app";
 import { newDoc, type EditorDoc, type Part } from "../document";
 import { lookOf } from "./css";
+import { nextApp } from "./next";
 import { readFile, type ReadPart } from "./read";
 import { hashOf } from "./write";
 import { writePage, type PageParts } from "../lock";
@@ -27,6 +28,8 @@ export type Opening = {
   commit?: string | null;
   /** Where the app's folder is in the repo. */
   root?: string;
+  /** Chosen by the hosted runner from the validated app manifest. */
+  next?: boolean;
 };
 export type Opened = { doc: EditorDoc; html: string };
 /** What a build gives back before its page is written. Whoever shows the page writes it. */
@@ -74,13 +77,17 @@ export async function openComponent(opening: Opening): Promise<Opened> {
   return { doc, html: writePage(page) };
 }
 
-async function build({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "" }: Opening, runtime?: string): Promise<OpenedParts> {
+async function build({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "", next }: Opening, runtime?: string): Promise<OpenedParts> {
   const folder = realpathSync(at);
   if (ownFile(folder, join(folder, file)) !== file || !/\.[jt]sx$/.test(file) || !existsSync(join(folder, file))) throw new Error(`${file} isn't a component in this app.`);
   const entry = name ?? exportOf(readFileSync(join(folder, file), "utf8"), file);
-  const vite = await viteFor(folder);
-  const theirs = (await vite.loadConfigFromFile({ command: "build", mode: "production" }, undefined, folder))?.config ?? {};
-  const page = pageOf(folder);
+  const adapter = next ? nextApp(folder) : undefined;
+  const vite = adapter ? await import("vite") as unknown as Vite : await viteFor(folder);
+  const theirs: Config = adapter ? {
+    plugins: [adapter.plugin], resolve: { tsconfigPaths: true, dedupe: ["react", "react-dom"] },
+    css: { postcss: folder }, oxc: { jsx: { runtime: "automatic" } },
+  } : (await vite.loadConfigFromFile({ command: "build", mode: "production" }, undefined, folder))?.config ?? {};
+  const page = adapter?.page ?? pageOf(folder);
 
   const parts = new Map<string, ReadPart>();
   const files: Record<string, string> = {};
@@ -146,11 +153,16 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
   const names = new Set(used.flatMap((p) => (p.classes.how === "written" ? p.classes.words.flatMap((w) => w.text.split(/\s+/)) : [])));
   const look = lookOf(styles, names);
   const usedFiles = new Set(used.map((p) => p.file));
-  const known = Object.fromEntries(Object.entries(files).filter(([f]) => usedFiles.has(f) || (f.endsWith(".css") && !look.tailwind)));
+  // A Next layout can mix prefixed utilities, global rules and modules.
+  // Keep the edit local to this component (or its CSS module). Generating
+  // a utility outside Tailwind's content globs would silently lose the edit.
+  if (adapter) look.tailwind = false;
+  const known = Object.fromEntries(Object.entries(files).filter(([f]) => usedFiles.has(f) ||
+    (adapter ? f.endsWith(".module.css") : f.endsWith(".css") && !look.tailwind)));
   const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent, ...(p.copy ? { words: true } : {}), ...(look.tailwind && p.classes.how === "code" ? { made: true } : {}) }]));
   const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look, ...(example !== undefined ? { drawn: { example } } : Object.keys(props).length ? { drawn: { props } } : {}) }, table);
   const { html, body, scripts } = page;
-  return { doc, page: { html, body, scripts, styles: [styles], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start();`, main: script } };
+  return { doc, page: { html, body, scripts, styles: [adapter ? adapter.css(styles) : styles], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start();`, main: script } };
 }
 
 async function buildRuntime() {

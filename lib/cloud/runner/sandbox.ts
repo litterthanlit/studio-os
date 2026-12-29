@@ -164,8 +164,7 @@ export async function runIsolated(
   const editor = request && "component" in request ? request : undefined;
   const runtime = editor ? prepareEditor(input.files, input.rootPath) : previewRuntime(input.files, input.rootPath, input.route);
   const { route } = runtime;
-  if (runtime.kind === "component" && runtime.framework !== "vite")
-    throw new CloudError("Select a component in a Vite app.", 422);
+  const nextComponent = runtime.kind === "component" && runtime.framework === "next";
   if (request && (editing || layout || input.runtime || input.pressSelector ||
       !(runtime.kind === "component" || runtime.kind === "static" || runtime.kind === "app" && runtime.args[0] === "node_modules/vite/bin/vite.js")))
     throw new CloudError("Open a fresh drawing or Vite screen to play its values.", 422);
@@ -289,7 +288,17 @@ export async function runIsolated(
       if (!policy || typeof policy === "string" || policy.subnets?.allow?.length ||
           !Array.isArray(policy.allow) || policy.allow.length !== 1 || policy.allow[0] !== registry)
         throw new Error();
-      if (!editor) {
+      if (nextComponent) {
+        // A Next project may have no Vite, or a different copy used only by tests.
+        // Keep the editor tools under a separate lock outside the app's resolution tree.
+        reason = "Unable to install the offline component builder.";
+        const base = join(process.cwd(), "lib/cloud/runner/tools/editor");
+        await session.writeFiles(await Promise.all(["package.json", "package-lock.json"].map(async name => ({
+          path: tools + "/" + name, content: await readFile(join(base, name)),
+        }))), { signal });
+        await run("npm", installArgs, tools);
+        await run("chmod", ["-R", "go-w,a+rX", tools]);
+      } else if (!editor) {
         const trusted: { path: string; content: Buffer; mode?: number }[] = await toolchain();
         if (editing) trusted.push({
           path: home + "/refresh.mjs",
@@ -337,15 +346,15 @@ export async function runIsolated(
       for (const script of generators) await asApp(["node", script]);
       if (runtime.kind === "component") {
         if (!editor) throw new Error();
-        // The build runs the project's Vite config as studioapp. Give it one writable
+        // The build runs as studioapp. Give it one writable
         // result file in a directory it cannot modify or swap out for a symlink.
         reason = "Could not build this component. Check its imports and required props.";
-        const bundle = home + "/editor-runner.mjs";
+        const bundle = (nextComponent ? tools : home) + "/editor-runner.mjs";
         const target = home + "/component.json";
         const result = home + "/result.json";
         await session.writeFiles([
           { path: bundle, content: await readFile(join(process.cwd(), "build/editor-runner.mjs")), mode: 0o644 },
-          { path: target, content: Buffer.from(JSON.stringify(editor.component)), mode: 0o644 },
+          { path: target, content: Buffer.from(JSON.stringify({ ...editor.component, next: nextComponent })), mode: 0o644 },
           { path: result, content: Buffer.from("{}"), mode: 0o644 },
         ], { signal });
         await run("chown", ["studioapp", result], home, true);

@@ -2,7 +2,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** Ship Studio's own transform and browser runtime, never an app or its plugins.
- * The VM must use the exact Vite installed from the project's lockfile. */
+ * Vite comes from the app's lock or, for Next.js only, the editor tools lock. */
 export async function buildEditorRunner(root: string) {
   const { buildSync } = await import("esbuild");
   const common = { absWorkingDir: root, write: false, bundle: true, minify: true } as const;
@@ -19,8 +19,8 @@ export async function buildEditorRunner(root: string) {
         import { openParts } from "./lib/editor/source/open";
         import { readFile, writeFile } from "node:fs/promises";
         const [request, result] = process.argv.slice(2);
-        const { file, name, props } = JSON.parse(await readFile(request, "utf8"));
-        const built = await openParts({ folder: process.cwd(), file, name, props }, ${JSON.stringify(runtime)});
+        const { file, name, props, next } = JSON.parse(await readFile(request, "utf8"));
+        const built = await openParts({ folder: process.cwd(), file, name, props, next }, ${JSON.stringify(runtime)});
         await writeFile(result, JSON.stringify(built));
       `,
     },

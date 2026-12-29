@@ -35,7 +35,7 @@ export type Catalog = {
   repo: string; root: string; commit: string; candidates: Candidate[];
   /** The app's own scripts, which run before the build. */
   prepare: string[];
-  install: string; workspaces: string[]; more: boolean;
+  install: string; workspaces: string[]; next: boolean; more: boolean;
 };
 
 type Files = RenderInput["files"];
@@ -66,7 +66,6 @@ function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): C
   const { rootPath: root, repoKey: repo, baseSha: commit } = link;
   const plan = prepareEditor(files, root);
   const { prefix, sources } = plan;
-  if (plan.framework !== "vite") throw new DesignError("Choose a Vite React app.", 422);
   const candidates: Omit<Candidate, "props">[] = [];
   for (const [path, bytes] of Object.entries(sources)) {
     if (!path.startsWith(prefix) || bytes.length > 1_000_000) continue;
@@ -88,7 +87,8 @@ function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): C
     if (!read.has(it.file)) read.set(it.file, bytes.length > 200_000 ? () => [] : propsIn(Buffer.from(bytes).toString(), it.file));
     return { ...it, props: read.get(it.file)!(it.name) };
   });
-  return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install, prepare: plan.generators, workspaces: plan.workspaces };
+  return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install,
+    prepare: plan.generators, workspaces: plan.workspaces, next: plan.framework === "next" };
 }
 
 async function current({ head, signal }: WorkshopServices, link: CloudLink) {

@@ -20,8 +20,8 @@ export async function buildEditorRunner(root: string) {
         import { ComponentIssue } from "./lib/editor/source/issues";
         import { readFile, writeFile } from "node:fs/promises";
         const [request, result] = process.argv.slice(2);
-        const { file, name, props, next } = JSON.parse(await readFile(request, "utf8"));
-        const built = await openParts({ folder: process.cwd(), file, name, props, next }, ${JSON.stringify(runtime)}).catch(error => {
+        const { file, name, props, next, packages } = JSON.parse(await readFile(request, "utf8"));
+        const built = await openParts({ folder: process.cwd(), file, name, props, next, packages }, ${JSON.stringify(runtime)}).catch(error => {
           if (error instanceof ComponentIssue) return { issue: error.issue };
           throw error;
         });

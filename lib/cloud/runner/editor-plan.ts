@@ -166,6 +166,7 @@ export function prepareEditor(files: Files, root: string) {
   const parsed = workspaceList.optional().safeParse(root ? readJson(files[manifest])?.workspaces : undefined);
   if (!parsed.success) throw invalidLink();
   const linked = parsed.data && declared(parsed.data)(root) ? parsed.data : null;
+  if (!files[rootLock] && !files[prefix + rootLock]) throw publicOnly();
   if (root && !linked && !files[prefix + rootLock]) throw invalidLink();
   const { metadata, workspaces, sources, fingerprint } = linked
     ? workspace(files, root, dependency, linked)

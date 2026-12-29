@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, resolve, sep } from "node:path";
 import type { Node, Program } from "@babel/types";
@@ -23,12 +23,12 @@ function literal(node: Node | null | undefined): unknown {
   throw unavailable();
 }
 
-function local(folder: string, file: string, opts: Options): Face[] {
+function local(folders: string[], file: string, opts: Options): Face[] {
   if (!opts.src) throw unavailable();
   return [opts.src].flat().map(entry => {
     const { src, weight, style } = typeof entry === "string" ? { ...opts, src: entry } : entry;
     const path = realpathSync(resolve(dirname(file), src));
-    if (!path.startsWith(folder + sep) || !/\.(woff2?|otf|ttf)$/i.test(path)) throw unavailable();
+    if (!folders.some(folder => path.startsWith(folder + sep)) || !/\.(woff2?|otf|ttf)$/i.test(path)) throw unavailable();
     return { path, weight: String(weight ?? "400"), style: String(style ?? "normal") };
   });
 }
@@ -71,7 +71,7 @@ function google(file: string, family: string, opts: Options): Face[] {
   return faces;
 }
 
-export function nextFonts(folder: string) {
+export function nextFonts(folders: string[]) {
   const css = new Set<string>();
   const fonts = new Map<string, Font>();
   function make(file: string, family: string, opts: Options): Font {
@@ -80,10 +80,14 @@ export function nextFonts(folder: string) {
     if (cached) return cached;
     const id = "studio-font-" + fonts.size;
     const name = family === "local" ? id : family.replaceAll("_", " ");
-    const faces = family === "local" ? local(folder, file, opts) : google(file, family, opts);
+    const faces = family === "local" ? local(folders, file, opts) : google(file, family, opts);
     if (!faces.length) throw unavailable();
     for (const { path, weight, style } of faces) {
       if (!/^(?:normal|bold|\d{1,4}(?: \d{1,4})?)$/.test(weight) || !/^(?:normal|italic|oblique)$/.test(style)) throw unavailable();
+      // Keep Fontsource's copyright and license with the embedded fonts.
+      const license = resolve(dirname(path), "..", "LICENSE");
+      if (family !== "local" && existsSync(license))
+        css.add("/*! " + readFileSync(license, "utf8").replaceAll("*/", "* /") + " */");
       const uri = "data:font/" + extname(path).slice(1) + ";base64," + readFileSync(path).toString("base64");
       css.add("@font-face{font-family:'" + name + "';src:url(" + uri + ");font-style:" + style + ";font-weight:" + weight + ";font-display:swap}");
     }
@@ -124,6 +128,12 @@ export function nextFonts(folder: string) {
         const value = make(file, family, (init.arguments.length ? literal(init.arguments[0]) : {}) as Options);
         values.set(id.name, value);
         replacements.push({ start: init.start!, end: init.end!, text: JSON.stringify(value) });
+      }
+    }
+    for (const it of program.body) {
+      if (it.type === "ExportDefaultDeclaration" && it.declaration.type === "Identifier") {
+        const font = values.get(it.declaration.name);
+        if (font) values.set("default", font);
       }
     }
     for (const { start, end, text } of replacements.sort((a, b) => b.start - a.start))

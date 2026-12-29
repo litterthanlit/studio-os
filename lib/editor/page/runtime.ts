@@ -40,10 +40,11 @@ export function start(hosted = false) {
       emptySince = 0;
       notice?.remove();
       notice = undefined;
-      if (!height) return window.innerHeight;
+      if (!height || height === window.innerHeight) return window.innerHeight;
       // The root's box excludes the spacing supplied by a global body rule.
       // Using body.scrollHeight here would pin the artboard at its old height
-      // for apps styled with min-height: 100vh.
+      // for apps styled with min-height: 100vh. Don't add the padding to a
+      // viewport-sized component on every resize either.
       const body = getComputedStyle(document.body);
       return height + Math.ceil(parseFloat(body.paddingTop) + parseFloat(body.paddingBottom));
     }

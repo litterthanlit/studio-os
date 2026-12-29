@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import type { Sandbox, Session } from "@vercel/sandbox";
 import { z } from "zod";
 import { CloudError, editable } from "../edits";
@@ -352,9 +352,15 @@ export async function runIsolated(
         const bundle = (nextComponent ? tools : home) + "/editor-runner.mjs";
         const target = home + "/component.json";
         const result = home + "/result.json";
+        const opening = {
+          ...editor.component, next: nextComponent,
+          // Only the validated directories we actually uploaded may supply local fonts.
+          ...(nextComponent && { packages: runtime.workspaces.filter(dir => dir !== input.rootPath)
+            .map(dir => posix.relative(input.rootPath, dir)) }),
+        };
         await session.writeFiles([
           { path: bundle, content: await readFile(join(process.cwd(), "build/editor-runner.mjs")), mode: 0o644 },
-          { path: target, content: Buffer.from(JSON.stringify({ ...editor.component, next: nextComponent })), mode: 0o644 },
+          { path: target, content: Buffer.from(JSON.stringify(opening)), mode: 0o644 },
           { path: result, content: Buffer.from("{}"), mode: 0o644 },
         ], { signal });
         await run("chown", ["studioapp", result], home, true);

@@ -34,17 +34,34 @@ export async function refusals(browser: Browser, checkout: Checkout) {
   const build = (file: string) => testBuild({ files, rootPath: root, repo, commit, wanted: { file } }, folders, forbidden);
   await assert.rejects(build("src/Indirect.tsx"), { status: 422, message: issues.server });
 
-  files[root + "/src/face.woff2"] = readFileSync("prototypes/matter-editor/geist.woff2");
+  files["packages/content/face.woff2"] = readFileSync("prototypes/matter-editor/geist.woff2");
+  files["packages/content/index.js"] = Buffer.from([
+    'import localFont from "next/font/local";',
+    'export const brand = localFont({src:"./face.woff2",weight:"100 900",variable:"--font-body"});',
+  ].join("\n"));
+  add("src/fonts.ts", [
+    'import {Geist_Mono} from "next/font/google";',
+    'const mono = Geist_Mono({subsets:["latin"],variable:"--code"});',
+    'export default mono;',
+  ].join("\n"));
+  add("src/app/layout.jsx", [
+    'import {brand as face} from "@shop/content";',
+    'import mono from "@/fonts";',
+    'import "./globals.css";',
+    'function cn(){ throw Error("The layout must never run") }',
+    'export default function Layout({children}) {',
+    '  return <html className={cn("catalog",face.variable,mono.variable)}><body>{children}</body></html>;',
+    '}',
+  ].join("\n"));
   files[root + "/src/asset.svg"] = files[root + "/public/leaf.svg"];
   add("src/layout.css", '#root { min-height: 100vh } button { background-image: url("/leaf.svg") }');
   add("src/States.tsx", [
     '"use client";',
     'import {useState} from "react";',
-    'import localFont from "next/font/local";',
+    'import {brand as face} from "@shop/content";',
     'import Image from "next/image";',
     'import leaf from "./asset.svg";',
     'import "./layout.css";',
-    'const face = localFont({src:"./face.woff2",weight:"100 900"});',
     'export function States(){',
     '  const [view,set] = useState("ready");',
     '  if (view === "error") throw Error("private error details");',
@@ -55,6 +72,7 @@ export async function refusals(browser: Browser, checkout: Checkout) {
     '}',
   ].join("\n"));
   const { html } = await build("src/States.tsx");
+  assert.match(html, /SIL Open Font License/i);
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
   try {
@@ -78,6 +96,8 @@ export async function refusals(browser: Browser, checkout: Checkout) {
     }), 52);
     const button = first.getByText("Hide");
     assert.match(await button.evaluate(el => getComputedStyle(el).backgroundImage), /data:image\/svg/);
+    assert.match(await button.evaluate(() => getComputedStyle(document.body).fontFamily), /studio-font/);
+    assert.match(await button.evaluate(() => getComputedStyle(document.body).getPropertyValue("--code")), /Geist Mono/);
     assert(await button.evaluate(async el => {
       await document.fonts.ready;
       return [...document.fonts].some(f => f.status === "loaded" && f.family === getComputedStyle(el).fontFamily);

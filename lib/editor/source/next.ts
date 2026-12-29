@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, extname, join, sep } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import { parse } from "@babel/parser";
 import type { Node, Program } from "@babel/types";
 import { nextFonts } from "./next-font";
@@ -45,28 +45,35 @@ const modules: Record<string, string> = {
 
 const programOf = (source: string) => parse(source, { sourceType: "module", plugins: ["typescript", "jsx"] }).program;
 type FontValues = ReturnType<ReturnType<typeof nextFonts>["read"]>["values"];
+type Resolve = { resolve(id: string, importer: string): Promise<{ id: string } | null> };
 
-function attribute(node: Node | null | undefined, fonts: FontValues): string {
+function attribute(node: Node | null | undefined, fontFor: FontValues["get"]): string {
   if (node?.type === "StringLiteral") return node.value;
-  if (node?.type === "JSXExpressionContainer") return attribute(node.expression, fonts);
+  if (node?.type === "JSXExpressionContainer") return attribute(node.expression, fontFor);
   if (node?.type === "TemplateLiteral")
-    return node.quasis.map((q, i) => q.value.cooked + attribute(node.expressions[i], fonts)).join("");
+    return node.quasis.map((q, i) => q.value.cooked + attribute(node.expressions[i], fontFor)).join("");
+  if (node?.type === "CallExpression" && node.callee.type === "Identifier" && ["cn", "clsx", "classNames"].includes(node.callee.name))
+    return node.arguments.map(arg => attribute(arg, fontFor)).filter(Boolean).join(" ");
   if (node?.type === "MemberExpression" && node.object.type === "Identifier" && node.property.type === "Identifier") {
-    const font = fonts.get(node.object.name);
-    if (node.property.name === "className" || node.property.name === "variable") return font?.[node.property.name] ?? "";
+    if (node.property.name === "className" || node.property.name === "variable")
+      return fontFor(node.object.name)?.[node.property.name] ?? "";
   }
   return "";
 }
 
-function attributes(program: Program, fonts: FontValues) {
+function attributes(program: Program, fonts: FontValues, missing?: Set<string>) {
   const result = { html: "", body: "" };
+  const fontFor = (key: string) => {
+    if (!fonts.has(key)) missing?.add(key);
+    return fonts.get(key);
+  };
   function visit(it: Node) {
     if (it.type === "JSXOpeningElement" && it.name.type === "JSXIdentifier" && (it.name.name === "html" || it.name.name === "body")) {
       for (const a of it.attributes) {
         if (a.type !== "JSXAttribute" || a.name.type !== "JSXIdentifier") continue;
         const key = a.name.name === "className" ? "class" : a.name.name;
         if (!/^(?:lang|dir|class|id|data-[\w-]+)$/.test(key)) continue;
-        const value = attribute(a.value, fonts).replaceAll('"', "&quot;");
+        const value = attribute(a.value, fontFor).replaceAll('"', "&quot;");
         if (value) result[it.name.name] += " " + key + '="' + value + '"';
       }
       return;
@@ -90,8 +97,9 @@ function publicAsset(folder: string, url: string) {
   return "data:" + type + ";base64," + readFileSync(path).toString("base64");
 }
 
-export function nextApp(folder: string) {
-  const fonts = nextFonts(folder);
+export function nextApp(folder: string, packages: string[] = []) {
+  const folders = [folder, ...packages.map(dir => resolve(folder, dir))];
+  const fonts = nextFonts(folders);
   let issue: ComponentIssue | undefined;
   const stop = (why: Issue): never => { throw (issue = new ComponentIssue(why)); };
   const readFonts = (program: Program, file: string, code: string) => {
@@ -103,6 +111,7 @@ export function nextApp(folder: string) {
   // loading and server code. CSS imports retain their order and resolution.
   const layout = ["app/layout", "src/app/layout", "pages/_app", "src/pages/_app"]
     .flatMap(stem => ["tsx", "jsx", "js", "ts"].map(ext => join(folder, stem + "." + ext))).find(existsSync);
+  let importedFonts: ((resolver: Resolve) => Promise<void>) | undefined;
   if (layout) {
     const source = readFileSync(layout, "utf8");
     const program = programOf(source);
@@ -111,12 +120,37 @@ export function nextApp(folder: string) {
       const path = it.source.value;
       styles.push(path.startsWith(".") ? join(dirname(layout), path) : path);
     }
-    Object.assign(page, attributes(program, readFonts(program, layout, source).values));
+    const values = readFonts(program, layout, source).values;
+    const missing = new Set<string>();
+    Object.assign(page, attributes(program, values, missing));
+    // Let Vite resolve aliases and package exports. Only inspect modules whose
+    // font bindings the root actually references, without executing the layout.
+    if (missing.size) importedFonts = async resolver => {
+      for (const it of program.body) {
+        if (it.type !== "ImportDeclaration") continue;
+        const wanted = it.specifiers.filter(s => missing.has(s.local.name));
+        if (!wanted.length) continue;
+        const known = await resolver.resolve(it.source.value, layout);
+        if (!known || !/\.[cm]?[jt]sx?$/.test(known.id)) continue;
+        const file = realpathSync(known.id);
+        if (!folders.some(dir => file.startsWith(dir + sep))) continue;
+        const text = readFileSync(file, "utf8");
+        if (!text.includes("next/font/")) continue;
+        const found = readFonts(programOf(text), file, text).values;
+        for (const spec of wanted) {
+          const font = spec.type === "ImportSpecifier" && spec.imported.type === "Identifier"
+            ? found.get(spec.imported.name) : found.get("default");
+          if (font) values.set(spec.local.name, font);
+        }
+      }
+      Object.assign(page, attributes(program, values));
+    };
   }
 
   const virtual = new Map(Object.entries(modules).map(([id, code]) => [join(folder, "studio-" + id.replace("/", "-") + ".js"), code]));
   const plugin = {
     name: "studio-next", enforce: "pre" as const,
+    buildStart(this: Resolve) { return importedFonts?.(this); },
     resolveId(id: string) {
       if (serverImport(id)) stop("server");
       const name = id.replace(/\.js$/, "");

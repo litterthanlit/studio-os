@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ownFile } from "@/packages/instrument/src/app";
-import { newDoc, type EditorDoc, type Part } from "../document";
+import { newDoc, NO_LOOK, type EditorDoc, type Part } from "../document";
 import { lookOf } from "./css";
 import { nextApp } from "./next";
 import { ComponentIssue } from "./issues";
@@ -32,6 +32,8 @@ export type Opening = {
   root?: string;
   /** Chosen by the hosted runner from the validated app manifest. */
   next?: boolean;
+  /** Approved workspace directories, relative to the app in the VM. */
+  packages?: string[];
 };
 export type Opened = { doc: EditorDoc; html: string };
 /** What a build gives back before its page is written. Whoever shows the page writes it. */
@@ -79,7 +81,7 @@ export async function openComponent(opening: Opening): Promise<Opened> {
   return { doc, html: writePage(page) };
 }
 
-async function build({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "", next }: Opening, runtime?: string): Promise<OpenedParts> {
+async function build({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "", next, packages }: Opening, runtime?: string): Promise<OpenedParts> {
   const folder = realpathSync(at);
   if (ownFile(folder, join(folder, file)) !== file || !/\.[jt]sx$/.test(file) || !existsSync(join(folder, file))) throw new Error(`${file} isn't a component in this app.`);
   const entry = name ?? exportOf(readFileSync(join(folder, file), "utf8"), file);
@@ -87,7 +89,7 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
     const { issue } = inspectComponents(readFileSync(join(folder, file), "utf8"), file)(entry);
     if (issue) throw new ComponentIssue(issue);
   }
-  const adapter = next ? nextApp(folder) : undefined;
+  const adapter = next ? nextApp(folder, packages) : undefined;
   const vite = adapter ? await import("vite") as unknown as Vite : await viteFor(folder);
   const theirs: Config = adapter ? {
     plugins: [adapter.plugin], resolve: { tsconfigPaths: true, dedupe: ["react", "react-dom"] },
@@ -157,13 +159,12 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
   // What the build left out isn't on screen and can't be taken hold of.
   const used = [...parts.values()].filter((p) => script.includes(p.id));
   if (next && !used.some(p => p.file === file)) throw new ComponentIssue("empty");
-  const names = new Set(used.flatMap((p) => (p.classes.how === "written" ? p.classes.words.flatMap((w) => w.text.split(/\s+/)) : [])));
-  const look = lookOf(styles, names);
   const usedFiles = new Set(used.map((p) => p.file));
   // A Next layout can mix prefixed utilities, global rules and modules.
   // Keep the edit local to this component (or its CSS module). Generating
   // a utility outside Tailwind's content globs would silently lose the edit.
-  if (adapter) look.tailwind = false;
+  const look = adapter ? NO_LOOK : lookOf(styles,
+    used.flatMap(p => p.classes.how === "written" ? p.classes.words.flatMap(w => w.text.split(/\s+/)) : []));
   const known = Object.fromEntries(Object.entries(files).filter(([f]) => usedFiles.has(f) ||
     (adapter ? f.endsWith(".module.css") : f.endsWith(".css") && !look.tailwind)));
   const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent, ...(p.copy ? { words: true } : {}), ...(look.tailwind && p.classes.how === "code" ? { made: true } : {}) }]));

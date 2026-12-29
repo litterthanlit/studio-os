@@ -19,11 +19,14 @@ export type ToPage =
   /** How the browser draws these properties on the first copy of each part. */
   | { type: "read"; seq: number; ask: Record<PartId, string[]> }
   | { type: "select"; spot: Spot | null; state: InteractionState | null }
+  /** Say where these parts are, now and whenever they move. Only for a page that said it can. */
+  | { type: "watch"; parts: PartId[] }
   /** Light or dark, without starting the component again. */
   | { type: "theme"; theme: "light" | "dark" };
 
 export type FromPage =
-  | { type: "ready"; protocol: number }
+  /** `watches` is missing on a page saved before it could. */
+  | { type: "ready"; protocol: number; watches?: true }
   /** A frame with these edits has been drawn. */
   | { type: "drawn"; seq: number }
   | { type: "size"; width: number; height: number }
@@ -35,6 +38,8 @@ export type FromPage =
    *  it changes. `drives` is whether any words inside take their size and color from it. */
   | { type: "selected"; part: PartId; copy: number; boxes: Box[]; look: Style; text: string; drives: { size: boolean; ink: boolean } }
   | { type: "gone"; part: PartId }
+  /** Every copy of each watched part. One that isn't on screen is left out. */
+  | { type: "watched"; boxes: Record<PartId, Box[]> }
   | { type: "problem"; message: string };
 
 /* The component is someone's running code, and everything it loads runs with it. What comes back is read as strictly as
@@ -53,7 +58,7 @@ const isLook = (it: unknown): boolean => table(it, (v) => short(v) || Number.isF
 export function fromPage(it: unknown): FromPage | undefined {
   if (!plain(it)) return;
   const fine = {
-    ready: () => count(it.protocol),
+    ready: () => count(it.protocol) && (it.watches === undefined || it.watches === true),
     drawn: () => count(it.seq),
     size: () => Number.isFinite(it.width) && Number.isFinite(it.height),
     at: () => count(it.seq) && list(it.path, isSpot),
@@ -61,6 +66,7 @@ export function fromPage(it: unknown): FromPage | undefined {
     selected: () => short(it.part) && list(it.boxes, isBox) && count(it.copy) && it.copy < it.boxes.length && isLook(it.look) && plain((it.look as Plain).padding)
       && short(it.text, 100_000) && plain(it.drives) && typeof it.drives.size === "boolean" && typeof it.drives.ink === "boolean",
     gone: () => short(it.part),
+    watched: () => table(it.boxes, (v) => list(v, isBox)),
     problem: () => short(it.message, 10_000),
   } satisfies Record<FromPage["type"], () => boolean>;
   if (typeof it.type !== "string" || !Object.hasOwn(fine, it.type) || !fine[it.type as FromPage["type"]]()) return;

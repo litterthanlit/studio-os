@@ -35,7 +35,8 @@ export function diff(from: Json | undefined, to: Json | undefined, path: string[
     return steps;
   }
   // A new object is recorded leaf by leaf, so two people can fill in different parts of it.
-  if (isObj(to) && (isObj(from) || from === undefined) && Object.keys(to).length > 0) {
+  // Taking the last thing out of one is recorded the same way, so it can't take out what someone else just put in.
+  if (isObj(to) && (isObj(from) || (from === undefined && Object.keys(to).length > 0))) {
     const old = from ?? {};
     return [...new Set([...Object.keys(old), ...Object.keys(to)])].flatMap((key) => diff(old[key], to[key], [...path, key]));
   }

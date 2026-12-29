@@ -193,6 +193,7 @@ export function chatHost<Doc>(
 
   return {
     kind: "chat",
+    designId: kind.designId,
     async load() {
       for (let attempt = 0; !mine; attempt++) {
         await sync();

@@ -216,5 +216,5 @@ function nameOf(element: Element, tag: string, host: boolean, root: string, copy
   if (!host) return words ? `${spaced(tag)} “${short(words)}”` : spaced(tag);
   if (copy) return `“${short(copy.text)}”`;
   if (written) return short(words);
-  return /^h[1-6]$/.test(tag) ? "Heading" : (KINDS[tag] ?? "Group");
+  return /^h[1-6]$/.test(tag) ? "Heading" : (KINDS[tag] ?? "Box");
 }

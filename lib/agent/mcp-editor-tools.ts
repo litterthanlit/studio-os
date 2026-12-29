@@ -16,7 +16,7 @@ export const editorInstructions = [
 ].join("\n");
 
 /** Added where a project's own components can be opened. */
-export const componentInstructions = "This Studio opens components from the person’s own code. If they name one, find its file with find_component and pass it to open_design_editor. If it needs data to look right, pass plain props, or a short example that shows it in use. read_open_design includes the code, so read it before choosing values. Only the person can keep, approve and write a change, in the editor. Don’t say the code changed until they have.";
+export const componentInstructions = "This Studio opens components from the person’s own code. If they name one, find its file with find_component and pass it to open_design_editor. If it needs data to look right, pass plain props, or a short example that shows it in use. read_open_design includes the code, so read it before choosing values. Only the person can keep, approve and write a change, in the editor. Don’t say the code changed until they have. To help them tidy the layers list, use op group once for each set of layers that belong together. These are suggestions. The person accepts, changes or dismisses them, and neither the code nor the look changes.";
 
 export const hostedEditorInstructions = "For a project's component, use open_design_editor with words from the request or a known component file. If it asks for values, pass plain props. If needsConsent, share sessionUrl and wait for the owner to choose and run it in Studio. Once they have, reopen without fresh or words to resume their design. Share sessionUrl if the editor can't open in chat. Only the signed-in owner can Keep and review in Studio. No chat tool here builds the project or writes code.";
 

@@ -10,6 +10,8 @@ export type Live = {
   /** What is at a point of the page, in its own pixels. */
   at(x: number, y: number): Promise<Path>;
   read(ask: Record<PartId, string[]>): Promise<Values>;
+  /** Hear where these parts are, until the next call. A page saved before it could say stays quiet. */
+  watch(parts: PartId[]): void;
   close(): void;
 };
 export type Values = Extract<FromPage, { type: "read" }>["values"];
@@ -38,6 +40,8 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   const channel = new MessageChannel();
   const port = channel.port1;
   let ready = false;
+  let watches = false;
+  let watching: PartId[] = [];
   let seq = 0;
   let drawing = false;
   let next: { shown: Shown[]; live: boolean } | undefined;
@@ -56,7 +60,9 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
     if (!data) return;
     if (data.type === "ready") {
       ready = true;
+      watches = !!data.watches;
       flush();
+      if (watches && watching.length) port.postMessage({ type: "watch", parts: watching } satisfies ToPage);
       for (const message of waiting.splice(0)) port.postMessage(message);
     } else if (data.type === "drawn") {
       drawing = false;
@@ -102,6 +108,10 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
         reading.set(++seq, resolve);
         send({ type: "read", seq, ask });
       }),
+    watch(parts) {
+      watching = parts;
+      if (watches) port.postMessage({ type: "watch", parts } satisfies ToPage);
+    },
     close() {
       clearTimeout(late);
       window.removeEventListener("message", greet);

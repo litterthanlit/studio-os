@@ -241,6 +241,13 @@ async function rules() {
   const held = group(doc, item1, "Mine", "g1");
   assert.deepEqual(names(meanwhile((d) => ungroup(d, ["g1"]), held, group(held, pay1, "Theirs", "g2")).groups), ["Theirs"]);
 
+  // A large component can have as many groups as it has layers for.
+  const wide = { ...doc, parts: Object.fromEntries(Array.from({ length: 140 }, (_, i) => [`src/Wide.tsx#Wide.p.${i + 1}`, { ...doc.parts[at("p.1")], parent: null }])) };
+  const ids = Object.keys(wide.parts);
+  const every = applyOps(wide, Array.from({ length: 70 }, (_, i) => op(`Pair ${i}`, ids[2 * i], ids[2 * i + 1]))).doc;
+  const full = accept(every, Object.keys(every.suggested!));
+  assert.deepEqual([Object.keys(full.groups!).length, full.suggested], [70, undefined]);
+
   // The code changes. A group keeps the layers that are still there, and the person hears of one that can't stand.
   const parts = { ...doc.parts };
   delete parts[at("p.1")];

@@ -6,7 +6,6 @@ export type Groups = Record<string, Group>;
 /** `groups` are the person's. `suggested` are the agent's, and wait there until the person takes them. */
 export type Organized = { groups?: Groups; suggested?: Groups };
 
-export const MAX_GROUPS = 60;
 export const MAX_GROUP_NAME = 60;
 const ID = /^[A-Za-z0-9][\w-]{0,63}$/;
 const has = (it: object, key: string) => Object.prototype.hasOwnProperty.call(it, key);
@@ -20,7 +19,8 @@ export const drawnBy = (id: PartId) => {
 /** What a part sits in. Only parts in the same place can share a group, so a group never moves one out of its parent. */
 const placeOf = (parts: Record<PartId, Part>, id: PartId) => parts[id].parent ?? drawnBy(id);
 
-/** Every rule a group keeps, wherever it came from: parts the code still has, in one place, each in one group only. */
+/** Every rule a group keeps, wherever it came from: parts the code still has, in one place, each in one group only.
+ *  So there are never more than half as many groups as parts, and no other limit that could drop one. */
 export function organized(parts: Record<PartId, Part>, raw: { groups?: unknown; suggested?: unknown }): Organized {
   const order = new Map(Object.keys(parts).map((id, i) => [id, i]));
   const taken = new Set<PartId>();
@@ -28,7 +28,7 @@ export function organized(parts: Record<PartId, Part>, raw: { groups?: unknown; 
     const next: Groups = {};
     for (const [id, group] of list(it)) {
       const { name, parts: ids } = (group ?? {}) as Partial<Group>;
-      if (!ID.test(id) || typeof name !== "string" || !name.trim() || !Array.isArray(ids) || Object.keys(next).length >= MAX_GROUPS) continue;
+      if (!ID.test(id) || typeof name !== "string" || !name.trim() || !Array.isArray(ids)) continue;
       const free = [...new Set(ids)].filter((part) => typeof part === "string" && has(parts, part) && !taken.has(part));
       const together = free.filter((part) => placeOf(parts, part) === placeOf(parts, free[0])).sort((a, b) => order.get(a)! - order.get(b)!);
       if (together.length < 2) continue;
@@ -78,7 +78,6 @@ export function suggest(doc: EditorDoc, name: string, parts: readonly PartId[]):
   const mine = Object.values(doc.groups ?? {}).find((it) => it.parts.some((id) => parts.includes(id)));
   if (mine) return { why: `The person already has some of these in their group “${mine.name}”. Leave that group as it is.` };
   const earlier = Object.entries(doc.suggested ?? {}).filter(([, it]) => it.parts.some((id) => parts.includes(id))).map(([id]) => id);
-  if (Object.keys(doc.suggested ?? {}).length - earlier.length >= MAX_GROUPS) return { why: `There are already ${MAX_GROUPS} suggestions.` };
   return { doc: put(doc, { suggested: { ...without(doc.suggested, earlier), [ideaId(parts)]: { name, parts: [...parts] } } }) };
 }
 

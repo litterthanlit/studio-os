@@ -244,9 +244,14 @@ async function rules() {
   // A large component can have as many groups as it has layers for.
   const wide = { ...doc, parts: Object.fromEntries(Array.from({ length: 140 }, (_, i) => [`src/Wide.tsx#Wide.p.${i + 1}`, { ...doc.parts[at("p.1")], parent: null }])) };
   const ids = Object.keys(wide.parts);
-  const every = applyOps(wide, Array.from({ length: 70 }, (_, i) => op(`Pair ${i}`, ids[2 * i], ids[2 * i + 1]))).doc;
-  const full = accept(every, Object.keys(every.suggested!));
-  assert.deepEqual([Object.keys(full.groups!).length, full.suggested], [70, undefined]);
+  const pairs = Array.from({ length: 70 }, (_, i) => op(`Pair ${i}`, ids[2 * i], ids[2 * i + 1]));
+  const first = applyOps(wide, pairs);
+  assert.deepEqual([first.applied.length, first.refused.length], [60, 10]);
+  const some = accept(first.doc, Object.keys(first.doc.suggested!));
+  // The editor sends one change in one request of up to 400 steps.
+  assert.ok(diff(first.doc as unknown as Json, some as unknown as Json).length <= 400);
+  const rest = applyOps(some, pairs.slice(60)).doc;
+  assert.equal(Object.keys(accept(rest, Object.keys(rest.suggested!)).groups!).length, 70);
 
   // The code changes. A group keeps the layers that are still there, and the person hears of one that can't stand.
   const parts = { ...doc.parts };

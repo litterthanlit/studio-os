@@ -6,6 +6,8 @@ export type Groups = Record<string, Group>;
 /** `groups` are the person's. `suggested` are the agent's, and wait there until the person takes them. */
 export type Organized = { groups?: Groups; suggested?: Groups };
 
+/** Suggestions that can wait at once. More than a person will read, and few enough that accepting all of them saves in one request. */
+export const MAX_WAITING = 60;
 export const MAX_GROUP_NAME = 60;
 const ID = /^[A-Za-z0-9][\w-]{0,63}$/;
 const has = (it: object, key: string) => Object.prototype.hasOwnProperty.call(it, key);
@@ -78,6 +80,7 @@ export function suggest(doc: EditorDoc, name: string, parts: readonly PartId[]):
   const mine = Object.values(doc.groups ?? {}).find((it) => it.parts.some((id) => parts.includes(id)));
   if (mine) return { why: `The person already has some of these in their group “${mine.name}”. Leave that group as it is.` };
   const earlier = Object.entries(doc.suggested ?? {}).filter(([, it]) => it.parts.some((id) => parts.includes(id))).map(([id]) => id);
+  if (Object.keys(doc.suggested ?? {}).length - earlier.length >= MAX_WAITING) return { why: `${MAX_WAITING} suggestions are already waiting. Let the person go through those first.` };
   return { doc: put(doc, { suggested: { ...without(doc.suggested, earlier), [ideaId(parts)]: { name, parts: [...parts] } } }) };
 }
 

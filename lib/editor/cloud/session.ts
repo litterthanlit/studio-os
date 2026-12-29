@@ -7,6 +7,7 @@ import type { RenderInput } from "@/lib/cloud/types";
 import { component } from "../component";
 import type { EditorDoc } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
+import { editorPath } from "./link";
 import { DesignError, designRequest, designSession, propValues, refreshed, type DesignRequest } from "../session";
 import { componentsIn } from "../source/exports";
 import { inspectComponents, type Prop } from "../source/props";
@@ -51,9 +52,7 @@ export type WorkshopServices = {
 };
 
 function ownerLink(origin: string, projectId: string, params: Record<string, string>) {
-  const url = new URL("/cloud/editor", origin);
-  url.search = new URLSearchParams({ projectId, ...params }).toString();
-  return url.href;
+  return new URL(editorPath(projectId, params), origin).href;
 }
 
 function targets(file: string, name: string, words: string) {

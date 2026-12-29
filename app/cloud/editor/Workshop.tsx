@@ -8,6 +8,7 @@ import { component } from "@/lib/editor/component";
 import type { EditorDoc } from "@/lib/editor/document";
 import type { EditorLoad } from "@/lib/editor/host";
 import type { Candidate, Catalog } from "@/lib/editor/cloud/session";
+import { editorPath } from "@/lib/editor/cloud/link";
 import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
 import { Values, readValues, type Given } from "./Values";
 import styles from "./workshop.module.css";
@@ -48,7 +49,7 @@ function Design({ projectId, designId, post, note }: Props & { designId: string;
     return () => { closed = true; host.close(); };
   }, [projectId, designId, post, note]);
 
-  if (error) return <Status>{error} <a href={"?projectId=" + encodeURIComponent(projectId)}>Choose a component</a></Status>;
+  if (error) return <Status>{error} <a href={editorPath(projectId)}>Choose a component</a></Status>;
   if (!view) return <Status>Opening your saved design…</Status>;
   return <div className={styles.editor} data-component-editor="">
     <div id="app" ref={setRoot}>
@@ -72,7 +73,7 @@ export function Workshop({ query, post }: { query: string; post: Post }) {
   if (designId) return <Design {...{ projectId, designId, post, note }} />;
   return <Chooser projectId={projectId} post={post} params={params} onBuilt={built => {
     // Replace the consent link so reload always returns to the saved design.
-    window.history.replaceState(null, "", "/cloud/editor?" + new URLSearchParams({ projectId, designId: built.designId }));
+    window.history.replaceState(null, "", editorPath(projectId, { designId: built.designId }));
     open(built);
   }} />;
 }

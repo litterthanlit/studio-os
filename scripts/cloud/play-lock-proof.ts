@@ -9,7 +9,7 @@ import { preparePlan } from "../../lib/cloud/runner/plan";
 import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import type { CloudAction, CloudResponse } from "../../lib/cloud/types";
 import { screenHost } from "./hosts/screen";
-import { callsOut, listen } from "./outside";
+import { callsOut, listen, listenForNames } from "./outside";
 import { paintedPoster } from "./runner/adaptive-fixture";
 import { launchBrowser } from "./runner/browser";
 import { testStore } from "./test-store";
@@ -27,8 +27,10 @@ const script = (code: string, attributes = "") => `<script${attributes}>${code}<
 /** Written with atob, so the page itself never contains a second script tag. */
 const makesFrame = (html: string) =>
   `{const f=document.createElement("iframe");f.srcdoc=atob("${btoa(html)}");document.body.append(f)}`;
+/** A handler's script takes itself away once it has run, so this keeps a copy. */
+const keepsScripts = script(`window.kept=[];new MutationObserver(all=>{for(const {addedNodes} of all)for(const node of addedNodes)if(node.localName==="script")kept.push(node)}).observe(document,{childList:true,subtree:true})`);
 /** Starts every script this page may run again, one at a time, in a frame of its own, as either kind of script. */
-const copiesItself = `if(document.title!=="inner")addEventListener("load",()=>{for(const s of document.scripts)for(const kind of ["","module"]){
+const copiesItself = `if(document.title!=="inner")addEventListener("load",()=>{for(const s of window.kept||document.scripts)for(const kind of ["","module"]){
   const f=document.createElement("iframe"),end="</"+"script>";f.srcdoc="<title>inner</title><body><script type='"+kind+"'>"+s.textContent+end;document.body.append(f)}});`;
 
 function hostile(port: number): [string, string][] {
@@ -46,7 +48,8 @@ function hostile(port: number): [string, string][] {
       ["module: " + s, script(s + call, " type=module")],
       ["script, copied into frames: " + s, script(s + copiesItself + call)],
       ["module, copied into frames: " + s, script(s + copiesItself + call, " type=module")],
-      ["handler, copied into frames: " + s, `<img src=x onerror="${quoted(s + call)}">` + script(copiesItself)],
+      ["handler, copied into frames: " + s, keepsScripts + `<img src=x onerror="${quoted(s + call)}">` + script(copiesItself)],
+      ["drawing's handler, copied into frames: " + s, keepsScripts + `<svg onload="${quoted(s + call)}"></svg>` + script(copiesItself)],
     ]),
     ["frame in the markup", `<iframe srcdoc="${quoted(frame)}"></iframe>`],
     ["frame made by a script", script(makesFrame(frame))],
@@ -121,31 +124,70 @@ async function attacks(browser: Browser, host: string, runtime: string, outside:
   console.log(`PASS ${cases.length} hostile pages opened in Play's own frames, none reached the network`);
 }
 
+/** Full Chrome can connect to an address before the policy refuses it. A page's markup must not cause that. */
+async function addresses(browser: Browser, host: string, runtime: string) {
+  const outside = await listenForNames();
+  const pages = [
+    `<meta http-equiv="Refresh" content="0;url=${outside.url}">`, `<iframe src="${outside.url}"></iframe>`,
+    `<link rel="preconnect" href="${outside.url}"><link rel="dns-prefetch" href="${outside.url}"><link rel="stylesheet" href="${outside.url}">`,
+  ];
+  try {
+    const control = await studio(browser, host);
+    await control.evaluate(url => {
+      const frame = document.createElement("iframe");
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'"><iframe src="${url}"></iframe>`;
+      document.body.append(frame);
+    }, outside.url);
+    await control.waitForTimeout(1500);
+    await control.close();
+    const heard = outside.named();
+    const opened = await Promise.all(pages.map(async body => {
+      const page = await studio(browser, host);
+      assert(await start(page, `<!doctype html>${runtime}<body>${body}`));
+      return page;
+    }));
+    await new Promise(done => setTimeout(done, 1500));
+    assert.equal(outside.named(), heard, "Markup in the page made the browser connect to an address");
+    await Promise.all(opened.map(page => page.close()));
+    console.log(heard ? "PASS addresses in the markup caused no connection"
+      : "NOT TESTED addresses in the markup. This browser doesn't connect early. Set CHROMIUM_PATH to full Chrome.");
+  } finally { outside.close(); }
+}
+
 /** Things an ordinary design does that the lock has to leave alone. */
 async function ordinary(browser: Browser, host: string, runtime: string) {
   const page = await studio(browser, host);
   const expected = {
     strict: true, sloppy: true, total: 6, html: "dark", a: "1 & 2", loaded: "loadtrue", hit: "pointerdown", text: "</script>string",
+    image: "loadIMGtrue", broken: "error", vector: "loadsvg", shape: "click", root: "click", siblings: "IMG,IMG,svg", link: "1",
     color: "rgb(1, 2, 3)", mode: "CSS1Compat", data: '{"a":"<b>"}', shader: "void main(){}",
   };
   // The page checks itself, then says so in color.
   const check = `addEventListener("load",()=>setTimeout(()=>{
     const canvas=document.querySelector("canvas"),b=document.querySelector("b");
     canvas.dispatchEvent(new PointerEvent("pointerdown"));
+    document.querySelector("rect").dispatchEvent(new MouseEvent("click",{bubbles:true}));
     const found=JSON.stringify({strict,sloppy,total:count,html:document.documentElement.className,a:document.body.dataset.a,
-      loaded:document.body.dataset.loaded,hit:canvas.dataset.hit,text:b.textContent,color:getComputedStyle(b).color,mode:document.compatMode,
+      loaded:document.body.dataset.loaded,hit:canvas.dataset.hit,text:b.textContent,
+      image:window.image,broken:window.broken,vector:window.vector,shape:window.shape,root:window.root,
+      siblings:[...document.querySelector("p").children].map(e=>e.tagName).join(),link:String(document.querySelectorAll("link").length),color:getComputedStyle(b).color,mode:document.compatMode,
       data:document.getElementById("data").textContent,shader:document.getElementById("shader").textContent});
     const same=!errors.length&&found===atob("${btoa(JSON.stringify(expected))}");
     if(!same)document.body.textContent=errors.join()+found;
     document.body.style.background=same?"rgb(${good})":"rgb(${bad})";
   },300))`;
-  assert(await start(page, `<!doctype html>${runtime}<html class="dark"><head><style>b{color:rgb(1, 2, 3)}</style>
-    ${script("var errors=[];addEventListener('error',e=>errors.push(e.message))")}
+  assert(await start(page, `<!doctype html>${runtime}<html class="dark" onclick="root=event.type"><head><link rel="icon" href="data:,"><style>b{color:rgb(1, 2, 3)}</style>
+    ${script("var e=5,errors=[];addEventListener('error',e=>errors.push(e.message))")}
     <script type="application/json" id="data">{"a":"<b>"}</script><script type="x-shader/x-vertex" id="shader">void main(){}</script>
     ${script("// A comment\n'use strict';\nvar strict=(function(){return this===undefined})();let count=1;function add(){count++}")}
     ${script("sloppy=(function(){return this===window})();add();")}</head>
     <body data-a="1 &amp; 2" onload="add();document.body.dataset.loaded=event.type+(this===window)">
     <canvas onpointerdown="this.dataset.hit=event.type;add()"></canvas><svg><script>add(1 &lt; 2)</script></svg><b></b>
+    <p><img src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" onload="image=(window.image||'')+event.type+tagName+(e===5)"><img
+      src="data:image/png;base64,AAAA" onerror="broken=(window.broken||'')+event.type"><svg onload="vector=(window.vector||'')+event.type+tagName"><rect
+      onclick="if(1&lt;2&amp;&amp;!0)shape=event.type"/></svg></p>
+    ${script("for(const t=performance.now();performance.now()-t<150;);").repeat(3) /* time for the picture to load first */}${"<i></i>".repeat(20_000)}
     ${script('const {x}=await Promise.resolve({x:"</"+"script>"});document.querySelector("b").textContent=x+typeof import.meta.url', " type=module")}
     ${script("add()")}${script(check)}</body></html>`));
   const result = await painted(page.locator("iframe"), [good, bad]);
@@ -228,6 +270,7 @@ async function main() {
     const runtime = script(await bundle('import { start } from "./packages/instrument/src/page/runtime";start({key:"lock",room:1,styles:[],replays:[],clocks:[]});'));
     console.log("Chromium " + browser.version());
     await attacks(browser, host, runtime, outside);
+    await addresses(browser, host, runtime);
     await ordinary(browser, host, runtime);
     await screen(browser, outside);
   } finally {

@@ -14,6 +14,7 @@ const CLASSIC = without("this") + "\n";
 const MODULE = "if(window.window!==window)throw 0;" + without("window") + "\n";
 
 const javascript = /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:jscript|livescript|javascript1\.[0-5]))?$/i;
+const SVG = "http://www.w3.org/2000/svg";
 const strict = /^(?:\s|\/\/.*\n|\/\*[\s\S]*?\*\/)*(["'])use strict\1/;
 
 /** The same page, able to run `first`, then its own scripts, and nothing else.
@@ -36,20 +37,33 @@ export async function lockPage(html: string, first: string): Promise<string> {
   }
 
   // onload="" and the like can't have a digest without letting a frame inside
-  // the page use it too. A script at the end puts the same code in place.
-  let count = 0;
+  // the page use it too. A script beside the element puts the same code in
+  // place, in time for its load event, and leaves the page as it was.
   for (const element of page.querySelectorAll("*")) {
+    const root = element === page.documentElement;
+    const inside = element === page.body || element.namespaceURI === SVG;
+    const owner = root ? "document.documentElement" : "document.currentScript." + (inside ? "parentNode" : "previousElementSibling");
     for (const { name, value } of [...element.attributes]) {
       if (!/^on[a-z]+$/.test(name)) continue;
       element.removeAttribute(name);
-      const id = String(count++);
-      element.setAttribute("data-studio-" + name, id);
       const code = value.replace(/<(?=\/script|!--)/gi, "<\\");
-      const script = page.createElement("script");
-      allow(script, `${CLASSIC}document.querySelector('[data-studio-${name}="${id}"]').${name}=function(event,source,lineno,colno,error){with(document)with(this){${code}\n}}`);
-      page.body.append(script);
+      const script = page.createElementNS(inside ? element.namespaceURI : page.body.namespaceURI, "script");
+      const given = element === page.body && name === "onerror" ? "event,source,lineno,colno,error" : "event";
+      // A picture can finish loading before this runs. Setting its address again repeats the event.
+      const late = element.localName === "img" && /^on(?:load|error)$/.test(name) ? `{const e=${owner};if(e.complete&&e.src)e.src=e.src}` : "";
+      allow(script, `${CLASSIC}${owner}.${name}=function(${given}){with(document)with(this){${code}\n}};${late}document.currentScript.remove()`);
+      if (root) page.head.append(script);
+      else if (inside) element.prepend(script);
+      else element.after(script);
     }
   }
+
+  // The policy refuses these, but a browser may connect to the address first,
+  // which tells its owner the name. A script can still do that. See README.md
+  // in scripts/cloud/runner.
+  for (const element of page.querySelectorAll("link")) element.removeAttribute("href");
+  for (const element of page.querySelectorAll("meta[http-equiv=refresh i]")) element.removeAttribute("http-equiv");
+  for (const element of page.querySelectorAll("iframe,frame")) element.removeAttribute("src");
 
   const guard = page.createElement("script");
   allow(guard, CLASSIC + first);

@@ -11,6 +11,11 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { Browser } from "playwright";
+import { applyOps, carry, parseDoc, type EditorDoc } from "../../lib/editor/document";
+import { accept, group, layersOf, leaveOut, rename, tidied, ungroup, type Layer } from "../../lib/editor/groups";
+import { diff, patch, type Json } from "../../lib/editor/patch";
+import { changeFor } from "../../lib/editor/source/write";
+import { openParts } from "../../lib/editor/source/open";
 import { launchBrowser, openChat } from "./browser";
 import { launch } from "./local";
 
@@ -177,9 +182,195 @@ async function round(browser: Browser) {
   } finally { await chat.context.close(); await studio.close(); }
 }
 
+const at = (rest: string) => `src/Checkout.jsx#Checkout.${rest}`;
+const lines = (layers: Layer[]): unknown[] => layers.map((it) => {
+  const name = it.kind === "part" ? it.id.split("#")[1] : `${it.kind} ${it.name}`;
+  return it.layers.length ? [name, ...lines(it.layers)] : name;
+});
+
+/** Groups tidy a list. Whatever anyone does to them, the design and the code are as they were. */
+async function rules() {
+  const folder = path.join(root, "scripts/fixtures/editor/plain");
+  const { doc } = await openParts({ folder, file: "src/Checkout.jsx", root: "" });
+  const files = Object.fromEntries(Object.keys(doc.source.files).map((f) => [f, readFileSync(path.join(folder, f))]));
+  const styled = applyOps(doc, { op: "style", part: at("h2.1"), set: { fontSize: 28 } }).doc;
+  const op = (name: string, ...parts: string[]) => ({ op: "group", name, parts });
+
+  const asked = applyOps(styled, [
+    op("Total and pay", at("button.1"), at("p.1")),
+    op("Item", at("span.1"), at("span.2")),
+    op("Mixed", at("h2.1"), at("span.1")),
+    op("Alone", at("h2.1"), at("h2.1")),
+    op("Unknown", at("h2.1"), at("h9.1")),
+  ]);
+  assert.deepEqual(asked.refused.map((r) => r.why), ["Only layers in the same place can be grouped.", "A group needs two or more layers.", `There is no part “${at("h9.1")}” in this component.`]);
+  assert.equal(asked.doc.groups, undefined, "an agent only suggests");
+  assert.deepEqual(lines(layersOf(asked.doc)), lines(layersOf(doc)), "a suggestion moves nothing in the list");
+  const [pay, item] = Object.keys(asked.doc.suggested!);
+  assert.deepEqual(asked.doc.suggested![pay].parts, [at("p.1"), at("button.1")], "layers keep the order of the code");
+
+  const taken = accept(rename(asked.doc, pay, "Payment"), [pay]);
+  assert.deepEqual([Object.keys(taken.groups!), Object.keys(taken.suggested!)], [[pay], [item]]);
+  assert.deepEqual(lines(layersOf(taken)), [["Checkout.section.1", "Checkout.h2.1", ["Checkout.div.1", "Checkout.span.1", "Checkout.span.2"], ["group Payment", "Checkout.p.1", "Checkout.button.1"], "Checkout.p.2"]]);
+  assert.deepEqual(changeFor(taken, files), changeFor(styled, files), "the change to the code is the same with and without groups");
+  assert.deepEqual(parseDoc(JSON.parse(JSON.stringify(taken))), taken, "groups are saved with the design");
+  assert.match(applyOps(taken, op("Again", at("h2.1"), at("p.1"))).refused[0].why, /already has some of these in their group “Payment”/);
+  assert.equal(ungroup(taken, [pay]).groups, undefined);
+
+  // By hand a layer can move to another group, and a group with one layer left goes away.
+  const three = group(doc, [at("h2.1"), at("p.1"), at("button.1")], "Three", "a");
+  assert.deepEqual(group(three, [at("button.1"), at("p.2")], "Two", "b").groups, { a: { name: "Three", parts: [at("h2.1"), at("p.1")] }, b: { name: "Two", parts: [at("button.1"), at("p.2")] } });
+  assert.equal(leaveOut(leaveOut(three, "a", at("p.1")), "a", at("h2.1")).groups, undefined);
+
+  // The person takes one suggestion while the agent replaces the other. Both stand, and no layer is in two groups.
+  const from = asked.doc as unknown as Json;
+  const byHand = diff(from, accept(asked.doc, [pay]) as unknown as Json);
+  const byAgent = applyOps(asked.doc, [op("Row", at("span.1"), at("span.2")), op("Heading and total", at("h2.1"), at("p.1"))]).doc;
+  const both = tidied(patch(byAgent as unknown as Json, byHand) as unknown as EditorDoc);
+  assert.deepEqual([Object.values(both.groups!).map((g) => g.name), Object.values(both.suggested!).map((g) => g.name)], [["Total and pay"], ["Row"]]);
+  // Dismissing the last suggestion must not take one that arrived meanwhile.
+  const one = applyOps(doc, op("Item", at("span.1"), at("span.2"))).doc;
+  const more = applyOps(one, op("Pay", at("p.1"), at("button.1"))).doc;
+  const last = diff({ suggested: one.suggested } as Json, { suggested: {} });
+  assert.deepEqual(Object.values(tidied(patch(more as unknown as Json, last) as unknown as EditorDoc).suggested!).map((g) => g.name), ["Pay"]);
+
+  // The code changes. A group keeps the layers that are still there, and the person hears of one that can't stand.
+  const parts = { ...doc.parts };
+  delete parts[at("p.1")];
+  const moved = carry({ ...doc, parts }, accept(asked.doc, [pay, item]));
+  assert.deepEqual([Object.values(moved.doc.groups!).map((g) => g.name), moved.left], [["Item"], ["the group “Total and pay”"]]);
+  // Work saved when a plain container was still called “Group” finds its place.
+  const older = { ...styled, parts: { ...styled.parts, [at("div.1")]: { ...styled.parts[at("div.1")], name: "Group" } } };
+  assert.deepEqual(carry(doc, applyOps(older, { op: "style", part: at("div.1"), set: { gap: 9 } }).doc).left, []);
+
+  // Junk from storage or another process is dropped, and what is usable stays.
+  const junk = { good: { name: "Good", parts: [at("p.1"), at("button.1"), 4, "nope"] }, twice: { name: "Twice", parts: [at("p.1"), at("p.2")] }, empty: null, "bad id": { name: "x", parts: [at("h2.1"), at("p.2")] } };
+  assert.deepEqual(parseDoc({ ...doc, groups: junk, suggested: "no" })!.groups, { good: { name: "Good", parts: [at("p.1"), at("button.1")] } });
+}
+
+/** “Group this”, from the button to the list, beside a simulated chat. */
+async function grouping(browser: Browser) {
+  const app = project(), before = app.read();
+  const studio = await connect(app);
+  const chat = await openChat(browser, { html: studio.html, call: (name, args) => studio.call(name, args) }, { width: 1440, height: 900, panel: true });
+  const { page, view } = chat;
+  const inside = view.frameLocator(".object iframe");
+  const layer = (name: string | RegExp) => view.getByRole("treeitem", { name, exact: typeof name === "string" });
+  const button = (name: string) => view.getByRole("button", { name, exact: true });
+  const until = async (what: string, ready: () => Promise<boolean>) => {
+    for (let i = 0; i < 300; i++) { if (await ready()) return; await page.waitForTimeout(20); }
+    await chat.shot("missing");
+    assert.fail(what);
+  };
+  const design = async () => (await studio.agent("read_open_design")).design;
+  try {
+    const opened = await chat.open({ component: { file: "src/Team.tsx" } }) as { structuredContent: { designId: string } };
+    const { designId } = opened.structuredContent;
+    await inside.getByText("Maya").waitFor();
+
+    await button("Layers (L)").click();
+    // A layer in the list is the same thing as the part on the page.
+    await layer("“Team”").click();
+    // There is no room for both panels beside a chat, so the controls take the list's place until it is asked for.
+    await button("Open inspector").click();
+    await view.getByLabel("Type size value", { exact: true }).waitFor();
+    assert.equal(await layer("“Team”").count(), 0);
+    await button("Layers (L)").click();
+    await layer(/Export/).click();
+    await until("the use of Button is selected", async () => await layer(/Export/).getAttribute("aria-selected") === "true");
+    await layer("Team").click();
+
+    // The button writes to the chat. The agent answers with suggestions, and nothing moves yet.
+    await button("Group this").click();
+    await until("the agent is asked", async () => /Suggest groups for the layers of “Team”.*edit_open_design/.test((await chat.state()).messages.join()));
+    const read = await studio.agent("read_open_design");
+    const card = "src/Team.tsx#Team.main.1";
+    const reply = await studio.agent("edit_open_design", {
+      designId, revision: read.revision, note: "Two groups to look at",
+      ops: [
+        { op: "group", name: "People", parts: [heading, list] },
+        { op: "group", name: "Person", parts: ["src/Team.tsx#Team.span.1", "src/Team.tsx#Team.span.2"] },
+      ],
+    });
+    assert.deepEqual([reply.refused, reply.design.suggestedGroups.length, reply.design.groups], [undefined, 2, []]);
+    await view.getByRole("heading", { name: "2 suggested groups" }).waitFor();
+    await until("they are outlined on the page, one for each person", async () => await view.locator(".idea-mark").count() === 4);
+    // The outline is around the layers it names.
+    const mark = (await view.locator(".idea-mark").filter({ hasText: "People" }).boundingBox())!;
+    const text = (await inside.getByText("Team", { exact: true }).boundingBox())!;
+    assert.ok(mark.x <= text.x && mark.y <= text.y && mark.y + mark.height > text.y + text.height, JSON.stringify([mark, text]));
+    assert.equal(await layer("People, group").count(), 0);
+    await page.waitForTimeout(400);
+    await chat.shot("groups-1-suggested");
+
+    // Change one, take it, and dismiss the other.
+    await view.getByLabel("Name of People", { exact: true }).fill("Team list");
+    await button("Accept People").click();
+    await layer("Team list, group").waitFor();
+    await button("Dismiss Person").click();
+    await until("the agent can read what was decided", async () => {
+      const it = await design();
+      return JSON.stringify([it.groups, it.suggestedGroups]) === JSON.stringify([[{ name: "Team list", parts: [heading, list] }], []]);
+    });
+
+    // By hand, with the pointer and with keys.
+    const row = "src/Team.tsx#Team.li.1";
+    await layer("Export").or(layer(/Export/)).click();
+    await layer(/Invite/).click({ modifiers: ["ControlOrMeta"] });
+    await page.keyboard.press("ControlOrMeta+g");
+    await view.getByLabel("Group name", { exact: true }).fill("Actions");
+    await page.keyboard.press("Enter");
+    await layer("Actions, group").waitFor();
+    await page.waitForTimeout(400);
+    await chat.shot("groups-2-list");
+    await button("Undo (⌘Z)").click();
+    await button("Undo (⌘Z)").click();
+    await until("undo takes the group away", async () => await layer(/group$/).count() === 1);
+    await layer("Team list, group").focus();
+    await page.keyboard.press("ArrowLeft");
+    await until("a group folds", async () => await layer(/List item/).count() === 0);
+    await page.keyboard.press("ArrowRight");
+    await layer(/List item/).waitFor();
+
+    // Neither the design nor the code knows about any of it.
+    const after = await design();
+    assert.deepEqual(after.changed, []);
+    assert.ok(after.parts.every((p: { id: string; edited?: unknown }) => !p.edited) && after.parts.some((p: { id: string; inside: string }) => p.id === row && p.inside === list) && after.parts.some((p: { id: string; inside: string }) => p.id === heading && p.inside === card));
+    assert.equal(app.read(), before);
+
+    // Another view of the design has the groups too.
+    await page.evaluate(() => { const frame = document.querySelector("iframe")!; frame.srcdoc = frame.srcdoc + " "; });
+    await button("Layers (L)").click();
+    await layer("Team list, group").waitFor();
+    const state = await chat.state();
+    assert.deepEqual([state.refused, chat.errors, chat.requests], [[], [], []]);
+  } finally { await chat.context.close(); await studio.close(); }
+
+  const phone = await connect(app);
+  const small = await openChat(browser, { html: phone.html, call: (name, args) => phone.call(name, args) }, { width: 390, height: 844, panel: true, theme: "dark" });
+  try {
+    await small.open({});
+    await small.view.frameLocator(".object iframe").getByText("Maya").waitFor();
+    await small.view.getByRole("button", { name: "Layers", exact: true }).click();
+    const title = small.view.getByRole("heading", { name: "Layers", exact: true });
+    const [ink, row] = [await title.evaluate((e) => getComputedStyle(e).color), await small.view.getByRole("treeitem", { name: "Team list, group" }).evaluate((e) => getComputedStyle(e).color)];
+    assert.equal(ink, row, "the title reads as well as the list in dark mode");
+    const it = (await small.view.getByRole("treeitem", { name: "Team list, group" }).boundingBox())!;
+    assert.ok(it.height >= 44 && it.x >= 0 && it.x + it.width <= 390, JSON.stringify(it));
+    await small.page.waitForTimeout(400);
+    await small.shot("groups-3-phone");
+    await small.view.getByRole("treeitem", { name: /Invite/ }).click();
+    await small.view.getByRole("complementary", { name: "Layers" }).waitFor({ state: "detached" });
+    await small.view.getByRole("button", { name: "Collapse inspector ([)" }).waitFor();
+  } finally { await small.context.close(); await phone.close(); }
+}
+
 async function main() {
+  await rules();
   const browser = await launchBrowser();
   try {
+    await grouping(browser);
+    console.log("PASS · groups · suggested by the agent, renamed, taken, dismissed and made by hand · the design and the code stay the same · simulated chat app");
     await round(browser);
     console.log("PASS · a real component · found, opened, edited by hand and by the agent, checked, approved and written to its file · restart and changed code · server started over stdio · simulated chat app");
   } finally {

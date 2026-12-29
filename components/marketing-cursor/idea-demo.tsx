@@ -102,7 +102,7 @@ export function IdeaDemo() {
               <i />
               <span>localhost:5173</span>
             </div>
-            <div className={css.screen}><SampleApp look={look} coil={shape.coil} grain={shape.grain} /></div>
+            <div className={css.screen}><SampleApp look={look} {...(look === "a" ? shape : START)} /></div>
 
             <div data-dock="" className={css.dock}>
               {step.at === "trying" && (

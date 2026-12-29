@@ -67,14 +67,28 @@ async function walk(browser: Browser, url: string) {
 
     const canvas = sample(page).locator("canvas[data-drawn]");
     await canvas.waitFor();
-    /** The drawing itself, once it has settled. */
+    /** Only the drawing, without the panel and controls over it, once it has settled. */
+    const picture = async () => (await canvas.screenshot({ style: "[data-dock], [data-ui] { opacity: 0 !important }" })).toString("base64");
     const drawing = async () => {
-      let [before, now] = ["", (await canvas.screenshot()).toString("base64")];
-      while (before !== now) [before, now] = [now, (await canvas.screenshot()).toString("base64")];
+      let [before, now] = ["", await picture()];
+      while (before !== now) [before, now] = [now, await picture()];
       return now;
     };
+    const others = async () => {
+      const seen = [];
+      for (const name of ["Now", "B · Climb"]) {
+        await look(page, name).click();
+        seen.push(await drawing());
+      }
+      await look(page, "A · Galaxy").click();
+      return seen;
+    };
+    const untouched = await others();
     const first = await drawing();
+    await page.getByRole("slider", { name: "Grain" }).fill("5");
     await page.getByRole("slider", { name: "Coil" }).fill("30");
+    assert.ok((await others()).every((seen, i) => seen === untouched[i]), `shaping one idea leaves the others alone ${at}`);
+    await page.getByRole("slider", { name: "Grain" }).fill("2");
     await page.getByRole("radio", { name: "A · Galaxy · shaped" }).waitFor();
     const coiled = await drawing();
     assert.notEqual(coiled, first, `the galaxy follows the slider ${at}`);

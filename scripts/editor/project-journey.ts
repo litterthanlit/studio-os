@@ -1,0 +1,207 @@
+/** Runs only in the local app smoke test. Use real auth, Convex, the owner
+ * controller and the built app. Supply a fixture for GitHub and sandbox execution. */
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { ConvexHttpClient } from "convex/browser";
+import { NextRequest } from "next/server";
+import type { Page } from "playwright";
+import { api } from "../../convex/_generated/api";
+import { hostedEditorEnabled } from "../../lib/editor/cloud/enabled";
+import { editorRoute } from "../../lib/editor/http";
+import { openComponent } from "../../lib/editor/source/open";
+import { evidence, selectInArtboard } from "./browser";
+
+const commit = "a".repeat(40);
+const edit = (page: Page) => page.getByRole("link", { name: /^Edit in Studio/ });
+
+export async function connectProject(page: Page, base: string, convexUrl: string) {
+  const auth = await page.evaluate(() =>
+    Object.entries(localStorage).find(([key]) => key.startsWith("__convexAuthJWT"))?.[1]);
+  const db = new ConvexHttpClient(convexUrl, { auth });
+  const user = await db.query(api.users.current, {});
+  assert(user);
+  await db.mutation(api.githubRepos.upsertInstallationForServer, {
+    serviceSecret: process.env.CONVEX_INTERNAL_API_SECRET!, userId: user._id,
+    installationId: 17, accountLogin: "flora", accountType: "User", ownAccount: true,
+    permissionsSnapshot: { contents: "read", metadata: "read" }, repositorySelection: "selected",
+  });
+  const projectId = await db.mutation(api.projects.upsertBySlug, {
+    slug: "tea-shop", name: "Flora Tea", linkedRepo: {
+      source: "github", fullName: "flora/tea-shop", githubRepoId: 20, installationId: 17,
+      defaultBranch: "main", lastSyncedRef: commit, rootPath: "",
+    },
+  });
+  await page.goto(base + "/home");
+  await page.getByText("flora/tea-shop", { exact: true }).waitFor();
+  if (!hostedEditorEnabled()) assert.equal(await edit(page).count(), 0, "Hidden with the editor off");
+  return projectId;
+}
+
+type SignUp = (page: Page, base: string, next: string) => Promise<void>;
+
+export async function projectJourney(page: Page, base: string, projectId: string, signUp: SignUp) {
+  const folder = resolve("scripts/cloud/runner/vite");
+  const file = "src/Checkout.jsx";
+  const manifest = {
+    "package.json": readFileSync("scripts/editor/fresh-next/package.json"),
+    "package-lock.json": readFileSync("scripts/editor/fresh-next/package-lock.json"),
+  };
+  const files = {
+    ...manifest,
+    [file]: readFileSync(join(folder, file)),
+    "src/Orders.tsx": Buffer.from("export default async function Orders() { return <p>Server data</p> }"),
+    "src/shop/ProductCard.tsx": Buffer.from("export function ProductCard() { return <article>Tea</article> }"),
+  };
+  let builds = 0;
+  let mode: "normal" | "error" | "empty" | "expired" = "normal";
+  const endpoint = base + "/api/cloud/editor";
+  await page.route(endpoint, async route => {
+    const req = route.request();
+    const { action } = req.postDataJSON();
+    if (mode === "expired") return route.fulfill({ status: 401, json: { error: "Token expired" } });
+    // Saved designs and edits always use the running Next server.
+    if (action !== "catalog" && action !== "build") return route.continue();
+    if (mode === "error") return route.fulfill({ status: 503, json: { error: "Repository unavailable" } });
+    const response = await editorRoute(new NextRequest(req.url(), {
+      method: "POST", headers: await req.allHeaders(), body: req.postData(),
+    }), {
+      head: async () => commit,
+      source: async () => mode === "empty" ? manifest : files,
+      build: async ({ wanted, repo, commit }) => {
+        assert.equal(wanted.file, file);
+        builds++;
+        return openComponent({ folder, ...wanted, repo, commit });
+      },
+    });
+    await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
+  });
+
+  const phone = { width: 390, height: 844 };
+  const desktop = { width: 1440, height: 900 };
+  const shot = async (name: string) => {
+    if (!evidence) return;
+    mkdirSync(evidence, { recursive: true });
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await page.screenshot({ path: join(evidence, name + ".png") });
+  };
+  const enter = async () => {
+    await edit(page).waitFor();
+    assert.equal(await edit(page).count(), 1, "The blank project has no editor link");
+    await edit(page).focus();
+    const picker = base + "/cloud/editor?projectId=" + projectId;
+    const response = page.waitForResponse(r => r.url() === picker && r.request().resourceType() === "document");
+    await page.keyboard.press("Enter");
+    assert.match((await response).headers()["content-security-policy"], /frame-src 'none'/);
+    await page.waitForURL(picker);
+  };
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(base + "/home");
+  await edit(page).waitFor();
+  await shot("projects-desktop");
+  await page.setViewportSize(phone);
+  await shot("projects-phone");
+  await enter();
+  const picker = page.url();
+  const checkout = page.getByRole("button", { name: /Checkout.*src\/Checkout.jsx/ });
+  const orders = page.getByRole("button", { name: /Orders.*src\/Orders.tsx/ });
+  await checkout.waitFor();
+  assert.equal(await orders.getAttribute("aria-disabled"), "true");
+  assert.match(await orders.innerText(), /server/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.getByText("Looking for saved work…").waitFor({ state: "hidden" });
+  await shot("picker-phone");
+  const search = page.getByRole("textbox", { name: /Find a component/ });
+  await search.fill("shop/Product");
+  assert.equal(await checkout.count(), 0);
+  await page.getByRole("button", { name: /ProductCard/ }).waitFor();
+  await search.fill("missing");
+  await page.getByText("No matching components.", { exact: false }).waitFor();
+  await search.fill("checkout");
+  await search.press("Enter");
+  await page.getByRole("button", { name: "Find", exact: true }).click({ trial: true });
+  await checkout.focus();
+  await page.keyboard.press("Enter");
+  const consent = page.getByRole("button", { name: "Run & share in Studio" });
+  await consent.waitFor();
+  assert.equal(builds, 0, "Only confirmation runs a build");
+  await page.getByRole("button", { name: "Components", exact: true }).click();
+  assert(await checkout.evaluate(el => el === document.activeElement));
+  await page.keyboard.press("Enter");
+  await consent.waitFor();
+  await shot("confirm-phone");
+  await page.setViewportSize(desktop);
+  await consent.press("Enter");
+  const title = page.frameLocator(".object iframe").locator("h1");
+  await title.waitFor();
+  const saved = page.url();
+  assert(new URL(saved).searchParams.has("designId"));
+  await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+  await selectInArtboard(page, title);
+  const size = page.getByLabel("Type size value", { exact: true });
+  await size.fill("30");
+  await size.press("Enter");
+  await shot("edit-desktop");
+  await page.getByRole("link", { name: "Back to project" }).click();
+  await edit(page).waitFor();
+  assert(await edit(page).evaluate(el => el === document.activeElement));
+  await enter();
+  const reopen = page.getByRole("link", { name: /Checkout.*Reopen/ });
+  await reopen.waitFor();
+  await checkout.waitFor();
+  assert.equal(await reopen.getAttribute("href"), saved.slice(base.length));
+  await shot("recent-desktop");
+  await page.setViewportSize(phone);
+  await shot("recent-phone");
+  await reopen.press("Enter");
+  await page.waitForURL(saved);
+  await title.waitFor();
+  await title.evaluate(async el => {
+    for (let attempt = 0; attempt < 120; attempt++) {
+      if (getComputedStyle(el).fontSize === "30px") return;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    throw new Error("Missing heading edit after returning from the project");
+  });
+  await shot("reopened-phone");
+  assert.equal(builds, 1, "Reopening an edit never rebuilds");
+  console.log("ok  connected project → picker → edit → project → reopen saved edit on phone");
+
+  mode = "error";
+  await page.getByRole("link", { name: "Components", exact: true }).click();
+  await page.getByText("Repository unavailable").waitFor();
+  await reopen.waitFor();
+  mode = "empty";
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByText(/No components found/).waitFor();
+  mode = "expired";
+  await reopen.click();
+  const login = page.getByRole("link", { name: "Sign in", exact: true });
+  await login.waitFor();
+  assert.equal(new URL((await login.getAttribute("href"))!, base).searchParams.get("next"), saved.slice(base.length));
+  console.log("ok  failed repository, retry, empty results, expired session with a return path");
+
+  // A separate real account, no Playwright routes at all. The running server
+  // must refuse both a copied project ID and a direct saved-design URL.
+  const other = await page.context().browser()!.newContext();
+  try {
+    const visitor = await other.newPage();
+    await visitor.goto(picker);
+    const signIn = visitor.getByRole("link", { name: "Sign in", exact: true });
+    const next = new URL((await signIn.getAttribute("href"))!, base).searchParams.get("next")!;
+    assert.equal(next, picker.slice(base.length));
+    for (const address of [picker, saved]) {
+      const refusal = visitor.waitForResponse(r => r.url() === endpoint && r.status() === 403);
+      if (address === picker) {
+        const document = visitor.waitForResponse(r => r.url() === picker && r.request().resourceType() === "document");
+        await signUp(visitor, base, next);
+        assert.match((await document).headers()["content-security-policy"], /frame-src 'none'/);
+      } else await visitor.goto(address);
+      await refusal;
+      await visitor.getByRole("heading", { name: "Project unavailable" }).waitFor();
+      assert.equal(await visitor.locator("iframe").count(), 0);
+      assert.doesNotMatch(await visitor.locator("body").innerText(), /flora|Checkout|Spring sencha/i);
+    }
+    console.log("ok  another signed-in user is refused by the server for project and design URLs");
+  } finally { await other.close(); }
+}

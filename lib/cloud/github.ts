@@ -5,6 +5,7 @@ import { createGunzip } from "node:zlib";
 import { extract } from "tar-stream";
 import { mintReadOnlyInstallationToken, validateGithubFullName } from "../repo/github-app";
 import { CloudError, editable } from "./edits";
+import { KEY_FILE } from "@/lib/repo/repo-file-filter";
 import { sameLink, type CloudLink } from "./store";
 import type { CloudServices } from "./session";
 import type { RenderInput } from "./types";
@@ -46,9 +47,9 @@ export async function unpack(body: Readable, root: string) {
     const include =
       header.type === "file" &&
       (!root || path.startsWith(root + "/") || /^[\w/-]+\.css$/.test(path) || sharedCandidate(path)) &&
-      !/(^|\/)(?:\.env[^/]*|\.git(?:hub)?|\.npmrc|\.netrc|\.ssh|\.next|node_modules|\.vercel|[^/]*\.(?:pem|key|p12))(?:\/|$)/i.test(
+      !/(^|\/)(?:\.env[^/]*|\.git(?:hub)?|\.npmrc|\.netrc|\.ssh|\.next|node_modules|\.vercel)(?:\/|$)/i.test(
         path,
-      );
+      ) && !KEY_FILE.test(path);
     if (include && (!path || Object.hasOwn(files, path))) {
       archive.destroy(new CloudError("Invalid archive path."));
       return;

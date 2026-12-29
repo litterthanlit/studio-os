@@ -98,6 +98,21 @@ async function proof() {
   assert.equal((await db.run(ctx => ctx.db.query("approvals").collect())).length, 0);
   console.log("PASS Keep binds to one revision, only the owner can read it, no approval, stale edits preserve hand values");
 
+  // A full project makes room with the oldest component nobody touched. Work is never removed.
+  const all = () => db.run(ctx => ctx.db.query("editorDesigns").collect());
+  const small = { ...built, html: "<p></p>" };
+  while ((await all()).length < 100) await owner().create(small, pin);
+  const [oldest] = (await all()).filter(row => row.revision === 1 && row.component).sort((a, b) => a.updatedAt - b.updatedAt);
+  await owner().create(small, pin);
+  const now = await all();
+  assert.equal(now.length, 100);
+  assert.ok(!now.some(row => row.designId === oldest.designId) && now.some(row => row.designId === designId));
+  assert.equal((await db.run(ctx => ctx.db.query("editorPages").collect())).filter(row => row.designId === oldest.designId).length, 0);
+  await db.run(async ctx => { for (const row of now) if (row.component && row.revision === 1) await ctx.db.patch(row._id, { revision: 2 }); });
+  await assert.rejects(owner().create(small, pin), /DESIGN_LIMIT/);
+  await db.run(async ctx => { for (const row of now) if (![designId, another.designId].includes(row.designId)) await ctx.db.delete(row._id); });
+  console.log("PASS a full project gives up an untouched component, never one with edits");
+
   await db.run(ctx => ctx.db.patch(installId, { suspendedAt: Date.now() }));
   await assert.rejects(agent().head(designId), /RECONNECT_REQUIRED/);
   await assert.rejects(owner().page(designId, first.page, PIECE), /RECONNECT_REQUIRED/);

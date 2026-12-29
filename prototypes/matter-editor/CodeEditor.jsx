@@ -495,11 +495,11 @@ export function CodeEditor({ host, opened, root }) {
       setBusy("");
     }
   };
-  const again = async (next) => {
+  const again = async (next, how = true) => {
     setBusy("Opening the code again");
     try {
       if (next) host.commit(next);
-      const fresh = await host.load(true);
+      const fresh = await host.load(how);
       past.current = [];
       future.current = [];
       current.current = fresh.doc;
@@ -579,6 +579,7 @@ export function CodeEditor({ host, opened, root }) {
       finish();
       put(onto(current.current), "add");
       note(words);
+      if (host.stale?.()) again(undefined, "page").then(() => note("Opened on newer code"), (e) => note(e.message));
     },
   }).remote;
   effect(() => host.onRemote(receive), [host, receive]);

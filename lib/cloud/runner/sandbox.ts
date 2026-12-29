@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Sandbox, Session } from "@vercel/sandbox";
 import { z } from "zod";
 import { CloudError, editable } from "../edits";
+import { KEY_FILE } from "@/lib/repo/repo-file-filter";
 import { maxCloudFrameBytes as maxFrame } from "../frame-parts";
 import { seekableCanvas } from "../instrument";
 import type { CloudFrame, CloudOption, EditRun, RenderInput } from "../types";
@@ -124,10 +125,11 @@ function sourceFiles(input: RenderInput, prefix: string, styles: string[]) {
     const name = path;
     if (!validPath(name)) throw new CloudError("Invalid source path.");
     if (
+      KEY_FILE.test(name) ||
       name
         .split("/")
         .some((part) =>
-          /^(?:node_modules|\.git|\.next|\.env.*|\.npmrc|\.netrc|\.ssh|\.vercel|.*\.(?:pem|key|p12))$/i.test(
+          /^(?:node_modules|\.git|\.next|\.env.*|\.npmrc|\.netrc|\.ssh|\.vercel)$/i.test(
             part,
           ),
         )

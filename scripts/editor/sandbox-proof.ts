@@ -11,6 +11,7 @@ import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { applyOps } from "../../lib/editor/document";
 import { changeFor } from "../../lib/editor/source/write";
 import { launchBrowser } from "../cloud/runner/browser";
+import { callsOut, listen } from "./outside";
 
 const fixture = "scripts/cloud/runner/vite";
 const file = "src/Checkout.jsx";
@@ -22,7 +23,7 @@ const input: EditorBuildInput = {
     "apps/tea/.env": Buffer.from("SECRET"),
     "apps/tea/.npmrc": Buffer.from("SECRET"),
     "apps/tea/.aws/credentials": Buffer.from("SECRET"),
-    "apps/tea/id_rsa": Buffer.from("SECRET"),
+    ...Object.fromEntries(["id_rsa", "id_ecdsa", "keys/AuthKey.p8", "upload.jks", "server.pfx"].map(path => [rootPath + "/" + path, Buffer.from("SECRET")])),
     "other/Checkout.jsx": Buffer.from("SECRET"),
   },
   rootPath, wanted: { file }, repo: "owner/shop", commit: "a".repeat(40),
@@ -45,7 +46,7 @@ async function proof() {
   const app = join(temp, "project", rootPath);
   mkdirSync(app, { recursive: true });
   symlinkSync(resolve("node_modules"), join(app, "node_modules"), "dir");
-  let raw: Buffer | undefined;
+  let raw: Buffer | undefined, planted = "";
   try {
     const run = async (fault?: Fault, files = input.files, wanted = input.wanted) => {
       const controller = new AbortController();
@@ -110,6 +111,7 @@ async function proof() {
           if (fault === "wrong-source") reply.doc.source.files[file] = "0".repeat(64);
           if (fault === "wrong-part") reply.doc.parts.fake = { file };
           reply.doc.source.drawn = { props: { confidence: 0 }, example: "forged" };
+          reply.html = reply.html.replace('<div id="root">', () => planted + '<div id="root">');
           reply.doc.variants[0].edits.forged = { style: { padding: 88 } };
           return Readable.from([Buffer.from(JSON.stringify(reply))]);
         },
@@ -145,6 +147,12 @@ async function proof() {
       (e: Error) => !/drawing/.test(e.message));
     assert.equal(creates, 0);
 
+    const outside = await listen();
+    // A build that has been taken over answers with a page of its own.
+    const hidden = callsOut(outside.port).replaceAll('"', "&quot;");
+    planted = `<iframe srcdoc="<script >${hidden}</script >"></iframe><iframe srcdoc='<script>${hidden}</script>'></iframe><script>${callsOut(outside.port)}</script>`;
+    const taken = await run();
+    planted = "";
     const opened = await run();
     assert(opened);
     assert.deepEqual(opened.doc.variants[0].edits, {});
@@ -166,11 +174,20 @@ async function proof() {
       await page.route("**/*", route => route.request().url() === "https://studio.invalid/"
         ? route.fulfill({ contentType: "text/html", body: '<!doctype html><iframe sandbox="allow-scripts" style="width:390px;height:844px"></iframe>' })
         : route.abort());
+      page.on("pageerror", e => console.error("page:", e.message));
+      page.on("console", m => { if (m.type() === "error") console.error("console:", m.text()); });
+      page.on("crash", () => console.error("The page crashed"));
       await page.goto("https://studio.invalid/");
       await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, opened.html);
       const frame = page.frameLocator("iframe");
       await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, filled!.html);
       assert.equal(await frame.locator(".confidence-badge").innerText({ timeout: 5000 }), "≈ 85%");
+      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, opened.html);
+      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, taken!.html);
+      await frame.locator("#place-order").waitFor({ timeout: 5000 });
+      await page.waitForTimeout(1000);
+      assert.equal(outside.heard(), 0, "A planted script reached the network");
+      outside.close();
       await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, opened.html);
       const button = frame.locator("#place-order");
       const id = await button.getAttribute("data-studio-part", { timeout: 5000 });

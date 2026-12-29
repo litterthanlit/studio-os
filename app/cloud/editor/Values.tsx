@@ -4,11 +4,14 @@ import styles from "./workshop.module.css";
 export type Given = Record<string, unknown>;
 const field = (name: string) => "value:" + name;
 
-/** What an agent suggested can include a prop its code doesn't list. The owner sees that too. */
+const fits = ({ kind, choices }: Prop, value: unknown) => kind === "other" || value === undefined ||
+  (kind === "choice" ? choices!.some(c => c === value) : typeof value === { number: "number", text: "string", switch: "boolean" }[kind]);
+
+/** What an agent suggested can miss what the code asks for, or not be in it. The owner sees it as it was sent. */
 function asked(props: Prop[], given: Given): Prop[] {
   const known = new Set(props.map(p => p.name));
   const kinds = { number: "number", string: "text", boolean: "switch" } as Record<string, Prop["kind"]>;
-  return [...props, ...Object.entries(given).filter(([name]) => !known.has(name))
+  return [...props.map(p => fits(p, given[p.name]) ? p : { ...p, kind: "other" as const }), ...Object.entries(given).filter(([name]) => !known.has(name))
     .map(([name, value]) => ({ name, kind: kinds[typeof value] ?? "other", required: false } as Prop))];
 }
 
@@ -35,7 +38,8 @@ export function readValues(form: HTMLFormElement, props: Prop[], given: Given): 
 
 function Field({ prop: { name, kind, choices, required, type }, value, disabled }: { prop: Prop; value: unknown; disabled: boolean }) {
   const text = value === undefined ? "" : typeof value === "object" || kind === "other" ? JSON.stringify(value) : String(value);
-  const shared = { name: field(name), defaultValue: text, required, disabled };
+  // An icon or a type from elsewhere can't be written down here, so the owner may still run it without.
+  const shared = { name: field(name), defaultValue: text, required: required && kind !== "other", disabled };
   return <label className={styles.value}>
     <span>{name}{type && <code>{type}</code>}</span>
     {kind === "choice" || kind === "switch" ? <select {...shared}>

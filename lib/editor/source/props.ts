@@ -17,18 +17,18 @@ const nodes = (it: unknown) => (Array.isArray(it) ? it.filter((n): n is Node => 
 const nameOf = (it: unknown) => String(node(it)?.name ?? node(it)?.value ?? "");
 const LONGEST_TYPE = 80;
 
-/** The props of the component this file exports as `name`. Code it can't follow gives none. */
-export function propsOf(source: string, file: string, name: string): Prop[] {
+/** Reads a file once, then gives the props of any component it exports. Code it can't follow gives none. */
+export function propsIn(source: string, file: string): (name: string) => Prop[] {
   let body: Node[];
   try {
     const plugins: ParserPlugin[] = file.endsWith(".tsx") ? ["typescript", "jsx"] : ["jsx"];
     body = (parse(source, { sourceType: "module", plugins }) as unknown as { program: { body: Node[] } }).program.body;
   } catch {
-    return [];
+    return () => [];
   }
   const values = new Map<string, Node>();
   const types = new Map<string, Node>();
-  let wanted: Node | undefined;
+  const exported = new Map<string, Node | undefined>();
   const declare = (it: Node | undefined) => {
     if (!it) return;
     if (it.type === "VariableDeclaration") for (const d of nodes(it.declarations)) values.set(nameOf(d.id), d);
@@ -38,11 +38,13 @@ export function propsOf(source: string, file: string, name: string): Prop[] {
   for (const it of body) {
     declare(it);
     declare(node(it.declaration));
-    if (it.type === "ExportDefaultDeclaration" && name === "default") wanted = node(it.declaration);
-    for (const s of nodes(it.specifiers)) if (it.type === "ExportNamedDeclaration" && !it.source && nameOf(s.exported) === name) wanted = node(s.local);
+    if (it.type === "ExportDefaultDeclaration") exported.set("default", node(it.declaration));
+    for (const s of nodes(it.specifiers)) if (it.type === "ExportNamedDeclaration" && !it.source) exported.set(nameOf(s.exported), node(s.local));
   }
-  wanted ??= values.get(name);
+  return (name) => propsFrom(exported.get(name) ?? values.get(name), source, values, types);
+}
 
+function propsFrom(wanted: Node | undefined, source: string, values: Map<string, Node>, types: Map<string, Node>): Prop[] {
   // `memo`, `forwardRef` and a name stand between the export and the function.
   let hinted: Node | undefined;
   for (let i = 0; wanted && i < 8 && !/Function/.test(wanted.type); i++) {

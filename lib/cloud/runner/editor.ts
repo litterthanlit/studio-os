@@ -4,8 +4,10 @@ import { z } from "zod";
 import { newDoc, type Part } from "../../editor/document";
 import { componentsIn } from "../../editor/source/exports";
 import { readFile as readParts } from "../../editor/source/read";
+import { lockPage } from "../../editor/lock";
 import type { Built, Wanted } from "../../editor/workshop";
 import { CloudError, editable } from "../edits";
+import { KEY_FILE } from "../../repo/repo-file-filter";
 import { validPath } from "./plan";
 import { runIsolated, type Create } from "./sandbox";
 
@@ -34,10 +36,6 @@ const result = z.object({
     parts: z.record(z.string(), z.object({ file: z.string() })),
   }),
 });
-
-// The app can replace the build process and every byte of its answer. Even
-// the CSP must come from outside the VM and precede the very first app tag.
-const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
 
 function checked(input: EditorBuildInput, entry: { file: string; name: string }, raw: unknown, props?: Wanted["props"]): Built {
   const { repo, commit, rootPath: root, files } = input;
@@ -76,7 +74,8 @@ function checked(input: EditorBuildInput, entry: { file: string; name: string },
     throw new CloudError("Choose a smaller component to open.", 413);
   return {
     doc: design,
-    html: `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">${html.replace(/^<!doctype html>/i, "")}`,
+    // The app can replace the build process and every byte of its answer, so the page is locked again out here.
+    html: lockPage(html),
   };
 }
 
@@ -105,7 +104,7 @@ export async function buildHostedComponent(
   // Keep assets such as fonts but omit hidden directories, credentials, and
   // shared files outside the selected app even if the snapshot includes them.
   const files = Object.fromEntries(Object.entries(input.files).filter(([path]) =>
-    path.startsWith(prefix) && !/(^|\/)(?:\.|id_(?:rsa|ed25519)|[^/]*\.pfx$)/i.test(path)));
+    path.startsWith(prefix) && !/(^|\/)\./.test(path) && !KEY_FILE.test(path)));
   let built: Built | undefined;
   await runIsolated({ files, rootPath, signal, route: "/", theme: "light", reducedMotion: true },
     create, undefined, undefined, {

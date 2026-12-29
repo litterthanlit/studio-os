@@ -13,6 +13,8 @@ import { Values, readValues, type Given } from "./Values";
 import styles from "./workshop.module.css";
 
 type Post = (input: object) => Promise<object>;
+/** `note` names the edits that no longer have a place in the code. */
+type Built = { designId: string; note?: string };
 type Props = { projectId: string; post: Post };
 const reason = (error: unknown) => error instanceof Error ? error.message : "Couldn’t open this component.";
 
@@ -20,7 +22,7 @@ export function Status({ children }: { children: ReactNode }) {
   return <div className={styles.stage}><div className={styles.status} role="status">{children}</div></div>;
 }
 
-function Design({ projectId, designId, post }: Props & { designId: string }) {
+function Design({ projectId, designId, post, note }: Props & { designId: string; note?: string }) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> }>();
   const [error, setError] = useState("");
@@ -38,13 +40,13 @@ function Design({ projectId, designId, post }: Props & { designId: string }) {
     }), (tool, args) => call(tool === "app_load_design" ? "page" : "keep", args), { reviewOnly: true });
 
     void host.load().then(opened => {
-      if (!closed) setView({ host, opened });
+      if (!closed) setView({ host, opened: note ? { ...opened, note } : opened });
     }).catch(err => {
       host.close();
       if (!closed) setError(reason(err));
     });
     return () => { closed = true; host.close(); };
-  }, [projectId, designId, post]);
+  }, [projectId, designId, post, note]);
 
   if (error) return <Status>{error} <a href={"?projectId=" + encodeURIComponent(projectId)}>Choose a component</a></Status>;
   if (!view) return <Status>Opening your saved design…</Status>;
@@ -66,16 +68,16 @@ function suggested(text: string | null): Given {
 export function Workshop({ query, post }: { query: string; post: Post }) {
   const params = new URLSearchParams(query);
   const projectId = params.get("projectId")!;
-  const [designId, open] = useState(params.get("designId"));
-  if (designId) return <Design {...{ projectId, designId, post }} />;
-  return <Chooser projectId={projectId} post={post} params={params} onBuilt={id => {
+  const [{ designId, note }, open] = useState<{ designId: string | null; note?: string }>({ designId: params.get("designId") });
+  if (designId) return <Design {...{ projectId, designId, post, note }} />;
+  return <Chooser projectId={projectId} post={post} params={params} onBuilt={built => {
     // Replace the consent link so reload always returns to the saved design.
-    window.history.replaceState(null, "", "/cloud/editor?" + new URLSearchParams({ projectId, designId: id }));
-    open(id);
+    window.history.replaceState(null, "", "/cloud/editor?" + new URLSearchParams({ projectId, designId: built.designId }));
+    open(built);
   }} />;
 }
 
-function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSearchParams; onBuilt(id: string): void }) {
+function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSearchParams; onBuilt(built: Built): void }) {
   const file = params.get("file");
   const name = params.get("name");
   const [given] = useState(() => suggested(params.get("props")));
@@ -112,8 +114,8 @@ function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSear
     try {
       const { pin, file, name, props } = selected;
       const result = await post({ action: "build", projectId, pin, entry: { file, name },
-        props: readValues(form, props, givenTo(selected)), ...(params.has("fresh") ? { fresh: true } : {}) }) as {designId: string};
-      onBuilt(result.designId);
+        props: readValues(form, props, givenTo(selected)), ...(params.has("fresh") ? { fresh: true } : {}) }) as Built;
+      onBuilt(result);
     } catch (e) { report(reason(e)); wait(null); }
   }
 
@@ -149,7 +151,9 @@ function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSear
           <Values props={selected.props} given={givenTo(selected)} disabled={!!busy} />
           <p>Studio runs this app in an isolated sandbox. Agents with access to this project can see the running component, its bundled code and your edits.</p>
           <details><summary>What runs</summary><code>{catalog.install}</code>
-            <p>Studio turns off network access before adding the app files and running Vite. Keep rebuilds a copy for review. Your repository stays unchanged.</p>
+            {catalog.prepare.map(script => <code key={script}>node {script}</code>)}
+            <code>vite build</code>
+            <p>Studio turns off network access before adding the app files and running {catalog.prepare.length ? "the app’s own scripts and Vite" : "Vite"}. Keep rebuilds a copy for review. Your repository stays unchanged.</p>
           </details>
           <button className={styles.run} disabled={!!busy}>
             {busy === "build" ? <><LoaderCircle size={16} /> Building your component…</> : "Run & share in Studio"}

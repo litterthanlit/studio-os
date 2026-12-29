@@ -8,6 +8,7 @@ import { newDoc, type EditorDoc, type Part } from "../document";
 import { lookOf } from "./css";
 import { readFile, type ReadPart } from "./read";
 import { hashOf } from "./write";
+import { lockPage } from "../lock";
 import { componentsIn } from "./exports";
 export { componentsIn } from "./exports";
 
@@ -152,15 +153,14 @@ async function buildRuntime() {
 
 function htmlOf({ script, styles, page }: { script: string; styles: string; page: Page }, runtime: string) {
   const js = (code: string) => code.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
-  const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
-  return [
-    `<!doctype html><html${page.html}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width, initial-scale=1">`,
+  return lockPage([
+    `<!doctype html><html${page.html}><head><meta name="viewport" content="width=device-width, initial-scale=1">`,
     // First on the page, so an edit wins over every other rule. See page/runtime.ts.
     `<style>@layer studio;</style><script>${js(runtime)};StudioEditable.start();</script>`,
     `<style>body{margin:0}</style><style>${styles.replace(/<\/(style)/gi, "<\\/$1")}</style>`,
     ...page.scripts.map((s) => `<script>${js(s)}</script>`),
     `</head><body${page.body}><div id="root"></div><script type="module">${js(script)}</script></body></html>`,
-  ].join("\n");
+  ].join("\n"));
 }
 
 type Page = { styles: string[]; scripts: string[]; html: string; body: string };

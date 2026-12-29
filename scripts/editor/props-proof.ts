@@ -1,7 +1,7 @@
 /** Which components a file has and which values each one asks for, read without running it. */
 import assert from "node:assert/strict";
 import { componentsIn } from "../../lib/editor/source/exports";
-import { propsOf } from "../../lib/editor/source/props";
+import { propsIn } from "../../lib/editor/source/props";
 import { hostedRequest } from "../../lib/editor/cloud/session";
 
 assert.deepEqual(componentsIn("function Card() {}\nconst helper = 1;\nexport { Card };"), ["Card"]);
@@ -9,7 +9,7 @@ assert.deepEqual(componentsIn("const Card = () => null, x = 1;\nexport {\n  Card
 assert.deepEqual(componentsIn("export let Card = memo(Inner);\nexport const FAQ = () => null;\nexport const API_URL = '';"), ["Card", "FAQ"]);
 assert.deepEqual(componentsIn("export { Card } from './Card';\nexport { Missing };\nexport type { Props };"), []);
 
-const brief = (code: string, name: string, file = "Card.tsx") => propsOf(code, file, name).map(({ name, kind, required, choices }) => [name, kind, required, ...(choices ? [choices] : [])]);
+const brief = (code: string, name: string, file = "Card.tsx") => propsIn(code, file)(name).map(({ name, kind, required, choices }) => [name, kind, required, ...(choices ? [choices] : [])]);
 assert.deepEqual(brief("export function ConfidenceBadge({ confidence }: { confidence: number }) { return null }", "ConfidenceBadge"), [["confidence", "number", true]]);
 assert.deepEqual(brief(`
   type Tone = "calm" | "loud";

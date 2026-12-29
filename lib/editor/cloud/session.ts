@@ -8,7 +8,7 @@ import type { EditorDoc } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
 import { DesignError, designRequest, designSession, propValues, refreshed, type DesignRequest } from "../session";
 import { componentsIn } from "../source/exports";
-import { propsOf, type Prop } from "../source/props";
+import { propsIn, type Prop } from "../source/props";
 import { changeFor, pathIn } from "../source/write";
 import type { Built } from "../workshop";
 import { drawnKey, type CloudDesignStore } from "./store";
@@ -32,6 +32,8 @@ export type Candidate = Entry & { pin: string; props: Prop[] };
 type Drawing = Entry & { props?: Record<string, unknown> };
 export type Catalog = {
   repo: string; root: string; commit: string; candidates: Candidate[];
+  /** The app's own scripts, which run before the build. */
+  prepare: string[];
   install: string; more: boolean;
 };
 
@@ -61,7 +63,7 @@ function targets(file: string, name: string, words: string) {
 // sandbox or source transfer to a connected chat happens at this point.
 function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): Catalog {
   const { rootPath: root, repoKey: repo, baseSha: commit } = link;
-  const { plan, prefix, args, lock } = prepare(files, root);
+  const { plan, prefix, args, lock, generators: prepareWith } = prepare(files, root);
   if (!args[0].includes("/vite/") || !lock.packages["node_modules/react"] || !lock.packages["node_modules/react-dom"])
     throw new DesignError("Choose a Vite React app with its own npm lockfile.", 422);
   const candidates: Omit<Candidate, "props">[] = [];
@@ -78,8 +80,14 @@ function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): C
     }
   }
   candidates.sort((a, b) => a.file.length - b.file.length || a.file.localeCompare(b.file));
-  const listed = candidates.slice(0, 60).map(it => ({ ...it, props: propsOf(Buffer.from(files[prefix + it.file]).toString(), it.file, it.name) }));
-  return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install };
+  const read = new Map<string, (name: string) => Prop[]>();
+  const listed = candidates.slice(0, 60).map(it => {
+    const bytes = files[prefix + it.file];
+    // A file this long is generated. Reading it would hold up the list for everyone else.
+    if (!read.has(it.file)) read.set(it.file, bytes.length > 200_000 ? () => [] : propsIn(Buffer.from(bytes).toString(), it.file));
+    return { ...it, props: read.get(it.file)!(it.name) };
+  });
+  return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install, prepare: prepareWith };
 }
 
 async function current({ head, signal }: WorkshopServices, link: CloudLink) {
@@ -158,12 +166,16 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     if (input.action === "catalog") return catalog(files, link, input.words);
     const [selected] = catalog(files, link, "", input.entry).candidates;
     if (!selected || selected.pin !== input.pin) throw new DesignError("The component changed. Choose it again.", 409);
-    const wanted = { ...input.entry, ...(Object.keys(input.props).length ? { props: input.props } : {}) };
-    const built = await build(services, link, files, wanted);
     // The same component keeps the work already done on it, as it does on a computer.
     const before = input.fresh ? undefined : await store.latest({ ...input.entry, props: input.props });
-    const { designId, revision, title } = before ? await reopen(services, before, link, built) : await store.create(built, link);
-    return { designId, revision, title };
+    const saved = before ? await store.read(before) : undefined;
+    // Nothing moved, so there is nothing to build, and a kept draft stays.
+    if (saved && component.parse(saved.doc).source.commit === link.baseSha) return { designId: saved.designId };
+    const wanted = { ...input.entry, ...(Object.keys(input.props).length ? { props: input.props } : {}) };
+    const built = await build(services, link, files, wanted);
+    if (!before) return { designId: (await store.create(built, link)).designId };
+    const { note } = await reopen(services, before, link, built);
+    return { designId: before, ...(note ? { note } : {}) };
   }
   if (input.action === "page") {
     if (input.again) {

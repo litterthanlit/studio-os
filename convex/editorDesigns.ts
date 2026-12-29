@@ -79,7 +79,17 @@ export const read = query({
 
 async function insert(ctx: MutationCtx, { projectId, designId }: Key, state: string, component?: Doc<"editorDesigns">["component"]) {
   const existing = await ctx.db.query("editorDesigns").withIndex("by_project_and_design", (q) => q.eq("projectId", projectId)).take(MAX_DESIGNS);
-  if (existing.length >= MAX_DESIGNS || bytes(state) > MAX_STATE) fail("DESIGN_LIMIT");
+  if (bytes(state) > MAX_STATE) fail("DESIGN_LIMIT");
+  if (existing.length >= MAX_DESIGNS) {
+    // Make room with the oldest component nobody has edited. Running it again brings it back.
+    const [unused] = existing.filter(row => row.component && row.revision === 1 && !row.component.kept).sort((a, b) => a.updatedAt - b.updatedAt);
+    if (!unused) fail("DESIGN_LIMIT");
+    const key = { projectId, designId: unused.designId };
+    for (const part of await pageRows(ctx, key, unused.component!.page).take(MAX_PIECES + 1)) await ctx.db.delete(part._id);
+    const body = await stateOf(ctx, key);
+    if (body) await ctx.db.delete(body._id);
+    await ctx.db.delete(unused._id);
+  }
   if (existing.some(row => row.designId === designId)) fail("REVISION_CONFLICT");
   await ctx.db.insert("editorDesigns", { projectId, designId, kind: component ? "component" : "matter", revision: 1,
     selection: null, updatedAt: Date.now(), ...(component ? { component } : {}) });

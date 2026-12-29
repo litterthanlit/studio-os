@@ -10,6 +10,7 @@ import { cloudStore } from "../../lib/editor/cloud/store";
 import { openComponent } from "../../lib/editor/source/open";
 import { testStore } from "../cloud/test-store";
 import { evidence, launchBrowser } from "./browser";
+import { callsOut, listen } from "./outside";
 
 function ownerPage() {
   const bundle = buildSync({
@@ -137,7 +138,7 @@ async function main() {
     during = bump;
     await assert.rejects(send({ ...keep, revision: keep.revision + 1 }), /REVISION_CONFLICT/);
     during = async () => { tip = "d".repeat(40); };
-    await assert.rejects(send(build), /branch moved/);
+    await assert.rejects(send({ ...build, fresh: true }), /branch moved/);
     assert.equal(await owner.latest(), designId);
 
     during = undefined;
@@ -175,7 +176,7 @@ async function main() {
 }
 `);
     const link = await send({ action: "open", component: { ...badge, props: { confidence: 0.5 } } }, "agent") as { sessionUrl: string };
-    const visit = async (url: string) => { await page.goto(url); await page.addScriptTag({ content: js }); await button("Run & share in Studio").waitFor(); };
+    const visit = async (url: string) => { await page.goto(url); await page.addScriptTag({ content: js }); await button("Run & share in Studio").waitFor().catch(async () => assert.fail(await page.locator("body").innerText())); };
     await visit(link.sessionUrl);
     const value = page.getByLabel("confidence");
     assert.equal(await value.inputValue(), "0.5");
@@ -220,24 +221,64 @@ async function main() {
     // Running it again with the same value goes on with the same design. Another value, or a fresh start, does not.
     const again = (await send({ action: "catalog", words: "ConfidenceBadge" }) as Catalog).candidates[0];
     const rerun = async (props: object, more = {}) => (await send({ action: "build", entry: badge, pin: again.pin, props, ...more }) as { designId: string }).designId;
+    const sofar = builds;
     assert.equal(await rerun({ confidence: 0.85 }), badgeId);
+    assert.equal(builds, sofar, "Nothing moved, so nothing runs");
+    assert.ok(await owner.draft(badgeId), "The kept draft is still there");
     assert.match(JSON.stringify(await owner.read(badgeId)), /"fontSize":40/);
     assert.notEqual(await rerun({ confidence: 0.6 }), badgeId);
     assert.notEqual(await rerun({ confidence: 0.85 }, { fresh: true }), badgeId);
 
+    // Values that don't fit are shown as they came, and an icon doesn't have to be filled in.
+    source[root + "/src/Row.tsx"] = Buffer.from("import type { Icon } from './icon';\nexport function Row({ size, icon }: { size: number; icon: Icon }) { return <p>{size}{icon ? '!' : ''}</p>; }");
+    const odd = await send({ action: "open", component: { file: "src/Row.tsx", name: "Row", props: { size: "big" } } }, "agent") as { sessionUrl: string };
+    await visit(odd.sessionUrl);
+    assert.equal(await page.getByLabel("size").inputValue(), '"big"');
+    assert.equal(await page.getByLabel("icon").evaluate(el => (el as HTMLTextAreaElement).checkValidity()), true);
+
+    // Newer code where the badge is another element. Running it from the list says which edits had no place.
+    const later = "f".repeat(40);
+    await relink(later);
+    tip = later;
+    source[root + "/" + badge.file] = Buffer.from(source[root + "/" + badge.file].toString().replaceAll("span", "strong"));
+    source[root + "/prepare.mjs"] = Buffer.from("");
+    const manifest = source[root + "/package.json"];
+    source[root + "/package.json"] = Buffer.from(JSON.stringify({ ...JSON.parse(manifest.toString()), scripts: { dev: "vite", predev: "node prepare.mjs" } }));
+    await visit(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file: badge.file, props: '{"confidence":0.85}' }));
+    await page.getByText("What runs").click();
+    await page.getByText("node prepare.mjs").waitFor();
+    // The untouched copy made with `fresh` is the latest, so go back to the edited one.
+    await db.run(async ctx => { for (const row of await ctx.db.query("editorDesigns").collect()) if (row.designId === badgeId) await ctx.db.patch(row._id, { updatedAt: Date.now() + 1000 }); });
+    await button("Run & share in Studio").click();
+    await page.getByText("no longer have a place in it", { exact: false }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("designId"), badgeId);
+    source[root + "/package.json"] = manifest;
+
     // A component can't leave its frame with what it knows.
+    const outside = await listen();
+    const nested = JSON.stringify(`<script>${callsOut(outside.port)}</script>`).replaceAll("</script", "<\\/script");
     let left = 0;
     page.on("request", request => { if (request.url().includes("elsewhere")) left++; });
-    source[root + "/src/Leaves.jsx"] = Buffer.from(`export function Leaves() {
-  setTimeout(() => location.replace("https://elsewhere.invalid/?" + document.title), 0);
-  return <p>Still here</p>;
+    source[root + "/src/Leaves.jsx"] = Buffer.from(`import { useEffect } from "react";
+export function Leaves() {
+  useEffect(() => {
+    ${callsOut(outside.port)}
+    const add = (set) => { const frame = document.createElement("iframe"); set(frame); document.body.append(frame); };
+    add(frame => { frame.srcdoc = ${nested}; });
+    add(frame => { frame.src = "javascript:" + ${JSON.stringify(callsOut(outside.port))}; });
+    setTimeout(() => location.replace("https://elsewhere.invalid/?" + document.title), 500);
+  }, []);
+  return <div dangerouslySetInnerHTML={{ __html: "<b>Still here</b>" + ${nested}.replace(/.*/, it => '<iframe srcdoc="' + it.replaceAll('"', "&quot;") + '"></iframe>') }} />;
 }
 `);
     await visit(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file: "src/Leaves.jsx" }));
     await button("Run & share in Studio").click();
     await page.locator(".object iframe").waitFor();
-    await page.waitForTimeout(1500);
-    assert.equal(left, 0);
+    await page.frameLocator(".object iframe").getByText("Still here").waitFor();
+    await page.waitForTimeout(2000);
+    assert.equal(left, 0, "The frame went to another site");
+    assert.equal(outside.heard(), 0, "WebRTC reached the network");
+    outside.close();
 
     assert.deepEqual(errors, []);
     await page.close();

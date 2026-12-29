@@ -43,6 +43,12 @@ export function organized(parts: Record<PartId, Part>, raw: { groups?: unknown; 
 }
 
 const newId = () => `g${Math.random().toString(36).slice(2, 10)}`;
+/** The same layers always make the same suggestion, so an agent that hasn't seen it dismissed can't bring it back as a new one. */
+const ideaId = (parts: readonly PartId[]) => {
+  let hash = 5381;
+  for (const letter of [...new Set(parts)].sort().join("\n")) hash = (Math.imul(hash, 33) ^ letter.codePointAt(0)!) >>> 0;
+  return `s${hash.toString(36)}`;
+};
 const without = (groups: Groups | undefined, ids: readonly string[]): Groups => Object.fromEntries(Object.entries(groups ?? {}).filter(([id]) => !ids.includes(id)));
 const minus = (groups: Groups | undefined, parts: readonly PartId[]): Groups =>
   Object.fromEntries(Object.entries(groups ?? {}).map(([id, group]) => [id, { ...group, parts: group.parts.filter((part) => !parts.includes(part)) }]));
@@ -73,7 +79,7 @@ export function suggest(doc: EditorDoc, name: string, parts: readonly PartId[]):
   if (mine) return { why: `The person already has some of these in their group “${mine.name}”. Leave that group as it is.` };
   const earlier = Object.entries(doc.suggested ?? {}).filter(([, it]) => it.parts.some((id) => parts.includes(id))).map(([id]) => id);
   if (Object.keys(doc.suggested ?? {}).length - earlier.length >= MAX_GROUPS) return { why: `There are already ${MAX_GROUPS} suggestions.` };
-  return { doc: put(doc, { suggested: { ...without(doc.suggested, earlier), [newId()]: { name, parts: [...parts] } } }) };
+  return { doc: put(doc, { suggested: { ...without(doc.suggested, earlier), [ideaId(parts)]: { name, parts: [...parts] } } }) };
 }
 
 export const accept = (doc: EditorDoc, ids: readonly string[]): EditorDoc =>

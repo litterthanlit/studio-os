@@ -42,7 +42,10 @@ export const component: DocumentKind<EditorDoc> = {
   property: (path) => path,
   hiding: () => [],
   name(doc, [root, id, area, part, group, ...field]) {
-    if (root === "groups" || root === "suggested") return `the group “${doc[root]?.[id]?.name ?? "New group"}”`;
+    if (root === "groups" || root === "suggested") {
+      const it = doc[root]?.[id];
+      return it ? `the group “${it.name}”` : root === "suggested" ? "a suggested group they dismissed" : "a group they took apart";
+    }
     if (root === "captures") return "the captures";
     if (root !== "variants" || area !== "edits" || !part) return "the versions";
     const name = doc.parts[part]?.name ?? part;

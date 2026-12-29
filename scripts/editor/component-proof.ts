@@ -320,6 +320,13 @@ async function grouping(browser: Browser) {
       return JSON.stringify([it.groups, it.suggestedGroups]) === JSON.stringify([[{ name: "Team list", parts: [heading, list] }], []]);
     });
 
+    // An agent that hasn't seen the dismissal can't bring the same idea back.
+    const late = await studio.agent("edit_open_design", {
+      designId, revision: reply.revision, note: "The same idea again",
+      ops: [{ op: "group", name: "Each person", parts: ["src/Team.tsx#Team.span.2", "src/Team.tsx#Team.span.1"] }],
+    });
+    assert.deepEqual([late.keptHandEdits, late.design.suggestedGroups], [["a suggested group they dismissed"], []]);
+
     // By hand, with the pointer and with keys.
     const row = "src/Team.tsx#Team.li.1";
     await layer("Export").or(layer(/Export/)).click();

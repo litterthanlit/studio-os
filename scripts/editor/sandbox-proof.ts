@@ -186,17 +186,27 @@ async function proof() {
       page.on("console", m => { if (m.type() === "error") console.error("console:", m.text()); });
       page.on("crash", () => console.error("The page crashed"));
       await page.goto("https://studio.invalid/");
-      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, opened.html);
+      // Reassigning srcdoc while Chromium is still navigating can cancel a
+      // load or let a check see the previous page. Await each actual document,
+      // especially when the hostile and the clean page share a selector.
+      const show = (html: string) => page.evaluate(html => new Promise<void>((resolve, reject) => {
+        const frame = document.querySelector("iframe")!;
+        const timer = setTimeout(() => reject(Error("The component frame never loaded")), 5000);
+        frame.addEventListener("load", () => { clearTimeout(timer); resolve(); }, { once: true });
+        frame.srcdoc = html;
+      }), html);
+      await show(opened.html);
       const frame = page.frameLocator("iframe");
-      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, filled!.html);
+      await frame.locator("#place-order").waitFor({ timeout: 5000 });
+      await show(filled!.html);
       assert.equal(await frame.locator(".confidence-badge").innerText({ timeout: 5000 }), "≈ 85%");
-      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, opened.html);
-      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, taken!.html);
+      await show(opened.html);
+      await show(taken!.html);
       await frame.locator("#place-order").waitFor({ timeout: 5000 });
       await page.waitForTimeout(1000);
       assert.equal(outside.heard(), 0, "A planted script reached the network");
       outside.close();
-      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, opened.html);
+      await show(opened.html);
       const button = frame.locator("#place-order");
       const id = await button.getAttribute("data-studio-part", { timeout: 5000 });
       assert(id && opened.doc.parts[id].file === file);
@@ -211,7 +221,7 @@ async function proof() {
       const after = applyEdits(input.files, { rootPath, paths: [rootPath + "/" + file] }, change.edits);
       const fresh = await run(undefined, after);
       assert(fresh && !opened.html.includes("Confirm tea"));
-      await page.evaluate(html => { document.querySelector("iframe")!.srcdoc = html; }, fresh.html);
+      await show(fresh.html);
       const confirmed = frame.getByRole("button", { name: "Confirm tea" });
       assert.equal(await confirmed.evaluate(el => getComputedStyle(el).fontSize, undefined, { timeout: 5000 }), "24px");
       assert.deepEqual(input.files[rootPath + "/" + file], readFileSync(join(fixture, file)));

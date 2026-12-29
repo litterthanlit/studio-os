@@ -291,7 +291,7 @@ export function Layers({
               </span>
               {ic(iconOf(layer, part), 15)}
               {naming === layer.id ? (
-                <Name value={name} label="Group name" focus done={(next) => act.rename(layer.id, next)} />
+                <Name value={name} label="Group name" focus done={(next) => (next === name ? act.name(null) : act.rename(layer.id, next))} />
               ) : (
                 <span className="layer-label" title={name}>
                   {name}

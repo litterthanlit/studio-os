@@ -333,6 +333,14 @@ async function grouping(browser: Browser) {
     await button("Undo (⌘Z)").click();
     await button("Undo (⌘Z)").click();
     await until("undo takes the group away", async () => await layer(/group$/).count() === 1);
+    // Keeping the first name is not a change of its own, so one undo is enough.
+    await layer(/Export/).click();
+    await layer(/Invite/).click({ modifiers: ["ControlOrMeta"] });
+    await page.keyboard.press("ControlOrMeta+g");
+    await view.getByLabel("Group name", { exact: true }).press("Enter");
+    await layer("New group, group").waitFor();
+    await button("Undo (⌘Z)").click();
+    await until("one undo takes it away", async () => await layer(/group$/).count() === 1);
     await layer("Team list, group").focus();
     await page.keyboard.press("ArrowLeft");
     await until("a group folds", async () => await layer(/List item/).count() === 0);

@@ -10,7 +10,7 @@ Play opens one private runner preview. Supported controls then update on the dev
 
 - A layout view replays a restricted copy of the page with no app scripts. Fonts, external resources and dynamics can differ.
 - Supported self-contained drawings run in an isolated offscreen worker with requests blocked.
-- A supported Vite app can use [discovered controls](../../../lib/cloud/runner/adaptive-plan.ts) in an isolated frame. [Pan](../../../app/cloud/PreviewNavigation.tsx) changes the view locally. For compatible canvases, [Orbit](../../../app/cloud/adaptive-host.ts) translates movement into bounded synthetic gestures inside the frame. The camera and pan position are temporary. Keep the actual pointer, clicks and keyboard outside the app.
+- A supported Vite app can use [discovered controls](../../../lib/cloud/runner/adaptive-plan.ts) in an isolated frame. [Pan](../../../app/cloud/PreviewNavigation.tsx) changes the view locally. For compatible canvases, [Orbit](../../../app/cloud/adaptive-host.ts) translates movement into bounded synthetic gestures inside the frame. The camera and pan position are temporary. Keep the actual pointer, clicks and keyboard outside the app. Only the scripts and `onload`-style handlers already in the page can run, and each first takes WebRTC away from its window. Ones the app writes into the page later don't run. See [adaptive-lock.ts](../../../app/cloud/adaptive-lock.ts).
 
 No program, layout mirror or live handle is saved or handed to the agent. Outside Play, releasing a slider can request a render and take seconds.
 

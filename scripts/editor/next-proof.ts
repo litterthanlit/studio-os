@@ -7,6 +7,7 @@ import { unpackEditor } from "../../lib/cloud/github";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { launchBrowser } from "./browser";
 import { journey } from "./next-journey";
+import { refusals } from "./next-errors";
 
 const root = "apps/shop";
 const folders = [root, "packages/content", "packages/labels"];
@@ -53,6 +54,7 @@ async function main() {
         await frame.getByText("Add a bag (1)").waitFor();
       },
     });
+    await refusals(browser, checkout);
   } finally { await browser.close(); }
 }
 

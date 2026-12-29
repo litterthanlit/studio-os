@@ -30,11 +30,13 @@ export function start(hosted = false) {
     if (!hosted) return height;
     // A fixed dialog has a zero-height parent. Collapsing its viewport would
     // hide the dialog, even though React mounted it successfully.
-    const fixed = !height && [...document.querySelectorAll("[" + PART + "],[" + USE + "]")].some(el => {
+    const visible = (el: Element) => {
       const box = el.getBoundingClientRect();
       return box.width && box.height && getComputedStyle(el).visibility !== "hidden";
-    });
-    if (height || fixed) {
+    };
+    // A global min-height rule on #root is not evidence that React rendered.
+    const content = height && [...drawn.children].some(visible);
+    if (content || [...document.querySelectorAll("[" + PART + "],[" + USE + "]")].some(visible)) {
       emptySince = 0;
       notice?.remove();
       notice = undefined;
@@ -50,7 +52,7 @@ export function start(hosted = false) {
     if (!notice) {
       notice = document.createElement("p");
       notice.setAttribute("role", "alert");
-      notice.style.cssText = "display:block;margin:0;padding:24px;color:#262626;background:white;font:16px/1.5 system-ui";
+      notice.style.cssText = "display:block;position:fixed;inset:0 0 auto;z-index:2147483647;margin:0;padding:24px;color:#262626;background:white;font:16px/1.5 system-ui";
       document.body.append(notice);
     }
     if (notice.textContent !== (stopped ? failed : empty)) notice.textContent = stopped ? failed : empty;

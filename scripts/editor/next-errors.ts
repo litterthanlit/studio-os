@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import type { Browser } from "playwright";
+import { hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
+import { cloudStore } from "../../lib/editor/cloud/store";
+import { issues } from "../../lib/editor/source/issues";
+import { testStore } from "../cloud/test-store";
+import type { Checkout } from "./next-journey";
+import { testBuild } from "./test-build";
+
+export async function refusals(browser: Browser, checkout: Checkout) {
+  const { root, repo, commit, folders, forbidden } = checkout;
+  const files = { ...checkout.files };
+  const add = (file: string, text: string) => { files[root + "/" + file] = Buffer.from(text); };
+  add("src/Orders.tsx", 'export default async function Orders() { return <p>Server data</p> }');
+  add("src/Session.tsx", 'import { cookies } from "next/headers";\nexport function Session() { return <p>{cookies()}</p> }');
+  add("src/internal.ts", 'import "server-only"; export const secret = "never sent";');
+  add("src/Indirect.tsx", 'import { secret } from "@/internal";\nexport function Indirect() { return <p>{secret}</p> }');
+  const { auth, project, projectId } = await testStore(commit, repo, root);
+  const services: WorkshopServices = {
+    role: "owner", origin: "https://studio.invalid", source: async () => files, head: async () => commit,
+    store: { ...cloudStore(auth as never, project), start: async () => assert.fail("Reserved a VM for a server component") },
+    build: async () => assert.fail("Started an unsupported component"),
+  };
+  const list = await hostedSession(services, { action: "catalog", projectId, words: "" }) as Catalog;
+  for (const [file, problem] of [["src/Orders.tsx", issues.async], ["src/Session.tsx", issues.server]]) {
+    const item = list.candidates.find(c => c.file === file)!;
+    assert.equal(item.problem, problem);
+    await assert.rejects(hostedSession(services, { action: "build", projectId, props: {},
+      entry: { file, name: item.name }, pin: item.pin }), { status: 422, message: problem });
+  }
+
+  // This dependency only becomes apparent when the alias is resolved in Vite.
+  const build = (file: string) => testBuild({ files, rootPath: root, repo, commit, wanted: { file } }, folders, forbidden);
+  await assert.rejects(build("src/Indirect.tsx"), { status: 422, message: issues.server });
+
+  files[root + "/src/face.woff2"] = readFileSync("prototypes/matter-editor/geist.woff2");
+  files[root + "/src/asset.svg"] = files[root + "/public/leaf.svg"];
+  add("src/layout.css", '#root { min-height: 100vh } button { background-image: url("/leaf.svg") }');
+  add("src/States.tsx", [
+    '"use client";',
+    'import {useState} from "react";',
+    'import localFont from "next/font/local";',
+    'import Image from "next/image";',
+    'import leaf from "./asset.svg";',
+    'import "./layout.css";',
+    'const face = localFont({src:"./face.woff2",weight:"100 900"});',
+    'export function States(){',
+    '  const [view,set] = useState("ready");',
+    '  if (view === "error") throw Error("private error details");',
+    '  if (view === "empty") return null;',
+    '  return <div><Image src={leaf} width={52} height={52} alt="Leaf"/>',
+    '    <button className={face.className} onClick={()=>set("empty")}>Hide</button>',
+    '    <button onClick={()=>set("error")}>Fail</button></div>',
+    '}',
+  ].join("\n"));
+  const { html } = await build("src/States.tsx");
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  try {
+    await page.route("https://studio.invalid/", route => route.fulfill({ contentType: "text/html",
+      body: '<!doctype html><iframe sandbox="allow-scripts"></iframe><iframe sandbox="allow-scripts"></iframe>' }));
+    await page.goto("https://studio.invalid/");
+    await page.evaluate(html => {
+      for (const frame of document.querySelectorAll("iframe")) {
+        frame.onload = () => {
+          const channel = new MessageChannel();
+          frame.contentWindow!.postMessage({ studio: "edit" }, "*", [channel.port2]);
+        };
+        frame.srcdoc = html;
+      }
+    }, html);
+    const frames = page.frameLocator("iframe");
+    const first = frames.first();
+    assert.equal(await first.locator("img").evaluate(async el => {
+      await (el as HTMLImageElement).decode();
+      return (el as HTMLImageElement).naturalWidth;
+    }), 52);
+    const button = first.getByText("Hide");
+    assert.match(await button.evaluate(el => getComputedStyle(el).backgroundImage), /data:image\/svg/);
+    assert(await button.evaluate(async el => {
+      await document.fonts.ready;
+      return [...document.fonts].some(f => f.status === "loaded" && f.family === getComputedStyle(el).fontFamily);
+    }));
+    await button.click();
+    await frames.last().getByText("Fail").click();
+    for (const [frame, reason] of [[first, /drew nothing/i], [frames.last(), /stopped while rendering/i]] as const) {
+      const alert = frame.getByRole("alert");
+      await alert.waitFor({ state: "visible" });
+      assert.match(await alert.innerText(), reason);
+      assert.doesNotMatch(await alert.innerText(), /private error/);
+      assert(await alert.evaluate(el => el.getBoundingClientRect().top < innerHeight));
+    }
+  } finally { await page.close(); }
+  console.log("PASS direct and transitive server refusals, local fonts, static assets and visible render failures");
+}

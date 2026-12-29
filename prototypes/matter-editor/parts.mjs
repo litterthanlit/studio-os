@@ -1,7 +1,8 @@
 // Which part a click means, and how the full inspector reads and changes one. No DOM and no React.
 import { same } from "../../lib/editor/document";
 
-const box = (spot) => [spot.box.x, spot.box.y, spot.box.w, spot.box.h].join();
+/** A part chosen in the layers list has no place on screen until the page says where it is. */
+const box = (spot) => spot.box && [spot.box.x, spot.box.y, spot.box.w, spot.box.h].join();
 
 /**
  * A button inside a screen is meant as that one button, not as the code every button shares. A second click goes in.
@@ -35,7 +36,7 @@ export function scopesOf(path, id) {
   const at = path.findIndex((s) => s.part === id);
   if (at < 0) return null;
   const [use, own] = isUse(id) ? [at, at - 1] : [at + 1, at];
-  if (!path[use] || !path[own] || !isUse(path[use].part) || isUse(path[own].part) || box(path[use]) !== box(path[own])) return null;
+  if (!path[use] || !path[own] || !isUse(path[use].part) || isUse(path[own].part) || !path[use].box || box(path[use]) !== box(path[own])) return null;
   return { use: path[use], own: path[own] };
 }
 

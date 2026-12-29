@@ -5,6 +5,7 @@ import { chatHost, type ChatHost, type ChatStatus, type SyncReply } from "../../
 import { chatCodeHost } from "../../../lib/editor/chat-code";
 import { component } from "../../../lib/editor/component";
 import { activeOf, type Edits, type EditorDoc } from "../../../lib/editor/document";
+import { tidied } from "../../../lib/editor/groups";
 import type { DocumentKind } from "../../../lib/editor/kind";
 import { fill, matter, strip, type MatterDoc } from "../../../lib/editor/matter";
 import { Version as version } from "../../../prototypes/matter-editor/CodeEditor";
@@ -94,7 +95,7 @@ app.ontoolresult = (result) => {
   };
   const url = opened.sessionUrl;
   const host = (opened.kind === "component"
-    ? chatCodeHost(hosted(component, { strip: (doc) => doc, fill: (doc) => doc }), call,
+    ? chatCodeHost(hosted(component, { strip: (doc) => doc, fill: tidied }), call,
       url ? { openStudio: () => openStudio(url) } : { key: String(result._meta?.["studio-os/key"] ?? "") })
     : hosted(matter, { strip, fill })) as unknown as Host;
   host.onStatus((status) => set({ status }));

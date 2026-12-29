@@ -46,7 +46,7 @@ Drag the bottom handle vertically for size, the left handle horizontally for pad
 
 Two-finger scroll pans. Pinch, or hold Ctrl or ⌘ and scroll, to zoom at the cursor. Press 0 to fit. While you resize something the top of the screen stays still, so the handle stays under your pointer. The view makes room afterwards if the screen no longer fits.
 
-Below 820 px wide, such as a chat side panel, the panel stays beside the screen with icon-only toolbars. Below 560 px it becomes a bottom sheet. The editor measures its own container, not the window.
+Below 820 px wide, such as a chat side panel, the panel stays beside the screen with icon-only toolbars. Below 980 px the layers list and the inspector take turns, so the component is never hidden between them. Below 560 px it becomes a bottom sheet. The editor measures its own container, not the window.
 
 ## What moves
 

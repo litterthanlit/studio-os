@@ -6,6 +6,7 @@ import { chatHost, type SyncReply } from "@/lib/editor/chat";
 import { chatCodeHost, type ChatCodeHost } from "@/lib/editor/chat-code";
 import { component } from "@/lib/editor/component";
 import type { EditorDoc } from "@/lib/editor/document";
+import { tidied } from "@/lib/editor/groups";
 import type { EditorLoad } from "@/lib/editor/host";
 import type { Candidate, Catalog } from "@/lib/editor/cloud/session";
 import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
@@ -30,7 +31,7 @@ function Design({ projectId, designId, post, note }: Props & { designId: string;
     let closed = false;
     const call = (action: string, args: object) => post({ ...args, projectId, designId, action });
     const host = chatCodeHost(chatHost<EditorDoc>({
-      document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: d => d },
+      document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: tidied },
       dark: () => document.documentElement.dataset.theme === "dark",
       link: {
         sync: args => call("sync", args) as Promise<SyncReply>,

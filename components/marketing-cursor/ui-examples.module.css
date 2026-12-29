@@ -1,0 +1,65 @@
+/* Parts of Varna Weather Galaxy, the sample app. Like the app itself, they stay dark in both themes. */
+.ui { display: grid; align-content: center; justify-items: center; gap: 14px; width: 100%; height: 100%; padding: 20px; color: #f4f4f5; font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.ui p,
+.ui span,
+.ui strong { color: inherit; }
+.ui button { cursor: pointer; touch-action: manipulation; }
+.ui button:focus-visible,
+.ui input:focus-visible { outline: 2px solid #acb5ff; outline-offset: 2px; }
+.ui input { margin: 0; accent-color: #ffb347; cursor: ew-resize; touch-action: pan-y; }
+.ui text { fill: #f4f4f5; text-anchor: middle; }
+.ui .big { font-size: 34px; font-weight: 500; letter-spacing: -0.04em; }
+.ui .medium { font-size: 17px; font-weight: 500; }
+.ui .small { fill: #a9a9b4; font-size: 12px; }
+.picture { width: 100%; height: 100%; object-fit: contain; }
+
+.step { display: flex; align-items: center; justify-content: space-between; width: min(100%, 268px); }
+.step button { width: 40px; height: 40px; border-radius: 50%; background: #ffffff14; font-size: 15px; }
+.step button:hover { background: #ffffff26; }
+
+.clock { width: 220px; height: 220px; }
+.curve { width: 100%; max-width: 290px; height: auto; margin: 24px 0; overflow: visible; }
+.curve polyline { fill: none; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.ui .curve .small { text-anchor: start; }
+.table { width: min(100%, 240px); border-collapse: collapse; }
+.table th,
+.table td { height: 35px; border-bottom: 1px solid #ffffff1a; font-weight: 400; text-align: right; }
+.table th { color: #a9a9b4; text-align: left; }
+
+.rings { position: relative; width: 256px; height: 256px; }
+.rings svg { width: 100%; height: 100%; }
+.rings input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.rings:has(:focus-visible),
+.bars:has(:focus-visible) { outline: 2px solid #acb5ff; outline-offset: 3px; border-radius: 12px; }
+
+.dial { display: grid; justify-items: center; gap: 6px; width: min(100%, 270px); }
+.dial strong { font-size: 64px; font-weight: 500; letter-spacing: -0.05em; line-height: 1; }
+.ui .dial span { color: #a9a9b4; }
+.dial input { width: 100%; height: 40px; }
+.months { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; width: 100%; }
+.months i { height: 24px; border-radius: 4px; color: #050509; font-size: 11px; font-style: normal; font-weight: 500; line-height: 24px; text-align: center; }
+
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; width: min(100%, 260px); }
+.grid button { height: 44px; border-radius: 8px; background: #ffffff14; }
+.grid button:hover { background: #ffffff26; }
+.grid button[aria-pressed="true"] { background: #f4f4f5; color: #050509; font-weight: 500; }
+
+.hours { display: grid; justify-items: start; width: 100%; }
+.hours strong { font-size: 34px; font-weight: 500; letter-spacing: -0.04em; line-height: 1.1; }
+.ui .hours span { color: #a9a9b4; }
+.bars { position: relative; display: flex; align-items: flex-end; gap: 2px; width: 100%; height: 176px; margin-top: 16px; }
+.bars i { flex: 1; border-radius: 2px 2px 0 0; }
+.bars input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+
+.ramp { width: 100%; padding: 0 6px; }
+.ramp > div { position: relative; height: 44px; border-radius: 22px; }
+.ramp i { position: absolute; top: -4px; display: grid; place-items: center; width: 52px; height: 52px; translate: -50% 0; border-radius: 50%; background: #f4f4f5; color: #050509; font-size: 15px; font-style: normal; font-weight: 500; box-shadow: 0 4px 14px #000a; }
+.ramp input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.ramp > div:has(:focus-visible) { outline: 2px solid #acb5ff; outline-offset: 8px; }
+.ui .ramp p { display: flex; justify-content: space-between; margin-top: 16px; color: #a9a9b4; }
+
+.swatches { width: min(100%, 220px); }
+.swatches button { display: flex; align-items: center; gap: 14px; width: 100%; height: 48px; padding: 0 12px; border-radius: 10px; }
+.swatches button:hover { background: #ffffff0f; }
+.swatches button[aria-pressed="true"] { background: #ffffff1f; }
+.swatches i { width: 22px; height: 22px; border-radius: 50%; }

@@ -5,10 +5,10 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Studio OS",
     short_name: "Studio OS",
     description:
-      "The all-in-one workspace built for creative professionals. Manage projects, assets, clients, and your entire studio beautifully.",
+      "Build software, visually, with the coding agent you already love.",
     start_url: "/",
     display: "standalone",
-    background_color: "#FAFAF8",
+    background_color: "#F7F7F5",
     theme_color: "#4B57DB",
     icons: [
       {

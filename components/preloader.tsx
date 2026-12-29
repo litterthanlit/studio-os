@@ -53,7 +53,8 @@ function LogoStackAnimation() {
 export function Preloader({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isEmbed = pathname === "/embed" || pathname?.startsWith("/embed/");
-  const [overlay, setOverlay] = React.useState<"visible" | "dismissed" | "skipped">("visible");
+  // Someone who opens the website first should see it straight away.
+  const [overlay, setOverlay] = React.useState<"visible" | "dismissed" | "skipped">(pathname === "/" ? "skipped" : "visible");
 
   React.useEffect(() => {
     if (isEmbed) return;

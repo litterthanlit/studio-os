@@ -56,9 +56,17 @@ export function readJson(bytes: Uint8Array | undefined) {
 
 export const packageName = /^(?:@[a-zA-Z0-9_-][\w.-]*\/)?[a-zA-Z0-9_-][\w.-]*$/;
 const range = /^[\dA-Za-z*.x+|~^<>= -]{1,256}$/;
+// npm aliases also occur in optional peer ranges with no installed entry.
+// Only unwrap a single registry target. Tarball URLs and hashes are checked separately.
+function registryRange(value: string) {
+  if (!value.startsWith("npm:")) return range.test(value);
+  const at = value.lastIndexOf("@");
+  return at > 4 && packageName.test(value.slice(4, at)) && range.test(value.slice(at + 1));
+}
+
 export function supported(pkg: z.infer<typeof npmEntry>) {
   return [pkg.dependencies, pkg.devDependencies, pkg.optionalDependencies, pkg.peerDependencies].every(
-    (deps) => Object.entries(deps ?? {}).every(([id, value]) => packageName.test(id) && range.test(value)),
+    (deps) => Object.entries(deps ?? {}).every(([id, value]) => packageName.test(id) && registryRange(value)),
   );
 }
 

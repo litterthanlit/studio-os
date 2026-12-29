@@ -80,6 +80,14 @@ async function proof() {
     ...files, "package-lock.json": json({ ...lock, packages: { ...packages, [at]: value } }),
   });
   const bad = (entries: Record<string, Buffer>) => assert.throws(() => prepareEditor(entries, root), /npm|workspace|app root/i);
+  const alias = (value: string) => changed("node_modules/react", {
+    ...packages["node_modules/react"], peerDependencies: { native: value },
+    peerDependenciesMeta: { native: { optional: true } },
+  });
+  for (const value of ["npm:typescript@>=7.1.2 <7.2.0", "npm:@scope/lib@^1.0.0"])
+    assert.equal(prepareEditor(alias(value), root).framework, "vite");
+  for (const value of ["npm:../lib@1", "npm:x@file:../x", "npm:x@https://example.invalid/x", "npm:x@npm:y@1",
+    "npm:@scope/lib@", "npm:git+ssh://host/x@1", "npm:x@" + "1".repeat(257)]) bad(alias(value));
   for (const target of ["../packages/ui", "/packages/ui", "packages/private", "packages/ui/..", "shared", "packages/.hidden"])
     bad(changed("node_modules/@shop/ui", { link: true, resolved: target }));
   bad(changed("node_modules/react", { ...packages["node_modules/react"], resolved: "https://example.invalid/react.tgz" }));

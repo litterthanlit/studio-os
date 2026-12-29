@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
+import { createGzip } from "node:zlib";
+import { pack } from "tar-stream";
+import { unpackEditor } from "../../lib/cloud/github";
+import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
+import { launchBrowser } from "./browser";
+import { journey } from "./next-journey";
+
+const root = "apps/shop";
+const folders = [root, "packages/content", "packages/labels"];
+const forbidden = /unrelated-sibling|apps\/other|private-value/;
+async function fixture() {
+  const dir = "scripts/editor/next-workspace";
+  const tar = pack();
+  const stream = tar.pipe(createGzip());
+  for (const file of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    const path = join(file.parentPath, file.name);
+    const name = relative(dir, path).replaceAll("\\", "/");
+    if (file.isFile() && !/(^|\/)(node_modules|\.)/.test(name))
+      tar.entry({ name: "test-shop/" + name }, readFileSync(path));
+  }
+  for (const path of ["apps/other/secret.jsx", "packages/content/id_ed25519", "apps/shop/.env", "packages/labels/upload.jks"])
+    tar.entry({ name: "test-shop/" + path }, "private-value");
+  tar.finalize();
+  return unpackEditor(stream, root);
+}
+
+async function main() {
+  process.env.STUDIO_CLOUD_RUNNER = "vercel";
+  await buildEditorRunner(process.cwd());
+  const files = await fixture();
+  const checkout = { files, root, repo: "test/shop", commit: "a".repeat(40), folders, forbidden };
+  const browser = await launchBrowser();
+  try {
+    await journey(browser, checkout, {
+      file: "src/ui/HarvestCard.jsx", name: "HarvestCard", selector: "h2", text: "Spring harvest",
+      font: "Inter", size: 24, edit: 32, change: { file: "src/ui/HarvestCard.module.css", before: "font-size: 24px", after: "font-size: 32px" },
+      async inspect(frame) {
+        assert.equal(await frame.locator("output").textContent(), "/");
+        assert.equal(await frame.locator("button").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(36, 74, 64)");
+        assert.equal(await frame.locator("small").evaluate(el => getComputedStyle(el).fontFamily), '"Geist Mono"');
+        assert.equal(await frame.locator("body").evaluate(el => getComputedStyle(el).padding), "32px");
+        assert(await frame.locator("a").evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+        assert.equal(await frame.locator("img").evaluate(async el => {
+          await (el as HTMLImageElement).decode();
+          return (el as HTMLImageElement).naturalWidth;
+        }), 52);
+        await frame.locator("a").evaluate(el => (el as HTMLElement).click());
+        assert.equal(await frame.locator("a").getAttribute("href"), "/tea");
+        await frame.locator("button").evaluate(el => (el as HTMLElement).click());
+        await frame.getByText("Add a bag (1)").waitFor();
+      },
+    });
+  } finally { await browser.close(); }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,0 +1,10 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  background: #e7ede6;
+  color: #1b312a;
+  font-family: var(--font-body), sans-serif;
+  padding: 32px;
+}

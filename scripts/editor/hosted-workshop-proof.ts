@@ -4,32 +4,13 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { buildSync } from "esbuild";
+import { ownerPage } from "./owner-page";
 import { hostedRequest, hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { openComponent } from "../../lib/editor/source/open";
 import { testStore } from "../cloud/test-store";
 import { evidence, launchBrowser } from "./browser";
 import { callsOut, listen } from "./outside";
-
-function ownerPage() {
-  const bundle = buildSync({
-    stdin: { contents: `
-      import {createRoot} from "react-dom/client";
-      import {Workshop} from "./app/cloud/editor/Workshop";
-      createRoot(document.getElementById("root")).render(<Workshop query={location.search.slice(1)} post={window.post}/>);
-    `, resolveDir: process.cwd(), loader: "tsx" },
-    platform: "browser", jsx: "automatic", format: "iife", write: false, bundle: true,
-    minify: true, define: { "process.env.NODE_ENV": '"production"' },
-    alias: { "@": process.cwd(), "node:crypto": resolve("prototypes/matter-editor/sha256.mjs") },
-    outdir: "build/test",
-  });
-  const asset = (extension: string) => bundle.outputFiles.find(f => f.path.endsWith(extension))!.text;
-  const css = ["studio", "rail", "code"].map(file =>
-    readFileSync("prototypes/matter-editor/" + file + ".css", "utf8").replace(/@font-face\s*{[^}]*}/, "")).join("\n");
-  return { js: asset(".js"), html: `<!doctype html><meta charset="utf-8"><style>${asset(".css")}
-    @scope ([data-component-editor]) { ${css} }</style><div id="root"></div>` };
-}
 
 async function main() {
   const commit = "a".repeat(40), origin = "https://studio.invalid", root = "web", file = "src/Checkout.jsx";

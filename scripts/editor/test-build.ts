@@ -1,0 +1,95 @@
+/** Test adapter for trusted fixtures only. Use the actual runner, npm ci and
+ * the uploaded bytes. The SDK, users, permissions and firewall are simulated. */
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { cpSync, createReadStream, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import { promisify } from "node:util";
+import type { Sandbox } from "@vercel/sandbox";
+import { buildHostedComponent, type EditorBuildInput } from "../../lib/cloud/runner/editor";
+import { installArgs } from "../../lib/cloud/runner/plan";
+
+const home = "/vercel/sandbox";
+const project = home + "/project";
+const execute = promisify(execFile);
+export async function testBuild(input: EditorBuildInput, folders: string[], forbidden: RegExp) {
+  const temp = mkdtempSync(join(tmpdir(), "studio-next-"));
+  const local = (path: string) => {
+    const location = relative(home, path);
+    assert(!location.startsWith(".."));
+    return join(temp, location);
+  };
+  let stops = 0;
+  const installs: string[] = [];
+  const sources: string[] = [];
+  const session = {
+    networkPolicy: { allow: ["registry.npmjs.org"] } as unknown,
+    routes: [],
+    async update({ networkPolicy }: { networkPolicy: string }) {
+      assert.equal(networkPolicy, "deny-all");
+      assert.deepEqual(installs, [home + "/studio", project]);
+      this.networkPolicy = networkPolicy;
+    },
+    async writeFiles(files: { path: string; content: Buffer }[]) {
+      for (const { path, content } of files) {
+        assert.doesNotMatch(path, forbidden);
+        if (this.networkPolicy !== "deny-all") {
+          assert.match(path, /\/package(-lock)?\.json$/);
+          assert.doesNotMatch(content.toString(), forbidden);
+          assert.doesNotMatch(content.toString(), /"(scripts|postinstall)":/);
+          if (path.startsWith(project + "/")) assert.doesNotMatch(content.toString(), /"hasInstallScript":/);
+        } else if (path.startsWith(home + "/incoming/")) {
+          const file = relative(home + "/incoming", path);
+          assert(folders.some(folder => file.startsWith(folder + "/")), file);
+          assert.doesNotMatch(file, /(^|\/)(\.|node_modules\/)|\.(key|p8|jks|pem)$/);
+          sources.push(file);
+        }
+        mkdirSync(dirname(local(path)), { recursive: true });
+        writeFileSync(local(path), content);
+      }
+    },
+    async runCommand(job: { cmd: string; args: string[]; cwd: string; detached: boolean }) {
+      assert(job.detached);
+      const { cmd, args, cwd } = job;
+      const run = cmd === "runuser" ? args.slice(9) : [cmd, ...args];
+      if (cmd === "runuser") assert.deepEqual(args.slice(0, 5), ["-u", "studioapp", "--", "env", "-i"]);
+      if (run[0] === "npm") {
+        assert.notEqual(this.networkPolicy, "deny-all");
+        assert.deepEqual(run.slice(1), installArgs);
+        installs.push(cwd);
+        await execute("npm", installArgs, { cwd: local(cwd), timeout: 90_000 });
+      } else if (run[0] === "cp") {
+        assert.equal(this.networkPolicy, "deny-all");
+        cpSync(join(temp, "incoming"), local(cwd), { recursive: true });
+      } else if (run[0] === "node") {
+        assert.equal(this.networkPolicy, "deny-all");
+        assert.equal(cwd, project + "/" + input.rootPath);
+        assert(sources.includes(input.rootPath + "/" + input.wanted.file));
+        const argv = run.slice(1).map(s => s.startsWith(home + "/") ? local(s) : s);
+        // Optionally enforce OS-level network isolation in addition to the SDK assertions.
+        const wrapper = process.env.STUDIO_EDITOR_BUILD_WRAPPER;
+        await execute(wrapper || process.execPath, wrapper ? [process.execPath, ...argv] : argv, {
+          cwd: local(cwd), env: { PATH: process.env.PATH, CI: "1", NODE_ENV: "production", HOME: temp, NEXT_TELEMETRY_DISABLED: "1" },
+          timeout: 65_000,
+        });
+      } else assert(["chmod", "chown", "useradd"].includes(cmd), cmd);
+      return { wait: async () => ({ exitCode: 0 }) };
+    },
+    async readFile({ path }: { path: string }) {
+      assert.equal(path, home + "/result.json");
+      return createReadStream(local(path));
+    },
+  };
+  try {
+    return await buildHostedComponent(input, async options => {
+      assert.equal(options.persistent, false);
+      assert.deepEqual(options.ports, []);
+      assert.deepEqual(options.networkPolicy, session.networkPolicy);
+      return { persistent: false, currentSession: () => session, stop: async () => { stops++; } } as unknown as Sandbox;
+    });
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+    assert.equal(stops, 1);
+  }
+}

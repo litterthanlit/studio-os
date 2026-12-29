@@ -38,7 +38,12 @@ export function start(hosted = false) {
       emptySince = 0;
       notice?.remove();
       notice = undefined;
-      return height || window.innerHeight;
+      if (!height) return window.innerHeight;
+      // The root's box excludes the spacing supplied by a global body rule.
+      // Using body.scrollHeight here would pin the artboard at its old height
+      // for apps styled with min-height: 100vh.
+      const body = getComputedStyle(document.body);
+      return height + Math.ceil(parseFloat(body.paddingTop) + parseFloat(body.paddingBottom));
     }
     emptySince ||= performance.now();
     if (!stopped && performance.now() - emptySince < 800) return window.innerHeight;

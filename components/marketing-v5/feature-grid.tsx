@@ -20,7 +20,7 @@ function FeatureCard({ title, body, children }: FeatureCardProps) {
         aria-hidden
       />
       <div className="relative z-10">
-        <h3 className="mb-3 font-['Noto_Serif'] text-[clamp(1.375rem,2.5vw,1.75rem)] font-normal leading-[1.15] tracking-[-0.02em] text-[#0C0C14]">
+        <h3 className="mb-3 font-serif text-[clamp(1.375rem,2.5vw,1.75rem)] font-normal leading-[1.15] tracking-[-0.02em] text-[#0C0C14]">
           {title}
         </h3>
         <p className="max-w-[22rem] font-sans text-[15px] leading-relaxed text-[#0C0C14]/65">{body}</p>
@@ -35,7 +35,7 @@ export function FeatureGrid() {
     <section className="w-full flex-col py-16 md:px-[60px] md:py-24" style={gridPaper}>
       <div className="mx-auto mb-10 max-w-[1200px] px-5 md:mb-14 md:px-0">
         <p className="mb-2 font-mono text-[10px] uppercase tracking-[0.12em] text-[#0C0C14]/45">Product</p>
-        <h2 className="max-w-[520px] font-['Noto_Serif'] text-[clamp(1.75rem,3vw,2.25rem)] font-normal leading-tight tracking-[-0.02em] text-[#0C0C14]">
+        <h2 className="max-w-[520px] font-serif text-[clamp(1.75rem,3vw,2.25rem)] font-normal leading-tight tracking-[-0.02em] text-[#0C0C14]">
           A workspace that reads references, respects structure, and ships.
         </h2>
       </div>

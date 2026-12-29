@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import localFont from "next/font/local";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import { GeistPixelCircle } from "geist/font/pixel";
@@ -7,6 +8,14 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { Preloader } from "@/components/preloader";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { StudioConvexProvider } from "./convex-provider";
+
+// Drawn in fonts/studio-serif. Edit the drawings and rebuild, never this file.
+const studioSerif = localFont({
+  src: "./fonts/StudioSerif.woff2",
+  weight: "400 700",
+  variable: "--font-studio-serif",
+  adjustFontFallback: "Times New Roman",
+});
 
 const title = "Studio OS · Build software, visually";
 const description =
@@ -65,13 +74,13 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${GeistSans.variable} ${GeistMono.variable} ${GeistPixelCircle.variable} h-full`}
+      className={`${GeistSans.variable} ${GeistMono.variable} ${GeistPixelCircle.variable} ${studioSerif.variable} h-full`}
     >
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         {/* Runtime stylesheet avoids build-time font fetches while keeping the V3.1 mono stack available everywhere. */}
-        <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Serif:wght@400..700&display=swap" rel="stylesheet" />
+        <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
         {/* Prevent flash of wrong theme — runs before React hydrates */}
         <script
           dangerouslySetInnerHTML={{

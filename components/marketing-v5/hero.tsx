@@ -5,7 +5,7 @@ export function Hero() {
     <section className="w-full flex flex-col md:flex-row border-b border-[#0C0C14]/5 min-h-[600px]">
       {/* Left Column */}
       <div className="w-full md:w-1/2 p-10 md:p-[80px] lg:p-[120px] flex flex-col justify-center bg-white relative">
-        <h1 className="font-['Noto_Serif'] text-[#0C0C14] text-[56px] leading-[1.05] tracking-tight mb-6">
+        <h1 className="font-serif text-[#0C0C14] text-[56px] leading-[1.05] tracking-tight mb-6">
           Design<br />with your<br />references.
         </h1>
         <p className="font-sans text-[#0C0C14]/60 text-[18px] mb-10 max-w-[320px] leading-relaxed">

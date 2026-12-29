@@ -7,7 +7,7 @@ export function AiFeature() {
       <div className="w-full max-w-[1440px] mx-auto relative flex flex-col justify-between h-full min-h-[900px]">
         {/* Header */}
         <div className="flex justify-start w-full z-20">
-          <h2 className="font-['Noto_Serif'] text-white text-[32px] md:text-[56px] leading-tight">
+          <h2 className="font-serif text-white text-[32px] md:text-[56px] leading-tight">
             <span className="text-white">AI Co-creation.</span>
           </h2>
         </div>

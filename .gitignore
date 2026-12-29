@@ -83,3 +83,6 @@ public/marketing/*.webp
 !/extensions/cursor/skills/**
 .gstack/
 qa-screenshots/
+
+# Studio Serif build
+__pycache__/

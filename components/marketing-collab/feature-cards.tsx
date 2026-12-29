@@ -15,7 +15,7 @@ export function FeatureCards() {
           {/* Card 1 */}
           <div className="flex flex-col bg-white p-8 lg:p-10 aspect-square relative group">
             <div className="z-10">
-              <h3 className="font-['Noto_Serif'] font-medium text-[#0C0C14] text-[32px] leading-tight mb-3">
+              <h3 className="font-serif font-medium text-[#0C0C14] text-[32px] leading-tight mb-3">
                 Your references,<br/>analyzed.
               </h3>
               <p className="font-sans text-[#0C0C14]/70 text-[15px] leading-relaxed max-w-[90%]">
@@ -44,7 +44,7 @@ export function FeatureCards() {
           {/* Card 2 */}
           <div className="flex flex-col bg-white p-8 lg:p-10 aspect-square relative group">
             <div className="z-10">
-              <h3 className="font-['Noto_Serif'] font-medium text-[#0C0C14] text-[32px] leading-tight mb-3">
+              <h3 className="font-serif font-medium text-[#0C0C14] text-[32px] leading-tight mb-3">
                 Taste,<br/>not just style.
               </h3>
               <p className="font-sans text-[#0C0C14]/70 text-[15px] leading-relaxed max-w-[90%]">
@@ -84,7 +84,7 @@ export function FeatureCards() {
           {/* Card 3 */}
           <div className="flex flex-col bg-white p-8 lg:p-10 aspect-square relative group">
             <div className="z-10">
-              <h3 className="font-['Noto_Serif'] font-medium text-[#0C0C14] text-[32px] leading-tight mb-3">
+              <h3 className="font-serif font-medium text-[#0C0C14] text-[32px] leading-tight mb-3">
                 Generate<br/>with intent.
               </h3>
               <p className="font-sans text-[#0C0C14]/70 text-[15px] leading-relaxed max-w-[90%]">
@@ -114,7 +114,7 @@ export function FeatureCards() {
           {/* Card 4 */}
           <div className="flex flex-col bg-white p-8 lg:p-10 aspect-square relative group">
             <div className="z-10">
-              <h3 className="font-['Noto_Serif'] font-medium text-[#0C0C14] text-[32px] leading-tight mb-3">
+              <h3 className="font-serif font-medium text-[#0C0C14] text-[32px] leading-tight mb-3">
                 Edit,<br/>not just preview.
               </h3>
               <p className="font-sans text-[#0C0C14]/70 text-[15px] leading-relaxed max-w-[90%]">
@@ -152,7 +152,7 @@ export function FeatureCards() {
                     <span className="font-mono text-[8px] uppercase tracking-[1px] text-[#6A6A6A]">Typography</span>
                     <div className="flex-1 h-[1px] bg-[#2A2A2A]" />
                   </div>
-                  {[['Font','Noto Serif'],['Size','32px'],['Weight','500']].map(([l,v]) => (
+                  {[['Font','Studio Serif'],['Size','32px'],['Weight','500']].map(([l,v]) => (
                     <div key={l} className="flex justify-between h-5 items-center mb-1">
                       <span className="text-[10px] text-[#888]">{l}</span>
                       <span className="font-mono text-[10px] text-[#D0D0D0]">{v}</span>

@@ -31,7 +31,8 @@ export function chatCodeHost(
   const open = async (again: boolean) => {
     const first = await call("app_load_design", again ? { again } : {}) as First;
     const html = await whole(first);
-    host.restart(first.doc, first.revision);
+    // A newer page is not a newer document. What the person did while it loaded stays, and saves as usual.
+    if (again || !drawn) host.restart(first.doc, first.revision);
     drawn = codeOf(first.doc);
     return { html, note: first.note };
   };
@@ -41,14 +42,15 @@ export function chatCodeHost(
     stale: () => drawn !== "" && codeOf(host.current()!) !== drawn,
     async load(again: boolean | "page" = false): Promise<EditorLoad<EditorDoc>> {
       // Edits that are still on their way belong on the code as it is now.
-      if (again) await host.settle(host.current()!);
+      if (again === true) await host.settle(host.current()!);
       if (again || !opened) {
         opened = open(again === true);
         opened.catch(() => { opened = undefined; });
       }
-      const { html, note } = await opened;
+      const opening = opened;
+      const { html, note } = await opening;
       // The card and the editor share one page. Only the first of them has something to say about it.
-      opened = Promise.resolve({ html, note: undefined });
+      if (opened === opening) opened = Promise.resolve({ html, note: undefined });
       return { ...await host.load(), html, ...(note ? { note } : {}) };
     },
   };

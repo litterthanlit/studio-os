@@ -111,10 +111,11 @@ async function main() {
     await chat.context.close();
 
     // The first load fails. Asking for the same design again brings it back in the same view.
-    let broken = true, offline = () => false;
+    let broken = true, offline = () => false, slow = Promise.resolve();
     const flaky = await openChat(browser, { html: studio.html, call: async (name, args) => {
       if (broken && name === "app_load_design") return { isError: true, content: [{ type: "text", text: "Studio is busy." }] };
       if (offline() && name === "app_sync_design") throw new Error("offline");
+      if (name === "app_load_design") await slow;
       return call(name, args);
     } }, { width: 1440, height: 900, panel: true });
     await flaky.open({ designId });
@@ -151,9 +152,30 @@ async function main() {
     const doc = { ...(mine.doc as unknown as typeof built.doc) };
     doc.source = { ...doc.source, commit: lastSyncedRef };
     const newer = lockPage(built.html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, "").replaceAll("Your order", "Your basket"));
+    let arrive = () => {};
+    slow = new Promise<void>((done) => { arrive = done; });
     assert.ok(await owner.reopen(mine, { doc, html: newer }, await owner.link()));
+    // What the person does while the page is on its way stays. Nothing can be picked on the old page.
+    await flaky.view.getByText("Opening newer code…").waitFor({ timeout: 40_000 });
+    assert.equal(await flaky.view.getByLabel("Type size value", { exact: true }).count(), 0);
+    const old = (await order.boundingBox())!;
+    await flaky.page.mouse.click(old.x + 12, old.y + old.height / 2);
+    // It can't be saved yet either, so only this panel has it.
+    down = true;
+    await flaky.page.keyboard.press("Control+d");
+    await flaky.view.getByText(/· Version B$/).waitFor();
+    assert.equal(await flaky.view.getByLabel("Type size value", { exact: true }).count(), 0, "A part of the old page was picked");
+    arrive();
     const basket = flaky.view.frameLocator(".object iframe").getByText("Your basket", { exact: true });
     await basket.waitFor({ timeout: 40_000 });
+    await flaky.view.getByText(/· Version B$/).waitFor();
+    down = false;
+    const kept = async () => (await owner.read(designId))!.doc as unknown as typeof built.doc;
+    for (let i = 0; i < 100 && (await kept()).variants.length < 2; i++) await flaky.page.waitForTimeout(100);
+    assert.deepEqual([(await kept()).variants.length, (await kept()).source.commit], [2, lastSyncedRef], "The edit made while the page loaded was lost");
+    const now = (await basket.boundingBox())!;
+    await flaky.page.mouse.click(now.x + 12, now.y + now.height / 2);
+    await flaky.view.getByLabel("Type size value", { exact: true }).waitFor();
     await flaky.context.close();
 
     // A fresh panel restores the same design and hand edits without another build or local state.

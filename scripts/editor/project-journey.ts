@@ -54,13 +54,16 @@ export async function projectJourney(page: Page, base: string, projectId: string
     "src/shop/ProductCard.tsx": Buffer.from("export function ProductCard() { return <article>Tea</article> }"),
   };
   let builds = 0;
-  let mode: "normal" | "error" | "empty" | "expired" = "normal";
+  let mode: "normal" | "error" | "empty" | "expired" | "offline" = "normal";
+  const catalog = Promise.withResolvers<void>();
   const endpoint = base + "/api/cloud/editor";
   await page.route(endpoint, async route => {
     const req = route.request();
     const { action } = req.postDataJSON();
+    if (action === "catalog") await catalog.promise;
     if (mode === "expired") return route.fulfill({ status: 401, json: { error: "Token expired" } });
-    // Saved designs and edits always use the running Next server.
+    if (action === "sync" && mode === "offline") return route.abort("internetdisconnected");
+    // Send all storage reads and writes to the running Next server.
     if (action !== "catalog" && action !== "build") return route.continue();
     if (mode === "error") return route.fulfill({ status: 503, json: { error: "Repository unavailable" } });
     const response = await editorRoute(new NextRequest(req.url(), {
@@ -103,11 +106,15 @@ export async function projectJourney(page: Page, base: string, projectId: string
   await shot("projects-phone");
   await enter();
   const picker = page.url();
+  await page.getByText("Finding components…").waitFor();
+  catalog.resolve();
   const checkout = page.getByRole("button", { name: /Checkout.*src\/Checkout.jsx/ });
   const orders = page.getByRole("button", { name: /Orders.*src\/Orders.tsx/ });
   await checkout.waitFor();
   assert.equal(await orders.getAttribute("aria-disabled"), "true");
   assert.match(await orders.innerText(), /server/);
+  await orders.press("Enter");
+  assert.equal(await page.getByRole("button", { name: "Run & share in Studio" }).count(), 0);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.getByText("Looking for saved work…").waitFor({ state: "hidden" });
   await shot("picker-phone");
@@ -139,10 +146,15 @@ export async function projectJourney(page: Page, base: string, projectId: string
   await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
   await selectInArtboard(page, title);
   const size = page.getByLabel("Type size value", { exact: true });
+  mode = "offline";
   await size.fill("30");
   await size.press("Enter");
-  await shot("edit-desktop");
-  await page.getByRole("link", { name: "Back to project" }).click();
+  const back = page.getByRole("link", { name: "Back to project" });
+  await back.click();
+  await page.getByText(/Your edits haven’t saved/).waitFor();
+  assert.equal(page.url(), saved);
+  mode = "normal";
+  await back.click();
   await edit(page).waitFor();
   assert(await edit(page).evaluate(el => el === document.activeElement));
   await enter();
@@ -165,7 +177,12 @@ export async function projectJourney(page: Page, base: string, projectId: string
   });
   await shot("reopened-phone");
   assert.equal(builds, 1, "Reopening an edit never rebuilds");
-  console.log("ok  connected project → picker → edit → project → reopen saved edit on phone");
+  await page.setViewportSize(desktop);
+  await page.waitForFunction(() => (document.querySelector(".object iframe")?.clientWidth ?? 0) > 600);
+  await selectInArtboard(page, title);
+  assert.equal(await size.inputValue(), "30");
+  await shot("edit-desktop");
+  console.log("ok  connected project → picker → edit → failed save → retry → project → reopen saved edit on phone");
 
   mode = "error";
   await page.getByRole("link", { name: "Components", exact: true }).click();

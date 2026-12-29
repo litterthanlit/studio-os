@@ -155,10 +155,22 @@ export function nextApp(folder: string, packages: string[] = []) {
   const plugin = {
     name: "studio-next", enforce: "pre" as const,
     buildStart(this: Resolve) { return resolveLayout?.(this); },
-    resolveId(id: string) {
-      if (serverImport(id)) stop("server");
+    resolveId(id: string, importer?: string) {
+      if (serverImport(id)) {
+        // Browser entry points can re-export server helpers. Keep those
+        // imports external until tree shaking, never bundle a server shim.
+        // Application and linked workspace imports still fail immediately.
+        if (!importer?.includes("/node_modules/")) stop("server");
+        return { id: "studio-server:" + id, external: true };
+      }
       const name = id.replace(/\.js$/, "");
       if (Object.hasOwn(modules, name)) return join(folder, "studio-" + name.replace("/", "-") + ".js");
+    },
+    generateBundle(_: unknown, bundle: Record<string, { type: string; imports: string[]; dynamicImports: string[] }>) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== "chunk") continue;
+        if ([...chunk.imports, ...chunk.dynamicImports].some(id => id.startsWith("studio-server:"))) stop("server");
+      }
     },
     load(id: string) { return virtual.get(id); },
     transform(code: string, id: string) {

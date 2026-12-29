@@ -8,6 +8,7 @@ import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { launchBrowser } from "./browser";
 import { journey } from "./next-journey";
 import { refusals } from "./next-errors";
+import { packageBoundaries } from "./next-packages";
 
 const root = "apps/shop";
 const folders = [root, "packages/content", "packages/labels"];
@@ -31,6 +32,7 @@ async function fixture() {
 async function main() {
   process.env.STUDIO_CLOUD_RUNNER = "vercel";
   await buildEditorRunner(process.cwd());
+  await packageBoundaries();
   const files = await fixture();
   const checkout = { files, root, repo: "test/shop", commit: "a".repeat(40), folders, forbidden };
   const browser = await launchBrowser();

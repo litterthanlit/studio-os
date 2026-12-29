@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { parse } from "@babel/parser";
 import type { Node, Program } from "@babel/types";
+import { nextTailwind } from "./next-tailwind";
 import { nextFonts } from "./next-font";
 import { ComponentIssue, serverImport, serverModule, type Issue } from "./issues";
 
@@ -99,6 +100,7 @@ function publicAsset(folder: string, url: string) {
 
 export function nextApp(folder: string, packages: string[] = []) {
   const folders = [folder, ...packages.map(dir => resolve(folder, dir))];
+  const tailwind = nextTailwind(folder);
   const fonts = nextFonts(folders);
   let issue: ComponentIssue | undefined;
   const stop = (why: Issue): never => { throw (issue = new ComponentIssue(why)); };
@@ -160,6 +162,8 @@ export function nextApp(folder: string, packages: string[] = []) {
     },
     load(id: string) { return virtual.get(id); },
     transform(code: string, id: string) {
+      if (tailwind && id.endsWith(".css") && !id.includes("/node_modules/"))
+        return tailwind(code, id).catch(() => stop("styles"));
       if (!/\.[cm]?[jt]sx?$/.test(id) || virtual.has(id) || id.includes("/node_modules/")) return;
       let result = code;
       if (code.includes("use server") && serverModule(programOf(code))) stop("server");

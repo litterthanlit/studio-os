@@ -1,5 +1,6 @@
 /** Which components a file has and which values each one asks for, read without running it. */
 import assert from "node:assert/strict";
+import { tailwindRule } from "../../lib/editor/source/next-tailwind";
 import { componentsIn } from "../../lib/editor/source/exports";
 import { inspectComponents, propsIn } from "../../lib/editor/source/props";
 import { hostedRequest } from "../../lib/editor/cloud/session";
@@ -31,6 +32,13 @@ assert.equal(issue("async function load() {} export function Card(){ return <div
 assert.equal(issue("import type { Foo } from 'next/server'; export const Card=()=> <div/>"), undefined);
 for (const statement of ["'use server';", "import 'server-only';", "import {headers} from 'next/headers';", "import fs from 'node:fs';"])
   assert.equal(issue(statement + " export function Card(){ return <div/> }"), "server");
+
+const rule = 'module.exports = {turbopack:{rules:{"*.css":{loaders:["@tailwindcss/turbopack"]}}}}';
+assert(tailwindRule(rule));
+assert(!tailwindRule(rule.replace("*.css", "*.scss")));
+assert(!tailwindRule(rule.replace("loaders:[", 'loaders:["other",')));
+assert(!tailwindRule(rule.replace("loaders:", "condition: true, loaders:")));
+assert(!tailwindRule(rule.replace("module.exports =", "const unused =")));
 
 const build = (props: unknown) => hostedRequest.safeParse({ action: "build", projectId: "p", entry: { file: "src/Card.tsx", name: "Card" }, pin: "a".repeat(64), props }).success;
 assert.ok(build({ confidence: 0.85, "aria-label": "Sure", rows: [{ id: 1 }], none: null }));

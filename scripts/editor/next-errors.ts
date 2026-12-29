@@ -76,7 +76,9 @@ export async function refusals(browser: Browser, checkout: Checkout) {
     '  const [view,set] = useState("ready");',
     '  if (view === "error") throw Error("private error details");',
     '  if (view === "empty") return null;',
+    '  if (view === "text") return "Preview child";',
     '  return <div><Image src={leaf} width={52} height={52} alt="Leaf"/>',
+    '    <button onClick={()=>set("text")}>Text</button>',
     '    <button className={face.className} onClick={()=>set("empty")}>Hide</button>',
     '    <button className={display.variable} style={{fontFamily:"var(--display)"}} onClick={()=>set("error")}>Fail</button></div>',
     '}',
@@ -87,7 +89,7 @@ export async function refusals(browser: Browser, checkout: Checkout) {
   page.setDefaultTimeout(5000);
   try {
     await page.route("https://studio.invalid/", route => route.fulfill({ contentType: "text/html",
-      body: '<!doctype html><iframe sandbox="allow-scripts"></iframe><iframe sandbox="allow-scripts"></iframe>' }));
+      body: '<!doctype html>' + '<iframe sandbox="allow-scripts"></iframe>'.repeat(3) }));
     await page.goto("https://studio.invalid/");
     await page.evaluate(html => {
       for (const frame of document.querySelectorAll("iframe")) {
@@ -122,6 +124,9 @@ export async function refusals(browser: Browser, checkout: Checkout) {
       await preview.evaluate(el => { el.style.width = "640px"; el.style.height = "220px"; });
       await preview.screenshot({ path: join(evidence, "font-fallback.png") });
     }
+    const wrapper = frames.nth(1);
+    await wrapper.getByText("Text").click();
+    await wrapper.getByText("Preview child").waitFor();
     await button.click();
     await frames.last().getByText("Fail").click();
     for (const [frame, reason] of [[first, /drew nothing/i], [frames.last(), /stopped while rendering/i]] as const) {
@@ -131,6 +136,9 @@ export async function refusals(browser: Browser, checkout: Checkout) {
       assert.doesNotMatch(await alert.innerText(), /private error/);
       assert(await alert.evaluate(el => el.getBoundingClientRect().top < innerHeight));
     }
+    // The empty frame has now crossed the same grace period as the wrapper.
+    assert.equal(await wrapper.getByRole("alert").count(), 0);
+    assert.equal(await wrapper.locator("#root").innerText(), "Preview child");
   } finally { await page.close(); }
   console.log("PASS direct and transitive server refusals, local fonts, Google fallback, static assets and visible render failures");
 }

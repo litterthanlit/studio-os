@@ -42,7 +42,15 @@ export function start(hosted = false, fontFallback = false) {
       return box.width && box.height && getComputedStyle(el).visibility !== "hidden";
     };
     // A global min-height rule on #root is not evidence that React rendered.
-    const content = height && [...drawn.children].some(visible);
+    // A client wrapper can return its children as a bare string. Check
+    // actual text boxes so whitespace and an empty styled root still fail.
+    const content = height && ([...drawn.children].some(visible) || [...drawn.childNodes].some(node => {
+      if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim() || !visible(drawn)) return false;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const box = range.getBoundingClientRect();
+      return box.width && box.height;
+    }));
     if (content || [...document.querySelectorAll("[" + PART + "],[" + USE + "]")].some(visible)) {
       emptySince = 0;
       notice?.remove();

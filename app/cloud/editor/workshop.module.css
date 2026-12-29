@@ -9,6 +9,7 @@
   --issue: #a42a25;
   color-scheme: light;
   position: fixed;
+  z-index: 1;
   inset: 0;
   background: var(--page);
   color: var(--ink);
@@ -46,6 +47,8 @@
   min-width: 0;
   margin: auto;
 }
+/* Keep the search field still while results arrive or the user types. */
+.picker { margin-top: 0; }
 .box, .status {
   box-sizing: border-box;
   background: var(--panel);
@@ -79,6 +82,7 @@
 .status .nav { padding: 0; }
 .stage h1, .box h2 { font-weight: 550; letter-spacing: -.025em; margin: 0; }
 .stage h1 { font-size: 18px; line-height: 1.35; }
+.stage h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
 .box h2 { font-size: 13px; margin: 20px 0 6px; color: var(--secondary); }
 .stage p, .box details, .list small, .box .back { color: var(--secondary); }
 .stage p { margin: 12px 0; }
@@ -98,7 +102,7 @@
 .stage button { font-weight: 500; }
 .search > div { padding: 0 0 0 12px; flex: 1; min-width: 0; }
 .search > div button { width: 44px; justify-content: center; padding: 0; }
-.search input { background: transparent; padding: 0 4px 0 0; }
+.search input { background: transparent; padding: 0 4px 0 0; box-shadow: none; }
 .box input, .box select, .box textarea {
   flex: 1;
   min-width: 0;
@@ -107,7 +111,7 @@
 }
 .box input::placeholder, .box textarea::placeholder { opacity: 1; color: var(--secondary); }
 .stage button, .stage summary { cursor: pointer; }
-.stage button:disabled { cursor: wait; }
+.stage button:disabled { cursor: wait; opacity: 1; background: var(--secondary); color: var(--panel); }
 .stage :is(button, input, select, textarea, summary, a):focus-visible, .nav a:focus-visible,
 .search > div:has(input:focus-visible) {
   outline: 2px solid var(--accent);
@@ -143,9 +147,10 @@
 .row > span:first-of-type { min-width: 0; flex: 1; }
 .row[aria-disabled=true] { cursor: default; }
 .row:not([aria-disabled=true]):is(:hover, :focus-visible) { background: var(--subtle); }
-.row .problem { margin-top: 6px; color: var(--issue); }
-.reopen { font-size: 13px; font-weight: 500; }
 .list small, .box code { display: block; font-size: 13px; font-weight: 400; }
+.row .problem { display: flex; gap: 6px; margin-top: 6px; color: var(--issue); }
+.problem svg { margin-top: 3px; }
+.reopen { font-size: 13px; font-weight: 500; text-align: right; }
 .box code { margin-top: 8px; }
 .box summary { padding: 12px 0; font-weight: 500; color: var(--ink); }
 .values { border: 0; margin: 24px 0 0; padding: 0; min-width: 0; }
@@ -162,12 +167,15 @@
   padding-inline: 16px;
 }
 .box .run { width: 100%; margin-top: 16px; }
-.stage [role=alert], .nav [role=alert] { color: var(--issue); }
-.stage [role=alert] p { color: inherit; }
+.box p[role=alert], .stage [role=alert] > p, .nav [role=alert] { color: var(--issue); }
 .stage p button { display: inline-flex; color: var(--ink); margin-top: 4px; }
 
+@media (prefers-reduced-motion: reduce) {
+  .stage button, .stage input { transition: none; }
+}
+
 @media (min-width: 600px) {
-  .stage { padding: 32px; }
+  .stage { padding: 36px 32px; }
   .box, .status { padding: 28px; }
   .editor .nav { padding: 0 20px; justify-content: start; gap: 20px; }
   .box input, .box select, .box textarea { font-size: 14px; }

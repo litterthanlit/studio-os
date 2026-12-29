@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, History, Search, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleAlert, History, Search, X } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { StudioButton } from "@/components/ui/studio-button";
 import { editorPath } from "@/lib/editor/cloud/link";
 import { targets } from "@/lib/editor/cloud/search";
 import type { Candidate, Catalog, Recent } from "@/lib/editor/cloud/session";
+import { relativeProjectTime } from "@/lib/studio-projects";
 import { Values, readValues, type Given } from "./Values";
 import type { Built, Post } from "./Workshop";
 import styles from "./workshop.module.css";
@@ -50,7 +53,7 @@ function Confirm({ selected, catalog, back, post, projectId, onBuilt, params }: 
   return <div className={styles.box}>
     <button className={styles.back} onClick={back} disabled={busy}><ChevronLeft size={16} aria-hidden />Components</button>
     <h1 tabIndex={-1} ref={focus}>{title(selected)}</h1>
-    <p className={styles.file}>{file} · {name}</p>
+    <p className={styles.file}>{file}</p>
     <p className={styles.repo}>{catalog.repo}{catalog.root && " / " + catalog.root} · {catalog.commit.slice(0, 8)}</p>
     <form onSubmit={event => { event.preventDefault(); void run(event.currentTarget); }}>
       <Values props={props} given={given} disabled={busy} />
@@ -63,9 +66,9 @@ function Confirm({ selected, catalog, back, post, projectId, onBuilt, params }: 
         <p>Studio turns off network access before adding the app files and running {catalog.prepare.length ? "the app’s own scripts and Vite" : "Vite"}. Keep rebuilds a copy for review. Your repository stays unchanged.</p>
       </details>
       {error && <p role="alert">{error}</p>}
-      <button className={styles.run} disabled={busy}>
+      <StudioButton type="submit" className={styles.run} disabled={busy}>
         {busy ? <span role="status">Building your component…</span> : "Run & share in Studio"}
-      </button>
+      </StudioButton>
     </form>
   </div>;
 }
@@ -90,7 +93,9 @@ function RecentList({ projectId, post, words }: Pick<Props, "projectId" | "post"
     return () => controller.abort();
   }, [projectId, post, attempt]);
 
-  if (error) return <p role="alert">{error} <button onClick={() => { report(""); retry(attempt + 1); }}>Try again</button></p>;
+  if (error) return <p role="alert">
+    {error} <StudioButton variant="secondary" aria-label="Try again to load recent components" onClick={() => { report(""); retry(attempt + 1); }}>Try again</StudioButton>
+  </p>;
   if (!items) return <p role="status">Looking for saved work…</p>;
   const matches = items.filter(item => targets(item.file, item.name, words));
   if (!matches.length) return null;
@@ -101,7 +106,7 @@ function RecentList({ projectId, post, words }: Pick<Props, "projectId" | "post"
         <a className={styles.row} href={editorPath(projectId, { designId: item.designId })}>
           <History size={16} aria-hidden />
           <span>{title(item)}<small>{item.file}</small></span>
-          <span className={styles.reopen}>Reopen</span>
+          <span className={styles.reopen}>Reopen<small>{relativeProjectTime(new Date(item.updatedAt).toISOString())}</small></span>
         </a>
       </li>)}
     </ul>
@@ -160,7 +165,8 @@ export function Picker(props: Props) {
     choose(undefined);
   }} />;
 
-  const matches = catalog?.candidates.filter(c => targets(c.file, c.name, words)) ?? [];
+  const matches = catalog?.candidates.filter(c => targets(c.file, c.name, words))
+    .sort((a, b) => Number(!!a.problem) - Number(!!b.problem)) ?? [];
   const partial = !!catalog && (catalog.more || !!request.words) && words !== request.words;
   return <section className={styles.box} aria-labelledby="component-title">
     <h1 id="component-title">Open a component</h1>
@@ -168,24 +174,27 @@ export function Picker(props: Props) {
     <form className={styles.search} role="search" onSubmit={event => { event.preventDefault(); submit(words); }}>
       <div>
         <Search size={16} aria-hidden />
-        <input ref={input} aria-label="Find a component by name or file path" value={words} placeholder="Name or file path" maxLength={200}
-          onChange={event => search(event.target.value)} />
+        <Input ref={input} aria-label="Find a component by name or file path" value={words} placeholder="Name or file path" maxLength={200}
+          onChange={event => event.target.value ? search(event.target.value) : clear()} />
         {!!words && <button type="button" aria-label="Clear search" onClick={clear}><X size={16} aria-hidden /></button>}
       </div>
-      <button disabled={busy}>Find</button>
+      <StudioButton type="submit" disabled={busy}>Find</StudioButton>
     </form>
     {!params.has("fresh") && <RecentList {...{ projectId, post, words }} />}
     <section aria-labelledby="repo-title">
-      <h2 id="repo-title">From the repository</h2>
+      <h2 id="repo-title">All components</h2>
       {busy && <p role="status">Finding components…</p>}
-      {error && <div role="alert"><p>{error}</p><button onClick={() => submit(words)}>Try again</button></div>}
+      {error && <div role="alert">
+        <p>{error}</p>
+        <StudioButton variant="secondary" aria-label="Try again to load all components" onClick={() => submit(words)}>Try again</StudioButton>
+      </div>}
       {catalog && <>
         <ul className={styles.list}>
           {matches.map(c => <li key={c.pin}>
             <button type="button" className={styles.row} ref={previous === c.pin ? focus : undefined}
               aria-disabled={!!c.problem} onClick={() => { if (!c.problem) choose(c); }}>
               <span>{title(c)}<small>{c.file}</small>
-                {c.problem && <small className={styles.problem}>{c.problem}</small>}
+                {c.problem && <small className={styles.problem}><CircleAlert size={14} aria-hidden />{c.problem}</small>}
               </span>
               {!c.problem && <ChevronRight size={16} aria-hidden />}
             </button>
@@ -196,7 +205,8 @@ export function Picker(props: Props) {
             matches.length === 0 ? words.trim()
               ? <p>No matching components. <button onClick={clear}>Clear search</button></p>
               : <p>No components found. Studio looks for exported React components in .jsx and .tsx files in this app folder.</p>
-            : catalog.more ? <p>Showing the first 60. Search to narrow the list.</p> : null}
+            : catalog.more ? <p>Showing the first 60. Search to narrow the list.</p>
+            : <span className="sr-only">{matches.length} {matches.length === 1 ? "component" : "components"} found</span>}
         </div>}
       </>}
     </section>

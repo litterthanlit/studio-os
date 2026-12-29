@@ -45,7 +45,9 @@ export async function editorRoute(req: NextRequest, runner?: Runner) {
     }
     const input = parsed.data;
     const access = await authorizeAgentProjectAccess(req, input.projectId, auth);
-    if (!access.ok) return fail(access.error, access.status);
+    if (!access.ok) return fail(runner && access.status === 403
+      ? "Only the owner can edit this project. Check that you’re using the right account."
+      : access.error, access.status);
     const db = getConvexClient(), serviceSecret = getConvexInternalApiSecret();
     if (!db || !serviceSecret) return fail("Studio storage is unavailable.", 503);
     const creds = { projectId: input.projectId as Id<"projects">, serviceSecret, actingUserId: auth.userId as Id<"users"> };

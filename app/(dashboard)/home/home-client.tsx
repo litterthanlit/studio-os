@@ -935,7 +935,7 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                       id={projectAnchor(project.convexProjectId)}
                       href={editorPath(project.convexProjectId)}
                       aria-label={`Edit in Studio, ${project.name}`}
-                      className="shell-button-primary mt-1 flex min-h-11 items-center justify-center gap-2 px-3 text-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+                      className="shell-button-primary mt-1 flex min-h-11 items-center justify-center gap-2 px-3 text-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text motion-reduce:transition-none"
                     >
                       <Component size={16} aria-hidden />
                       Edit in Studio

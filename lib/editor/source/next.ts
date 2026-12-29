@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { extname, join, resolve, sep } from "node:path";
+import { isBuiltin } from "node:module";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { parse } from "@babel/parser";
 import type { Node, Program } from "@babel/types";
 import { nextTailwind } from "./next-tailwind";
@@ -98,6 +99,20 @@ function publicAsset(folder: string, url: string) {
   return "data:" + type + ";base64," + readFileSync(path).toString("base64");
 }
 
+// Defer to Vite only for a bare builtin explicitly disabled by its own
+// importing package. Never inherit a browser map from a parent dependency.
+function browserDisabled(importer: string, id: string) {
+  if (!isBuiltin(id) || id.startsWith("node:")) return false;
+  for (let dir = dirname(importer); basename(dir) !== "node_modules" && dir !== dirname(dir); dir = dirname(dir)) {
+    const file = join(dir, "package.json");
+    if (!existsSync(file)) continue;
+    try {
+      return JSON.parse(readFileSync(file, "utf8")).browser?.[id] === false;
+    } catch { return false; }
+  }
+  return false;
+}
+
 export function nextApp(folder: string, packages: string[] = []) {
   const folders = [folder, ...packages.map(dir => resolve(folder, dir))];
   const tailwind = nextTailwind(folder);
@@ -160,7 +175,8 @@ export function nextApp(folder: string, packages: string[] = []) {
         // Browser entry points can re-export server helpers. Keep those
         // imports external until tree shaking, never bundle a server shim.
         // Application and linked workspace imports still fail immediately.
-        if (!importer?.includes("/node_modules/")) stop("server");
+        if (!importer?.includes("/node_modules/")) return stop("server");
+        if (browserDisabled(importer, id)) return;
         return { id: "studio-server:" + id, external: true };
       }
       const name = id.replace(/\.js$/, "");

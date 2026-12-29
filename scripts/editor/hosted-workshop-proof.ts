@@ -9,7 +9,7 @@ import { hostedRequest, hostedSession, type Catalog, type WorkshopServices } fro
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { openComponent } from "../../lib/editor/source/open";
 import { testStore } from "../cloud/test-store";
-import { evidence, launchBrowser } from "./browser";
+import { evidence, launchBrowser, selectInArtboard } from "./browser";
 import { callsOut, listen } from "./outside";
 
 async function main() {
@@ -76,8 +76,8 @@ async function main() {
     const designId = new URL(page.url()).searchParams.get("designId")!;
     assert.equal(designId, await agent.latest(entry));
     assert.equal(builds, 1);
-    const box = (await title.boundingBox())!;
-    await page.mouse.click(box.x + 12, box.y + box.height / 2);
+    await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    await selectInArtboard(page, title);
     await page.getByLabel("Type size value", { exact: true }).fill("30");
     await page.keyboard.press("Enter");
     if (evidence) await page.screenshot({ path: join(evidence, "workshop-editor.png") });
@@ -186,8 +186,7 @@ async function main() {
     // The badge moves when the component reports its height.
     await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
     await page.waitForTimeout(400);
-    const at = (await pill.boundingBox())!;
-    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    await selectInArtboard(page, pill);
     const size = page.getByLabel("Type size value", { exact: true });
     await size.fill("40");
     const shown = async (px: string) => { for (let i = 0; i < 100 && await pill.evaluate(el => getComputedStyle(el).fontSize) !== px; i++) await page.waitForTimeout(20); return pill.evaluate(el => getComputedStyle(el).fontSize); };

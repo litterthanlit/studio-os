@@ -4,8 +4,8 @@ import type { Program } from "@babel/types";
 // Only fixed codes may cross the VM boundary. Never send a compiler error,
 // stack, path or project-provided message to the owner.
 export const issues = {
-  async: "An async Server Component needs Next.js on the server. Open a client component it renders and supply its values.",
-  server: "This component imports server-only code or a Server Action. Open a client component that receives the data as props.",
+  async: "This component waits for data on the Next.js server. Choose a component that displays the data in the browser.",
+  server: "This component uses code that can only run on the server. Choose a component that runs in the browser.",
   styles: "Tailwind styles are missing. Studio couldn’t run this Turbopack CSS rule offline. Use the standard @tailwindcss/turbopack rule or PostCSS.",
   font: "This font isn’t available offline. Use a local font file or a supported Fontsource family with literal options.",
   empty: "This export has no editable JSX. Choose the component that draws the visible elements.",

@@ -1,0 +1,204 @@
+import { useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, History, Search, X } from "lucide-react";
+import { editorPath } from "@/lib/editor/cloud/link";
+import { targets } from "@/lib/editor/cloud/search";
+import type { Candidate, Catalog, Recent } from "@/lib/editor/cloud/session";
+import { Values, readValues, type Given } from "./Values";
+import type { Built, Post } from "./Workshop";
+import styles from "./workshop.module.css";
+
+type Props = { projectId: string; post: Post; params: URLSearchParams; onBuilt(built: Built): void };
+
+function title({ file, name }: Pick<Candidate, "file" | "name">) {
+  return name === "default" ? file.split("/").pop()!.replace(/\.[jt]sx$/, "") : name;
+}
+
+function reason(error: unknown) {
+  return error instanceof Error && !(error instanceof TypeError) ? error.message : "Couldn’t connect to Studio. Check your connection and try again.";
+}
+
+/** The values in an agent's link. The owner sees them, and can change them, before anything runs. */
+function suggested(text: string | null): Given {
+  try {
+    const it: unknown = JSON.parse(text ?? "{}");
+    return it && typeof it === "object" && !Array.isArray(it) ? it as Given : {};
+  } catch { return {}; }
+}
+
+const focus = (el: HTMLElement | null) => el?.focus();
+
+function Confirm({ selected, catalog, back, post, projectId, onBuilt, params }: Props & {
+  selected: Candidate; catalog: Catalog; back(): void;
+}) {
+  const { file, name, pin, props } = selected;
+  const [given] = useState(() => file === params.get("file") && (!params.get("name") || name === params.get("name"))
+    ? suggested(params.get("props")) : {});
+  const [busy, setBusy] = useState(false);
+  const [error, report] = useState("");
+
+  async function run(form: HTMLFormElement) {
+    if (busy) return;
+    setBusy(true);
+    report("");
+    try {
+      const result = await post({ action: "build", projectId, pin, entry: { file, name },
+        props: readValues(form, props, given), ...(params.has("fresh") ? { fresh: true } : {}) }) as Built;
+      onBuilt(result);
+    } catch (e) { report(reason(e)); setBusy(false); }
+  }
+
+  return <div className={styles.box}>
+    <button className={styles.back} onClick={back} disabled={busy}><ChevronLeft size={16} aria-hidden />Components</button>
+    <h1 tabIndex={-1} ref={focus}>{title(selected)}</h1>
+    <p className={styles.file}>{file} · {name}</p>
+    <p className={styles.repo}>{catalog.repo}{catalog.root && " / " + catalog.root} · {catalog.commit.slice(0, 8)}</p>
+    <form onSubmit={event => { event.preventDefault(); void run(event.currentTarget); }}>
+      <Values props={props} given={given} disabled={busy} />
+      <p>Studio runs this app in an isolated sandbox. Agents with access to this project can see the running component, its bundled code and your edits.</p>
+      {!!catalog.workspaces.length && <p>Included workspaces · {catalog.workspaces.join(", ")}</p>}
+      <details><summary>What runs</summary><code>{catalog.install}</code>
+        {catalog.next && <p>Studio installs its own pinned Vite and fonts separately with the same command. It builds just this component. The Next.js server, routes and sign-in services stay off.</p>}
+        {catalog.prepare.map(script => <code key={script}>node {script}</code>)}
+        <code>vite build</code>
+        <p>Studio turns off network access before adding the app files and running {catalog.prepare.length ? "the app’s own scripts and Vite" : "Vite"}. Keep rebuilds a copy for review. Your repository stays unchanged.</p>
+      </details>
+      {error && <p role="alert">{error}</p>}
+      <button className={styles.run} disabled={busy}>
+        {busy ? <span role="status">Building your component…</span> : "Run & share in Studio"}
+      </button>
+    </form>
+  </div>;
+}
+
+/** Load saved designs independently. Reopening one doesn't need GitHub or another build. */
+function RecentList({ projectId, post, words }: Pick<Props, "projectId" | "post"> & { words: string }) {
+  const [items, show] = useState<Recent[]>();
+  const [error, report] = useState("");
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    queueMicrotask(async () => {
+      if (signal.aborted) return;
+      try {
+        const { recent } = await post({ action: "recent", projectId }, signal) as { recent: Recent[] };
+        if (!signal.aborted) show(recent);
+      } catch {
+        if (!signal.aborted) report("Couldn’t load your recent components.");
+      }
+    });
+    return () => controller.abort();
+  }, [projectId, post, attempt]);
+
+  if (error) return <p role="alert">{error} <button onClick={() => { report(""); retry(attempt + 1); }}>Try again</button></p>;
+  if (!items) return <p role="status">Looking for saved work…</p>;
+  const matches = items.filter(item => targets(item.file, item.name, words));
+  if (!matches.length) return null;
+  return <section aria-labelledby="recent-title">
+    <h2 id="recent-title">Recent</h2>
+    <ul className={styles.list}>
+      {matches.map(item => <li key={item.designId}>
+        <a className={styles.row} href={editorPath(projectId, { designId: item.designId })}>
+          <History size={16} aria-hidden />
+          <span>{title(item)}<small>{item.file}</small></span>
+          <span className={styles.reopen}>Reopen</span>
+        </a>
+      </li>)}
+    </ul>
+  </section>;
+}
+
+export function Picker(props: Props) {
+  const { projectId, post, params } = props;
+  const file = params.get("file");
+  const name = params.get("name");
+  const initial = params.get("words") ?? file?.slice(0, 200) ?? "";
+  const [words, search] = useState(initial);
+  const [request, find] = useState({ words: initial, fromLink: true });
+  const [catalog, show] = useState<Catalog>();
+  const [selected, choose] = useState<Candidate>();
+  const [previous, remember] = useState("");
+  const [error, report] = useState("");
+  const [busy, wait] = useState(true);
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    queueMicrotask(async () => {
+      if (signal.aborted) return;
+      try {
+        const result = await post({ action: "catalog", projectId, words: request.words }, signal) as Catalog;
+        if (signal.aborted) return;
+        show(result);
+        // Keep agent handoffs intact. Entering from the project always starts with the list.
+        if (request.fromLink && initial) {
+          const exact = result.candidates.filter(c => !file || (c.file === file && (!name || name === c.name)));
+          if (exact.length === 1 && !exact[0].problem) choose(exact[0]);
+        }
+      } catch (e) {
+        if (!signal.aborted) report(reason(e));
+      } finally { if (!signal.aborted) wait(false); }
+    });
+    return () => controller.abort();
+  }, [projectId, post, file, name, request, initial]);
+
+  function submit(text: string) {
+    report("");
+    wait(true);
+    remember("");
+    find({ words: text, fromLink: false });
+  }
+  function clear() {
+    search("");
+    if (request.words || error) submit("");
+    input.current?.focus();
+  }
+
+  if (selected && catalog) return <Confirm {...props} selected={selected} catalog={catalog} back={() => {
+    remember(selected.pin);
+    choose(undefined);
+  }} />;
+
+  const matches = catalog?.candidates.filter(c => targets(c.file, c.name, words)) ?? [];
+  const partial = !!catalog && (catalog.more || !!request.words) && words !== request.words;
+  return <section className={styles.box} aria-labelledby="component-title">
+    <h1 id="component-title">Open a component</h1>
+    {catalog && <p className={styles.repo}>{catalog.repo}{catalog.root && " / " + catalog.root} · {catalog.commit.slice(0, 8)}</p>}
+    <form className={styles.search} role="search" onSubmit={event => { event.preventDefault(); submit(words); }}>
+      <div>
+        <Search size={16} aria-hidden />
+        <input ref={input} aria-label="Find a component by name or file path" value={words} placeholder="Name or file path" maxLength={200}
+          onChange={event => search(event.target.value)} />
+        {!!words && <button type="button" aria-label="Clear search" onClick={clear}><X size={16} aria-hidden /></button>}
+      </div>
+      <button disabled={busy}>Find</button>
+    </form>
+    {!params.has("fresh") && <RecentList {...{ projectId, post, words }} />}
+    <section aria-labelledby="repo-title">
+      <h2 id="repo-title">From the repository</h2>
+      {busy && <p role="status">Finding components…</p>}
+      {error && <div role="alert"><p>{error}</p><button onClick={() => submit(words)}>Try again</button></div>}
+      {catalog && <>
+        <ul className={styles.list}>
+          {matches.map(c => <li key={c.pin}>
+            <button type="button" className={styles.row} ref={previous === c.pin ? focus : undefined}
+              aria-disabled={!!c.problem} onClick={() => { if (!c.problem) choose(c); }}>
+              <span>{title(c)}<small>{c.file}</small>
+                {c.problem && <small className={styles.problem}>{c.problem}</small>}
+              </span>
+              {!c.problem && <ChevronRight size={16} aria-hidden />}
+            </button>
+          </li>)}
+        </ul>
+        {!busy && !error && <div role="status">
+          {partial ? <p>Choose Find to search the whole project.</p> :
+            matches.length === 0 ? words.trim()
+              ? <p>No matching components. <button onClick={clear}>Clear search</button></p>
+              : <p>No components found. Studio looks for exported React components in .jsx and .tsx files in this app folder.</p>
+            : catalog.more ? <p>Showing the first 60. Search to narrow the list.</p> : null}
+        </div>}
+      </>}
+    </section>
+  </section>;
+}

@@ -8,6 +8,7 @@ import { component } from "../component";
 import type { EditorDoc } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
 import { editorPath } from "./link";
+import { targets } from "./search";
 import { DesignError, designRequest, designSession, propValues, refreshed, type DesignRequest } from "../session";
 import { componentsIn } from "../source/exports";
 import { inspectComponents, type Prop } from "../source/props";
@@ -55,11 +56,6 @@ export type WorkshopServices = {
 
 function ownerLink(origin: string, projectId: string, params: Record<string, string>) {
   return new URL(editorPath(projectId, params), origin).href;
-}
-
-function targets(file: string, name: string, words: string) {
-  const text = (file + " " + name).toLowerCase();
-  return words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).every(word => text.includes(word));
 }
 
 // The owner alone can enumerate a private repo. Search is static. No npm, Vite,

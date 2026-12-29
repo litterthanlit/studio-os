@@ -37,7 +37,7 @@ export function ConfidenceBadge({ confidence }: { confidence: number }) {
   return <span className="confidence-badge" style={{ fontSize: 11 }}>{step}{Math.round(confidence * 100)}%</span>;
 }
 `);
-type Fault = "port" | "network" | "cancel" | "failure" | "large" | "wrong-source" | "wrong-part" | "shutdown";
+type Fault = "port" | "network" | "cancel" | "install" | "timeout" | "failure" | "large" | "wrong-source" | "wrong-part" | "shutdown";
 
 // Only locally checked-in fixture code runs. Use the actual Next build helper
 // and app dependencies, with the Vercel SDK and npm install simulated.
@@ -57,6 +57,7 @@ async function proof() {
         routes: fault === "port" ? [443] : [],
         async update({ networkPolicy }: { networkPolicy: string }) {
           assert.equal(networkPolicy, "deny-all");
+          assert.notEqual(fault, "install", "A failed install must stop before source transfer");
           if (fault !== "network") this.networkPolicy = networkPolicy;
           if (fault === "cancel") controller.abort();
         },
@@ -85,6 +86,7 @@ async function proof() {
           if (args.includes("ci")) {
             assert(args.includes("--ignore-scripts"));
             installs++;
+            if (fault === "install") return { wait: async () => ({ exitCode: 1 }) };
           }
           if (args.includes("prepare.mjs")) {
             assert.equal(this.networkPolicy, "deny-all");
@@ -96,6 +98,7 @@ async function proof() {
             assert.equal(this.networkPolicy, "deny-all");
             assert(!controller.signal.aborted);
             builds++;
+            if (fault === "timeout") throw new DOMException("PRIVATE PROVIDER LOGS", "TimeoutError");
             if (fault === "failure") throw Error("PRIVATE PROVIDER LOGS");
             if (!fault) {
               execFileSync(process.execPath, args.slice(-3).map(path => join(temp, path.split("/").pop()!)),
@@ -127,10 +130,15 @@ async function proof() {
           if (fault === "shutdown") throw Error("PRIVATE PROVIDER LOGS");
         } } as unknown as Sandbox;
       });
-      if (fault) await assert.rejects(built, (e: Error) => !e.message.includes("PRIVATE PROVIDER LOGS"));
+      if (fault) await assert.rejects(built, (e: Error) => {
+        assert.doesNotMatch(e.message, /PRIVATE PROVIDER LOGS/);
+        if (fault === "timeout") assert.match(e.message, /sandbox timed out/);
+        if (fault === "install") assert.match(e.message, /Install failed/);
+        return true;
+      });
       const answer = fault ? undefined : await built;
       assert.equal(stops, 1);
-      assert.equal(builds, fault && ["port", "network", "cancel"].includes(fault) ? 0 : 1);
+      assert.equal(builds, fault && ["port", "network", "cancel", "install"].includes(fault) ? 0 : 1);
       assert.equal(installs, fault === "port" ? 0 : 1);
       return answer;
     };
@@ -172,7 +180,7 @@ async function proof() {
       [rootPath + "/package.json"]: Buffer.from(JSON.stringify({ ...next, scripts: { ...next.scripts, predev: "node prepare.mjs" } })) };
     const filled = await run(undefined, prepared, { file: badge, name: "ConfidenceBadge", props: { confidence: 0.85 } });
     assert.deepEqual(filled?.doc.source.drawn, { props: { confidence: 0.85 } });
-    for (const fault of ["port", "network", "cancel", "failure", "large", "wrong-source", "wrong-part", "shutdown"] as const)
+    for (const fault of ["port", "network", "cancel", "install", "timeout", "failure", "large", "wrong-source", "wrong-part", "shutdown"] as const)
       await run(fault);
     const browser = await launchBrowser();
     try {

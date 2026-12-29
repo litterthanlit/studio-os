@@ -65,9 +65,11 @@ export function chatCodeHost(
   const review: ChatCodeHost = {
     ...shared,
     async keep(doc, lost = []): Promise<Kept> {
+      const revision = await host.settle(doc);
+      if (host.current() !== doc) throw new Error("The design changed while saving. Review your edits and try Keep again.");
       const { kept, ...page } = await call("app_keep_design", {
         ...("key" in destination ? { key: destination.key, step: "keep" } : {}),
-        revision: await host.settle(doc), lost,
+        revision, lost,
       }) as { kept: Kept } & Partial<PagePiece>;
       return kept.ok && page.page ? { ...kept, html: await whole(page as PagePiece) } : kept;
     },

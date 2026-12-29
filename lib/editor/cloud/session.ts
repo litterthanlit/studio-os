@@ -122,8 +122,11 @@ async function reopen(services: WorkshopServices, designId: string, link: CloudL
     const record = await services.store.read(designId);
     if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
     const { doc, left } = refreshed(record, built.doc);
+    // Replacing the stored design would permanently discard unmatched edits
+    // and captures. Keep the last editable page intact until the code fits.
+    if (left) return { note: left + " Studio kept your previous component and edits. Retry after the code is updated." };
     const saved = await services.store.reopen(record, { ...built, doc }, link);
-    if (saved) return { ...saved, ...(left ? { note: left } : {}) };
+    if (saved) return { initial: saved.initial };
   }
   throw new DesignError("The design is changing quickly. Try again.", 409);
 }
@@ -205,7 +208,8 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       const link = await store.link();
       const built = await build(services, link, await services.source(link), drawing(component.parse(record.doc)));
       const { note, initial } = await reopen(services, input.designId, link, built);
-      return { ...initial, ...(note ? { note } : {}) };
+      if (!initial) throw new DesignError(note, 409);
+      return initial;
     }
     if (role === "owner" && !input.page && !input.at) return ownerPage(store, input.designId);
     return store.page(input.designId, input.page, input.at);

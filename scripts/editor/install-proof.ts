@@ -1,8 +1,11 @@
 /** Validate the full lock before minimizing a standalone Next client install. */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Sandbox } from "@vercel/sandbox";
 import { prepareEditor } from "../../lib/cloud/runner/editor-plan";
 import { installArgs } from "../../lib/cloud/runner/plan";
+import { runIsolated } from "../../lib/cloud/runner/sandbox";
 
 const prefix = "apps/demo/";
 const read = (file: string) => readFileSync("scripts/editor/fresh-next/" + file);
@@ -48,3 +51,39 @@ assert.notEqual(plan({ [lockfile]: json(changed) }).pin, plan().pin, "Even omitt
 changed.packages["node_modules/typescript"].resolved = "https://example.invalid/typescript.tgz";
 assert.throws(() => plan({ [lockfile]: json(changed) }), /public npm tarballs/);
 console.log("PASS full Next lock validated, pinned client dependency closure, full install on uncertainty");
+
+// Make either concurrent install fail while the other one is still working.
+// The SDK is simulated. The command order and arguments come from the runner.
+async function failedInstalls() {
+  for (const failed of ["app", "builder"]) {
+    const events: string[] = [], uploads: string[] = [];
+    const session = {
+      routes: [], networkPolicy: { allow: ["registry.npmjs.org"] },
+      async update() { events.push("network change"); },
+      async writeFiles(files: { path: string }[]) { uploads.push(...files.map(file => file.path)); },
+      async runCommand({ cmd, args, cwd }: { cmd: string; args: string[]; cwd: string }) {
+        if (!args.includes("ci")) return { wait: async () => ({ exitCode: 0 }) };
+        const job = cwd.endsWith("/studio") ? "builder" : "app";
+        assert.equal(cmd, job === "app" ? "runuser" : "npm");
+        assert.deepEqual(args.slice(-installArgs.length), installArgs);
+        events.push(job);
+        return { wait: async () => {
+          if (job === failed) return { exitCode: 1 };
+          await delay(25);
+          events.push("finished");
+          return { exitCode: 0 };
+        } };
+      },
+    };
+    const build = runIsolated({ files, rootPath: "apps/demo", route: "/", theme: "light", reducedMotion: true },
+      async () => ({ persistent: false, currentSession: () => session,
+        stop: async () => { events.push("stop"); } } as unknown as Sandbox),
+      undefined, undefined, { component: { file: "app/page.tsx" }, accept: () => assert.fail() });
+    await assert.rejects(build, failed === "app" ? /Install failed/ : /offline component builder/);
+    assert.deepEqual(events, ["builder", "app", "finished", "stop"]);
+    assert.equal(uploads.length, 4);
+    assert(uploads.every(path => /\/package(-lock)?\.json$/.test(path)));
+  }
+  console.log("PASS either Next install failing drains both jobs, sends no source and stops one sandbox");
+}
+failedInstalls().catch(error => { console.error(error); process.exitCode = 1; });

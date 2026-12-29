@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { component } from "./component";
+import { component, hasEditTargets } from "./component";
 import { carry, type EditorDoc } from "./document";
 import { MAX_PART, opSchema, type DocumentKind } from "./kind";
 import { matter } from "./matter";
@@ -163,8 +163,11 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     const recent = since(current.agent, input.revision);
     const covering = steps.filter((step) => step.value !== undefined).flatMap((step) => kind.hiding(step.path))
       .filter((path) => recent.some((theirs) => touches(path, theirs))).map((path) => ({ path }));
+    const doc = steps.length ? checked(kind, patch(current.doc, [...covering, ...steps] as Step[]), current.doc) : current.doc;
+    if (steps.length && current.kind === "component" && !hasEditTargets(doc as EditorDoc, steps as Step[]))
+      throw new DesignError("The code or version changed. Reload to review your unsaved edits.", 409);
     return {
-      doc: steps.length ? checked(kind, patch(current.doc, [...covering, ...steps] as Step[]), current.doc) : current.doc,
+      doc,
       hand: mark(current.hand, steps, current.revision + 1), agent: current.agent, notes: current.notes,
       extra: { refused: [], kept: [] },
     };

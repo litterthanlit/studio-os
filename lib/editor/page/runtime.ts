@@ -53,8 +53,11 @@ export function start(hosted = false, fontFallback = false) {
     }));
     if (content || [...document.querySelectorAll("[" + PART + "],[" + USE + "]")].some(visible)) {
       emptySince = 0;
-      notice?.remove();
-      notice = undefined;
+      if (notice) {
+        notice.remove();
+        notice = undefined;
+        say({ type: "problem", message: "" });
+      }
       if (!height || height === window.innerHeight) return window.innerHeight;
       // The root's box excludes the spacing supplied by a global body rule.
       // Using body.scrollHeight here would pin the artboard at its old height
@@ -71,7 +74,10 @@ export function start(hosted = false, fontFallback = false) {
       notice.style.cssText = "display:block;position:fixed;inset:0 0 auto;z-index:2147483647;margin:0;padding:24px;color:#262626;background:white;font:16px/1.5 system-ui";
       document.body.append(notice);
     }
-    if (notice.textContent !== (stopped ? failed : empty)) notice.textContent = stopped ? failed : empty;
+    if (notice.textContent !== (stopped ? failed : empty)) {
+      notice.textContent = stopped ? failed : empty;
+      say({ type: "problem", message: notice.textContent });
+    }
     return Math.ceil(notice.getBoundingClientRect().height);
   }
 

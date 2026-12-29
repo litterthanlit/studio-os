@@ -2,12 +2,13 @@ import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { buildSync } from "esbuild";
 
-export function ownerPage(split = false) {
+export function ownerPage(split = false, http = false) {
   const bundle = buildSync({
     stdin: { contents: `
       import {createRoot} from "react-dom/client";
       import {Workshop} from "./app/cloud/editor/Workshop";
-      createRoot(document.getElementById("root")).render(<Workshop query={location.search.slice(1)} post={window.post}/>);
+      ${http ? 'import {ownerRequest} from "./app/cloud/editor/request"; const post = body => ownerRequest(body, "fixture-token");' : 'const post = window.post;'}
+      createRoot(document.getElementById("root")).render(<Workshop ownerId="fixture-owner" query={location.search.slice(1)} post={post}/>);
     `, resolveDir: process.cwd(), loader: "tsx" },
     platform: "browser", jsx: "automatic", format: split ? "esm" : "iife", splitting: split, write: false, bundle: true,
     minify: true, define: { "process.env.NODE_ENV": '"production"' },

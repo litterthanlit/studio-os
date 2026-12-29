@@ -63,3 +63,32 @@ form.search { margin: 16px 0; }
 .value textarea { resize: vertical; font-family: ui-monospace, monospace; font-size: 13px; }
 .box .run { justify-content: center; width: 100%; margin-top: 16px; color: #fff; background: #19191c; font-weight: 550; }
 .box [role=alert] { color: #b3292a; }
+.warning {
+  position: fixed;
+  z-index: 18;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(calc(100% - 32px), 510px);
+  max-height: 40dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: #fff;
+  color: #19191c;
+  border-radius: 12px;
+  padding: 10px 16px;
+  box-shadow: 0 0 0 1px #17183312, 0 8px 26px -8px #11111b33;
+}
+.warning pre { white-space: pre-wrap; font-size: 12px; }
+.warning button, .warning a, .status button {
+  color: #424ec9;
+  background: transparent;
+  border: 0;
+  padding: 4px;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 550;
+  text-decoration: underline;
+}

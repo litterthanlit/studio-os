@@ -8,8 +8,10 @@ import { component } from "@/lib/editor/component";
 import type { EditorDoc } from "@/lib/editor/document";
 import type { EditorLoad } from "@/lib/editor/host";
 import type { Candidate, Catalog } from "@/lib/editor/cloud/session";
+import { ownerDraft, type DraftWarning } from "@/lib/editor/cloud/draft";
 import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
 import { Values, readValues, type Given } from "./Values";
+import { signIn } from "./request";
 import styles from "./workshop.module.css";
 
 type Post = (input: object) => Promise<object>;
@@ -24,15 +26,35 @@ export function Status({ children }: { children: ReactNode }) {
   return <div className={styles.stage}><div className={styles.status} role="status">{children}</div></div>;
 }
 
-function Design({ projectId, designId, post, note, initial }: Props & { designId: string; note?: string; initial: RefObject<object | undefined> }) {
+function SignIn() {
+  return <a href={"/auth/login?next=" + encodeURIComponent("/cloud/editor" + window.location.search)}>Sign in again</a>;
+}
+
+function Design({ ownerId, projectId, designId, post, note, initial }: Props & {
+  ownerId: string; designId: string; note?: string; initial: RefObject<object | undefined>;
+}) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> }>();
+  const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> & { conflict?: string } }>();
   const [error, setError] = useState("");
+  const [attempt, retry] = useState(0);
+  const [problem, report] = useState("");
+  const [warning, warn] = useState<DraftWarning>();
+  const [saving, wait] = useState(false);
   useEffect(() => {
     let closed = false;
-    const call = (action: string, args: object) => post({ ...args, projectId, designId, action });
+    const call = async (action: string, args: object) => {
+      try {
+        const reply = await post({ ...args, projectId, designId, action });
+        if (!closed && action === "sync") report("");
+        return reply;
+      } catch (e) {
+        if (!closed && (action === "sync" || reason(e) === signIn)) report(reason(e));
+        throw e;
+      }
+    };
     const host = chatCodeHost(chatHost<EditorDoc>({
       document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: d => d },
+      draft: ownerDraft(ownerId, projectId, designId, issue => { if (!closed) warn(issue); }),
       dark: () => document.documentElement.dataset.theme === "dark",
       link: {
         sync: args => call("sync", args) as Promise<SyncReply>,
@@ -47,21 +69,39 @@ function Design({ projectId, designId, post, note, initial }: Props & { designId
     void host.load().then(opened => {
       if (!closed) {
         initial.current = undefined;
-        setView({ host, opened: note ? { ...opened, note } : opened });
+        setView({ host, opened: note ? { ...opened, conflict: note } : opened });
       }
     }).catch(err => {
       host.close();
-      if (!closed) setError(reason(err));
+      if (!closed) {
+        initial.current = undefined;
+        setError(reason(err));
+      }
     });
     return () => { closed = true; host.close(); };
-  }, [projectId, designId, post, note, initial]);
+  }, [ownerId, projectId, designId, post, note, initial, attempt]);
 
-  if (error) return <Status>{error} <a href={"?projectId=" + encodeURIComponent(projectId)}>Choose a component</a></Status>;
+  if (error) return <Status><p role="alert">{error}</p>
+    {error === signIn && <SignIn />}{" "}
+    <button onClick={() => { setError(""); retry(n => n + 1); }}>Retry opening</button>{" "}
+    <a href={"?projectId=" + encodeURIComponent(projectId)}>Choose a component</a>
+  </Status>;
   if (!view) return <Status>Opening your saved design…</Status>;
   return <div className={styles.editor} data-component-editor="">
     <div id="app" ref={setRoot}>
       {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} />}
     </div>
+    {(problem || warning) && <div role="alert" className={styles.warning}>
+      {problem && <div>Not saved yet. {problem} {problem === signIn && <SignIn />}{" "}
+        <button disabled={saving} onClick={async () => {
+          wait(true);
+          try { await view.host.retry(); } finally { wait(false); }
+        }}>{saving ? "Retrying…" : "Retry saving"}</button>
+      </div>}
+      {warning && <div>{warning.message}
+        {warning.pending && <details><summary>Unsaved values</summary><pre>{warning.pending}</pre></details>}
+      </div>}
+    </div>}
   </div>;
 }
 
@@ -73,12 +113,12 @@ function suggested(text: string | null): Given {
   } catch { return {}; }
 }
 
-export function Workshop({ query, post }: { query: string; post: Post }) {
+export function Workshop({ ownerId, query, post }: { ownerId: string; query: string; post: Post }) {
   const params = new URLSearchParams(query);
   const projectId = params.get("projectId")!;
   const [{ designId, note }, open] = useState<{ designId: string | null; note?: string }>({ designId: params.get("designId") });
   const initial = useRef<object | undefined>(undefined);
-  if (designId) return <Design {...{ projectId, designId, post, note, initial }} />;
+  if (designId) return <Design {...{ ownerId, projectId, designId, post, note, initial }} />;
   return <Chooser projectId={projectId} post={post} params={params} onBuilt={built => {
     // Replace the consent link so reload always returns to the saved design.
     window.history.replaceState(null, "", "/cloud/editor?" + new URLSearchParams({ projectId, designId: built.designId }));
@@ -96,6 +136,7 @@ function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSear
   const [catalog, show] = useState<Catalog>();
   const [selected, choose] = useState<Candidate>();
   const [error, report] = useState("");
+  const building = useRef(false);
   const [busy, wait] = useState<"search" | "build" | null>("search");
   const find = useCallback(async (words: string, signal?: AbortSignal) => {
     try {
@@ -118,7 +159,8 @@ function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSear
   }, [find, initial]);
 
   async function run(form: HTMLFormElement) {
-    if (!selected || busy) return;
+    if (!selected || busy || building.current) return;
+    building.current = true;
     wait("build");
     report("");
     try {
@@ -127,6 +169,7 @@ function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSear
         props: readValues(form, props, givenTo(selected)), ...(params.has("fresh") ? { fresh: true } : {}) }) as Built;
       onBuilt(result);
     } catch (e) { report(reason(e)); wait(null); }
+    finally { building.current = false; }
   }
 
   return <div className={styles.stage}>
@@ -144,7 +187,7 @@ function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSear
       }}>
         <input aria-label="Find a component" value={words} placeholder="Search by name" maxLength={200} disabled={!!busy}
           onChange={event => { search(event.target.value); choose(undefined); show(undefined); report(""); }} />
-        <button disabled={!!busy}>Find</button>
+        <button disabled={!!busy}>{error && !catalog ? "Retry search" : "Find"}</button>
       </form>
       {busy === "search" ? <p role="status">Finding components…</p> : catalog && <>
         {!catalog.candidates.length ? <p>No matching JSX or TSX exports. Clear the search to see other components.</p> :
@@ -169,11 +212,11 @@ function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSear
             <p>Studio turns off network access before adding the app files and running {catalog.prepare.length ? "the app’s own scripts and Vite" : "Vite"}. Keep rebuilds a copy for review. Your repository stays unchanged.</p>
           </details>
           <button className={styles.run} disabled={!!busy}>
-            {busy === "build" ? <><LoaderCircle size={16} /> Building your component…</> : "Run & share in Studio"}
+            {busy === "build" ? <><LoaderCircle size={16} /> Building your component…</> : error ? "Retry build" : "Run & share in Studio"}
           </button>
         </form>}
       </>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{error} {error === signIn && <SignIn />}</p>}
     </section>
   </div>;
 }

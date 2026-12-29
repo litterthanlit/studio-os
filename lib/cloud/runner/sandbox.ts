@@ -462,6 +462,8 @@ export async function runIsolated(
   } catch (error) {
     if (error instanceof CloudError) throw error;
     // Provider errors can contain commands, source text or confidential metadata.
+    if (editor && (timeout.aborted || (error instanceof Error && error.name === "TimeoutError")))
+      throw new CloudError("The sandbox timed out. Try building the component again.", 504);
     throw new CloudError(signal.aborted ? "Private preview expired or was cancelled." : reason, 503);
   } finally {
     if (vm && !retain) {

@@ -162,16 +162,18 @@ async function duringGesture() {
 
 /** The panel's side, against the same server, with replies that arrive late or never. */
 async function panel(run: (input: Record<string, unknown>) => Promise<Reply>, designId: string, id: string) {
-  let fail = 0, gate: Promise<void> | undefined, calls = 0;
+  let fail = 0, gate: Promise<void> | undefined, savedRevision = 0;
   const told: string[] = [];
   const heard: EditorRemote<MatterDoc>[] = [];
   const host = chatHost<MatterDoc>({
     document: { designId, title: "Send money", strip, fill, changes: matter.changes, property: matter.property },
     link: {
       async sync(args) {
-        calls++;
         const reply = await run({ action: "sync", designId, ...args });
-        await gate;
+        if (args.steps?.length) {
+          savedRevision = reply.revision;
+          await gate;
+        }
         if (fail-- > 0) throw new Error("lost");
         return reply as SyncReply;
       },
@@ -196,10 +198,11 @@ async function panel(run: (input: Record<string, unknown>) => Promise<Reply>, de
     gate = new Promise((done) => { open = done; });
     const at = (await run({ action: "read", designId })).revision;
     host.onRemote((update) => heard.push(update));
-    const count = calls;
     screen = change(screen, (b) => { b.layout.gap = 20; });
     host.commit(screen);
-    await until("a save starts", () => calls > count);
+    // The agent can only read a committed revision. Hold its acknowledgement
+    // in flight, without racing the database write or trapping a quiet poll.
+    await until("the save commits before its reply", () => savedRevision === at + 1);
     await run({ action: "edit", designId, revision: at + 1, note: "Bluer", ops: [{ op: "style", part: "wallet", variant: id, set: { background: "#B8CBFF", padding: 40 } }] });
     screen = change(screen, (b) => { b.style.wallet!.pad = 11; });
     host.commit(screen);

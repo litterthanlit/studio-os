@@ -23,9 +23,16 @@ export type ChatDocument<Doc> = {
   property(path: string[]): string[];
 };
 export type ChatStatus = "saved" | "saving" | "offline";
+export type ChatDraft<Doc> = {
+  restore(doc: Doc): Doc;
+  save(base: Doc, current: Doc): void;
+};
 export type ChatHost<Doc> = EditorHost<Doc> & {
   /** What is on screen. Cards outside the editor use it. */
   current(): Doc | undefined;
+  /** Remember a live value in memory only, in case the tab closes before release. */
+  preview(doc?: Doc): void;
+  retry(): Promise<void>;
   onStatus(listen: (status: ChatStatus) => void): () => void;
   /** Saves this and gives the revision it is saved in. Throws when it can't be saved now. */
   settle(doc: Doc): Promise<number>;
@@ -43,14 +50,17 @@ const ANSWER = 1_500, EDITING = 4_000, IDLE = 15_000;
 const same = (a: unknown, b: unknown) => !diff(a as Json, b as Json).length;
 
 export function chatHost<Doc>(
-  { link, document: kind, start, dark }: {
+  { link, document: kind, start, dark, draft }: {
     link: ChatLink; document: ChatDocument<Doc>; start?: { doc: Doc; revision: number }; dark?: () => boolean;
+    draft?: ChatDraft<Doc>;
   },
 ): ChatHost<Doc> {
   // `base` is the last version the server and this panel agreed on. `mine` is on screen.
   let revision = start?.revision ?? 0;
   let base = start && kind.strip(start.doc);
   let mine = start && kind.fill(start.doc);
+  let live: Doc | undefined;
+  let deferredSave = false;
   let selection: EditorSelection | null = null;
   let selectionSent = true;
   let held: EditorRemote<Doc> | undefined;
@@ -78,6 +88,13 @@ export function chatHost<Doc>(
   };
   const steps = () => (base && mine ? diff(base as Json, kind.strip(mine) as Json) : []);
   const pending = () => !selectionSent || steps().length > 0;
+  function backup(leaving = false) {
+    if (!draft || !base || !mine || closed) return;
+    if (!leaving && pointers.size) { deferredSave = true; return; }
+    deferredSave = false;
+    draft.save(base, kind.strip(leaving && live ? live : mine));
+  }
+  const leavePage = () => backup(true);
 
   function plan(delay?: number) {
     clearTimeout(timer);
@@ -104,7 +121,7 @@ export function chatHost<Doc>(
     try {
       reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...pick });
     } catch {
-      if (from !== starts) return;
+      if (closed || from !== starts) return;
       if (pick) selectionSent = false;
       failures = Math.min(failures + 1, 5);
       // One dropped request is normal. Say so only when work is waiting or it happens again.
@@ -119,6 +136,7 @@ export function chatHost<Doc>(
     if (reply.doc === undefined || (sent && same(reply.doc, sent))) {
       revision = reply.revision;
       base = sent;
+      if (change.length) backup();
       if (!steps().length) setStatus("saved");
       if (change.length || pick) tell();
       return;
@@ -193,6 +211,7 @@ export function chatHost<Doc>(
       if (!pointers.size) { resume?.(); resume = undefined; }
     }, 0);
     if (deferredTell) { deferredTell = false; tell(); }
+    if (deferredSave) setTimeout(() => { if (deferredSave) backup(); }, 0);
     plan(pending() ? 0 : undefined);
   };
   const hover = (event: PointerEvent) => { if (!event.buttons) lift(event); };
@@ -202,6 +221,7 @@ export function chatHost<Doc>(
     ["pointerdown", press], ["pointerup", lift], ["pointercancel", lift], ["pointermove", hover], ["blur", leave], ["focus", wake],
   ];
   if (typeof document !== "undefined") {
+    if (draft) window.addEventListener("pagehide", leavePage);
     document.addEventListener("visibilitychange", onVisible);
     for (const [name, on] of events) window.addEventListener(name, on as EventListener, true);
   }
@@ -218,9 +238,16 @@ export function chatHost<Doc>(
       return { doc: mine, revision, dark: dark?.() ?? false };
     },
     current: () => mine,
+    preview(doc) { live = doc; },
+    retry: sync,
     commit(doc) {
+      live = undefined;
       mine = doc;
-      if (!steps().length) return;
+      backup();
+      if (!steps().length) {
+        if (!running && !failures) setStatus("saved");
+        return;
+      }
       awake = Date.now();
       setStatus(failures ? "offline" : "saving");
       plan(0);
@@ -251,30 +278,43 @@ export function chatHost<Doc>(
       if (pointers.size) throw new Error("Finish the drag before keeping.");
       mine = doc;
       // A save that is already on its way may not have this in it.
-      for (let i = 0; i < 4 && (i === 0 || pending() || held); i++) await sync();
+      for (let i = 0; i < 4 && (i === 0 || pending() || held); i++) {
+        await sync();
+        if (failures) break;
+      }
       if (pending() || held || failures) throw new Error("This isn’t saved yet. Try again in a moment.");
       return revision;
     },
     restart(doc, at) {
+      if (closed) return;
+      // Only a freshly authorized load may restore tab data. A later reopen
+      // keeps any edits that arrived while its build was running.
+      const local = mine ? steps() : undefined;
       starts++;
       revision = at;
       base = kind.strip(doc);
-      mine = kind.fill(doc, mine);
+      const next = local ? (local.length ? patch(doc, local) : doc) : draft?.restore(doc) ?? doc;
+      mine = kind.fill(next, mine);
       held = undefined;
       seen = new Set(kind.changes(base));
+      failures = 0;
+      const dirty = steps().length > 0;
+      setStatus(dirty ? "saving" : "saved");
       tell();
-      plan();
+      plan(dirty ? 0 : undefined);
     },
     mention(line) { mentioned = line; tell(); },
     saved: () => status === "offline" ? "Not saved yet. Studio keeps trying." : "Work is saved to your Studio project.",
     wake,
     close() {
+      leavePage();
       closed = true;
       resume?.();
       resume = undefined;
       clearTimeout(timer);
       clearTimeout(telling);
       if (typeof document === "undefined") return;
+      window.removeEventListener("pagehide", leavePage);
       document.removeEventListener("visibilitychange", onVisible);
       for (const [name, on] of events) window.removeEventListener(name, on as EventListener, true);
     },

@@ -81,8 +81,23 @@ async function main() {
     await page.getByLabel("Type size value", { exact: true }).fill("30");
     await page.keyboard.press("Enter");
     if (evidence) await page.screenshot({ path: join(evidence, "workshop-editor.png") });
+    // Drop one greeting in the review dialog only. Its retry must redraw
+    // the same sealed result without consuming another sandbox or draft.
+    await page.evaluate(() => {
+      const drop = new AbortController();
+      window.addEventListener("message", event => {
+        const preview = document.querySelector<HTMLIFrameElement>('iframe[title="Built with the change"]');
+        if (event.data?.studio !== "editable" || event.source !== preview?.contentWindow) return;
+        event.stopImmediatePropagation();
+        drop.abort();
+      }, { capture: true, signal: drop.signal });
+    });
     await button("Keep").click();
     await button("Copy the patch").waitFor();
+    await button("Retry preview").click({ timeout: 20_000 });
+    const rebuilt = page.frameLocator('iframe[title="Built with the change"]').locator("h1");
+    await rebuilt.waitFor();
+    assert.equal(await rebuilt.evaluate(el => getComputedStyle(el).fontSize), "30px");
     assert.equal(await button("Approve").count(), 0);
     const draft = (await owner.draft(designId))!;
     assert.match(draft.change.diff, /fontSize.*30/);
@@ -149,6 +164,24 @@ async function main() {
     await button("Copy the patch").waitFor();
     assert.match((await owner.draft(designId))!.change.diff, /fontSize.*30/);
     assert.equal((await send({ action: "read", designId }, "agent") as { designId: string }).designId, designId);
+
+    // A disconnected tab can still be editing a variant the other tab deleted.
+    // A dropped list-item patch is not a successful save, even after a reload.
+    const revision = (await owner.read(designId))!.revision;
+    const part = (await title.getAttribute("data-studio-part"))!;
+    const steps = [{ path: ["variants", "deleted", "edits", part, "style", "fontSize"], value: 52 }];
+    await assert.rejects(send({ action: "sync", designId, revision, steps }), /version changed/);
+    assert.equal((await owner.read(designId))!.revision, revision);
+    const pending = "studio:pending:" + JSON.stringify(["fixture-owner", projectId, designId]);
+    const values = JSON.stringify([{ commit: newer, steps }]);
+    await page.evaluate(({ pending, values }) => sessionStorage.setItem(pending, values), { pending, values });
+    await page.reload();
+    await page.addScriptTag({ content: js });
+    await page.getByText("Unsaved values").click();
+    assert.match(await page.getByRole("alert").innerText(), /deleted[\s\S]*fontSize[\s\S]*52/);
+    assert.equal(await page.evaluate(k => sessionStorage.getItem(k), pending), values);
+    await title.waitFor();
+    console.log("PASS missing variant keeps the pending value available after reload");
 
     // A component that needs a value, with the one an agent suggested. The owner sees it and can change it.
     const badge = { file: "src/ConfidenceBadge.tsx", name: "ConfidenceBadge" };
@@ -233,6 +266,13 @@ async function main() {
     await button("Run & share in Studio").click();
     await page.getByText("no longer have a place in it", { exact: false }).waitFor();
     assert.equal(new URL(page.url()).searchParams.get("designId"), badgeId);
+    const savedBadge = (await owner.read(badgeId))!.doc;
+    assert.match(JSON.stringify(savedBadge), /"fontSize":40/, "Unmatched hand edits survive a failed rebase");
+    await button("Open it again").click();
+    await button("Retry opening").waitFor();
+    assert.deepEqual((await owner.read(badgeId))!.doc, savedBadge);
+    await button("Keep editing").click();
+    assert.equal(await shown("40px"), "40px", "An incompatible reopen retains the working preview");
     source[root + "/package.json"] = manifest;
 
     // A component can't leave its frame with what it knows.

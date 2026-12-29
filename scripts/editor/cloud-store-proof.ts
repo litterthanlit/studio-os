@@ -33,6 +33,15 @@ async function proof() {
   const another = await owner().create({ ...built, doc: { ...doc, source: {
     ...doc.source, entry: { file, name: "Other" },
   } } }, pin);
+  assert.deepEqual((await owner().recent()).map(item => item.designId), [another.designId, designId]);
+  await assert.rejects(agent().recent(), /FORBIDDEN/);
+  // Sharing the canvas must not grant access to this project's code or saved pages.
+  await db.run(ctx => ctx.db.patch(projectId, { visibility: "shared" }));
+  const visitor = cloudStore(db.withIdentity({ subject: otherId }) as never, project);
+  await assert.rejects(visitor.recent(), /FORBIDDEN/);
+  await assert.rejects(visitor.link(), /FORBIDDEN/);
+  await assert.rejects(visitor.page(designId), /FORBIDDEN/);
+  await db.run(ctx => ctx.db.patch(projectId, { visibility: "private" }));
   assert.equal(await agent().latest(), another.designId);
   assert.equal(await agent().latest(entry), designId);
   assert.equal(await owner().latest({ file: "Other.tsx" }), undefined);
@@ -67,6 +76,7 @@ async function proof() {
   assert.equal(await agent().latest({ ...entry, props: {} }), designId);
   assert.equal(await agent().latest(entry), filled);
   const { designId: money } = await designSession(sample, { projectId, action: "open", fresh: true }) as { designId: string };
+  assert.deepEqual((await owner().recent()).map(item => item.designId), [filled, another.designId]);
   await assert.rejects(owner().read(money), /SAMPLE_DESIGN/);
   console.log("PASS a new server resumes the named export, document and compressed page under the same owner and pin");
 
@@ -77,6 +87,9 @@ async function proof() {
   const next = structuredClone(record.doc);
   (next as unknown as EditorDoc).variants[0].edits.notice = { style: { gap: 8 } };
   await designSession(owner(), { projectId, action: "sync", designId, revision: 1, steps: diff(record.doc, next) });
+  const [last] = await owner().recent();
+  assert.deepEqual(last, { ...entry, designId, updatedAt: last.updatedAt });
+  console.log("PASS recent exports follow edits, exclude samples, and require the signed-in owner even on a shared project");
   await assert.rejects(owner().keep(designId, 1, changed), /REVISION_CONFLICT/);
   const kept = await owner().keep(designId, 2, changed);
   assert.deepEqual(await owner().draft(designId), { revision: 2, change: draft, page: kept.page });
@@ -114,6 +127,7 @@ async function proof() {
   console.log("PASS a full project gives up an untouched component, never one with edits");
 
   await db.run(ctx => ctx.db.patch(installId, { suspendedAt: Date.now() }));
+  await assert.rejects(owner().recent(), /RECONNECT_REQUIRED/);
   await assert.rejects(agent().head(designId), /RECONNECT_REQUIRED/);
   await assert.rejects(owner().page(designId, first.page, PIECE), /RECONNECT_REQUIRED/);
   await db.run(async ctx => {

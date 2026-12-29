@@ -23,6 +23,7 @@ const entry = z.object({
 }).strict();
 const projectId = z.string().min(1).max(128);
 const ownerInput = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("recent"), projectId }).strict(),
   z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default("") }).strict(),
   z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64),
     props: propValues.default({}), fresh: z.boolean().optional() }).strict(),
@@ -32,6 +33,7 @@ type Input = z.infer<typeof hostedRequest>;
 type Entry = z.infer<typeof entry>;
 /** `props` are the values it asks for, so the owner can fill them in before it runs. */
 export type Candidate = Entry & { pin: string; props: Prop[]; problem?: string };
+export type Recent = Awaited<ReturnType<CloudDesignStore["recent"]>>[number];
 type Drawing = Entry & { props?: Record<string, unknown> };
 export type Catalog = {
   repo: string; root: string; commit: string; candidates: Candidate[];
@@ -160,8 +162,9 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
   const { projectId } = input;
   if (input.action === "approve" || input.action === "write")
     throw new DesignError("Hosted component changes are drafts only.", 403);
-  if (input.action === "build" || input.action === "catalog" || input.action === "keep") {
+  if (input.action === "recent" || input.action === "build" || input.action === "catalog" || input.action === "keep") {
     if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
+    if (input.action === "recent") return { recent: await store.recent() };
     if (input.action === "keep") return keep(services, input);
     const link = await store.link();
     const files = await services.source(link);

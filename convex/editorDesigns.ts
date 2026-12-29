@@ -49,6 +49,30 @@ const stateOf = (ctx: QueryCtx, { projectId, designId }: Key) =>
   ctx.db.query("editorDesignStates").withIndex("by_project_and_design", (q) => q.eq("projectId", projectId).eq("designId", designId)).unique();
 
 const summary = ({ designId, kind, revision, selection }: Doc<"editorDesigns">) => ({ designId, kind, revision, selection });
+const byUpdated = (ctx: QueryCtx, projectId: Id<"projects">) =>
+  ctx.db.query("editorDesigns").withIndex("by_project_and_updated", q =>
+    q.eq("projectId", projectId)).order("desc").take(MAX_DESIGNS);
+
+/** Reopen the last drawing of each export, including its values, without loading
+ * documents, page bytes or the GitHub archive. Only the owner sees this list. */
+export const recent = query({
+  args: access,
+  handler: async (ctx, args) => {
+    if (args.actingUserId) fail("FORBIDDEN");
+    const allowed = await authorize(ctx, { ...args, cloud: true });
+    const seen = new Set<string>();
+    const recent = [];
+    for (const row of await byUpdated(ctx, args.projectId)) {
+      if (!row.component || !allowed(row)) continue;
+      const { file, name } = row.component;
+      const key = JSON.stringify([file, name]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      recent.push({ file, name, designId: row.designId, updatedAt: row.updatedAt });
+    }
+    return recent;
+  },
+});
 
 /** The panel polls this, so it never touches the large row. */
 export const head = query({
@@ -59,8 +83,7 @@ export const head = query({
       return row && summary(row);
     }
     const allowed = await authorize(ctx, args);
-    const rows = await ctx.db.query("editorDesigns").withIndex("by_project_and_updated", (q) =>
-      q.eq("projectId", args.projectId)).order("desc").take(MAX_DESIGNS);
+    const rows = await byUpdated(ctx, args.projectId);
     const latest = rows.find(row => allowed(row) && (!args.file || args.file === row.component?.file)
       && (!args.name || args.name === row.component?.name)
       && (args.drawn === undefined || args.drawn === (row.component?.drawn ?? "")));

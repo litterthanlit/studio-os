@@ -22,7 +22,7 @@ const manifest = z.object({
   devDependencies: z.record(z.string(), z.string()).optional(),
   optionalDependencies: z.record(z.string(), z.string()).optional(),
 });
-const entry = manifest.omit({ scripts: true }).extend({
+export const npmEntry = manifest.omit({ scripts: true }).extend({
   name: z.string().optional(),
   version: z.string().optional(),
   resolved: z.string().optional(),
@@ -41,9 +41,9 @@ const entry = manifest.omit({ scripts: true }).extend({
   bundleDependencies: z.array(z.string()).optional(),
   link: z.literal(false).optional(),
 });
-const lockSchema = z.object({ lockfileVersion: z.literal(3), packages: z.record(z.string(), entry) });
+const lockSchema = z.object({ lockfileVersion: z.literal(3), packages: z.record(z.string(), npmEntry) });
 
-function readJson(bytes: Uint8Array | undefined) {
+export function readJson(bytes: Uint8Array | undefined) {
   if (!bytes || bytes.length > 4_000_000) return null;
   try {
     return JSON.parse(Buffer.from(bytes).toString("utf8"));
@@ -52,9 +52,9 @@ function readJson(bytes: Uint8Array | undefined) {
   }
 }
 
-const packageName = /^(?:@[a-zA-Z0-9_-][\w.-]*\/)?[a-zA-Z0-9_-][\w.-]*$/;
+export const packageName = /^(?:@[a-zA-Z0-9_-][\w.-]*\/)?[a-zA-Z0-9_-][\w.-]*$/;
 const range = /^[\dA-Za-z*.x+|~^<>= -]{1,256}$/;
-function supported(pkg: z.infer<typeof entry>) {
+export function supported(pkg: z.infer<typeof npmEntry>) {
   return [pkg.dependencies, pkg.devDependencies, pkg.optionalDependencies, pkg.peerDependencies].every(
     (deps) => Object.entries(deps ?? {}).every(([id, value]) => packageName.test(id) && range.test(value)),
   );
@@ -99,7 +99,7 @@ export function sharedStyles(files: RenderInput["files"], root: string) {
 
 // Translate a small declarative subset of predev to explicit Node argv. Never invoke
 // npm run, a lifecycle hook, the shell, or an executable chosen by the repository.
-function preparation(
+export function preparation(
   scripts: z.infer<typeof manifest>["scripts"],
   files: RenderInput["files"],
   prefix: string,
@@ -123,12 +123,7 @@ function preparation(
   });
 }
 
-/** Only an app with its own complete public npm lock is eligible. No shell or install hooks. */
-export function prepare(files: RenderInput["files"], rootPath: string) {
-  if (rootPath && !validPath(rootPath)) throw new CloudError("Choose a valid app root.");
-  const prefix = rootPath ? rootPath + "/" : "";
-  const pkgBytes = files[prefix + "package.json"];
-  const lockBytes = files[prefix + "package-lock.json"];
+export function appPackage(pkgBytes: Uint8Array | undefined) {
   const pkg = manifest.safeParse(readJson(pkgBytes));
   if (!pkg.success || !supported(pkg.data))
     throw new CloudError("Select an app with a dev script and public npm dependencies.");
@@ -141,6 +136,48 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
   ) {
     throw new CloudError("Choose a Vite or Next.js app with a standard dev script.");
   }
+  return { pkg: pkg.data, dev, next, dependency };
+}
+
+/** The same public npm checks apply to hoisted and workspace-local packages. */
+export function checkTarball(path: string, dep: z.infer<typeof npmEntry>, parent?: z.infer<typeof npmEntry>) {
+  const ids = path.replace(/^node_modules\//, "").split("/node_modules/");
+  const name = ids.at(-1)!;
+  // Bundled children have no separate download. The enclosing tarball must be
+  // integrity-checked and must explicitly declare this dependency by name.
+  const bundled =
+    dep.inBundle === true &&
+    ids.length > 1 &&
+    !parent?.inBundle &&
+    parent?.bundleDependencies?.includes(name) &&
+    dep.resolved === undefined &&
+    dep.integrity === undefined;
+  const url =
+    "https://registry.npmjs.org/" + name + "/-/" + name.split("/").at(-1) + "-" + dep.version + ".tgz";
+  if (
+    !path.startsWith("node_modules/") ||
+    !ids.every((id) => packageName.test(id)) ||
+    !dep.version ||
+    !/^[\w.+-]+$/.test(dep.version) ||
+    (dep.bundleDependencies ?? []).some((id) => !packageName.test(id)) ||
+    (dep.inBundle
+      ? !bundled
+      : dep.resolved !== url || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(dep.integrity ?? "")) ||
+    Object.entries(dep.bin ?? {}).some(
+      ([bin, file]) => !/^[a-zA-Z0-9_-][\w.-]*$/.test(bin) || !validPath(file.replace(/^\.\//, "")),
+    )
+  ) {
+    throw new CloudError("The lockfile needs public npm tarballs with exact SHA-512 integrity.");
+  }
+}
+
+/** Only an app with its own complete public npm lock is eligible. No shell or install hooks. */
+export function prepare(files: RenderInput["files"], rootPath: string) {
+  if (rootPath && !validPath(rootPath)) throw new CloudError("Choose a valid app root.");
+  const prefix = rootPath ? rootPath + "/" : "";
+  const pkgBytes = files[prefix + "package.json"];
+  const lockBytes = files[prefix + "package-lock.json"];
+  const { pkg, dev, next, dependency } = appPackage(pkgBytes);
   const lock = lockSchema.safeParse(readJson(lockBytes));
   if (
     !lock.success ||
@@ -156,41 +193,13 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
       if (dep.inBundle) throw new CloudError("Invalid bundled root.");
       continue;
     }
-    const ids = path.replace(/^node_modules\//, "").split("/node_modules/");
-    const name = ids.at(-1)!;
-    // Bundled children have no separate download. The enclosing tarball must be
-    // integrity-checked and must explicitly declare this dependency by name.
-    const parent = lock.data.packages[path.slice(0, path.lastIndexOf("/node_modules/"))];
-    const bundled =
-      dep.inBundle === true &&
-      ids.length > 1 &&
-      !parent?.inBundle &&
-      parent?.bundleDependencies?.includes(name) &&
-      dep.resolved === undefined &&
-      dep.integrity === undefined;
-    const url =
-      "https://registry.npmjs.org/" + name + "/-/" + name.split("/").at(-1) + "-" + dep.version + ".tgz";
-    if (
-      !path.startsWith("node_modules/") ||
-      !ids.every((id) => packageName.test(id)) ||
-      !dep.version ||
-      !/^[\w.+-]+$/.test(dep.version) ||
-      (dep.bundleDependencies ?? []).some((id) => !packageName.test(id)) ||
-      (dep.inBundle
-        ? !bundled
-        : dep.resolved !== url || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(dep.integrity ?? "")) ||
-      Object.entries(dep.bin ?? {}).some(
-        ([bin, file]) => !/^[a-zA-Z0-9_-][\w.-]*$/.test(bin) || !validPath(file.replace(/^\.\//, "")),
-      )
-    ) {
-      throw new CloudError("The lockfile needs public npm tarballs with exact SHA-512 integrity.");
-    }
+    checkTarball(path, dep, lock.data.packages[path.slice(0, path.lastIndexOf("/node_modules/"))]);
   }
   const args = next
     ? ["node_modules/next/dist/bin/next", ...dev.split(" ").slice(1), "--hostname", "127.0.0.1"]
     : ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--strictPort"];
   args.push("--port", String(port));
-  const generators = preparation(pkg.data.scripts, files, prefix);
+  const generators = preparation(pkg.scripts, files, prefix);
   const styles = sharedStyles(files, rootPath);
   const modules = next ? [] : sharedImports(files, rootPath).filter((path) => !styles.includes(path));
   const shared = [...styles, ...modules];
@@ -236,7 +245,7 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
   };
   // Only stripped dependency metadata is needed by npm. Keep all source and configuration
   // outside the VM until the registry rule is revoked.
-  const { dependencies, devDependencies, optionalDependencies } = pkg.data;
+  const { dependencies, devDependencies, optionalDependencies } = pkg;
   return {
     plan,
     generators,

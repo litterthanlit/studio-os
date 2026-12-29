@@ -10,6 +10,7 @@ import { sameLink, type CloudLink } from "./store";
 import type { CloudServices } from "./session";
 import type { RenderInput } from "./types";
 import { sharedModules, sharedStyles, validPath } from "./runner/plan";
+import { editorSnapshot } from "./runner/editor-plan";
 import { staticEntry, staticSource } from "./runner/static";
 import { sharedCandidate } from "./runner/shared";
 
@@ -127,7 +128,10 @@ async function cachedSource(key: string, fetchFiles: () => Promise<PinnedFiles>)
   }
   return files;
 }
-export async function source(link: CloudLink, route = "/") {
+export const source = (link: CloudLink, route = "/") => pinnedSource(link, route, false);
+export const editorSource = (link: CloudLink) => pinnedSource(link, "/", true);
+
+async function pinnedSource(link: CloudLink, route: string, editor: boolean) {
   const { token } = await mintReadOnlyInstallationToken(link.installationId);
   const info = await request(link, "", token);
   if (!info.ok) throw new CloudError("Reconnect this repository.", 403);
@@ -141,13 +145,13 @@ export async function source(link: CloudLink, route = "/") {
     throw new CloudError("Sync this repository before previewing it.", 409);
   // Same API-only credential boundary as the component builder in PR 187.
   const entry = staticEntry(link.rootPath, route);
-  const key = JSON.stringify([link.installationId, link.repoId, link.repoKey, link.baseSha, link.rootPath, entry]);
+  const key = JSON.stringify([link.installationId, link.repoId, link.repoKey, link.baseSha, link.rootPath, entry, editor]);
   return cachedSource(key, () => entry
     ? staticSource(entry, link.baseSha, path => request(link, path, token))
-    : archiveSource(link, token));
+    : archiveSource(link, token, editor));
 }
 
-async function archiveSource(link: CloudLink, token: string) {
+async function archiveSource(link: CloudLink, token: string, editor: boolean) {
   const response = await request(link, "/tarball/" + link.baseSha, token);
   const location = response.headers.get("location");
   if (response.status !== 302 || !location) throw new CloudError("Pinned source is unavailable.", 409);
@@ -167,7 +171,13 @@ async function archiveSource(link: CloudLink, token: string) {
     signal: AbortSignal.timeout(30000),
   });
   if (!archive.ok || !archive.body) throw new CloudError("Unable to load source.", 503);
-  return unpack(Readable.fromWeb(archive.body as import("node:stream/web").ReadableStream), link.rootPath);
+  const body = Readable.fromWeb(archive.body as import("node:stream/web").ReadableStream);
+  // The workspace lock can follow the app in the tarball. Filter before caching.
+  return editor ? unpackEditor(body, link.rootPath) : unpack(body, link.rootPath);
+}
+
+export async function unpackEditor(body: Readable, root: string) {
+  return editorSnapshot(await unpack(body, ""), root);
 }
 
 // On a moved base, even creating a comparison tree would be a GitHub write.

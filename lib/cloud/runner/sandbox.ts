@@ -12,6 +12,7 @@ import { sandboxStopMs, type PrivatePool } from "./lease";
 import { playbackTooLarge, prepareAdaptive, type AdaptiveRequest } from "./adaptive-plan";
 export type { AdaptiveBuild, AdaptiveRequest } from "./adaptive-plan";
 import { installArgs, port, previewRuntime, validPath } from "./plan";
+import { prepareEditor } from "./editor-plan";
 
 const home = "/vercel/sandbox";
 const project = home + "/project";
@@ -150,7 +151,7 @@ function sourceFiles(input: RenderInput, prefix: string, styles: string[]) {
  * Only dependency metadata goes to npm. The app code runs as a separate user.
  */
 type Editing = { pool: PrivatePool; edit: EditRun };
-type ComponentRequest = { component: { file: string; name?: string; props?: Record<string, unknown> }; accept: (result: unknown) => void };
+type ComponentRequest = { component: { file: string; name?: string; props?: Record<string, unknown> }; accept: (result: unknown, files: RenderInput["files"]) => void };
 export function runIsolated(input: RenderInput, create: Create, editing?: Editing, layout?: LayoutRequest): Promise<CloudFrame>;
 export function runIsolated(input: RenderInput, create: Create, editing: undefined, layout: undefined, request: AdaptiveRequest | ComponentRequest): Promise<void>;
 export async function runIsolated(
@@ -160,13 +161,13 @@ export async function runIsolated(
   layout?: LayoutRequest,
   request?: AdaptiveRequest | ComponentRequest,
 ): Promise<CloudFrame | void> {
-  const runtime = previewRuntime(input.files, input.rootPath, input.route);
-  const { route } = runtime;
   const editor = request && "component" in request ? request : undefined;
-  if (editor && !(runtime.kind === "app" && runtime.args[0] === "node_modules/vite/bin/vite.js"))
+  const runtime = editor ? prepareEditor(input.files, input.rootPath) : previewRuntime(input.files, input.rootPath, input.route);
+  const { route } = runtime;
+  if (runtime.kind === "component" && runtime.framework !== "vite")
     throw new CloudError("Select a component in a Vite app.", 422);
   if (request && (editing || layout || input.runtime || input.pressSelector ||
-      !(runtime.kind === "static" || runtime.kind === "app" && runtime.args[0] === "node_modules/vite/bin/vite.js")))
+      !(runtime.kind === "component" || runtime.kind === "static" || runtime.kind === "app" && runtime.args[0] === "node_modules/vite/bin/vite.js")))
     throw new CloudError("Open a fresh drawing or Vite screen to play its values.", 422);
   const adaptive = request && "paths" in request ? prepareAdaptive(input, request) : undefined;
   const timedCanvas = input.runtime ? seekableCanvas(input) : null;
@@ -185,9 +186,9 @@ export async function runIsolated(
   ] : runtime.kind === "scene" ? [
     ...sourceFiles({ ...input, files: Object.fromEntries(runtime.scene.paths.map(p => [p, input.files[p]])) }, prefix, []),
     upload(runtime.scene.entry.path, runtime.scene.entry.content),
-  ] : sourceFiles(input, prefix, editor ? [] : [...runtime.styles, ...runtime.modules]);
-  const args = runtime.kind === "static" ? ["static.mjs"] : runtime.args;
-  const generators = runtime.kind === "app" ? runtime.generators : [];
+  ] : runtime.kind === "component" ? sourceFiles({ ...input, files: runtime.sources }, "", [])
+    : sourceFiles(input, prefix, [...runtime.styles, ...runtime.modules]);
+  const generators = runtime.kind === "app" || runtime.kind === "component" ? runtime.generators : [];
   const app = input.rootPath ? project + "/" + input.rootPath : project;
   if (!/^\/(?!\/)[\w/.-]{0,255}$/.test(route)) throw new CloudError("Choose a local app route.");
   const scrollY = input.scrollY ?? 0;
@@ -306,6 +307,10 @@ export async function runIsolated(
       reason = "Install failed. Check the app’s npm lockfile and target platform.";
       if (runtime.kind === "static") {
         await run("mkdir", ["-p", app]);
+      } else if (runtime.kind === "component") {
+        await session.writeFiles(Object.entries(runtime.metadata).map(([path, value]) => ({
+          path: project + "/" + path, content: Buffer.from(JSON.stringify(value)),
+        })), { signal });
       } else {
         await session.writeFiles(
           [
@@ -316,7 +321,8 @@ export async function runIsolated(
         );
       }
       await run("chown", ["-R", "studioapp", project], home, true);
-      if (runtime.kind !== "static") await asApp(["npm", ...installArgs]);
+      if (runtime.kind !== "static")
+        await asApp(["npm", ...installArgs], false, runtime.kind === "component" && runtime.workspaces.length ? project : app);
       reason = "Could not confirm private sandbox isolation.";
       await session.update({ networkPolicy: "deny-all" }, { signal });
       if (session.networkPolicy !== "deny-all" || session.routes.length) throw new Error();
@@ -329,7 +335,8 @@ export async function runIsolated(
       await asApp(["cp", "-R", incoming + "/.", "."], false, project);
       reason = "The app's asset preparation failed. Check the reviewed Node scripts.";
       for (const script of generators) await asApp(["node", script]);
-      if (editor) {
+      if (runtime.kind === "component") {
+        if (!editor) throw new Error();
         // The build runs the project's Vite config as studioapp. Give it one writable
         // result file in a directory it cannot modify or swap out for a symlink.
         reason = "Could not build this component. Check its imports and required props.";
@@ -345,7 +352,7 @@ export async function runIsolated(
         await asApp(["node", bundle, target, result]);
         const built = await readResult(session, signal, result, 6_100_000);
         signal.throwIfAborted();
-        return editor.accept(built);
+        return editor.accept(built, runtime.sources);
       }
       if (adaptive) {
         // Only now, after verified deny-all. The app user can read the
@@ -365,9 +372,11 @@ export async function runIsolated(
         if (runtime.kind !== "static")
           await asApp(["node", home + "/adaptive-build.mjs", home + "/modules.json", project + "/.studio-page"]);
       } else {
+        const args = runtime.kind === "static" ? ["static.mjs"] : runtime.args;
         await asApp(["node", ...args], true);
       }
     }
+    if (runtime.kind === "component") throw new Error("Component builds require a fresh sandbox.");
     // Load the extractor only for an explicit layout request.
     if (layout) await session.writeFiles([{
       path: home + "/layout-live/extract.mjs",

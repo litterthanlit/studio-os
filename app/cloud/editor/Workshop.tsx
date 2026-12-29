@@ -150,6 +150,7 @@ function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSear
         {selected && <form key={selected.pin} className={styles.chosen} onSubmit={event => { event.preventDefault(); void run(event.currentTarget); }}>
           <Values props={selected.props} given={givenTo(selected)} disabled={!!busy} />
           <p>Studio runs this app in an isolated sandbox. Agents with access to this project can see the running component, its bundled code and your edits.</p>
+          {!!catalog.workspaces.length && <p>Included workspaces · {catalog.workspaces.join(", ")}</p>}
           <details><summary>What runs</summary><code>{catalog.install}</code>
             {catalog.prepare.map(script => <code key={script}>node {script}</code>)}
             <code>vite build</code>

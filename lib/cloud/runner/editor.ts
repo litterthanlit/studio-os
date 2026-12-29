@@ -7,7 +7,6 @@ import { readFile as readParts } from "../../editor/source/read";
 import { writePage, type PageParts } from "../../editor/lock";
 import type { Built, Wanted } from "../../editor/workshop";
 import { CloudError, editable } from "../edits";
-import { KEY_FILE } from "../../repo/repo-file-filter";
 import { validPath } from "./plan";
 import { runIsolated, type Create } from "./sandbox";
 
@@ -109,15 +108,11 @@ export async function buildHostedComponent(
   if (!name || !names.includes(name)) throw new CloudError("Choose which component to open in this file.", 422);
   const props = Object.keys(wanted.props ?? {}).length ? wanted.props : undefined;
   const component = { file, name, ...(props ? { props } : {}) };
-  // Keep assets such as fonts but omit hidden directories, credentials, and
-  // shared files outside the selected app even if the snapshot includes them.
-  const files = Object.fromEntries(Object.entries(input.files).filter(([path]) =>
-    path.startsWith(prefix) && !/(^|\/)\./.test(path) && !KEY_FILE.test(path)));
   let built: Built | undefined;
-  await runIsolated({ files, rootPath, signal, route: "/", theme: "light", reducedMotion: true },
+  await runIsolated({ files: input.files, rootPath, signal, route: "/", theme: "light", reducedMotion: true },
     create, undefined, undefined, {
       component,
-      accept(raw) { built = checked({ ...input, rootPath, files }, { file, name }, raw, props); },
+      accept(raw, files) { built = checked({ ...input, rootPath, files }, { file, name }, raw, props); },
     });
   if (!built) throw new CloudError("The app did not return an editable component.", 422);
   return built;

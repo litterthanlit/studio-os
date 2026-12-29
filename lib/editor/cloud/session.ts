@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { applyEdits, digest, editable } from "@/lib/cloud/edits";
-import { prepare, validPath } from "@/lib/cloud/runner/plan";
+import { prepareEditor } from "@/lib/cloud/runner/editor-plan";
+import { validPath } from "@/lib/cloud/runner/plan";
 import type { CloudLink } from "@/lib/cloud/store";
 import type { RenderInput } from "@/lib/cloud/types";
 import { component } from "../component";
@@ -34,7 +35,7 @@ export type Catalog = {
   repo: string; root: string; commit: string; candidates: Candidate[];
   /** The app's own scripts, which run before the build. */
   prepare: string[];
-  install: string; more: boolean;
+  install: string; workspaces: string[]; more: boolean;
 };
 
 type Files = RenderInput["files"];
@@ -63,11 +64,11 @@ function targets(file: string, name: string, words: string) {
 // sandbox or source transfer to a connected chat happens at this point.
 function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): Catalog {
   const { rootPath: root, repoKey: repo, baseSha: commit } = link;
-  const { plan, prefix, args, lock, generators: prepareWith } = prepare(files, root);
-  if (!args[0].includes("/vite/") || !lock.packages["node_modules/react"] || !lock.packages["node_modules/react-dom"])
-    throw new DesignError("Choose a Vite React app with its own npm lockfile.", 422);
+  const plan = prepareEditor(files, root);
+  const { prefix, sources } = plan;
+  if (plan.framework !== "vite") throw new DesignError("Choose a Vite React app.", 422);
   const candidates: Omit<Candidate, "props">[] = [];
-  for (const [path, bytes] of Object.entries(files)) {
+  for (const [path, bytes] of Object.entries(sources)) {
     if (!path.startsWith(prefix) || bytes.length > 1_000_000) continue;
     const file = path.slice(prefix.length);
     if ((exact && file !== exact.file) || !validFile(file) ||
@@ -75,19 +76,19 @@ function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): C
     const names = new Set(componentsIn(Buffer.from(bytes).toString()));
     for (const name of names) {
       if ((exact && name !== exact.name) || !entry.safeParse({ file, name }).success || !targets(file, name, words)) continue;
-      const pin = digest([repo, link.repoId, link.installationId, link.branch, root, commit, plan.digest, file, name]);
+      const pin = digest([repo, link.repoId, link.installationId, link.branch, root, commit, plan.pin, file, name]);
       candidates.push({ file, name, pin });
     }
   }
   candidates.sort((a, b) => a.file.length - b.file.length || a.file.localeCompare(b.file));
   const read = new Map<string, (name: string) => Prop[]>();
   const listed = candidates.slice(0, 60).map(it => {
-    const bytes = files[prefix + it.file];
+    const bytes = sources[prefix + it.file];
     // A file this long is generated. Reading it would hold up the list for everyone else.
     if (!read.has(it.file)) read.set(it.file, bytes.length > 200_000 ? () => [] : propsIn(Buffer.from(bytes).toString(), it.file));
     return { ...it, props: read.get(it.file)!(it.name) };
   });
-  return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install, prepare: prepareWith };
+  return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install, prepare: plan.generators, workspaces: plan.workspaces };
 }
 
 async function current({ head, signal }: WorkshopServices, link: CloudLink) {

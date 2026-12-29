@@ -204,14 +204,17 @@ export function appPackage(pkgBytes: Uint8Array | undefined) {
 /** The same public npm checks apply to hoisted and workspace-local packages. */
 export function checkTarball(path: string, dep: z.infer<typeof npmEntry>, parent?: z.infer<typeof npmEntry>) {
   const ids = path.replace(/^node_modules\//, "").split("/node_modules/");
-  const name = ids.at(-1)!;
+  // npm installs an alias under its dependency key, but fetches the real
+  // package. A bundled child is still declared under the installed key.
+  const installed = ids.at(-1)!;
+  const name = dep.name ?? installed;
   // Bundled children have no separate download. The enclosing tarball must be
   // integrity-checked and must explicitly declare this dependency by name.
   const bundled =
     dep.inBundle === true &&
     ids.length > 1 &&
     !parent?.inBundle &&
-    parent?.bundleDependencies?.includes(name) &&
+    parent?.bundleDependencies?.includes(installed) &&
     dep.resolved === undefined &&
     dep.integrity === undefined;
   const url =
@@ -219,6 +222,7 @@ export function checkTarball(path: string, dep: z.infer<typeof npmEntry>, parent
   if (
     !path.startsWith("node_modules/") ||
     !ids.every((id) => packageName.test(id)) ||
+    !packageName.test(name) ||
     !dep.version ||
     !/^[\w.+-]+$/.test(dep.version) ||
     (dep.bundleDependencies ?? []).some((id) => !packageName.test(id)) ||

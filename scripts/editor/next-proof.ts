@@ -53,6 +53,8 @@ async function main() {
       font: "Inter", size: 24, edit: 32, change: { file: "src/ui/HarvestCard.module.css", before: "font-size: 24px", after: "font-size: 32px" },
       async inspect(frame) {
         assert.equal(await frame.locator("output").textContent(), "/");
+        // crypto-js uses a browser-disabled require("crypto") in its CommonJS core.
+        assert.equal(await frame.locator("output").getAttribute("data-digest"), "900150983cd24fb0d6963f7d28e17f72");
         assert.equal(await frame.locator("button").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(36, 74, 64)");
         assert.equal(await frame.locator("small").evaluate(el => getComputedStyle(el).fontFamily), '"Geist Mono"');
         assert.equal(await frame.locator("body").evaluate(el => getComputedStyle(el).padding), "32px");

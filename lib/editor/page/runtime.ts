@@ -8,7 +8,14 @@ const USE = "data-studio-use";
 const FORCE = "data-studio-force";
 const PSEUDO = { hover: ":hover", active: ":active", focus: ":focus-visible" };
 
-export function start(hosted = false) {
+export function start(hosted = false, fontFallback = false) {
+  if (fontFallback) addEventListener("DOMContentLoaded", () => {
+    const note = document.createElement("div");
+    note.setAttribute("role", "status");
+    note.style.cssText = "position:fixed;bottom:8px;right:8px;z-index:2147483646;pointer-events:none;padding:6px 10px;border-radius:6px;background:#252525;color:white;font:12px/1.4 system-ui";
+    note.textContent = "A Google font is unavailable offline. Preview uses the system font instead.";
+    document.body.append(note);
+  }, { once: true });
   let port: MessagePort | undefined;
   let shown: Shown[] = [];
   let live = false;

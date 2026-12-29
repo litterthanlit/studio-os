@@ -190,5 +190,5 @@ export function nextApp(folder: string, packages: string[] = []) {
   const css = (built: string) => [...fonts.css, built.replace(/url\(\s*(['"]?)(\/[^)'"]+)\1\s*\)/g,
     (all, _, url) => { const data = publicAsset(folder, url); return data ? "url(" + data + ")" : all; })].join("\n");
   // Vite may wrap or replace a plugin's error.
-  return { page, plugin, css, failure: () => issue ?? new ComponentIssue("build") };
+  return { page, plugin, css, get fontFallback() { return fonts.fallback; }, failure: () => issue ?? new ComponentIssue("build") };
 }

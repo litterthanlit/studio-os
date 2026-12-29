@@ -74,14 +74,24 @@ function google(file: string, family: string, opts: Options): Face[] {
 export function nextFonts(folders: string[]) {
   const css = new Set<string>();
   const fonts = new Map<string, Font>();
+  let fallback = false;
   function make(file: string, family: string, opts: Options): Font {
     const key = JSON.stringify([family, opts, family === "local" ? file : ""]);
     const cached = fonts.get(key);
     if (cached) return cached;
     const id = "studio-font-" + fonts.size;
-    const name = family === "local" ? id : family.replaceAll("_", " ");
-    const faces = family === "local" ? local(folders, file, opts) : google(file, family, opts);
-    if (!faces.length) throw unavailable();
+    let name = family === "local" ? id : family.replaceAll("_", " ");
+    let faces: Face[];
+    if (family === "local") {
+      faces = local(folders, file, opts);
+      if (!faces.length) throw unavailable();
+    } else {
+      try { faces = google(file, family, opts); } catch { faces = []; }
+      if (!faces.length) {
+        fallback = true;
+        name = "system-ui";
+      }
+    }
     for (const { path, weight, style } of faces) {
       if (!/^(?:normal|bold|\d{1,4}(?: \d{1,4})?)$/.test(weight) || !/^(?:normal|italic|oblique)$/.test(style)) throw unavailable();
       // Keep Fontsource's copyright and license with the embedded fonts.
@@ -92,13 +102,15 @@ export function nextFonts(folders: string[]) {
       css.add("@font-face{font-family:'" + name + "';src:url(" + uri + ");font-style:" + style + ";font-weight:" + weight + ";font-display:swap}");
     }
     const font: Font = { className: id, style: { fontFamily: name } };
-    let rule = "font-family:'" + name + "'";
+    // Generic families must be unquoted in both rules and CSS variables.
+    const cssFamily = faces.length ? "'" + name + "'" : name;
+    let rule = "font-family:" + cssFamily;
     if (typeof opts.weight === "string" && /^\d{1,4}$/.test(opts.weight)) rule += ";font-weight:" + (font.style.fontWeight = +opts.weight);
-    if (typeof opts.style === "string") rule += ";font-style:" + (font.style.fontStyle = opts.style);
+    if (typeof opts.style === "string" && /^(normal|italic|oblique)$/.test(opts.style)) rule += ";font-style:" + (font.style.fontStyle = opts.style);
     css.add("." + id + "{" + rule + "}");
     if (opts.variable && /^--[\w-]+$/.test(opts.variable)) {
       font.variable = id + "-variable";
-      css.add("." + font.variable + "{" + opts.variable + ":'" + name + "'}");
+      css.add("." + font.variable + "{" + opts.variable + ":" + cssFamily + "}");
     }
     fonts.set(key, font);
     return font;
@@ -140,5 +152,5 @@ export function nextFonts(folders: string[]) {
       source = source.slice(0, start) + text + source.slice(end);
     return { values, source };
   }
-  return { read, css };
+  return { read, css, get fallback() { return fallback; } };
 }

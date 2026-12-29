@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Browser } from "playwright";
 import { hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { issues } from "../../lib/editor/source/issues";
 import { testStore } from "../cloud/test-store";
 import type { Checkout } from "./next-journey";
+import { evidence } from "./browser";
 import { testBuild } from "./test-build";
 
 export async function refusals(browser: Browser, checkout: Checkout) {
@@ -64,6 +66,8 @@ export async function refusals(browser: Browser, checkout: Checkout) {
   add("src/States.tsx", [
     '"use client";',
     'import {useState} from "react";',
+    'import {Lobster} from "next/font/google";',
+    'const display = Lobster({weight:"400",subsets:["latin"],variable:"--display"});',
     'import {brand as face} from "@shop/content";',
     'import Image from "next/image";',
     'import leaf from "./asset.svg";',
@@ -74,7 +78,7 @@ export async function refusals(browser: Browser, checkout: Checkout) {
     '  if (view === "empty") return null;',
     '  return <div><Image src={leaf} width={52} height={52} alt="Leaf"/>',
     '    <button className={face.className} onClick={()=>set("empty")}>Hide</button>',
-    '    <button onClick={()=>set("error")}>Fail</button></div>',
+    '    <button className={display.variable} style={{fontFamily:"var(--display)"}} onClick={()=>set("error")}>Fail</button></div>',
     '}',
   ].join("\n"));
   const { html } = await build("src/States.tsx");
@@ -100,6 +104,10 @@ export async function refusals(browser: Browser, checkout: Checkout) {
       await (el as HTMLImageElement).decode();
       return (el as HTMLImageElement).naturalWidth;
     }), 52);
+    const note = first.getByRole("status");
+    await note.waitFor({ state: "visible" });
+    assert.match(await note.innerText(), /Google font is unavailable offline/);
+    assert.equal(await first.getByText("Fail").evaluate(el => getComputedStyle(el).fontFamily), "system-ui");
     const button = first.getByText("Hide");
     assert.match(await button.evaluate(el => getComputedStyle(el).backgroundImage), /data:image\/svg/);
     assert.equal(await button.evaluate(() => getComputedStyle(document.body).paddingTop), "32px");
@@ -109,6 +117,11 @@ export async function refusals(browser: Browser, checkout: Checkout) {
       await document.fonts.ready;
       return [...document.fonts].some(f => f.status === "loaded" && f.family === getComputedStyle(el).fontFamily);
     }));
+    if (evidence) {
+      const preview = page.locator("iframe").first();
+      await preview.evaluate(el => { el.style.width = "640px"; el.style.height = "220px"; });
+      await preview.screenshot({ path: join(evidence, "font-fallback.png") });
+    }
     await button.click();
     await frames.last().getByText("Fail").click();
     for (const [frame, reason] of [[first, /drew nothing/i], [frames.last(), /stopped while rendering/i]] as const) {
@@ -119,5 +132,5 @@ export async function refusals(browser: Browser, checkout: Checkout) {
       assert(await alert.evaluate(el => el.getBoundingClientRect().top < innerHeight));
     }
   } finally { await page.close(); }
-  console.log("PASS direct and transitive server refusals, local fonts, static assets and visible render failures");
+  console.log("PASS direct and transitive server refusals, local fonts, Google fallback, static assets and visible render failures");
 }

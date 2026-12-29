@@ -15,7 +15,9 @@ const MODULE = "if(window.window!==window)throw 0;" + without("window") + "\n";
 
 const javascript = /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:jscript|livescript|javascript1\.[0-5]))?$/i;
 const SVG = "http://www.w3.org/2000/svg";
-const strict = /^(?:\s|\/\/.*\n|\/\*[\s\S]*?\*\/)*(["'])use strict\1/;
+// "use strict" counts only among the strings a script opens with.
+const gap = String.raw`(?:\s|//.*\n|/\*(?:[^*]|\*(?!/))*\*/)*`;
+const strict = new RegExp(String.raw`^${gap}(?:(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')${gap}(?:;${gap})?)*?(["'])use strict\1`);
 
 /** The same page, able to run `first`, then its own scripts, and nothing else.
  * Scripts and handlers that the app writes into the page later don't run. */

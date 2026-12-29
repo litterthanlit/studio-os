@@ -180,7 +180,7 @@ async function ordinary(browser: Browser, host: string, runtime: string) {
   assert(await start(page, `<!doctype html>${runtime}<html class="dark" onclick="root=event.type"><head><link rel="icon" href="data:,"><style>b{color:rgb(1, 2, 3)}</style>
     ${script("var e=5,errors=[];addEventListener('error',e=>errors.push(e.message))")}
     <script type="application/json" id="data">{"a":"<b>"}</script><script type="x-shader/x-vertex" id="shader">void main(){}</script>
-    ${script("// A comment\n'use strict';\nvar strict=(function(){return this===undefined})();let count=1;function add(){count++}")}
+    ${script("/* A * comment */// and\n\"another; directive\"\n'use strict';\nvar strict=(function(){return this===undefined})();let count=1;function add(){count++}")}
     ${script("sloppy=(function(){return this===window})();add();")}</head>
     <body data-a="1 &amp; 2" onload="add();document.body.dataset.loaded=event.type+(this===window)">
     <canvas onpointerdown="this.dataset.hit=event.type;add()"></canvas><svg><script>add(1 &lt; 2)</script></svg><b></b>

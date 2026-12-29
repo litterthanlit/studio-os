@@ -30,6 +30,12 @@ function SignIn() {
   return <a href={"/auth/login?next=" + encodeURIComponent("/cloud/editor" + window.location.search)}>Sign in again</a>;
 }
 
+function OmittedFiles({ paths }: { paths: string[] }) {
+  return <ul className={styles.files} aria-label="Files left out of the sandbox" tabIndex={0}>
+    {paths.map(path => <li key={path}><bdi>{path}</bdi></li>)}
+  </ul>;
+}
+
 function Design({ ownerId, projectId, designId, post, note, initial }: Props & {
   ownerId: string; designId: string; note?: string; initial: RefObject<object | undefined>;
 }) {
@@ -39,6 +45,7 @@ function Design({ ownerId, projectId, designId, post, note, initial }: Props & {
   const [attempt, retry] = useState(0);
   const [problem, report] = useState("");
   const [warning, warn] = useState<DraftWarning>();
+  const [omitted, exclude] = useState<string[]>([]);
   const [saving, wait] = useState(false);
   useEffect(() => {
     let closed = false;
@@ -46,6 +53,7 @@ function Design({ ownerId, projectId, designId, post, note, initial }: Props & {
       try {
         const reply = await post({ ...args, projectId, designId, action });
         if (!closed && action === "sync") report("");
+        if (!closed && "omitted" in reply && Array.isArray(reply.omitted)) exclude(reply.omitted);
         return reply;
       } catch (e) {
         if (!closed && (action === "sync" || reason(e) === signIn)) report(reason(e));
@@ -101,6 +109,13 @@ function Design({ ownerId, projectId, designId, post, note, initial }: Props & {
       {warning && <div>{warning.message}
         {warning.pending && <details><summary>Unsaved values</summary><pre>{warning.pending}</pre></details>}
       </div>}
+    </div>}
+    {!!omitted.length && !problem && !warning && <div className={styles.warning} role="status">
+      <details>
+        <summary>Left out of the sandbox ({omitted.length})</summary>
+        <OmittedFiles paths={omitted} />
+        <button onClick={() => exclude([])}>Dismiss</button>
+      </details>
     </div>}
   </div>;
 }
@@ -200,6 +215,11 @@ function Chooser({ projectId, post, params, onBuilt }: Props & { params: URLSear
             </button>)}
           </div>}
         {catalog.more && <p>Showing the first 60. Search to narrow the list.</p>}
+        {!!catalog.omitted?.length && <div className={styles.omitted}>
+          <strong>Left out of the sandbox</strong>
+          <p>These files may contain credentials. Check the rest of the app for secrets before running it.</p>
+          <OmittedFiles paths={catalog.omitted} />
+        </div>}
         {selected?.problem && <p role="alert">{selected.problem}</p>}
         {selected && !selected.problem && <form key={selected.pin} className={styles.chosen} onSubmit={event => { event.preventDefault(); void run(event.currentTarget); }}>
           <Values props={selected.props} given={givenTo(selected)} disabled={!!busy} />

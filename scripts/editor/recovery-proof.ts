@@ -41,6 +41,8 @@ async function journey(browser: Browser) {
   const files = {
     "package.json": fixture("package.json"), "package-lock.json": fixture("package-lock.json"),
     "index.html": fixture("index.html"), [file]: Buffer.from(source),
+    "config/secrets.json": Buffer.from("fixture-secret-bytes"),
+    "public/renamed.json": Buffer.from(JSON.stringify({ type: "service_account", private_key: "fixture-secret-bytes" })),
   };
   let tip = commit, builds = 0, keeps = 0, saves = 0;
   let moveDuringBuild = false, lostKeep = false, lostSave = false, failedPage = false;
@@ -48,8 +50,13 @@ async function journey(browser: Browser) {
   const failures = ["Install failed. Check the app’s npm lockfile.", "The sandbox timed out."];
   let hold: Promise<void> | undefined;
   const services: WorkshopServices = {
-    store, origin, role: "owner", head: async () => tip, source: async () => files,
+    store, origin, role: "owner", head: async () => tip,
+    async source(link, omitted) {
+      if (link.baseSha === next) omitted?.push("new/service-account.json");
+      return files;
+    },
     async build(input) {
+      assert(!input.files["config/secrets.json"] && !input.files["public/renamed.json"]);
       const problem = failures.shift();
       if (problem) throw new CloudError(problem, 503);
       builds++;
@@ -83,6 +90,7 @@ async function journey(browser: Browser) {
     if (action === "keep") keeps++;
     try {
       const json = await hostedSession(services, body);
+      assert(!JSON.stringify(json).includes("fixture-secret-bytes"));
       if (body.action === "sync" && body.steps?.length) {
         saves++;
         if (lostSave) { lostSave = false; return route.abort(); }
@@ -107,6 +115,10 @@ async function journey(browser: Browser) {
   try {
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file }));
     await button("Retry search").click();
+    const omitted = page.getByRole("list", { name: "Files left out of the sandbox" });
+    await omitted.waitFor();
+    assert.deepEqual(await omitted.getByRole("listitem").allTextContents(), ["config/secrets.json", "public/renamed.json"]);
+    console.log("PASS owner sees the omitted paths before running, without their contents");
     const caption = page.locator('[name="value:caption"]');
     await caption.fill("Private fixture value");
     await button("Run & share in Studio").click();
@@ -248,6 +260,10 @@ async function journey(browser: Browser) {
     await button("Open it again").click();
     await page.frameLocator(".object iframe").getByText("New copy").waitFor({ timeout: 100_000 });
     await expectSize(title, 39);
+    await page.getByText("Left out of the sandbox (3)").click();
+    assert.deepEqual(await omitted.getByRole("listitem").allTextContents(),
+      ["config/secrets.json", "new/service-account.json", "public/renamed.json"]);
+    await button("Dismiss").click();
     await button("Keep").click();
     await button("Copy the patch").waitFor({ timeout: 100_000 });
     assert.match((await store.draft(design))!.change.diff, /fontSize.*39/);

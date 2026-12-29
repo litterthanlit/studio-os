@@ -24,6 +24,9 @@ const input: EditorBuildInput = {
     "apps/tea/.env": Buffer.from("SECRET"),
     "apps/tea/.npmrc": Buffer.from("SECRET"),
     "apps/tea/.aws/credentials": Buffer.from("SECRET"),
+    "apps/tea/SeCrEtS.production.JSON": Buffer.from("SECRET"),
+    "apps/tea/service-account-key.json": Buffer.from("SECRET"),
+    "apps/tea/public/data": Buffer.from('{"type":"service_account","private_key":"omitted-fixture-bytes"}'),
     ...Object.fromEntries(["id_rsa", "id_ecdsa", "keys/AuthKey.p8", "upload.jks", "server.pfx"].map(path => [rootPath + "/" + path, Buffer.from("SECRET")])),
     "other/Checkout.jsx": Buffer.from("SECRET"),
   },
@@ -64,6 +67,8 @@ async function proof() {
         async writeFiles(files: { path: string; content: Buffer }[]) {
           for (const { path, content } of files) {
             assert(!content.equals(Buffer.from("SECRET")));
+            assert(!content.includes("omitted-fixture-bytes"));
+            assert.doesNotMatch(path, /secrets\.production|service-account-key|public\/data$/i);
             if (this.networkPolicy !== "deny-all") {
               assert(path.endsWith("package.json") || path.endsWith("package-lock.json"));
               assert(!JSON.parse(content.toString()).scripts);

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { applyEdits, digest, editable } from "@/lib/cloud/edits";
-import { prepareEditor } from "@/lib/cloud/runner/editor-plan";
+import { editorInput } from "@/lib/cloud/runner/editor-plan";
 import { validPath } from "@/lib/cloud/runner/plan";
 import type { CloudLink } from "@/lib/cloud/store";
 import type { RenderInput } from "@/lib/cloud/types";
@@ -36,7 +36,7 @@ export type Catalog = {
   repo: string; root: string; commit: string; candidates: Candidate[];
   /** The app's own scripts, which run before the build. */
   prepare: string[];
-  install: string; workspaces: string[]; next: boolean; more: boolean;
+  install: string; workspaces: string[]; omitted: string[]; next: boolean; more: boolean;
 };
 
 type Files = RenderInput["files"];
@@ -44,7 +44,7 @@ export type WorkshopServices = {
   store: CloudDesignStore;
   origin: string;
   role: "owner" | "agent";
-  source(link: CloudLink): Promise<Files>;
+  source(link: CloudLink, omitted?: string[]): Promise<Files>;
   head(link: CloudLink): Promise<string>;
   build(input: { files: Files; rootPath: string; repo: string; commit: string; wanted: Drawing; signal?: AbortSignal }): Promise<Built>;
   signal?: AbortSignal;
@@ -61,11 +61,18 @@ function targets(file: string, name: string, words: string) {
   return words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).every(word => text.includes(word));
 }
 
+// GitHub returns a filtered snapshot and the owner-only list of skipped paths.
+// Enforce the same boundary for an adapter that supplies a raw checkout.
+async function ownerSource(services: WorkshopServices, link: CloudLink) {
+  const omitted: string[] = [];
+  const files = await services.source(link, omitted);
+  return editorInput(files, link.rootPath, omitted);
+}
+
 // The owner alone can enumerate a private repo. Search is static. No npm, Vite,
 // sandbox or source transfer to a connected chat happens at this point.
-function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): Catalog {
+function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, words: string, exact?: Entry): Catalog {
   const { rootPath: root, repoKey: repo, baseSha: commit } = link;
-  const plan = prepareEditor(files, root);
   const { prefix, sources } = plan;
   const candidates: Omit<Candidate, "props">[] = [];
   for (const [path, bytes] of Object.entries(sources)) {
@@ -90,7 +97,7 @@ function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): C
     return { ...it, props, ...(plan.framework === "next" && issue ? { problem: issues[issue] } : {}) };
   });
   return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install,
-    prepare: plan.generators, workspaces: plan.workspaces, next: plan.framework === "next" };
+    prepare: plan.generators, workspaces: plan.workspaces, omitted: plan.omitted, next: plan.framework === "next" };
 }
 
 async function current({ head, signal }: WorkshopServices, link: CloudLink) {
@@ -154,21 +161,21 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   if (doc.source.commit !== link.baseSha || doc.source.root !== link.rootPath || doc.source.repo !== link.repoKey)
     return { kept: { ok: false, why: "The project moved to newer code since you opened this. Your edits are saved. Open it again to put them on the new code." } };
   // Start with untouched GitHub bytes, never a diff or file supplied by the panel.
-  const files = await services.source(link);
+  const { files, plan: { omitted } } = await ownerSource(services, link);
   const change = changeFor(doc, files, lost);
   if (!change.ok) return { kept: change };
   if (!change.edits.length) return { kept: { ok: false, why: "No editable source changes to keep yet." } };
   const draft = await store.draft(designId);
   if (draft && draft.revision === revision && draft.change.id === change.id) {
     await current(services, link);
-    return { kept: draft.change, ...await ownerPage(store, designId, draft.page) };
+    return { kept: draft.change, omitted, ...await ownerPage(store, designId, draft.page) };
   }
   const paths = Object.keys(doc.source.files).map(file => pathIn(link.rootPath, file));
   const after = applyEdits(files, { rootPath: link.rootPath, paths }, change.edits);
   const { html } = await build(services, link, after, drawing(doc));
   // A concurrent edit or relink while Vite ran invalidates the save atomically.
   const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html }, true);
-  return { kept, page, text, next };
+  return { kept, page, text, next, omitted };
 }
 
 export async function hostedSession(services: WorkshopServices, input: Input) {
@@ -180,9 +187,9 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
     if (input.action === "keep") return keep(services, input);
     const link = await store.link();
-    const files = await services.source(link);
-    if (input.action === "catalog") return catalog(files, link, input.words);
-    const [selected] = catalog(files, link, "", input.entry).candidates;
+    const { files, plan } = await ownerSource(services, link);
+    if (input.action === "catalog") return catalog(plan, link, input.words);
+    const [selected] = catalog(plan, link, "", input.entry).candidates;
     if (!selected || selected.pin !== input.pin) throw new DesignError("The component changed. Choose it again.", 409);
     if (selected.problem) throw new DesignError(selected.problem, 422);
     // The same component keeps the work already done on it, as it does on a computer.
@@ -206,10 +213,11 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       const record = await store.read(input.designId);
       if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
       const link = await store.link();
-      const built = await build(services, link, await services.source(link), drawing(component.parse(record.doc)));
+      const { files, plan: { omitted } } = await ownerSource(services, link);
+      const built = await build(services, link, files, drawing(component.parse(record.doc)));
       const { note, initial } = await reopen(services, input.designId, link, built);
       if (!initial) throw new DesignError(note, 409);
-      return initial;
+      return { ...initial, omitted };
     }
     if (role === "owner" && !input.page && !input.at) return ownerPage(store, input.designId);
     return store.page(input.designId, input.page, input.at);

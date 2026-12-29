@@ -163,6 +163,20 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
         await checkSize(px);
         await components.click();
       }
+      // Two tabs can save the same component within the same displayed second.
+      await recent.nth(1).waitFor();
+      await intercept(async route => {
+        if (route.request().postDataJSON().action !== "recent") return route.fallback();
+        const response = await route.fetch();
+        const data = await response.json();
+        data.recent[1].updatedAt = data.recent[0].updatedAt;
+        await route.fulfill({ response, json: data });
+      }, async () => {
+        await page.reload();
+        await recent.nth(1).waitFor();
+        const labels = await recent.allInnerTexts();
+        assert.notEqual(labels[0], labels[1], "Distinguish designs with identical edit times");
+      });
     },
 
     async "expired token on the first sync after waking refreshes without a sign-in prompt"() {

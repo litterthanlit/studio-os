@@ -98,22 +98,27 @@ function RecentList({ projectId, post, words, catalog }: Pick<Props, "projectId"
   </p>;
   if (!items) return <p role="status">Looking for saved work…</p>;
   const matches = items.map(item => ({
-    ...item, label: catalog?.candidates.find(c => c.file === item.file && c.name === item.name)?.label,
+    ...item, edited: new Date(item.updatedAt).toLocaleString(),
+    label: catalog?.candidates.find(c => c.file === item.file && c.name === item.name)?.label,
   })).filter(item => targets(item, words));
   if (!matches.length) return null;
   return <section aria-labelledby="recent-title">
     <h2 id="recent-title">Recent</h2>
     <ul className={styles.list}>
       {matches.map(item => {
-        const multiple = matches.some(other => other !== item && other.file === item.file && other.name === item.name);
-        const edited = new Date(item.updatedAt);
+        const designs = matches.filter(other => other.file === item.file && other.name === item.name);
+        const tied = designs.filter(other => other.edited === item.edited);
+        const iso = new Date(item.updatedAt).toISOString();
         return <li key={item.designId}>
           <a className={styles.row} href={editorPath(projectId, { designId: item.designId })}>
             <History size={16} aria-hidden />
             <span>{title(item)}<small>{item.file}</small>
-              {multiple && <small>Edited <time dateTime={edited.toISOString()}>{edited.toLocaleString()}</time></small>}
+              {designs.length > 1 && <small>Edited <time dateTime={iso}>{item.edited}</time></small>}
             </span>
-            <span className={styles.reopen}>Reopen{!multiple && <small>{relativeProjectTime(edited.toISOString())}</small>}</span>
+            <span className={styles.reopen}>Reopen
+              {designs.length === 1 && <small>{relativeProjectTime(iso)}</small>}
+              {tied.length > 1 && <small>{tied.indexOf(item) + 1} of {tied.length}</small>}
+            </span>
           </a>
         </li>;
       })}

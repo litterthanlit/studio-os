@@ -175,6 +175,26 @@ jobs:
           # may compete for the machine while it runs.
           npm run proof:all -- --strict proof:html-import
 
+  editor-browsers:
+    needs: verify
+    if: needs.verify.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps ${{ matrix.engine }}
+      - name: Edit, recover and Keep in the hosted owner fixture
+        run: npm run test:editor:recovery -- ${{ matrix.engine }}
+
   cloud:
     needs: verify
     if: needs.verify.outputs.mode == 'full'

@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { Browser, FrameLocator, Page } from "playwright";
+import { ownerRequest } from "../../app/cloud/editor/request";
 import { hostedRequest, hostedSession, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { openComponent } from "../../lib/editor/source/open";
@@ -85,8 +86,21 @@ async function chat(browser: Browser) {
   finally { await it.context.close(); await client.close(); }
 }
 
+/** A sandbox takes far longer than a save. The browser has to wait for it. */
+async function patience() {
+  const { fetch: realFetch, setTimeout: realTimer } = globalThis;
+  const waits: number[] = [];
+  globalThis.fetch = async () => new Response("{}");
+  globalThis.setTimeout = ((run: () => void, ms: number) => (waits.push(ms), realTimer(run, ms))) as typeof setTimeout;
+  try { for (const action of ["draw", "build", "sync"]) await ownerRequest({ action }, "token"); }
+  finally { Object.assign(globalThis, { fetch: realFetch, setTimeout: realTimer }); }
+  assert.equal(waits[0], waits[1], "Drawing other places gets as long as a build");
+  assert.ok(waits[2] < waits[0]);
+}
+
 const screens = ["Checkout", "Profile", "Orders", "Help", "Gifts", "Offers"];
 async function hosted(browser: Browser) {
+  await patience();
   const commit = "a".repeat(40), origin = "https://studio.invalid", root = "web";
   const { db, auth, project, projectId } = await testStore(commit, "test/shop", root);
   const ownerId = await db.run(async (ctx) => (await ctx.db.get(projectId))!.ownerId);
@@ -116,7 +130,7 @@ async function hosted(browser: Browser) {
   };
   const send = (body: object, role: "owner" | "agent" = "owner") => hostedSession({ ...services, role, store: role === "owner" ? owner : agent }, hostedRequest.parse({ projectId, ...body }));
   const { html, js } = ownerPage();
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: evidence ? 2 : 1 });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: evidence ? 2 : 1, reducedMotion: "reduce" });
   page.setDefaultTimeout(20_000);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));

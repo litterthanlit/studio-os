@@ -68,8 +68,11 @@ export function start(hosted = false, fontFallback = false) {
     }));
     if (content || [...document.querySelectorAll("[" + PART + "],[" + USE + "]")].some(visible)) {
       emptySince = 0;
-      notice?.remove();
-      notice = undefined;
+      if (notice) {
+        notice.remove();
+        notice = undefined;
+        say({ type: "problem", message: "" });
+      }
       if (!height || height === window.innerHeight) return window.innerHeight;
       // The root's box excludes the spacing supplied by a global body rule.
       // Using body.scrollHeight here would pin the artboard at its old height
@@ -86,7 +89,10 @@ export function start(hosted = false, fontFallback = false) {
       notice.style.cssText = "display:block;position:fixed;inset:0 0 auto;z-index:2147483647;margin:0;padding:24px;color:#262626;background:white;font:16px/1.5 system-ui";
       document.body.append(notice);
     }
-    if (notice.textContent !== (stopped ? failed : empty)) notice.textContent = stopped ? failed : empty;
+    if (notice.textContent !== (stopped ? failed : empty)) {
+      notice.textContent = stopped ? failed : empty;
+      say({ type: "problem", message: notice.textContent });
+    }
     return Math.ceil(notice.getBoundingClientRect().height);
   }
 
@@ -169,7 +175,11 @@ export function start(hosted = false, fontFallback = false) {
   const every = (part: string) => [...document.querySelectorAll<HTMLElement>(selector(part))];
 
   /** React remembers which use drew an element, also when the element itself doesn't say. */
+  let grown = true;
   function lend() {
+    // Only after the page itself changed. An edit adds no elements, and this reads all of them.
+    if (!grown) return;
+    grown = false;
     type Fiber = { type: unknown; memoizedProps?: Record<string, unknown> | null; return?: Fiber | null };
     const home = (id: string) => id.split(".").slice(0, -2).join(".");
     for (const e of document.querySelectorAll(`[${PART}]:not([${USE}],[${LENT}])`)) {
@@ -185,16 +195,31 @@ export function start(hosted = false, fontFallback = false) {
     }
   }
 
+  let previous: { target: string; body: string }[] = [];
   function draw() {
-    const rule = (at: string, css: Record<string, string>, more = "") => `${at}{${Object.entries(css).map(([k, v]) => `${k}:${v}!important`).join(";")}${more}}`;
+    const rule = (target: string, css: Record<string, string>, more = "") => ({
+      target, body: Object.entries(css).map(([k, v]) => `${k}:${v}!important`).join(";") + more,
+    });
     // Where a component is used says more than how it is made, so those rules come last.
-    const order = [...shown].sort((a, b) => Number(!!document.querySelector(`[${USE}=${quote(a.part)}]`)) - Number(!!document.querySelector(`[${USE}=${quote(b.part)}]`)));
+    const uses = shown.length > 1 ? new Set([...document.querySelectorAll(`[${USE}]`)].map(el => el.getAttribute(USE))) : null;
+    const order = uses ? [...shown].sort((a, b) => Number(uses.has(a.part)) - Number(uses.has(b.part))) : shown;
     const rules = order.flatMap(({ part, css, states }) => [
       rule(selector(part), css, live ? ";transition:none!important" : ""),
       ...states.map(([state, own]) => rule(`${selector(part)}:is(${PSEUDO[state]},[${FORCE}~="${state}"])`, own)),
     ]);
-    // An important rule in the first layer of the page beats every other one, the app's own important ones included.
-    sheet.textContent = `@layer studio{${rules.join("\n")}}`;
+    // Replacing a layer invalidates layout across the entire page. For a scrub,
+    // change only the affected declarations, preserving priority, order and copies.
+    const layer = (sheet.sheet?.cssRules[0] as CSSGroupingRule | undefined)?.cssRules;
+    if (layer && layer.length === rules.length && rules.every(({ target }, i) =>
+      previous[i]?.target === target && layer[i] instanceof CSSStyleRule)) {
+      rules.forEach(({ body }, i) => {
+        if (previous[i].body !== body) (layer[i] as CSSStyleRule).style.cssText = body;
+      });
+    } else {
+      // An important rule in the first layer beats the app's own important ones.
+      sheet.textContent = `@layer studio{${rules.map(({ target, body }) => `${target}{${body}}`).join("\n")}}`;
+    }
+    previous = rules;
     write();
   }
 
@@ -202,14 +227,19 @@ export function start(hosted = false, fontFallback = false) {
 
   const originals = new Map<Text, string>();
   const watch = new MutationObserver(() => {
+    grown = true;
     write();
     look();
   });
   function write() {
+    if (watch.takeRecords().length) grown = true;
     lend();
     const wanted = new Map(shown.flatMap((s) => (s.text === undefined ? [] : every(s.part).flatMap((e) => (words(e) ? [[words(e)!, s.text!] as const] : [])))));
     watch.disconnect();
-    for (const [node, was] of originals) if (!wanted.has(node)) (node.data = was), originals.delete(node);
+    for (const [node, was] of originals) if (!wanted.has(node)) {
+      node.data = was;
+      originals.delete(node);
+    }
     for (const [node, text] of wanted) {
       if (!originals.has(node)) originals.set(node, node.data);
       if (node.data !== text) node.data = text;
@@ -336,7 +366,11 @@ export function start(hosted = false, fontFallback = false) {
     // The app's page is often as tall as its window. What it drew says how tall this one has to be.
     const drawn = document.getElementById("root") ?? document.body;
     const now = { type: "size" as const, width: root.scrollWidth, height: heightOf(drawn) };
-    if (JSON.stringify(now) !== size) (size = JSON.stringify(now)), say(now);
+    const dimensions = JSON.stringify(now);
+    if (dimensions !== size) {
+      size = dimensions;
+      say(now);
+    }
     if (!selected) return;
     const copies = every(selected.part);
     const element = copies[Math.min(selected.copy, copies.length - 1)];
@@ -344,7 +378,10 @@ export function start(hosted = false, fontFallback = false) {
       ? { type: "selected", part: selected.part, copy: copies.indexOf(element), boxes: copies.map(boxOf), look: measure(element), text: words(element)?.data.trim() ?? "", drives: drives(element) }
       : { type: "gone", part: selected.part };
     const text = JSON.stringify(message);
-    if (text !== last) (last = text), say(message);
+    if (text !== last) {
+      last = text;
+      say(message);
+    }
   }
   // An app moves things in ways no event tells of, so the selected part is looked at in every frame. Nothing is sent unless it moved.
   const follow = () => {
@@ -367,7 +404,8 @@ export function start(hosted = false, fontFallback = false) {
     if (message.type === "show") {
       ({ shown, live, seq } = message);
       draw();
-      look();
+      // During a gesture follow() already measures once at the next animation frame.
+      if (!live) look();
       const drawn = seq;
       requestAnimationFrame(() => say({ type: "drawn", seq: drawn }));
     } else if (message.type === "at") say({ type: "at", seq: message.seq, path: at(message.x, message.y) });

@@ -3,8 +3,10 @@ import { readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { Sandbox, Session } from "@vercel/sandbox";
 import { z } from "zod";
+import { issues } from "../../editor/source/issues";
 import { CloudError, editable } from "../edits";
-import { KEY_FILE } from "@/lib/repo/repo-file-filter";
+import { likelySecretPath, privateCloudPath } from "@/lib/repo/repo-file-filter";
+import { likelySecretContent } from "../secret-files";
 import { maxCloudFrameBytes as maxFrame } from "../frame-parts";
 import { seekableCanvas } from "../instrument";
 import type { CloudFrame, CloudOption, EditRun, RenderInput } from "../types";
@@ -118,24 +120,15 @@ async function toolchain() {
   ];
 }
 
-function sourceFiles(input: RenderInput, prefix: string, styles: string[]) {
+function sourceFiles(input: RenderInput, prefix: string, styles: string[], editor = false) {
   const items = [];
   let size = 0;
   for (const [path, content] of Object.entries(input.files)) {
     if (!path.startsWith(prefix) && !styles.includes(path)) continue;
     const name = path;
     if (!validPath(name)) throw new CloudError("Invalid source path.");
-    if (
-      KEY_FILE.test(name) ||
-      name
-        .split("/")
-        .some((part) =>
-          /^(?:node_modules|\.git|\.next|\.env.*|\.npmrc|\.netrc|\.ssh|\.vercel)$/i.test(
-            part,
-          ),
-        )
-    )
-      continue;
+    if (/(?:^|\/)(?:node_modules|\.git|\.next|\.vercel)(?:\/|$)/i.test(name)) continue;
+    if (editor ? likelySecretPath(name) || likelySecretContent(name, content) : privateCloudPath(name)) continue;
     size += content.byteLength;
     if (items.length >= 5000 || size > 32_000_000 || content.byteLength > 4_000_000) {
       throw new CloudError("Choose a smaller app root for this preview.");
@@ -185,7 +178,7 @@ export async function runIsolated(
   ] : runtime.kind === "scene" ? [
     ...sourceFiles({ ...input, files: Object.fromEntries(runtime.scene.paths.map(p => [p, input.files[p]])) }, prefix, []),
     upload(runtime.scene.entry.path, runtime.scene.entry.content),
-  ] : runtime.kind === "component" ? sourceFiles({ ...input, files: runtime.sources }, "", [])
+  ] : runtime.kind === "component" ? sourceFiles({ ...input, files: runtime.sources }, "", [], true)
     : sourceFiles(input, prefix, [...runtime.styles, ...runtime.modules]);
   const generators = runtime.kind === "app" || runtime.kind === "component" ? runtime.generators : [];
   const app = input.rootPath ? project + "/" + input.rootPath : project;
@@ -296,8 +289,6 @@ export async function runIsolated(
         await session.writeFiles(await Promise.all(["package.json", "package-lock.json"].map(async name => ({
           path: tools + "/" + name, content: await readFile(join(base, name)),
         }))), { signal });
-        await run("npm", installArgs, tools);
-        await run("chmod", ["-R", "go-w,a+rX", tools]);
       } else if (!editor) {
         const trusted: { path: string; content: Buffer; mode?: number }[] = await toolchain();
         if (editing) trusted.push({
@@ -330,8 +321,18 @@ export async function runIsolated(
         );
       }
       await run("chown", ["-R", "studioapp", project], home, true);
-      if (runtime.kind !== "static")
-        await asApp(["npm", ...installArgs], false, runtime.kind === "component" && runtime.workspaces.length ? project : app);
+      if (runtime.kind !== "static") {
+        const install = () => asApp(["npm", ...installArgs], false, runtime.kind === "component" && runtime.workspaces.length ? project : app);
+        if (nextComponent) {
+          // Separate accounts, directories and lockfiles. Both jobs must finish
+          // before we revoke registry access, upload any source or stop the VM.
+          const [builder, client] = await Promise.allSettled([run("npm", installArgs, tools), install()]);
+          if (client.status === "rejected") throw client.reason;
+          reason = "Unable to install the offline component builder.";
+          if (builder.status === "rejected") throw builder.reason;
+          await run("chmod", ["-R", "go-w,a+rX", tools]);
+        } else await install();
+      }
       reason = "Could not confirm private sandbox isolation.";
       await session.update({ networkPolicy: "deny-all" }, { signal });
       if (session.networkPolicy !== "deny-all" || session.routes.length) throw new Error();
@@ -348,7 +349,7 @@ export async function runIsolated(
         if (!editor) throw new Error();
         // The build runs as studioapp. Give it one writable
         // result file in a directory it cannot modify or swap out for a symlink.
-        reason = "Could not build this component. Check its imports and required props.";
+        reason = issues.build;
         const bundle = (nextComponent ? tools : home) + "/editor-runner.mjs";
         const target = home + "/component.json";
         const result = home + "/result.json";
@@ -454,6 +455,8 @@ export async function runIsolated(
   } catch (error) {
     if (error instanceof CloudError) throw error;
     // Provider errors can contain commands, source text or confidential metadata.
+    if (editor && (timeout.aborted || (error instanceof Error && error.name === "TimeoutError")))
+      throw new CloudError("The sandbox timed out. Try building the component again.", 504);
     throw new CloudError(signal.aborted ? "Private preview expired or was cancelled." : reason, 503);
   } finally {
     if (vm && !retain) {

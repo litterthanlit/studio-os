@@ -223,6 +223,11 @@ function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const next = safeRedirectPath(searchParams.get("next"));
+  function finishSignIn() {
+    // The component editor's frame policy applies to a full document load.
+    if (next.startsWith("/cloud/editor?")) window.location.replace(next);
+    else router.replace(next);
+  }
   const { signIn } = useAuthActions();
   const [availableProviders, setAvailableProviders] =
     React.useState<ConfiguredAuthProviders | null>(null);
@@ -290,7 +295,7 @@ function LoginContent() {
       formData.set("flow", flow);
       const result = await signIn("password", formData);
       if (result.signingIn) {
-        router.replace(next);
+        finishSignIn();
         return;
       }
       setState("idle");
@@ -307,7 +312,7 @@ function LoginContent() {
     try {
       const result = await signIn("anonymous");
       if (result.signingIn) {
-        router.replace(next);
+        finishSignIn();
         return;
       }
       setState("idle");

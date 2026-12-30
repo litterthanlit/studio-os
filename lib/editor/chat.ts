@@ -23,9 +23,16 @@ export type ChatDocument<Doc> = {
   property(path: string[]): string[];
 };
 export type ChatStatus = "saved" | "saving" | "offline";
+export type ChatDraft<Doc> = {
+  restore(doc: Doc): Doc;
+  save(base: Doc, current: Doc): void;
+};
 export type ChatHost<Doc> = EditorHost<Doc> & {
   /** What is on screen. Cards outside the editor use it. */
   current(): Doc | undefined;
+  /** Remember a live value in memory only, in case the tab closes before release. */
+  preview(doc?: Doc): void;
+  retry(): Promise<void>;
   onStatus(listen: (status: ChatStatus) => void): () => void;
   /** Saves this and gives the revision it is saved in. Throws when it can't be saved now. */
   settle(doc: Doc): Promise<number>;
@@ -43,14 +50,17 @@ const ANSWER = 1_500, EDITING = 4_000, IDLE = 15_000;
 const same = (a: unknown, b: unknown) => !diff(a as Json, b as Json).length;
 
 export function chatHost<Doc>(
-  { link, document: kind, start, dark }: {
+  { link, document: kind, start, dark, draft }: {
     link: ChatLink; document: ChatDocument<Doc>; start?: { doc: Doc; revision: number }; dark?: () => boolean;
+    draft?: ChatDraft<Doc>;
   },
 ): ChatHost<Doc> {
   // `base` is the last version the server and this panel agreed on. `mine` is on screen.
   let revision = start?.revision ?? 0;
   let base = start && kind.strip(start.doc);
   let mine = start && kind.fill(start.doc);
+  let live: Doc | undefined;
+  let deferredSave = false;
   let selection: EditorSelection | null = null;
   let selectionSent = true;
   let held: EditorRemote<Doc> | undefined;
@@ -64,7 +74,9 @@ export function chatHost<Doc>(
   let asked = Date.now();
   let failures = 0;
   let closed = false;
-  let pressed = false;
+  const pointers = new Set<number>();
+  let resume: (() => void) | undefined;
+  let deferredTell = false;
   let status: ChatStatus = "saved";
   let seen = new Set(base ? kind.changes(base) : []);
   const remotes = new Set<(update: EditorRemote<Doc>) => void>();
@@ -76,10 +88,17 @@ export function chatHost<Doc>(
   };
   const steps = () => (base && mine ? diff(base as Json, kind.strip(mine) as Json) : []);
   const pending = () => !selectionSent || steps().length > 0;
+  function backup(leaving = false) {
+    if (!draft || !base || !mine || closed) return;
+    if (!leaving && pointers.size) { deferredSave = true; return; }
+    deferredSave = false;
+    draft.save(base, kind.strip(leaving && live ? live : mine));
+  }
+  const leavePage = () => backup(true);
 
   function plan(delay?: number) {
     clearTimeout(timer);
-    if (closed || held || pressed) return;
+    if (closed || held || pointers.size) return;
     const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
     if (hidden && !pending()) return;
     const wait = failures ? Math.min(30_000, 1_000 * 2 ** failures) : Date.now() - asked < 120_000 ? ANSWER : Date.now() - awake < 600_000 ? EDITING : IDLE;
@@ -87,7 +106,7 @@ export function chatHost<Doc>(
   }
 
   function sync(): Promise<void> {
-    if (closed || held) return Promise.resolve();
+    if (closed || held || pointers.size) return Promise.resolve();
     return (running ??= round().finally(() => { running = undefined; plan(pending() ? 0 : undefined); }));
   }
 
@@ -102,19 +121,22 @@ export function chatHost<Doc>(
     try {
       reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...pick });
     } catch {
-      if (from !== starts) return;
+      if (closed || from !== starts) return;
       if (pick) selectionSent = false;
       failures = Math.min(failures + 1, 5);
       // One dropped request is normal. Say so only when work is waiting or it happens again.
       if (change.length || failures > 1) setStatus("offline");
       return;
     }
+    // A reply already in flight can contain agent edits. Applying one calls
+    // finish() in the editor, so wait for the local gesture to finish first.
+    if (pointers.size && !closed) await new Promise<void>(done => { resume = done; });
+    if (closed || from !== starts) return;
     failures = 0;
-    // This answers for a document that is no longer the one on screen.
-    if (from !== starts) return;
     if (reply.doc === undefined || (sent && same(reply.doc, sent))) {
       revision = reply.revision;
       base = sent;
+      if (change.length) backup();
       if (!steps().length) setStatus("saved");
       if (change.length || pick) tell();
       return;
@@ -158,6 +180,7 @@ export function chatHost<Doc>(
     clearTimeout(telling);
     telling = setTimeout(() => {
       if (!base || closed) return;
+      if (pointers.size) { deferredTell = true; return; }
       const all = kind.changes(base);
       const fresh = all.filter((line) => !seen.has(line));
       const text = [
@@ -177,19 +200,32 @@ export function chatHost<Doc>(
   const onVisible = () => { if (document.visibilityState === "visible") { awake = asked = Date.now(); plan(0); } };
   const wake = () => { const away = Date.now() - awake; awake = Date.now(); if (away > 600_000) plan(0); };
   // Nothing is sent or received while a finger or button is down.
-  const press = () => { wake(); pressed = true; clearTimeout(timer); };
-  const lift = () => { if (pressed) { pressed = false; plan(pending() ? 0 : undefined); } };
-  const hover = (event: PointerEvent) => { if (!event.buttons) lift(); };
+  const press = (event: PointerEvent) => { pointers.add(event.pointerId); wake(); clearTimeout(timer); };
+  const lift = (event?: PointerEvent) => {
+    if (!pointers.size) return;
+    if (event) pointers.delete(event.pointerId);
+    else pointers.clear();
+    if (pointers.size) return;
+    // Run after pointerup and lostpointercapture have committed the final value.
+    if (resume) setTimeout(() => {
+      if (!pointers.size) { resume?.(); resume = undefined; }
+    }, 0);
+    if (deferredTell) { deferredTell = false; tell(); }
+    if (deferredSave) setTimeout(() => { if (deferredSave) backup(); }, 0);
+    plan(pending() ? 0 : undefined);
+  };
+  const hover = (event: PointerEvent) => { if (!event.buttons) lift(event); };
   // Focus leaving the panel usually means someone is writing to their agent.
   const leave = () => { lift(); awake = asked = Date.now(); plan(); };
   const events: [string, (event: never) => void][] = [
     ["pointerdown", press], ["pointerup", lift], ["pointercancel", lift], ["pointermove", hover], ["blur", leave], ["focus", wake],
   ];
   if (typeof document !== "undefined") {
+    if (draft) window.addEventListener("pagehide", leavePage);
     document.addEventListener("visibilitychange", onVisible);
     for (const [name, on] of events) window.addEventListener(name, on as EventListener, true);
   }
-  plan();
+  if (start) plan();
 
   return {
     kind: "chat",
@@ -202,9 +238,16 @@ export function chatHost<Doc>(
       return { doc: mine, revision, dark: dark?.() ?? false };
     },
     current: () => mine,
+    preview(doc) { live = doc; },
+    retry: sync,
     commit(doc) {
+      live = undefined;
       mine = doc;
-      if (!steps().length) return;
+      backup();
+      if (!steps().length) {
+        if (!running && !failures) setStatus("saved");
+        return;
+      }
       awake = Date.now();
       setStatus(failures ? "offline" : "saving");
       plan(0);
@@ -226,35 +269,52 @@ export function chatHost<Doc>(
       // Clicking around quickly should save once.
       plan(400);
     },
-    ask: (text) => { asked = Date.now(); return link.ask(text); },
+    ask: (text) => { asked = Date.now(); return pointers.size ? Promise.resolve(false) : link.ask(text); },
     async keep(doc) {
       mine = doc;
       await sync();
     },
     async settle(doc) {
+      if (pointers.size) throw new Error("Finish the drag before keeping.");
       mine = doc;
       // A save that is already on its way may not have this in it.
-      for (let i = 0; i < 4 && (i === 0 || pending() || held); i++) await sync();
+      for (let i = 0; i < 4 && (i === 0 || pending() || held); i++) {
+        await sync();
+        if (failures) break;
+      }
       if (pending() || held || failures) throw new Error("This isn’t saved yet. Try again in a moment.");
       return revision;
     },
     restart(doc, at) {
+      if (closed) return;
+      // Only a freshly authorized load may restore tab data. A later reopen
+      // keeps any edits that arrived while its build was running.
+      const local = mine ? steps() : undefined;
       starts++;
       revision = at;
       base = kind.strip(doc);
-      mine = kind.fill(doc, mine);
+      const next = local ? (local.length ? patch(doc, local) : doc) : draft?.restore(doc) ?? doc;
+      mine = kind.fill(next, mine);
       held = undefined;
       seen = new Set(kind.changes(base));
+      failures = 0;
+      const dirty = steps().length > 0;
+      setStatus(dirty ? "saving" : "saved");
       tell();
+      plan(dirty ? 0 : undefined);
     },
     mention(line) { mentioned = line; tell(); },
     saved: () => status === "offline" ? "Not saved yet. Studio keeps trying." : "Work is saved to your Studio project.",
     wake,
     close() {
+      leavePage();
       closed = true;
+      resume?.();
+      resume = undefined;
       clearTimeout(timer);
       clearTimeout(telling);
       if (typeof document === "undefined") return;
+      window.removeEventListener("pagehide", leavePage);
       document.removeEventListener("visibilitychange", onVisible);
       for (const [name, on] of events) window.removeEventListener(name, on as EventListener, true);
     },

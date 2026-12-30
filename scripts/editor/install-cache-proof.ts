@@ -27,9 +27,9 @@ const { zstdDecompressSync } = zlib as typeof zlib & {
   zstdDecompressSync(data: Buffer, options: { maxOutputLength: number }): Buffer;
 };
 
-test("saved installs require STUDIO_EDITOR_SAVED_INSTALLS=1 even when a Drive already exists", async t => {
+for (const framework of ["vite", "next"] as const) test(framework + " starts in a fresh VM with storage off, on save and on reuse", async t => {
   await buildEditorRunner(process.cwd());
-  const { files, file } = fixture("vite");
+  const { files, file } = fixture(framework === "vite" ? "vite" : "fresh-next");
   const drives = mkdtempSync(join(tmpdir(), "studio-opt-in-"));
   t.after(() => {
     process.env.STUDIO_EDITOR_SAVED_INSTALLS = "1";
@@ -43,8 +43,9 @@ test("saved installs require STUDIO_EDITOR_SAVED_INSTALLS=1 even when a Drive al
   const open = async () => {
     let stats!: BuildTimes;
     const page = await testBuild({ files, rootPath: "", repo: "test/shop", commit, wanted: { file }, installs },
-      [], /private-value/, { framework: "vite", drives, measure: times => { stats = times; } });
-    assert.match(page.html, /Spring sencha/);
+      [], /private-value/, { framework, drives, measure: times => { stats = times; } });
+    assert.match(page.html, framework === "vite" ? /Spring sencha/ : /To get started/);
+    assert(stats.protectMs > 0 && stats.viteMs > 0);
     return stats;
   };
   const ordinary = async () => {
@@ -61,7 +62,8 @@ test("saved installs require STUDIO_EDITOR_SAVED_INSTALLS=1 even when a Drive al
   const first = await open();
   assert(first.appMs > 0 && first.saveMs > 0 && ready);
   assert.deepEqual(readdirSync(drives), [drive]);
-  assert((await open()).hit);
+  const repeat = await open();
+  assert(repeat.hit && repeat.restoreMs > 0 && !repeat.installWallMs && !repeat.saveMs);
   assert.deepEqual([reservations, finishes], [2, 1]);
 
   for (const value of ["0", "true"]) {

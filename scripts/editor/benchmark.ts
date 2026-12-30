@@ -3,9 +3,8 @@
  * Identity, GitHub, provider, firewall and per-request latency are local test doubles.
  */
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { cpus } from "node:os";
-import { join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
@@ -16,7 +15,7 @@ import { cloudStore } from "../../lib/editor/cloud/store";
 import { STUDIO_EDITOR_APP_HTML } from "../../lib/mcp-apps/studio-editor-app-html";
 import { testStore } from "../cloud/test-store";
 import { launchBrowser } from "./browser";
-import common from "./next-common.json";
+import { fixture } from "./benchmark-fixtures";
 import { origin, serveOwner, expectSize } from "./owner-browser";
 import { ownerPage } from "./owner-page";
 import { testBuild, type BuildTimes } from "./test-build";
@@ -31,45 +30,6 @@ const round = (n: number) => Math.round(n * 10) / 10;
 const percentile = (ns: number[], p: number) => [...ns].sort((a, b) => a - b)[Math.ceil(ns.length * p) - 1];
 const fixtures = ["vite", "fresh-next", "next-common", "large"] as const;
 type Fixture = typeof fixtures[number];
-
-function fixture(name: Fixture) {
-  const next = name === "fresh-next" || name === "next-common";
-  const dir = next ? "scripts/editor/fresh-next" : "scripts/cloud/runner/vite";
-  const file = next ? "app/page.tsx" : "src/Checkout.jsx";
-  const files: Record<string, Buffer> = {};
-  for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
-    const path = join(entry.parentPath, entry.name);
-    const key = relative(dir, path).replaceAll("\\", "/").replace(/\.fixture$/, "");
-    if (entry.isFile() && !/(^|\/)(node_modules|\.)/.test(key)) files[key] = readFileSync(path);
-  }
-  if (next) assert(files["eslint.config.mjs"], "Use the generated Next.js lint config");
-  if (name === "next-common") {
-    // The exact npm --save-exact additions to the starter lock. Keep one
-    // copy of the other 442 entries and actually render both dependencies.
-    const pkg = JSON.parse(files["package.json"].toString());
-    const lock = JSON.parse(files["package-lock.json"].toString());
-    for (const [id, entry] of Object.entries(common)) {
-      pkg.dependencies[id] = lock.packages[""].dependencies[id] = entry.version;
-      lock.packages["node_modules/" + id] = entry;
-    }
-    files["package.json"] = Buffer.from(JSON.stringify(pkg, null, 2));
-    files["package-lock.json"] = Buffer.from(JSON.stringify(lock, null, 2));
-    files[file] = Buffer.from('import { BookOpen } from "lucide-react";\nimport clsx from "clsx";\n' +
-      files[file].toString().replace("Documentation", '<BookOpen className={clsx("book", "size-4")} /> Documentation'));
-  }
-  // Distinct editable source parts plus a repeated list, both in the live frame.
-  if (name === "large") files[file] = Buffer.from(`import React from "react";
-export default function Report() {
-  return <main style={{ padding: 24 }}>
-    <h1 style={{ fontSize: 32 }}>Quarterly results</h1>
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(6,1fr)" }}>
-      ${Array.from({ length: 800 }, (_, n) => `<span>Line ${n + 1}</span>`).join("\n")}
-      {Array.from({length: 1500}, (_, i) => <div key={i}><b>{i}</b><span> units</span></div>)}
-    </div>
-  </main>;
-}`);
-  return { next, files, file, size: next ? 30 : name === "large" ? 32 : 52 };
-}
 
 // One clock across the owner and its opaque frame. Count distinct *computed*
 // sizes at animation frames, not pointer events or the slider's label.

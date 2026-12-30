@@ -151,7 +151,7 @@ const InspectorSession = React.memo(function InspectorSession({
     <div className="editor-shell" data-editor-theme={dark ? "dark" : "light"}>
       <div
         className="editor-inspector"
-        onFocusCapture={(e) => e.target.matches("input,textarea") && onTyping()}
+        onFocusCapture={(e) => e.currentTarget.contains(e.target) && e.target.matches("input,textarea") && onTyping()}
         onKeyDownCapture={escape}
         onPointerDownCapture={(e) => {
           if (!e.isPrimary || e.button !== 0) return;

@@ -995,6 +995,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     down: (e) => {
       const k = e.key.toLowerCase();
       if (k === "escape") {
+        // A picker opened from Studio's own inspector closes itself.
+        if (document.querySelector(".editor-shell .editor-dialog")) return;
         // In Studio's own fields it only takes back what was typed.
         if (e.target.closest?.(".editor-inspector") && e.target.matches("input,textarea,select")) return;
         if (modal) return show("");

@@ -423,7 +423,7 @@ const SPACES = `export function Team() {
       </section>
       <div id="two" className="flex flex-wrap gap-x-6 gap-y-2"><b>One</b><b>Two</b><b>Three</b></div>
       <div id="stack" className="flex flex-col gap-x-2 gap-y-6"><b>Four</b><b>Five</b></div>
-      <div id="end" className="flex justify-end gap-6"><b>Six</b><b>Seven</b></div>
+      <div id="end" className="bg-gray-100 flex justify-end gap-6"><b>Six</b><b>Seven</b></div>
       <div id="middle" className="flex justify-center gap-6"><b>Eight</b><b>Nine</b></div>
       <div id="back" className="flex flex-row-reverse gap-6"><b>Ten</b><b>Eleven</b></div>
       <div id="share" className="flex gap-[5%]"><b>Twelve</b><b>Thirteen</b></div>
@@ -548,6 +548,21 @@ async function spaces(browser: Browser) {
     await until("the field too", () => field.inputValue(), "44");
     assert.equal(await chosen(), part, "the part stays selected");
   }
+  // In a picker, Escape closes the picker. The color that was picked stays, as one step.
+  const fill = () => page.frames()[1].locator("#end").evaluate((e) => getComputedStyle(e).backgroundColor);
+  const unfilled = await fill();
+  await page.getByRole("button", { name: "Pick Fill colour", exact: true }).click();
+  const hex = page.getByLabel("Hex color");
+  await hex.fill("FF0000");
+  await hex.press("Enter");
+  await until("picked color", fill, "rgb(255, 0, 0)");
+  await hex.press("Escape");
+  await hex.waitFor({ state: "detached" });
+  await page.waitForTimeout(100);
+  assert.equal(await fill(), "rgb(255, 0, 0)", "the picked color stays");
+  assert.equal(await chosen(), part, "closing the picker keeps the part selected");
+  await undo.click();
+  await until("one step", fill, unfilled);
   await page.getByRole("button", { name: "Main controls" }).click();
   // Neither Escape left a step behind, so the first undo is the pull before them.
   await undo.click();

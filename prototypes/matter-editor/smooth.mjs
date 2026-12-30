@@ -188,7 +188,8 @@ export function useSmoothHeight(ref, key, enabled) {
 export function useEscape(cancel) {
   const leaving = React.useRef(false);
   const escape = (e) => {
-    if (e.key !== "Escape" || !e.target.matches("input,textarea")) return;
+    // A color picker is drawn outside the panel, and React still passes its keys on.
+    if (e.key !== "Escape" || !e.currentTarget.contains(e.target) || !e.target.matches("input,textarea")) return;
     leaving.current = true;
     setTimeout(() => {
       leaving.current = false;

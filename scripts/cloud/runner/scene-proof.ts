@@ -133,6 +133,7 @@ async function transport(input: RenderInput, expectedPaths: string[], hint: stri
         currentSession: () => session,
         async stop() {
           stopped++;
+          return { status: "stopped" };
         },
       }) as unknown as Sandbox,
   );

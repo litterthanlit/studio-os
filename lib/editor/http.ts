@@ -3,7 +3,7 @@ import { canonicalOriginFromRequest } from "@/lib/security/origin";
 import { CloudError } from "@/lib/cloud/edits";
 import { hostedEditorEnabled } from "./cloud/enabled";
 import { hostedRequest, hostedSession, type WorkshopServices } from "./cloud/session";
-import { cloudStore, designStore } from "./cloud/store";
+import { cloudStore, designStore, installStore } from "./cloud/store";
 import type { Id } from "@/convex/_generated/dataModel";
 import { authorizeAgentProjectAccess, authorizeAgentRequest } from "@/lib/agent/agent-api-auth";
 import { getConvexErrorCode } from "@/lib/convex/convex-error";
@@ -56,6 +56,7 @@ export async function editorRoute(req: NextRequest, runner?: Runner) {
       const store = cloudStore(db, runner ? { projectId: creds.projectId, serviceSecret } : creds);
       return NextResponse.json(await hostedSession({
         store, role: runner ? "owner" : "agent", origin: canonicalOriginFromRequest(req), signal: req.signal,
+        installs: runner ? pin => installStore(db, creds, creds.actingUserId, pin) : undefined,
         ...(runner ?? { head: noRun, source: noRun, build: noRun }),
       }, input), { headers });
     }

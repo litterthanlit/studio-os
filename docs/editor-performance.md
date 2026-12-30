@@ -1,5 +1,7 @@
 # Cloud component editor measurements
 
+See [private package installs](editor-installs.md) for the current ten-run comparison of first opens, fresh builds with saved packages and saved-page reloads. The older comparisons below ran without saved installs.
+
 Use Node 22, `npm ci` and Chromium. Run from the repository root with the machine otherwise idle.
 
 ```sh

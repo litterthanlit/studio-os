@@ -71,7 +71,10 @@ async function failedInstalls() {
       async runCommand({ cmd, args, cwd }: { cmd: string; args: string[]; cwd: string }) {
         if (!args.includes("ci")) return { wait: async () => ({ exitCode: 0 }) };
         const job = cwd.endsWith("/studio") ? "builder" : "app";
-        assert.equal(cmd, job === "app" ? "runuser" : "npm");
+        assert.equal(cmd, job === "app" ? "runuser" : "env");
+        if (job === "builder") assert.deepEqual(args.slice(0, -installArgs.length), [
+          "-i", "HOME=" + cwd, "TMPDIR=" + cwd, "PATH=/usr/local/bin:/usr/bin:/bin", "NEXT_TELEMETRY_DISABLED=1", "CI=1", "npm",
+        ]);
         assert.deepEqual(args.slice(-installArgs.length), installArgs);
         events.push(job);
         return { wait: async () => {
@@ -84,7 +87,7 @@ async function failedInstalls() {
     };
     const build = runIsolated({ files, rootPath: "apps/demo", route: "/", theme: "light", reducedMotion: true },
       async () => ({ persistent: false, currentSession: () => session,
-        stop: async () => { events.push("stop"); } } as unknown as Sandbox),
+        stop: async () => { events.push("stop"); return { status: "stopped" }; } } as unknown as Sandbox),
       undefined, undefined, { component: { file: "app/page.tsx" }, accept: () => assert.fail() });
     await assert.rejects(build, failed === "app" ? /Install failed/ : /offline component builder/);
     assert.deepEqual(events, ["builder", "app", "finished", "stop"]);

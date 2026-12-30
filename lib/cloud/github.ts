@@ -5,7 +5,8 @@ import { createGunzip } from "node:zlib";
 import { extract } from "tar-stream";
 import { mintReadOnlyInstallationToken, validateGithubFullName } from "../repo/github-app";
 import { CloudError, editable } from "./edits";
-import { KEY_FILE } from "@/lib/repo/repo-file-filter";
+import { likelySecretPath, privateCloudPath } from "@/lib/repo/repo-file-filter";
+import { likelySecretContent } from "./secret-files";
 import { sameLink, type CloudLink } from "./store";
 import type { CloudServices } from "./session";
 import type { RenderInput } from "./types";
@@ -25,11 +26,13 @@ function limit(max: number) {
   });
 }
 
-// No checkout, scripts or writes on the Studio server. Skip secrets and reject
-// links, collisions and non-regular entries before crossing into a sandbox.
-export async function unpack(body: Readable, root: string) {
+// Only the editor collects omitted paths. Keep Play's existing file scope
+// until it can show an equivalent notice. Neither mode accepts links.
+export async function unpack(body: Readable, root: string, omitted?: string[]) {
+  const exclude = omitted ? likelySecretPath : privateCloudPath;
   const files: RenderInput["files"] = Object.create(null);
   const archive = extract();
+  const seen = new Set<string>();
   let count = 0;
   archive.on("entry", (header, stream, next) => {
     stream.on("error", (error) => archive.destroy(error));
@@ -45,22 +48,27 @@ export async function unpack(body: Readable, root: string) {
       archive.destroy(new CloudError("Unsupported repository entry."));
       return;
     }
-    const include =
+    const candidate =
       header.type === "file" &&
       (!root || path.startsWith(root + "/") || /^[\w/-]+\.css$/.test(path) || sharedCandidate(path)) &&
-      !/(^|\/)(?:\.env[^/]*|\.git(?:hub)?|\.npmrc|\.netrc|\.ssh|\.next|node_modules|\.vercel)(?:\/|$)/i.test(
-        path,
-      ) && !KEY_FILE.test(path);
-    if (include && (!path || Object.hasOwn(files, path))) {
+      !/(^|\/)(?:\.git(?:hub)?|\.next|node_modules|\.vercel)(?:\/|$)/i.test(path);
+    if (candidate && (!path || seen.has(path))) {
       archive.destroy(new CloudError("Invalid archive path."));
       return;
     }
+    if (candidate) seen.add(path);
+    const include = candidate && !exclude(path);
+    if (candidate && !include) omitted?.push(path);
     const chunks: Buffer[] = [];
     stream.on("data", (chunk) => {
       if (include) chunks.push(chunk);
     });
     stream.on("end", () => {
-      if (include) files[path] = Buffer.concat(chunks);
+      if (include) {
+        const content = Buffer.concat(chunks);
+        if (omitted && likelySecretContent(path, content)) omitted.push(path);
+        else files[path] = content;
+      }
       next();
     });
     stream.resume();
@@ -107,16 +115,16 @@ export async function head(link: CloudLink) {
 }
 // This per-process cache never holds credentials. Recheck installation access
 // and repository identity on every hit. Files are immutable at the pinned SHA.
-type PinnedFiles = RenderInput["files"];
-const cache = new Map<string, { bytes: number; expires: number; files: PinnedFiles }>();
+type Snapshot = { files: RenderInput["files"]; omitted: string[] };
+const cache = new Map<string, { bytes: number; expires: number; snapshot: Snapshot }>();
 const maxBytes = 40_000_000;
-async function cachedSource(key: string, fetchFiles: () => Promise<PinnedFiles>) {
+async function cachedSource(key: string, fetchFiles: () => Promise<Snapshot>) {
   const now = Date.now();
   for (const [k, item] of cache) if (item.expires <= now) cache.delete(k);
   const old = cache.get(key);
-  if (old) return structuredClone(old.files);
-  const files = await fetchFiles();
-  const bytes = Object.values(files).reduce((sum, content) => sum + content.byteLength, 0);
+  if (old) return structuredClone(old.snapshot);
+  const { files, omitted } = await fetchFiles();
+  const bytes = Object.values(files).reduce((sum, content) => sum + content.byteLength, Buffer.byteLength(JSON.stringify(omitted)));
   if (bytes <= maxBytes) {
     let used = [...cache.values()].reduce((sum, item) => sum + item.bytes, bytes);
     for (const [k, item] of cache) {
@@ -124,12 +132,16 @@ async function cachedSource(key: string, fetchFiles: () => Promise<PinnedFiles>)
       cache.delete(k);
       used -= item.bytes;
     }
-    cache.set(key, { bytes, expires: now + 180_000, files: structuredClone(files) });
+    cache.set(key, { bytes, expires: now + 180_000, snapshot: structuredClone({ files, omitted }) });
   }
-  return files;
+  return { files, omitted };
 }
-export const source = (link: CloudLink, route = "/") => pinnedSource(link, route, false);
-export const editorSource = (link: CloudLink) => pinnedSource(link, "/", true);
+export const source = async (link: CloudLink, route = "/") => (await pinnedSource(link, route, false)).files;
+export async function editorSource(link: CloudLink, omitted?: string[]) {
+  const snapshot = await pinnedSource(link, "/", true);
+  omitted?.push(...snapshot.omitted);
+  return snapshot.files;
+}
 
 async function pinnedSource(link: CloudLink, route: string, editor: boolean) {
   const { token } = await mintReadOnlyInstallationToken(link.installationId);
@@ -146,12 +158,16 @@ async function pinnedSource(link: CloudLink, route: string, editor: boolean) {
   // Same API-only credential boundary as the component builder in PR 187.
   const entry = staticEntry(link.rootPath, route);
   const key = JSON.stringify([link.installationId, link.repoId, link.repoKey, link.baseSha, link.rootPath, entry, editor]);
-  return cachedSource(key, () => entry
-    ? staticSource(entry, link.baseSha, path => request(link, path, token))
-    : archiveSource(link, token, editor));
+  return cachedSource(key, async () => {
+    const omitted: string[] = [];
+    const files = await (entry
+      ? staticSource(entry, link.baseSha, path => request(link, path, token))
+      : archiveSource(link, token, editor, omitted));
+    return { files, omitted };
+  });
 }
 
-async function archiveSource(link: CloudLink, token: string, editor: boolean) {
+async function archiveSource(link: CloudLink, token: string, editor: boolean, omitted: string[]) {
   const response = await request(link, "/tarball/" + link.baseSha, token);
   const location = response.headers.get("location");
   if (response.status !== 302 || !location) throw new CloudError("Pinned source is unavailable.", 409);
@@ -173,11 +189,12 @@ async function archiveSource(link: CloudLink, token: string, editor: boolean) {
   if (!archive.ok || !archive.body) throw new CloudError("Unable to load source.", 503);
   const body = Readable.fromWeb(archive.body as import("node:stream/web").ReadableStream);
   // The workspace lock can follow the app in the tarball. Filter before caching.
-  return editor ? unpackEditor(body, link.rootPath) : unpack(body, link.rootPath);
+  return editor ? unpackEditor(body, link.rootPath, omitted) : unpack(body, link.rootPath);
 }
 
-export async function unpackEditor(body: Readable, root: string) {
-  return editorSnapshot(await unpack(body, ""), root);
+export async function unpackEditor(body: Readable, root: string, omitted: string[] = []) {
+  const files = await unpack(body, "", omitted);
+  return editorSnapshot(files, root, omitted);
 }
 
 // On a moved base, even creating a comparison tree would be a GitHub write.

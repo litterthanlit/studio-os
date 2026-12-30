@@ -1,15 +1,15 @@
 import { z } from "zod";
-import { applyEdits, digest, editable } from "@/lib/cloud/edits";
-import { prepareEditor } from "@/lib/cloud/runner/editor-plan";
+import { applyEdits, CloudError, digest, editable } from "@/lib/cloud/edits";
+import { editorInput } from "@/lib/cloud/runner/editor-plan";
 import { validPath } from "@/lib/cloud/runner/plan";
 import type { CloudLink } from "@/lib/cloud/store";
 import type { RenderInput } from "@/lib/cloud/types";
 import { component } from "../component";
-import type { EditorDoc } from "../document";
+import { linesOf, type EditorDoc } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
 import { editorPath } from "./link";
 import { targets } from "./search";
-import { DesignError, designRequest, designSession, propValues, refreshed, type DesignRequest } from "../session";
+import { DesignError, designRequest, designSession, pageRequest, propValues, refreshed, type DesignRecord, type DesignRequest } from "../session";
 import { componentsIn } from "../source/exports";
 import { inspectComponents, type Prop } from "../source/props";
 import { issues } from "../source/issues";
@@ -28,6 +28,8 @@ const ownerInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default("") }).strict(),
   z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64),
     props: propValues.default({}), fresh: z.boolean().optional() }).strict(),
+  pageRequest.omit({ page: true }).extend({ projectId, again: z.literal(true), at: z.literal(0).default(0),
+    without: z.string().regex(/^[a-f0-9]{64}$/) }),
 ]);
 export const hostedRequest = z.union([ownerInput, designRequest]);
 type Input = z.infer<typeof hostedRequest>;
@@ -40,7 +42,7 @@ export type Catalog = {
   repo: string; root: string; commit: string; candidates: Candidate[];
   /** The app's own scripts, which run before the build. */
   prepare: string[];
-  install: string; workspaces: string[]; next: boolean; more: boolean;
+  install: string; workspaces: string[]; omitted: string[]; next: boolean; more: boolean;
 };
 
 type Files = RenderInput["files"];
@@ -48,7 +50,7 @@ export type WorkshopServices = {
   store: CloudDesignStore;
   origin: string;
   role: "owner" | "agent";
-  source(link: CloudLink): Promise<Files>;
+  source(link: CloudLink, omitted?: string[]): Promise<Files>;
   head(link: CloudLink): Promise<string>;
   build(input: { files: Files; rootPath: string; repo: string; commit: string; wanted: Drawing; signal?: AbortSignal }): Promise<Built>;
   signal?: AbortSignal;
@@ -65,11 +67,18 @@ function defaultLabel(source: string) {
     ?? /^export\s+default\s+([A-Z]\w{0,79})[ \t]*(?:;|$)/m.exec(source)?.[1];
 }
 
+// GitHub returns a filtered snapshot and the owner-only list of skipped paths.
+// Enforce the same boundary for an adapter that supplies a raw checkout.
+async function ownerSource(services: WorkshopServices, link: CloudLink) {
+  const omitted: string[] = [];
+  const files = await services.source(link, omitted);
+  return editorInput(files, link.rootPath, omitted);
+}
+
 // The owner alone can enumerate a private repo. Search is static. No npm, Vite,
 // sandbox or source transfer to a connected chat happens at this point.
-function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): Catalog {
+function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, words: string, exact?: Entry): Catalog {
   const { rootPath: root, repoKey: repo, baseSha: commit } = link;
-  const plan = prepareEditor(files, root);
   const { prefix, sources } = plan;
   const candidates: Omit<Candidate, "props">[] = [];
   for (const [path, bytes] of Object.entries(sources)) {
@@ -96,7 +105,7 @@ function catalog(files: Files, link: CloudLink, words: string, exact?: Entry): C
     return { ...it, props, ...(plan.framework === "next" && issue ? { problem: issues[issue] } : {}) };
   });
   return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install,
-    prepare: plan.generators, workspaces: plan.workspaces, next: plan.framework === "next" };
+    prepare: plan.generators, workspaces: plan.workspaces, omitted: plan.omitted, next: plan.framework === "next" };
 }
 
 async function current({ head, signal }: WorkshopServices, link: CloudLink) {
@@ -105,11 +114,18 @@ async function current({ head, signal }: WorkshopServices, link: CloudLink) {
     throw new DesignError("The branch moved. Re-sync this project before building. Your saved design is unchanged.", 409);
 }
 
-async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing) {
+async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, omitted: string[]) {
   const { store, signal } = services;
   await current(services, link);
   await store.start(link);
-  const built = await services.build({ files, wanted, repo: link.repoKey, commit: link.baseSha, rootPath: link.rootPath, signal });
+  const built = await services.build({ files, wanted, repo: link.repoKey, commit: link.baseSha, rootPath: link.rootPath, signal })
+    .catch(error => {
+      // Only name paths from the owner's scoped snapshot. A compiler or a
+      // sandbox can put arbitrary text in its errors, including source bytes.
+      if (!omitted.length || !(error instanceof CloudError) || error.message !== issues.build) throw error;
+      throw new CloudError(error.message + " Studio left out " + omitted.join(", ") +
+        ". Check whether the app imports any of these files.", error.status);
+    });
   const doc = component.parse(built.doc);
   const { source } = doc;
   if (source.repo !== link.repoKey || source.commit !== link.baseSha || source.root !== link.rootPath ||
@@ -122,16 +138,55 @@ async function build(services: WorkshopServices, link: CloudLink, files: Files, 
 
 const drawing = ({ source }: EditorDoc): Drawing => ({ ...entry.parse(source.entry), ...(source.drawn?.props ? { props: source.drawn.props } : {}) });
 
+export type ReopenConflict = { message: string; values: string; confirmation: string };
+
+// carry() keeps variants and captures in order. Compare their edit maps so
+// duplicate element names and edits that exist only in a capture stay distinct.
+function missingEdits(record: DesignRecord, next: EditorDoc, link: CloudLink, message: string): ReopenConflict {
+  const saved = component.parse(record.doc);
+  const lost = (["variants", "captures"] as const).flatMap(group =>
+    saved[group].flatMap((version, index) => Object.entries(version.edits).flatMap(([id, edit]) => {
+      if (Object.hasOwn(next[group][index].edits, id)) return [];
+      const part = saved.parts[id];
+      const where = part ? `${part.name} <${part.tag}> (${part.file}:${part.line})` : id;
+      const name = group === "captures" ? "Capture “" + version.name + "”" : version.name;
+      return [{ group, version: version.id, id, label: name + " · " + where, edit }];
+    })));
+  return {
+    message: message + " Your previous component is still saved. Copy any values you need before opening without them.",
+    values: lost.map(({ label, edit }) => [label, ...linesOf(edit)].join("\n")).join("\n\n"),
+    confirmation: digest([record.designId, record.revision, link, lost]),
+  };
+}
+
 /** Builds a saved component from the project's commit now, and puts the edits made so far on it. */
-async function reopen(services: WorkshopServices, designId: string, link: CloudLink, built: Built) {
+async function reopen(services: WorkshopServices, designId: string, link: CloudLink, built: Built, without?: string) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const record = await services.store.read(designId);
     if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
     const { doc, left } = refreshed(record, built.doc);
+    // A changed checkout or an edit during the build invalidates the choice.
+    // The atomic reopen below also checks this exact revision and pin.
+    if (left) {
+      const conflict = missingEdits(record, doc, link, left);
+      if (without !== conflict.confirmation) return { conflict };
+    }
     const saved = await services.store.reopen(record, { ...built, doc }, link);
-    if (saved) return { ...saved, ...(left ? { note: left } : {}) };
+    if (saved) return { initial: saved.initial };
   }
   throw new DesignError("The design is changing quickly. Try again.", 409);
+}
+
+// The owner endpoint can return the whole bounded page (at most 2.4 MB).
+// Pin every subsequent read to the first page ID. Chat keeps its smaller pieces.
+async function ownerPage(store: CloudDesignStore, designId: string, page?: string) {
+  const { next, ...first } = await store.page(designId, page);
+  for (let at = next; at !== undefined;) {
+    const piece = await store.page(designId, first.page, at);
+    first.text += piece.text;
+    at = piece.next;
+  }
+  return first;
 }
 
 async function keep(services: WorkshopServices, input: Extract<DesignRequest, {action: "keep"}>) {
@@ -145,21 +200,21 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   if (doc.source.commit !== link.baseSha || doc.source.root !== link.rootPath || doc.source.repo !== link.repoKey)
     return { kept: { ok: false, why: "The project moved to newer code since you opened this. Your edits are saved. Open it again to put them on the new code." } };
   // Start with untouched GitHub bytes, never a diff or file supplied by the panel.
-  const files = await services.source(link);
+  const { files, plan: { omitted } } = await ownerSource(services, link);
   const change = changeFor(doc, files, lost);
   if (!change.ok) return { kept: change };
   if (!change.edits.length) return { kept: { ok: false, why: "No editable source changes to keep yet." } };
   const draft = await store.draft(designId);
   if (draft && draft.revision === revision && draft.change.id === change.id) {
     await current(services, link);
-    return { kept: draft.change, ...await store.page(designId, draft.page) };
+    return { kept: draft.change, omitted, ...await ownerPage(store, designId, draft.page) };
   }
   const paths = Object.keys(doc.source.files).map(file => pathIn(link.rootPath, file));
   const after = applyEdits(files, { rootPath: link.rootPath, paths }, change.edits);
-  const { html } = await build(services, link, after, drawing(doc));
+  const { html } = await build(services, link, after, drawing(doc), omitted);
   // A concurrent edit or relink while Vite ran invalidates the save atomically.
-  const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html });
-  return { kept, page, text, next };
+  const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html }, true);
+  return { kept, page, text, next, omitted };
 }
 
 export async function hostedSession(services: WorkshopServices, input: Input) {
@@ -172,9 +227,9 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     if (input.action === "recent") return { recent: await store.recent() };
     if (input.action === "keep") return keep(services, input);
     const link = await store.link();
-    const files = await services.source(link);
-    if (input.action === "catalog") return catalog(files, link, input.words);
-    const [selected] = catalog(files, link, "", input.entry).candidates;
+    const { files, plan } = await ownerSource(services, link);
+    if (input.action === "catalog") return catalog(plan, link, input.words);
+    const [selected] = catalog(plan, link, "", input.entry).candidates;
     if (!selected || selected.pin !== input.pin) throw new DesignError("The component changed. Choose it again.", 409);
     if (selected.problem) throw new DesignError(selected.problem, 422);
     // The same component keeps the work already done on it, as it does on a computer.
@@ -183,10 +238,13 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     // Nothing moved, so there is nothing to build, and a kept draft stays.
     if (saved && component.parse(saved.doc).source.commit === link.baseSha) return { designId: saved.designId };
     const wanted = { ...input.entry, ...(Object.keys(input.props).length ? { props: input.props } : {}) };
-    const built = await build(services, link, files, wanted);
-    if (!before) return { designId: (await store.create(built, link)).designId };
-    const { note } = await reopen(services, before, link, built);
-    return { designId: before, ...(note ? { note } : {}) };
+    const built = await build(services, link, files, wanted, plan.omitted);
+    // Reuse the exact bytes just committed instead of fetching them again.
+    if (!before) {
+      const { designId, initial } = await store.create(built, link);
+      return { designId, initial };
+    }
+    return { designId: before, ...await reopen(services, before, link, built) };
   }
   if (input.action === "page") {
     if (input.again) {
@@ -194,10 +252,13 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       const record = await store.read(input.designId);
       if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
       const link = await store.link();
-      const built = await build(services, link, await services.source(link), drawing(component.parse(record.doc)));
-      const { note } = await reopen(services, input.designId, link, built);
-      return { ...await store.page(input.designId), ...(note ? { note } : {}) };
+      const { files, plan: { omitted } } = await ownerSource(services, link);
+      const built = await build(services, link, files, drawing(component.parse(record.doc)), omitted);
+      const { conflict, initial } = await reopen(services, input.designId, link, built,
+        "without" in input ? input.without : undefined);
+      return conflict ? { conflict, omitted } : { ...initial, omitted };
     }
+    if (role === "owner" && !input.page && !input.at) return ownerPage(store, input.designId);
     return store.page(input.designId, input.page, input.at);
   }
   if (input.action === "find") {

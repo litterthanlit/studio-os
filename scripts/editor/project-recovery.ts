@@ -6,7 +6,7 @@ import { selectInArtboard } from "./browser";
 
 export type SignIn = (tab: Page, as: "owner" | "visitor") => Promise<void>;
 
-export function recoveryChecks(page: Page, picker: string, saved: string, signIn: SignIn) {
+export function recoveryChecks(page: Page, picker: string, saved: string, signIn: SignIn, pendingKey: string) {
   const origin = new URL(picker).origin;
   const endpoint = origin + "/api/cloud/editor";
   const components = page.getByRole("link", { name: "Components", exact: true });
@@ -87,6 +87,7 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
           await mounted();
           assert(refreshed, "401 must request a fresh token before resending");
           assert.equal(attempts, 2);
+          assert.equal(await page.getByRole("alert").count(), 1);
           await Promise.all([savedEdit(), checkSize(31)]);
           await retry.waitFor({ state: "hidden" });
           await mounted();
@@ -131,6 +132,8 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
         await page.getByText(reconnect, { exact: true }).waitFor();
         await mounted();
         await checkSize(32);
+        assert.equal(await page.getByRole("alert").count(), 1);
+        await page.getByRole("button", { name: "Keep editing" }).click();
       });
       await size.fill("33");
       await size.press("Enter");
@@ -208,6 +211,34 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
         await mounted();
         assert(rejected && !await login.isVisible());
       });
+    },
+
+    async "Unsaved values stay private when another account signs in"() {
+      // Reuse the key from the failed save, with a value from an older checkout.
+      const marker = "A private caption from the earlier version";
+      await page.evaluate(({ pendingKey, marker }) => sessionStorage.setItem(pendingKey, JSON.stringify([
+        { commit: "b".repeat(40), steps: [{ path: ["variants", "a", "name"], value: marker }] },
+      ])), { pendingKey, marker });
+      await page.goto(saved);
+      const mounted = await sameFrame();
+      const values = page.getByText("Unsaved values", { exact: true });
+      await values.click();
+      const caption = page.getByText(marker, { exact: false });
+      await caption.waitFor();
+      const tab = await page.context().newPage();
+      try {
+        await tab.goto(origin + "/auth/login?next=/home");
+        await signIn(tab, "visitor");
+      } finally { await tab.close(); await page.bringToFront(); }
+      await page.getByText("Use the account that opened this design.").waitFor();
+      await mounted();
+      assert.equal(await values.count(), 0);
+      assert.equal(await caption.count(), 0, "Remove the previous owner's values from the page");
+      await signBackIn("owner");
+      await values.click({ timeout: 45_000 });
+      await caption.waitFor();
+      await mounted();
+      await page.evaluate(key => sessionStorage.removeItem(key), pendingKey);
     },
 
     async "a different sign-in hides the pending edit until its owner returns"() {

@@ -7,6 +7,7 @@ import type { FunctionReturnType } from "convex/server";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "@/convex/_generated/api";
+import { OwnerRequestError, ownerRequest } from "./request";
 import { Workshop, Status, type Post } from "./Workshop";
 
 function SignIn() {
@@ -61,11 +62,6 @@ export function Owner({ query }: { query: string }) {
   useLayoutEffect(() => { auth.current = { token, fetchAccessToken, differentAccount }; },
     [token, fetchAccessToken, differentAccount]);
   const post = useCallback<Post>(async (body, signal) => {
-    const send = (bearer: string) => fetch("/api/cloud/editor", {
-      method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal,
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + bearer },
-      body: JSON.stringify(body),
-    });
     const sent = auth.current.token;
     if (!sent || auth.current.differentAccount) {
       const message = "Sign in with the account that opened this design.";
@@ -74,26 +70,27 @@ export function Owner({ query }: { query: string }) {
       if (sent && sent !== checked.current) setFailure({ status: 403, message });
       throw new Error(message);
     }
-    let response = await send(sent);
-    if (response.status === 401 && !signal?.aborted && !auth.current.differentAccount) {
-      // The first request after sleep can beat the provider's refresh.
-      const next = sent === auth.current.token
-        ? await auth.current.fetchAccessToken({ forceRefreshToken: true })
-        : auth.current.token;
-      if (next && !auth.current.differentAccount) response = await send(next);
-    }
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data) {
-      const message = data?.error ?? "Studio couldn’t reach the workspace. Try again.";
+    try {
+      const data = await ownerRequest(body, sent, signal).catch(async (error: unknown) => {
+        if (!(error instanceof OwnerRequestError) || error.status !== 401 || signal?.aborted || auth.current.differentAccount)
+          throw error;
+        // The first request after sleep can beat the provider's refresh.
+        const next = sent === auth.current.token
+          ? await auth.current.fetchAccessToken({ forceRefreshToken: true })
+          : auth.current.token;
+        if (!next || signal?.aborted || auth.current.differentAccount) throw error;
+        return ownerRequest(body, next, signal);
+      });
+      if (body.action === "sync") setFailure(undefined);
+      return data;
+    } catch (error) {
       // A repository 403 belongs to the catalog, build or Keep that requested
       // GitHub. The independent storage calls check project access themselves.
       const storage = body.action === "recent" || body.action === "page" || body.action === "sync";
-      if (!signal?.aborted && (response.status === 401 || (response.status === 403 && storage)))
-        setFailure({ status: response.status, message });
-      throw new Error(message);
+      if (!signal?.aborted && error instanceof OwnerRequestError && (error.status === 401 || (error.status === 403 && storage)))
+        setFailure(error);
+      throw error;
     }
-    if (body.action === "sync") setFailure(undefined);
-    return data;
   }, []);
   if (!openedBy) {
     if (isLoading || (isAuthenticated && user === undefined)) return <Status>
@@ -109,5 +106,5 @@ export function Owner({ query }: { query: string }) {
   }
   const notice = differentAccount ? "account" : !token || failure?.status === 401 ? "signin" :
     failure || user instanceof Error ? "retry" : undefined;
-  return <Workshop key={ownerId} {...{ query, post, onOpened, notice }} />;
+  return <Workshop key={ownerId} ownerId={ownerId!} {...{ query, post, onOpened, notice }} />;
 }

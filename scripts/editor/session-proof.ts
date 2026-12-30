@@ -108,21 +108,72 @@ async function main() {
   assert.equal((await run({ action: "open", designId })).revision, (await run({ action: "read", designId })).revision);
 
   await panel(run, designId, id);
+  await duringGesture();
   console.log("PASS · hand and agent edits, stale reads, lost replies, races, refusals and access · real Convex functions in memory");
+}
+/** A request started before a drag can finish in the middle of it. Neither
+ * the remote edit nor a queued model notification may interrupt the hand. */
+async function duringGesture() {
+  const events = new EventTarget();
+  const pointer = (type: string, pointerId: number) => events.dispatchEvent(Object.assign(new Event(type), { pointerId }));
+  Reflect.set(globalThis, "window", events);
+  Reflect.set(globalThis, "document", new EventTarget());
+  let release!: () => void;
+  const reply = new Promise<void>(done => { release = done; });
+  let calls = 0, tells = 0, received = 0;
+  const doc = { size: 12, color: "red" };
+  const host = chatHost({
+    start: { doc, revision: 1 },
+    document: { designId: "test", title: "Test", strip: d => d, fill: d => d, changes: () => [], property: path => path },
+    link: {
+      async sync() {
+        if (++calls === 1) {
+          await reply;
+          return { revision: 2, doc: { size: 18, color: "blue" } };
+        }
+        return { revision: 3 };
+      },
+      tell() { tells++; }, ask: async () => assert.fail("Asked during a drag"),
+    },
+  });
+  try {
+    host.onRemote(update => { received++; update.onto(host.current()!); });
+    host.mention("Queued just before pointerdown");
+    host.commit({ ...doc, size: 14 });
+    await until("request in flight", () => calls);
+    pointer("pointerdown", 1);
+    pointer("pointerdown", 2);
+    release();
+    pointer("pointerup", 2);
+    assert.equal(await host.ask("Hello"), false);
+    await wait(600);
+    assert.deepEqual([calls, tells, received], [1, 0, 0]);
+    pointer("pointerup", 1);
+    host.commit({ ...doc, size: 27 });
+    await until("delayed reply and notification", () => received && tells && calls >= 2);
+    assert.deepEqual(host.current(), { size: 27, color: "blue" });
+    console.log("PASS in-flight edit and model context wait for the last pointer, hand wins");
+  } finally {
+    host.close();
+    Reflect.deleteProperty(globalThis, "window");
+    Reflect.deleteProperty(globalThis, "document");
+  }
 }
 
 /** The panel's side, against the same server, with replies that arrive late or never. */
 async function panel(run: (input: Record<string, unknown>) => Promise<Reply>, designId: string, id: string) {
-  let fail = 0, gate: Promise<void> | undefined, calls = 0;
+  let fail = 0, gate: Promise<void> | undefined, savedRevision = 0;
   const told: string[] = [];
   const heard: EditorRemote<MatterDoc>[] = [];
   const host = chatHost<MatterDoc>({
     document: { designId, title: "Send money", strip, fill, changes: matter.changes, property: matter.property },
     link: {
       async sync(args) {
-        calls++;
         const reply = await run({ action: "sync", designId, ...args });
-        await gate;
+        if (args.steps?.length) {
+          savedRevision = reply.revision;
+          await gate;
+        }
         if (fail-- > 0) throw new Error("lost");
         return reply as SyncReply;
       },
@@ -147,10 +198,11 @@ async function panel(run: (input: Record<string, unknown>) => Promise<Reply>, de
     gate = new Promise((done) => { open = done; });
     const at = (await run({ action: "read", designId })).revision;
     host.onRemote((update) => heard.push(update));
-    const count = calls;
     screen = change(screen, (b) => { b.layout.gap = 20; });
     host.commit(screen);
-    await until("a save starts", () => calls > count);
+    // The agent can only read a committed revision. Hold its acknowledgement
+    // in flight, without racing the database write or trapping a quiet poll.
+    await until("the save commits before its reply", () => savedRevision === at + 1);
     await run({ action: "edit", designId, revision: at + 1, note: "Bluer", ops: [{ op: "style", part: "wallet", variant: id, set: { background: "#B8CBFF", padding: 40 } }] });
     screen = change(screen, (b) => { b.style.wallet!.pad = 11; });
     host.commit(screen);

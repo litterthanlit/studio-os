@@ -167,6 +167,8 @@ export async function projectJourney(page: Page, base: string, projectId: string
   await back.click();
   await page.getByText(/Your edits haven’t saved/).waitFor();
   assert.equal(page.url(), saved);
+  const pendingKey = await page.evaluate(() => Object.keys(sessionStorage).find(key => key.startsWith("studio:pending:")));
+  assert(pendingKey, "The owner's unsaved change has a backup in this tab");
   mode = "normal";
   await back.click();
   await edit(page).waitFor();
@@ -237,7 +239,7 @@ export async function projectJourney(page: Page, base: string, projectId: string
   } finally { await other.close(); }
 
   mode = "normal";
-  for (const [name, run] of Object.entries(recoveryChecks(page, picker, saved, signBackIn))) {
+  for (const [name, run] of Object.entries(recoveryChecks(page, picker, saved, signBackIn, pendingKey))) {
     await run();
     console.log("ok  " + name);
   }

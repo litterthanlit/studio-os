@@ -27,7 +27,7 @@ export type EditorRemote<Doc> = { onto: (mine: Doc) => Doc; note: string };
 export interface EditorHost<Doc, Kept = void> {
   kind: "local" | "chat";
   /** `true` reads the code as it is now, for a design that has code. `"page"` gets the page that was last built. */
-  load(again?: boolean | "page"): Promise<EditorLoad<Doc>>;
+  load(again?: boolean | "page", without?: string): Promise<EditorLoad<Doc>>;
   /** Someone else opened the design on newer code, so the page on screen is not of this document. */
   stale?(): boolean;
   /** After a gesture ends, never during one. The host saves, retries and reconciles. */

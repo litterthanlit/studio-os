@@ -9,6 +9,39 @@
 .code-frame[hidden] {
   display: none;
 }
+.code-starting {
+  position: absolute;
+  inset: 20px auto auto 24px;
+  color: #333;
+  font-size: 16px;
+  pointer-events: none;
+}
+.toast.code-retry {
+  pointer-events: auto;
+  overflow-wrap: anywhere;
+}
+.code-retry button {
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.dialog .code-values {
+  font: 13px/1.5 ui-monospace, monospace;
+  resize: vertical;
+  color: inherit;
+}
+.code-copy-values {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--secondary);
+}
+.dialog .code-choices {
+  flex-wrap: wrap;
+}
 .code-silent {
   box-sizing: border-box;
   margin: 0;

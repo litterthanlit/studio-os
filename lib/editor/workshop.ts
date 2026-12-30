@@ -67,6 +67,9 @@ export type Pages = ReturnType<typeof pages>;
 
 /** The page again, in the view that asked for it. */
 export async function unpack(pieces: string[]): Promise<string> {
-  const bytes = Uint8Array.from(atob(pieces.join("")), (c) => c.charCodeAt(0));
+  // Avoid allocating an intermediate array of one string per byte.
+  const binary = atob(pieces.join(""));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
   return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
 }

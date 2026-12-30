@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { component } from "./component";
+import { component, hasEditTargets } from "./component";
 import { carry, type EditorDoc } from "./document";
 import { MAX_PART, opSchema, type DocumentKind } from "./kind";
 import { matter } from "./matter";
@@ -60,6 +60,10 @@ const wanted = z.object({
   file: z.string().min(1).max(260), name: z.string().max(80).optional(),
   props: propValues.optional(), example: z.string().max(20_000).optional(),
 }).strict();
+export const pageRequest = z.object({
+  action: z.literal("page"), projectId: z.string(), designId, again: z.boolean().optional().describe("Build from the code as it is now."),
+  page: z.string().max(64).optional(), at: z.number().int().nonnegative().default(0),
+}).strict();
 
 export const designRequest = z.discriminatedUnion("action", [
   z.object({ action: z.literal("open"), projectId: z.string(), designId: designId.optional(), fresh: z.boolean().optional(), component: wanted.optional(), words: z.string().trim().min(1).max(200).optional() }).strict(),
@@ -74,10 +78,7 @@ export const designRequest = z.discriminatedUnion("action", [
     steps: z.array(stepSchema).max(400).optional(), selection: selection.optional(),
   }).strict(),
   // The rest is for the panel, on a design that is a real component.
-  z.object({
-    action: z.literal("page"), projectId: z.string(), designId, again: z.boolean().optional().describe("Build from the code as it is now."),
-    page: z.string().max(64).optional(), at: z.number().int().nonnegative().default(0),
-  }).strict(),
+  pageRequest,
   z.object({
     action: z.literal("keep"), projectId: z.string(), designId, revision,
     lost: z.array(z.object({ part: z.string().max(MAX_PART), property: z.string().max(80) }).strict()).max(400).default([]),
@@ -163,8 +164,11 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     const recent = since(current.agent, input.revision);
     const covering = steps.filter((step) => step.value !== undefined).flatMap((step) => kind.hiding(step.path))
       .filter((path) => recent.some((theirs) => touches(path, theirs))).map((path) => ({ path }));
+    const doc = steps.length ? checked(kind, patch(current.doc, [...covering, ...steps] as Step[]), current.doc) : current.doc;
+    if (steps.length && current.kind === "component" && !hasEditTargets(doc as EditorDoc, steps as Step[]))
+      throw new DesignError("The code or version changed. Reload to review your unsaved edits.", 409);
     return {
-      doc: steps.length ? checked(kind, patch(current.doc, [...covering, ...steps] as Step[]), current.doc) : current.doc,
+      doc,
       hand: mark(current.hand, steps, current.revision + 1), agent: current.agent, notes: current.notes,
       extra: { refused: [], kept: [] },
     };

@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { parse } from "@babel/parser";
 import { z } from "zod";
-import { KEY_FILE } from "../../repo/repo-file-filter";
+import { likelySecretPath } from "../../repo/repo-file-filter";
 import { CloudError, digest } from "../edits";
+import { withoutSecrets } from "../secret-files";
 import type { RenderInput } from "../types";
 import { appPackage, checkTarball, installArgs, npmEntry, packageName, preparation, prepare, readJson, supported, validPath } from "./plan";
 
@@ -13,7 +15,10 @@ const rootLock = "package-lock.json";
 const manifest = "package.json";
 const publicOnly = () => new CloudError("Use a public npm v3 lockfile with pinned dependencies for this app.", 422);
 const invalidLink = () => new CloudError("Check the app’s workspace names and links in the root package.json and npm lockfile.", 422);
-const clean = (path: string) => validPath(path) && !/(^|\/)(?:\.|node_modules(?:\/|$))/i.test(path) && !KEY_FILE.test(path);
+const sensitiveManifest = (path: string) => new CloudError(
+  "Studio left out " + path + " because it may contain credentials. Remove them and re-sync the project.", 422,
+);
+const clean = (path: string) => validPath(path) && !/(^|\/)(?:\.|node_modules(?:\/|$))/i.test(path) && !likelySecretPath(path);
 const members = z.array(z.string().max(512)).min(1).max(256);
 const workspaceList = z.union([members, z.object({ packages: members }).transform(it => it.packages)]);
 const workspaceLock = z.object({ lockfileVersion: z.literal(3), packages: z.record(z.string(), z.unknown()) });
@@ -67,7 +72,7 @@ function dependencies(packages: Record<string, unknown>, path: string, pkg: Entr
   });
 }
 
-function workspace(files: Files, root: string, framework: string, list: string[]) {
+function workspace(files: Files, root: string, framework: string, list: string[], skipped: string[]) {
   const lock = workspaceLock.safeParse(readJson(files[rootLock]));
   if (!lock.success || Object.keys(lock.data.packages).length > 4096) throw publicOnly();
   const { packages } = lock.data;
@@ -99,8 +104,10 @@ function workspace(files: Files, root: string, framework: string, list: string[]
       if (!local.success) external.add(resolved);
       else {
         const to = local.data.resolved;
-        if (resolved !== "node_modules/" + name || !member(to) || readJson(files[to + "/" + manifest])?.name !== name)
-          throw invalidLink();
+        if (resolved !== "node_modules/" + name || !member(to)) throw invalidLink();
+        const file = to + "/" + manifest;
+        if (skipped.includes(file)) throw sensitiveManifest(file);
+        if (readJson(files[file])?.name !== name) throw invalidLink();
         selected.add(to);
       }
     }
@@ -128,36 +135,103 @@ function workspace(files: Files, root: string, framework: string, list: string[]
   metadata[rootLock] = { lockfileVersion: 3, packages: entries };
 
   // Exclude nested workspaces under a selected folder as well as siblings.
-  const excluded = new Set(Object.keys(files).filter(p => p.endsWith("/package.json"))
+  const excluded = new Set([...Object.keys(files), ...skipped].filter(p => p.endsWith("/package.json"))
     .map(p => p.slice(0, -"/package.json".length)).filter(p => !selected.has(p) && matches(p)));
-  const sources = Object.fromEntries(Object.entries(files).filter(([path]) => {
-    if (!clean(path) || path.endsWith("/" + rootLock)) return false;
+  const inScope = (path: string) => {
     for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) {
       const dir = path.slice(0, at);
       if (excluded.has(dir)) return false;
       if (selected.has(dir)) return true;
     }
     return false;
-  }));
+  };
+  const sources = Object.fromEntries(Object.entries(files).filter(([path]) =>
+    clean(path) && !path.endsWith("/" + rootLock) && inScope(path)));
   const fingerprint = Object.keys(sources).sort().map(path => [path, createHash("sha256").update(sources[path]).digest("hex")]);
-  return { metadata, workspaces, sources, fingerprint };
+  return { metadata, workspaces, sources, fingerprint, inScope };
+}
+
+// A standalone client preview runs Vite, never the Next compiler, linter or
+// type checker. Only elide those tools when nothing in the project needs them.
+// Unknown dependencies, generators, loaders and non-static imports take the
+// original install path. This decision never grants access to additional files.
+const client = new Set(["react", "react-dom", "tailwindcss", "@tailwindcss/turbopack"]);
+const tooling = new Set(["next", "eslint", "eslint-config-next", "typescript", "@types/node", "@types/react", "@types/react-dom"]);
+function clientOnly(sources: Files) {
+  let total = 0;
+  for (const [file, bytes] of Object.entries(sources)) {
+    // create-next-app ships tooling imports in eslint.config.mjs. Lint and
+    // formatting configs stay in the snapshot but aren't part of the preview.
+    if (/(?:^|\/)(?:eslint|prettier|stylelint|oxlint|oxfmt)\.config\.[cm]?[jt]s$/.test(file)) continue;
+    if (/(^|\/)(?:postcss|tailwind)\.config\.|\.(?:scss|sass|less|styl|mdx)$/.test(file)) return false;
+    if (!/\.(?:[cm]?[jt]sx?|css)$/.test(file)) continue;
+    if ((total += bytes.length) > 400_000) return false;
+    const code = Buffer.from(bytes).toString();
+    if (file.endsWith(".css")) {
+      if (/@(?:plugin|config)\b|@import\s+(?!["'](?:tailwindcss["']|\.))/i.test(code)) return false;
+      continue;
+    }
+    if (/\brequire\b|\bimport\s*[(\/]|\bnode_modules\b/.test(code)) return false;
+    const { body } = parse(code, { sourceType: "module", plugins: ["typescript", "jsx"] }).program;
+    for (const node of body) {
+      if (node.type === "ImportDeclaration" && node.importKind === "type") continue;
+      if (node.type !== "ImportDeclaration" && node.type !== "ExportNamedDeclaration" && node.type !== "ExportAllDeclaration") continue;
+      const id = node.source?.value;
+      if (id && !/^(?:\.\.?\/|@\/|react(?:-dom)?(?:\/|$)|next\/(?:link|image|navigation|font\/(?:local|google))$)/.test(id)) return false;
+    }
+  }
+  return true;
+}
+
+function clientInstall({ pkg, lock, generators }: ReturnType<typeof prepare>, sources: Files) {
+  const all = lock.packages, pinned = all[""];
+  if (!pkg.dependencies?.next || !pkg.dependencies.react || !pkg.dependencies["react-dom"] ||
+      generators.length || pkg.optionalDependencies || pinned.optionalDependencies || pinned.peerDependencies ||
+      pkg.dependencies.next !== all["node_modules/next"]?.version ||
+      !isDeepStrictEqual(pkg.dependencies, pinned.dependencies) || !isDeepStrictEqual(pkg.devDependencies, pinned.devDependencies) ||
+      required(pkg).some(name => (!client.has(name) && !tooling.has(name)) || !all["node_modules/" + name])) return;
+  try {
+    if (!clientOnly(sources)) return;
+    const keep = (deps: Entry["dependencies"]) => Object.fromEntries(Object.entries(deps ?? {}).filter(([name]) => client.has(name)));
+    const root = { dependencies: keep(pkg.dependencies), devDependencies: keep(pkg.devDependencies) };
+    const packages: Record<string, Entry> = { "": root };
+    const paths = new Set([""]);
+    for (const path of paths) {
+      for (const { key } of dependencies(all, path, packages[path])) {
+        packages[key] = all[key];
+        paths.add(key);
+      }
+    }
+    return { pkg: root, lock: { lockfileVersion: 3, packages } };
+  } catch {
+    // A parse error or incomplete dependency graph leaves npm ci in charge.
+    return;
+  }
 }
 
 function standalone(files: Files, root: string) {
   const prefix = root ? root + "/" : "";
-  const sources = Object.fromEntries(Object.entries(files).filter(([path]) => path.startsWith(prefix) && clean(path)));
-  const { pkg, lock, plan } = prepare(sources, root);
-  if (!lock.packages["node_modules/react"] || !lock.packages["node_modules/react-dom"])
+  const inScope = (path: string) => path.startsWith(prefix);
+  const sources = Object.fromEntries(Object.entries(files).filter(([path]) => inScope(path) && clean(path)));
+  // Validate *every* original registry URL, integrity and dependency first.
+  // Keep the full consent fingerprint and original files for the offline build.
+  const full = prepare(sources, root);
+  if (!full.lock.packages["node_modules/react"] || !full.lock.packages["node_modules/react-dom"])
     throw new CloudError("Choose a React app with Vite or Next.js in its npm lockfile.", 422);
+  const { pkg, lock } = clientInstall(full, sources) ?? full;
   const metadata: Metadata = { [prefix + manifest]: pkg, [prefix + rootLock]: lock };
-  return { metadata, workspaces: [] as string[], sources, fingerprint: plan.digest };
+  return { metadata, workspaces: [] as string[], sources, fingerprint: full.plan.digest, inScope };
 }
 
 /** Shared by catalog, initial build, reopen and Keep. Only metadata goes into
  * the online install. Only sources may cross the offline upload boundary. */
-export function prepareEditor(files: Files, root: string) {
+export function prepareEditor(input: Files, root: string, excluded: string[] = []) {
   if (root && !clean(root)) throw new CloudError("Choose a valid app root.");
   const prefix = root ? root + "/" : "";
+  const skipped = [...excluded];
+  const files = withoutSecrets(input, skipped);
+  // A missing root manifest could turn a workspace into a standalone app.
+  for (const path of [manifest, prefix + manifest]) if (skipped.includes(path)) throw sensitiveManifest(path);
   if (readJson(files[prefix + manifest])?.workspaces)
     throw new CloudError("Select the app folder inside this workspace.", 422);
   const { pkg, dependency } = appPackage(files[prefix + manifest]);
@@ -166,21 +240,36 @@ export function prepareEditor(files: Files, root: string) {
   const parsed = workspaceList.optional().safeParse(root ? readJson(files[manifest])?.workspaces : undefined);
   if (!parsed.success) throw invalidLink();
   const linked = parsed.data && declared(parsed.data)(root) ? parsed.data : null;
+  const lock = linked ? rootLock : prefix + rootLock;
+  if (skipped.includes(lock)) throw sensitiveManifest(lock);
   if (!files[rootLock] && !files[prefix + rootLock]) throw publicOnly();
   if (root && !linked && !files[prefix + rootLock]) throw invalidLink();
-  const { metadata, workspaces, sources, fingerprint } = linked
-    ? workspace(files, root, dependency, linked)
+  const { metadata, workspaces, sources, fingerprint, inScope } = linked
+    ? workspace(files, root, dependency, linked, skipped)
     : standalone(files, root);
+  // Use exactly the same package boundaries for names as for source bytes.
+  const omitted = [...new Set(skipped.filter(path => validPath(path) && inScope(path)))].sort();
+  if (Buffer.byteLength(JSON.stringify(omitted)) > 1_000_000)
+    throw new CloudError("Too many possible secret files to list. Choose a smaller app root before building.", 413);
   const generators = preparation(pkg.scripts, sources, prefix);
   const install = "npm " + installArgs.join(" ");
   const pin = digest([root, dependency, install, generators, metadata, fingerprint]);
-  return { kind: "component" as const, route: "/", prefix, framework: dependency, sources, workspaces,
+  return { kind: "component" as const, route: "/", prefix, framework: dependency, sources, workspaces, omitted,
     metadata, generators, install, pin };
 }
 
-/** GitHub's archive can arrive in any order. Keep the root manifests on the
- * server for revalidation, never in the workspace source upload. */
-export function editorSnapshot(files: Files, root: string): Files {
-  const { sources, workspaces } = prepareEditor(files, root);
-  return workspaces.length ? { ...sources, [manifest]: files[manifest], [rootLock]: files[rootLock] } : sources;
+/** Keep the root manifests on the server for revalidation, never in the
+ * workspace source upload. The catalog and build must see the same scope. */
+export function editorInput(files: Files, root: string, omitted: string[]) {
+  const plan = prepareEditor(files, root, omitted);
+  const { sources, workspaces } = plan;
+  const snapshot = workspaces.length ? { ...sources, [manifest]: files[manifest], [rootLock]: files[rootLock] } : sources;
+  return { files: snapshot, plan };
+}
+
+/** GitHub's archive can arrive in any order. Report only scoped omissions. */
+export function editorSnapshot(files: Files, root: string, omitted: string[] = []): Files {
+  const snapshot = editorInput(files, root, omitted);
+  omitted.splice(0, omitted.length, ...snapshot.plan.omitted);
+  return snapshot.files;
 }

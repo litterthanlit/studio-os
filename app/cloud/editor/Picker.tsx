@@ -30,6 +30,12 @@ function suggested(text: string | null): Given {
 
 const focus = (el: HTMLElement | null) => el?.focus();
 
+export function OmittedFiles({ paths }: { paths: string[] }) {
+  return <ul className={styles.files} aria-label="Files left out of the sandbox" tabIndex={0}>
+    {paths.map(path => <li key={path}><bdi>{path}</bdi></li>)}
+  </ul>;
+}
+
 function Confirm({ selected, catalog, back, post, projectId, onBuilt, params }: Props & {
   selected: Candidate; catalog: Catalog; back(): void;
 }) {
@@ -38,16 +44,19 @@ function Confirm({ selected, catalog, back, post, projectId, onBuilt, params }: 
     ? suggested(params.get("props")) : {});
   const [busy, setBusy] = useState(false);
   const [error, report] = useState("");
+  const building = useRef(false);
 
   async function run(form: HTMLFormElement) {
-    if (busy) return;
+    if (busy || building.current) return;
+    building.current = true;
     setBusy(true);
     report("");
     try {
       const result = await post({ action: "build", projectId, pin, entry: { file, name },
         props: readValues(form, props, given), ...(params.has("fresh") ? { fresh: true } : {}) }) as Built;
-      onBuilt(result);
+      onBuilt({ ...result, omitted: catalog.omitted });
     } catch (e) { report(reason(e)); setBusy(false); }
+    finally { building.current = false; }
   }
 
   return <div className={styles.box}>
@@ -59,6 +68,11 @@ function Confirm({ selected, catalog, back, post, projectId, onBuilt, params }: 
       <Values props={props} given={given} disabled={busy} />
       <p>Studio runs this app in an isolated sandbox. Agents with access to this project can see the running component, its bundled code and your edits.</p>
       {!!catalog.workspaces.length && <p>Included workspaces · {catalog.workspaces.join(", ")}</p>}
+      {!!catalog.omitted?.length && <div className={styles.omitted}>
+        <strong>Left out of the sandbox</strong>
+        <p>These files may contain credentials. Check the rest of the app for secrets before running it.</p>
+        <OmittedFiles paths={catalog.omitted} />
+      </div>}
       <details><summary>What runs</summary><code>{catalog.install}</code>
         {catalog.next && <p>Studio installs its own pinned Vite and fonts separately with the same command. It builds just this component. The Next.js server, routes and sign-in services stay off.</p>}
         {catalog.prepare.map(script => <code key={script}>node {script}</code>)}
@@ -67,7 +81,7 @@ function Confirm({ selected, catalog, back, post, projectId, onBuilt, params }: 
       </details>
       {error && <p role="alert">{error}</p>}
       <StudioButton type="submit" className={styles.run} disabled={busy}>
-        {busy ? <span role="status">Building your component…</span> : "Run & share in Studio"}
+        {busy ? <span role="status">Building your component…</span> : error ? "Retry build" : "Run & share in Studio"}
       </StudioButton>
     </form>
   </div>;

@@ -10,7 +10,13 @@ Edit the component inside its own screen. Layers sit on the left and properties 
 
 ![The running app in the middle, layers on the left, and the Layout block with thin sliders on the right](editor-look/in-place.png)
 
-The picture is the sketch, with sample content. The built editor differs in a few places:
+As built, light and dark, with sample content:
+
+![The built editor in light, with a row of buttons selected and its gap handle showing](editor-look/light.png)
+
+![The built editor in dark, with a paragraph selected and a note that it is hard to read](editor-look/dark.png)
+
+The first picture is the sketch. The built editor differs in a few places:
 
 - The gap between parts can be pulled on the component itself. The Layout block shows the same number.
 - The name at the top left opens a menu with captures, versions and help. The hover, pressed and focus looks are in a menu beside the part's name.

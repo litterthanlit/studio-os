@@ -142,7 +142,7 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
     <div className={styles.frame} data-component-editor="" hidden={notice === "account"}>
       <div id="app" ref={setRoot}>
         {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts}
-          nav={<ProjectNav projectId={projectId} host={view.host} notice={notice} problem={problem} />} />}
+          nav={notice === "account" ? undefined : <ProjectNav projectId={projectId} host={view.host} notice={notice} problem={problem} />} />}
       </div>
     </div>
     {!checking && !notice && !problem && (warning ? <div role="alert" className={styles.warning}>

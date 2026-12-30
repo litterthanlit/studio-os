@@ -202,6 +202,19 @@ The local Studio builds at `d33a261e` and after the changes used the same depend
 
 The initial owner JavaScript is 56% smaller gzipped. Opening **All properties** loads the deferred inspector. Reproduce the measurement with `npm run build` and then run the following command at the repository root.
 
+The [new look](editor-look.md) was measured the same way on 30 December 2026, against `2c5d7120`. The initial owner JavaScript grew from 179,766 to 189,442 bytes gzipped. The slider and the Layout block, with the motion code they share, load after that, while the component opens. One run of `npm run benchmark:editor -- --runs 1` for each build gave these drags:
+
+| Fixture | Before fps | After fps | Before p95 ms | After p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Vite | 60.1 | 59.7 | 17.4 | 17.3 |
+| Fresh Next.js | 59.5 | 59.4 | 17.2 | 17.1 |
+| Common Next.js | 59.5 | 59.6 | 17.1 | 17.2 |
+| Large (806 parts) | 59.7 | 59.9 | 19.1 | 18.4 |
+
+The new handle stops short of each end of the track, so the benchmark now drags across the middle of it. At the ends the value rests, which would count as lost frames.
+
+To measure the owner JavaScript:
+
 ```sh
 node <<'NODE'
 const fs = require("node:fs"), zlib = require("node:zlib");

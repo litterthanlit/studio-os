@@ -35,7 +35,7 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
-.stage, .editor > .nav, .warning { font-family: GeistSans, system-ui, sans-serif; }
+.stage, .editor { font-family: GeistSans, system-ui, sans-serif; }
 .frame { grid-area: 2 / 1; min-width: 0; min-height: 0; position: relative; }
 .stage {
   display: flex;

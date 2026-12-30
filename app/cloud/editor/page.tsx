@@ -31,6 +31,6 @@ export default async function EditorPage({ searchParams }: {
   ].join("\n");
   return <>
     <style>{"@scope ([data-component-editor]) {\n" + css + "\n}"}</style>
-    <Owner query={query.toString()} />
+    <Owner key={query.toString()} query={query.toString()} />
   </>;
 }

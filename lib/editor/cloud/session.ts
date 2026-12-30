@@ -7,6 +7,8 @@ import type { RenderInput } from "@/lib/cloud/types";
 import { component } from "../component";
 import { linesOf, type EditorDoc } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
+import { editorPath } from "./link";
+import { targets } from "./search";
 import { DesignError, designRequest, designSession, pageRequest, propValues, refreshed, type DesignRecord, type DesignRequest } from "../session";
 import { componentsIn } from "../source/exports";
 import { inspectComponents, type Prop } from "../source/props";
@@ -23,6 +25,7 @@ const entry = z.object({
 }).strict();
 const projectId = z.string().min(1).max(128);
 const ownerInput = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("recent"), projectId }).strict(),
   z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default("") }).strict(),
   z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64),
     props: propValues.default({}), fresh: z.boolean().optional() }).strict(),
@@ -33,7 +36,8 @@ export const hostedRequest = z.union([ownerInput, designRequest]);
 type Input = z.infer<typeof hostedRequest>;
 type Entry = z.infer<typeof entry>;
 /** `props` are the values it asks for, so the owner can fill them in before it runs. */
-export type Candidate = Entry & { pin: string; props: Prop[]; problem?: string };
+export type Candidate = Entry & { label?: string; pin: string; props: Prop[]; problem?: string };
+export type Recent = Awaited<ReturnType<CloudDesignStore["recent"]>>[number];
 type Drawing = Entry & { props?: Record<string, unknown> };
 export type Catalog = {
   repo: string; root: string; commit: string; candidates: Candidate[];
@@ -55,14 +59,14 @@ export type WorkshopServices = {
 };
 
 function ownerLink(origin: string, projectId: string, params: Record<string, string>) {
-  const url = new URL("/cloud/editor", origin);
-  url.search = new URLSearchParams({ projectId, ...params }).toString();
-  return url.href;
+  return new URL(editorPath(projectId, params), origin).href;
 }
 
-function targets(file: string, name: string, words: string) {
-  const text = (file + " " + name).toLowerCase();
-  return words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).every(word => text.includes(word));
+// app/page.tsx can export Home. This is only a search label. The pin and the
+// build still use "default", and anonymous exports still use the filename.
+function defaultLabel(source: string) {
+  return /^export\s+default\s+(?:async\s+)?(?:function|class)\s+([A-Z]\w{0,79})\b/m.exec(source)?.[1]
+    ?? /^export\s+default\s+([A-Z]\w{0,79})[ \t]*(?:;|$)/m.exec(source)?.[1];
 }
 
 // GitHub returns a filtered snapshot and the owner-only list of skipped paths.
@@ -84,11 +88,13 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
     const file = path.slice(prefix.length);
     if ((exact && file !== exact.file) || !validFile(file) ||
         /(?:^|\/)(?:dist|coverage|public|out|build)\/|\.(?:stories|test|spec)\./.test(file)) continue;
-    const names = new Set(componentsIn(Buffer.from(bytes).toString()));
-    for (const name of names) {
-      if ((exact && name !== exact.name) || !entry.safeParse({ file, name }).success || !targets(file, name, words)) continue;
+    const source = Buffer.from(bytes).toString();
+    for (const name of componentsIn(source)) {
+      if ((exact && name !== exact.name) || !entry.safeParse({ file, name }).success) continue;
+      const label = name === "default" ? defaultLabel(source) : undefined;
+      if (!targets({ file, name, label }, words)) continue;
       const pin = digest([repo, link.repoId, link.installationId, link.branch, root, commit, plan.pin, file, name]);
-      candidates.push({ file, name, pin });
+      candidates.push({ file, name, pin, ...(label ? { label } : {}) });
     }
   }
   candidates.sort((a, b) => a.file.length - b.file.length || a.file.localeCompare(b.file));
@@ -219,8 +225,9 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
   const { projectId } = input;
   if (input.action === "approve" || input.action === "write")
     throw new DesignError("Hosted component changes are drafts only.", 403);
-  if (input.action === "build" || input.action === "catalog" || input.action === "keep") {
+  if (input.action === "recent" || input.action === "build" || input.action === "catalog" || input.action === "keep") {
     if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
+    if (input.action === "recent") return { recent: await store.recent() };
     if (input.action === "keep") return keep(services, input);
     const link = await store.link();
     const { files, plan } = await ownerSource(services, link);
@@ -262,7 +269,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     const recent = id && await store.read(id);
     const last = recent && component.parse(recent.doc).source.entry;
     return {
-      components: last && targets(last.file, last.name, input.words) ? [{ file: last.file, names: [last.name] }] : [],
+      components: last && targets(last, input.words) ? [{ file: last.file, names: [last.name] }] : [],
       sessionUrl: ownerLink(origin, projectId, { words: input.words }),
     };
   }

@@ -116,14 +116,20 @@ async function journey(browser: Browser) {
   const saved = () => until("acknowledged edits", async () => !(await backup()).includes("studio:pending:"));
   try {
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file }));
-    await button("Retry search").click();
+    await button("Try again to load all components").click();
+    await page.getByRole("region", { name: "All components" }).getByRole("button", { name: /Panel/ }).click();
     const omitted = page.getByRole("list", { name: "Files left out of the sandbox" });
     await omitted.waitFor();
     assert.deepEqual(await omitted.getByRole("listitem").allTextContents(), ["config/secrets.json", "public/renamed.json"]);
     console.log("PASS owner sees the omitted paths before running, without their contents");
     const caption = page.locator('[name="value:caption"]');
     await caption.fill("Private fixture value");
-    await button("Run & share in Studio").click();
+    // Two synchronous submissions must still start only one build.
+    await button("Run & share in Studio").evaluate(el => {
+      const form = (el as HTMLButtonElement).form!;
+      form.requestSubmit();
+      form.requestSubmit();
+    });
     for (const failure of ["Install failed", "sandbox timed out"]) {
       await page.getByText(failure, { exact: false }).waitFor();
       assert.equal(await caption.inputValue(), "Private fixture value");
@@ -131,6 +137,32 @@ async function journey(browser: Browser) {
       await button("Retry build").click();
     }
     await title.waitFor({ timeout: 100_000 });
+    assert.equal(calls.filter(action => action === "build").length, 3);
+    const summary = page.getByText("Left out of the sandbox (2)");
+    await summary.waitFor();
+    const backgrounds = new Set<string>();
+    for (const [theme, width, height] of [["dark", 390, 844], ["light", 1440, 900]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      await page.locator(".mobiletools").waitFor({ state: width < 560 ? "visible" : "hidden" });
+      const notice = await summary.evaluate(el => {
+        const panel = el.closest('[role="status"]')!;
+        const toolbar = document.querySelector(".mobiletools") ?? document.querySelector("[data-component-editor] header")!;
+        return {
+          top: panel.getBoundingClientRect().top,
+          toolbar: toolbar.getBoundingClientRect().bottom,
+          background: getComputedStyle(panel).backgroundColor,
+          bar: getComputedStyle(document.querySelector("nav")!).backgroundColor,
+        };
+      });
+      assert(notice.top >= notice.toolbar, "The file list must clear the editor toolbar");
+      assert.equal(notice.background, notice.bar);
+      backgrounds.add(notice.background);
+    }
+    assert.equal(backgrounds.size, 2, "The notice follows the light and dark project bar");
+    await summary.click();
+    assert.deepEqual(await omitted.getByRole("listitem").allTextContents(), ["config/secrets.json", "public/renamed.json"]);
+    await button("Dismiss").click();
     const design = new URL(page.url()).searchParams.get("designId")!;
     const record = async () => (await store.read(design))!;
     assert.equal(await page.frameLocator(".object iframe").locator("small").innerText(), "Private fixture value");
@@ -181,9 +213,12 @@ async function journey(browser: Browser) {
     await expectSize(title, 35);
     connection = "expired";
     await button("Retry saving").click();
-    const login = page.getByRole("link", { name: "Sign in again" });
+    const login = page.getByRole("link", { name: "Sign in", exact: true });
     const href = new URL((await login.getAttribute("href"))!, origin);
-    assert.equal(href.searchParams.get("next"), "/cloud/editor" + new URL(page.url()).search);
+    assert.equal(href.pathname, "/auth/login");
+    assert.equal(await login.getAttribute("target"), "_blank", "Sign-in leaves the open design in this tab");
+    assert.equal(new URL(page.url()).searchParams.get("designId"), design);
+    assert.equal(await page.getByRole("alert").count(), 1, "Sign-in replaces the offline failure");
     await expectSize(title, 35);
 
     // No Enter, no blur, no successful save. The latest visible value wins.

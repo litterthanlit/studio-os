@@ -74,6 +74,7 @@ const packed = async (built: Built, state: Omit<DesignState, "doc">) => ({
 export function cloudStore(db: Client, access: Access) {
   return {
     ...designStore(db, { ...access, cloud: true }),
+    recent: () => db.query(api.editorDesigns.recent, access),
     link: () => db.query(api.editorDesigns.link, access),
     async start(pin: CloudLink) {
       await db.mutation(api.editorDesigns.start, { ...access, pin });

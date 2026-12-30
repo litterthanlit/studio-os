@@ -7,7 +7,7 @@ export function ownerPage(split = false, http = false) {
     stdin: { contents: `
       import {createRoot} from "react-dom/client";
       import {Workshop} from "./app/cloud/editor/Workshop";
-      ${http ? 'import {ownerRequest} from "./app/cloud/editor/request"; const post = body => ownerRequest(body, "fixture-token");' : 'const post = window.post;'}
+      ${http ? 'import {ownerRequest} from "./app/cloud/editor/request"; const post = (body, signal) => ownerRequest(body, "fixture-token", signal);' : 'const post = body => window.post(body);'}
       createRoot(document.getElementById("root")).render(<Workshop ownerId="fixture-owner" query={location.search.slice(1)} post={post}/>);
     `, resolveDir: process.cwd(), loader: "tsx" },
     platform: "browser", jsx: "automatic", format: split ? "esm" : "iife", splitting: split, write: false, bundle: true,

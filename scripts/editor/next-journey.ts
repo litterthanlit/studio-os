@@ -6,15 +6,17 @@ import { applyEdits } from "../../lib/cloud/edits";
 import { hostedRequest, hostedSession, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { testStore } from "../cloud/test-store";
-import { evidence } from "./browser";
+import { evidence, selectInArtboard } from "./browser";
 import { ownerPage } from "./owner-page";
 import { testBuild } from "./test-build";
 
 export type Checkout = {
   files: Record<string, Uint8Array>; root: string; repo: string; commit: string; folders: string[]; forbidden: RegExp;
+  /** A later commit of the same app, to reopen the saved design on. */
+  newer?: { files: Record<string, Uint8Array>; commit: string; text: string };
 };
 export type Example = {
-  name: string; file: string; props?: Record<string, unknown>; selector: string; text: string; font: string;
+  name: string; file: string; component?: string; /** Where the selected element is written, when another file draws it. */ drawnIn?: string; props?: Record<string, unknown>; selector: string; text: string; font?: string;
   size: number; edit: number; change: { file?: string; before: string; after: string };
   inspect?(frame: FrameLocator): Promise<void>;
 };
@@ -57,21 +59,23 @@ async function renderedFonts(page: Page, selector: string) {
 
 /** The owner's real chooser, editor, selection, hand edit, save and draft
  * review. GitHub and account access are simulated against a pinned checkout. */
-export async function journey(browser: Browser, checkout: Checkout, example: Example) {
-  const { root, repo, commit, files, folders, forbidden } = checkout;
+export async function journey(browser: Browser, checkout: Checkout, example: Example,
+  build: WorkshopServices["build"] = input => testBuild(input, checkout.folders, checkout.forbidden)) {
+  const { root, repo, commit, files, folders, newer } = checkout;
   const { name, file, props = {}, selector, text, font, size, edit, change } = example;
   const path = (root ? root + "/" : "") + (change.file ?? file);
   const original = Buffer.from(files[path]).toString("utf8");
   assert.equal(original.split(change.before).length, 2, "Expected one precise source location");
-  const { auth, project, projectId } = await testStore(commit, repo, root);
+  const { db, auth, project, projectId } = await testStore(commit, repo, root);
   const store = cloudStore(auth as never, project);
   const origin = "https://studio.invalid";
   const builds: string[] = [];
+  let head = { files, commit };
   const services: WorkshopServices = {
-    role: "owner", store, origin, source: async () => files, head: async () => commit,
+    role: "owner", store, origin, source: async () => head.files, head: async () => head.commit,
     async build(input) {
       builds.push(input.wanted.file);
-      return testBuild(input, folders, forbidden);
+      return build(input);
     },
   };
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -94,13 +98,13 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
       return route.abort();
     });
     await page.exposeFunction("post", (body: object) => hostedSession(services, hostedRequest.parse(body)));
-    await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, name, file, props: JSON.stringify(props) }));
+    await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, name: example.component ?? name, file, props: JSON.stringify(props) }));
     await page.addScriptTag({ content: js });
     const button = (label: string) => page.getByRole("button", { name: label, exact: true });
     const run = button("Run & share in Studio");
     await run.waitFor();
     assert.equal(builds.length, 0);
-    if (folders.length) await page.getByText("Included workspaces · " + folders.join(", "), { exact: true }).waitFor();
+    if (folders.length > 1) await page.getByText("Included workspaces · " + folders.join(", "), { exact: true }).waitFor();
     await run.click();
     await page.locator(".object iframe, [role=alert]").first().waitFor({ timeout: 160_000 });
     if (await page.getByRole("alert").count()) assert.fail(await page.getByRole("alert").first().innerText());
@@ -117,25 +121,18 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
         loaded: Array.from(document.fonts).filter(face => face.status === "loaded").map(face => face.family.replace(/["']/g, "")),
         part: el.getAttribute("data-studio-part"), rtc: typeof window.RTCPeerConnection };
     });
-    assert.equal(look.family.split(",")[0].replace(/["']/g, ""), font);
-    assert(look.loaded.includes(font), "The font must actually load");
     const rendered = await renderedFonts(page, selector);
-    assert(rendered.some(f => f.isCustomFont && f.glyphCount > 0 && f.familyName === font), JSON.stringify(rendered));
+    if (font) {
+      assert.equal(look.family.split(",")[0].replace(/["']/g, ""), font);
+      assert(look.loaded.includes(font), "The font must actually load");
+      assert(rendered.some(f => f.isCustomFont && f.glyphCount > 0 && f.familyName === font), JSON.stringify(rendered));
+    }
     assert.equal(look.rtc, "undefined");
-    assert(look.part?.startsWith(file + "#"));
+    assert(look.part?.startsWith((example.drawnIn ?? file) + "#"));
     await example.inspect?.(frame);
     await page.waitForTimeout(600); // let the artboard settle before picking the element
     await shot("opened");
-    // Map the first line into the scaled artboard. The heading can wrap
-    // around a separately editable child, and Chromium may isolate the frame.
-    const box = (await page.locator(".object iframe").boundingBox())!;
-    const point = await title.evaluate(el => {
-      const rect = el.getBoundingClientRect();
-      const line = parseFloat(getComputedStyle(el).lineHeight) || rect.height;
-      return { x: (rect.left + Math.min(rect.width / 2, 24)) / innerWidth,
-        y: (rect.top + Math.min(line, rect.height) / 2) / innerHeight };
-    });
-    await page.mouse.click(box.x + point.x * box.width, box.y + point.y * box.height);
+    await selectInArtboard(page, title);
     const field = page.getByLabel("Type size value", { exact: true });
     await field.fill(String(edit));
     await sizeOf(title, edit); // live while typing, before Enter or Keep
@@ -171,6 +168,23 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
       el.scrollLeft = el.scrollWidth;
       return el.scrollLeft > 0;
     })) await shot("diff");
+    if (newer) {
+      // The repo moves on. The saved size must land on the new words.
+      head = newer;
+      await db.run(async ctx => {
+        const { linkedRepo } = (await ctx.db.get(projectId))!;
+        await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: newer.commit } });
+      });
+      await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, designId: design }));
+      await page.addScriptTag({ content: js });
+      await sizeOf(title, edit);
+      await button("Keep").click();
+      await button("Open it again").click();
+      await frame.getByText(newer.text).waitFor({ timeout: 160_000 });
+      await sizeOf(title, edit);
+      assert.deepEqual(builds, [file, file, file]);
+      await shot("reopened");
+    }
     assert.deepEqual(errors, []);
     console.log("PASS", name, "opened, selected,", size, "→", edit, "px live and rebuilt, exact patch in", path, look.loaded);
     return { name, look, rendered, edit, path, lines: draft.change.lines, diff: draft.change.diff };

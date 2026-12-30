@@ -334,6 +334,8 @@ export async function runIsolated(
       if (!policy || typeof policy === "string" || policy.subnets?.allow?.length ||
           !Array.isArray(policy.allow) || policy.allow.length !== 1 || policy.allow[0] !== registry)
         throw new Error();
+      // The image starts in /vercel. A command whose working folder is missing is refused.
+      await run("mkdir", ["-p", home], "/");
       // Protect the confirmed mount's parent before any unprivileged work.
       if (mounted) await run("install", ["-d", "-m", "0700", "-o", "root", "-g", "root", driveParent], home, true);
       if (nextComponent) {

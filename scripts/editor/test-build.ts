@@ -25,7 +25,9 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
     rootHelper?: boolean; mountReport?: "omitted" | "renamed"; stop?(signal: AbortSignal): Promise<void>;
     cleanup?: (remove: () => Promise<void>) => void; inspect?(dir: string): void }) {
   const prefix = input.rootPath ? input.rootPath + "/" : "";
-  const temp = mkdtempSync(join(tmpdir(), "studio-next-"));
+  // As on Vercel, the workspace itself does not exist until something makes it.
+  const base = mkdtempSync(join(tmpdir(), "studio-next-"));
+  const temp = join(base, "sandbox");
   const local = (path: string) => {
     const location = relative(home, path);
     assert(!location.startsWith(".."));
@@ -44,7 +46,9 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
     routes: [],
     async update({ networkPolicy }: { networkPolicy: string }) {
       assert.equal(networkPolicy, "deny-all");
-      assert.deepEqual(installs, times.hit ? [] : options?.framework === "vite" ? [project] : [home + "/studio", project]);
+      const appInstall = Object.hasOwn(input.files, "package-lock.json") ? project : project + "/" + input.rootPath;
+      const expected = options?.framework === "vite" ? [appInstall] : [home + "/studio", appInstall];
+      assert.deepEqual(installs, times.hit ? [] : expected);
       assert.equal(finished, installs.length, "Every install must finish before isolation and upload");
       this.networkPolicy = networkPolicy;
     },
@@ -74,6 +78,14 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
     async runCommand(job: { cmd: string; args: string[]; cwd: string; detached: boolean; sudo: boolean }) {
       assert(job.detached);
       const { cmd, args, cwd } = job;
+      if (cmd === "mkdir") {
+        assert.deepEqual([args, cwd], [["-p", home], "/"]);
+        mkdirSync(temp);
+        return { wait: async () => ({ exitCode: 0 }) };
+      }
+      // Vercel refuses the command itself, before anything runs.
+      if (!statSync(local(cwd), { throwIfNoEntry: false })?.isDirectory())
+        throw Error("chdir " + cwd + ": no such file or directory");
       const builder = cmd === "env" && !job.sudo;
       if (builder) assert.deepEqual(args, builderInstall(cwd));
       const run = cmd === "runuser" ? args.slice(9) : builder ? ["npm", ...installArgs] : [cmd, ...args];
@@ -203,9 +215,9 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
   } finally {
     const cleanup = async () => {
       if (options?.rootHelper) await execute("sudo", ["-n", "--", "/usr/bin/chown", "-hR",
-        process.getuid!() + ":" + process.getgid!(), "--", temp]);
-      await execute("chmod", ["-R", "u+w", temp]);
-      rmSync(temp, { recursive: true, force: true });
+        process.getuid!() + ":" + process.getgid!(), "--", base]);
+      await execute("chmod", ["-R", "u+w", base]);
+      rmSync(base, { recursive: true, force: true });
     };
     if (options?.cleanup) options.cleanup(cleanup);
     else await cleanup();

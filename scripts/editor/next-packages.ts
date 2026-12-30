@@ -41,6 +41,11 @@ export function Card(){ return <button>{${key === "label" ? key : key + "()"}}</
     assert.match(page.main, /Browser label/);
     assert.doesNotMatch(page.main, /studio-server:|next\/headers|node:fs/);
     for (const key of ["session", "load", "secret", "native"]) await assert.rejects(build(key), { message: issues.server });
+
+    // Parsing imported .js as JSX must still run the app's server-only checks.
+    writeFileSync(join(folder, "Child.js"), '"use server"; export async function Child() { return <span>Private</span> }');
+    writeFileSync(join(folder, file), 'import { Child } from "./Child.js";\nexport function Card() { return <Child/> }');
+    await assert.rejects(openParts({ folder, file, next: true }, ""), { message: issues.server });
   } finally {
     process.env = env;
     rmSync(folder, { recursive: true, force: true });

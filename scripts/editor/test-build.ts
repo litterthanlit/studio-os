@@ -1,5 +1,6 @@
 /** Test adapter for trusted fixtures only. Use the actual runner, npm ci and
- * the uploaded bytes. The SDK, users, permissions and firewall are simulated. */
+ * the uploaded bytes. The SDK and firewall are simulated. The Linux proof
+ * runs the install helper as root and the app as the unprivileged runner. */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -21,7 +22,7 @@ export type BuildTimes = {
 };
 export async function testBuild(input: EditorBuildInput, folders: string[], forbidden: RegExp,
   options?: { framework: "vite" | "next"; measure(times: BuildTimes): void; drives?: string; cold?: boolean;
-    omitMount?: boolean; stop?(signal: AbortSignal): Promise<void>;
+    rootHelper?: boolean; omitMount?: boolean; stop?(signal: AbortSignal): Promise<void>;
     cleanup?: (remove: () => Promise<void>) => void; inspect?(dir: string): void }) {
   const prefix = input.rootPath ? input.rootPath + "/" : "";
   const temp = mkdtempSync(join(tmpdir(), "studio-next-"));
@@ -95,15 +96,19 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
           assert(guarded && drive);
           assert.equal(action, writer ? "save" : "restore");
         }
-        // Same trusted helper and file modes. Simulate the mount point and the
-        // SDK's isolated user accounts with ordinary local scratch directories.
+        // The mount is local. Only the fixed helper needs a separate uid.
         config.drive = drive ?? temp;
         const start = performance.now();
         try {
-          await execute(node, [type, evaluate, script, action, JSON.stringify(config)], {
-            cwd: temp, timeout: 65_000, env: { ...Object.fromEntries(appEnvironment.map(pair => pair.split("="))),
-              PATH: process.env.PATH, NODE_ENV: "test" },
-          });
+          const argv = [type, evaluate, script, action, JSON.stringify(config)];
+          const opts = { cwd: temp, timeout: 65_000 };
+          if (options?.rootHelper) {
+            await execute("sudo", ["-n", "--", "/usr/bin/env", "-i", ...appEnvironment,
+              "PATH=" + dirname(process.execPath) + ":/usr/bin:/bin", process.execPath, ...argv], opts);
+          } else {
+            await execute(node, argv, { ...opts, env: { ...Object.fromEntries(appEnvironment.map(pair => pair.split("="))),
+              PATH: process.env.PATH, NODE_ENV: "test" } });
+          }
         } catch (error) {
           if (process.env.STUDIO_INSTALL_DEBUG) console.error(action, (error as { stderr: string }).stderr);
           if (action === "protect") throw error;
@@ -136,7 +141,8 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
         times.installWallMs = performance.now() - firstInstall;
       } else if (run[0] === "cp") {
         assert.equal(this.networkPolicy, "deny-all");
-        cpSync(join(temp, "incoming"), local(cwd), { recursive: true });
+        if (options?.rootHelper) await execute("cp", ["-R", join(temp, "incoming") + "/.", "."], { cwd: local(cwd) });
+        else cpSync(join(temp, "incoming"), local(cwd), { recursive: true });
       } else if (run[0] === "node") {
         assert.equal(this.networkPolicy, "deny-all");
         assert.equal(cwd, input.rootPath ? project + "/" + input.rootPath : project);
@@ -182,6 +188,8 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
     });
   } finally {
     const cleanup = async () => {
+      if (options?.rootHelper) await execute("sudo", ["-n", "--", "/usr/bin/chown", "-hR",
+        process.getuid!() + ":" + process.getgid!(), "--", temp]);
       await execute("chmod", ["-R", "u+w", temp]);
       rmSync(temp, { recursive: true, force: true });
     };

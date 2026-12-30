@@ -1,8 +1,8 @@
-/** Real npm, archive, mode bits and offline builds. Drives and distinct OS
- * users are simulated here. See install-store-proof.ts for authorization. */
+/** Real npm, archive, mode bits and offline builds. Drives are simulated.
+ * The predev proof also separates the helper and app uids in Linux CI. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -99,6 +99,58 @@ test("a stop that never acknowledges preserves the checked page but cannot publi
   assert.deepEqual(finishes, [undefined]);
 });
 
+test("predev gets an empty, private .cache with storage off, on save and on restore", async t => {
+  await buildEditorRunner(process.cwd());
+  const { files, file } = fixture("vite");
+  const manifest = JSON.parse(files["package.json"].toString());
+  manifest.scripts.predev = "node prepare.mjs";
+  files["package.json"] = Buffer.from(JSON.stringify(manifest));
+  files["prepare.mjs"] = Buffer.from(`
+    import assert from "node:assert/strict";
+    import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+    const cache = "node_modules/.cache";
+    assert.deepEqual(readdirSync(cache), []);
+    assert.equal(statSync(cache).uid, process.getuid());
+    assert.equal(statSync(cache).mode & 0o777, 0o700);
+    mkdirSync(cache + "/predev");
+    writeFileSync(cache + "/predev/message", "export const message = 'Prepared from scratch';");
+    writeFileSync("src/prepared.js", readFileSync(cache + "/predev/message"));
+  `);
+  files[file] = Buffer.from('import { message } from "./prepared.js";\n' +
+    files[file].toString().replace("<h1>Spring sencha</h1>", "<h1>{message}</h1>"));
+  const drives = mkdtempSync(join(tmpdir(), "studio-predev-"));
+  t.after(() => rmSync(drives, { recursive: true, force: true }));
+  let ready: InstallReceipt | undefined;
+  const store: InstallStore = {
+    async reserve() { return { drive, ready }; },
+    async finish(_, receipt) { assert(receipt && !ready); ready = receipt; },
+  };
+  const rootHelper = process.env.STUDIO_EDITOR_TEST_SUDO === "1";
+  for (const mode of ["off", "save", "restore"]) {
+    const result = await testBuild({ files, rootPath: "", repo: "test/shop", commit, wanted: { file },
+      installs: mode === "off" ? undefined : store }, [], /private-value/, {
+      framework: "vite", drives, rootHelper,
+      measure(times) { assert.equal(times.hit, mode === "restore"); },
+      inspect(temp) {
+        if (!rootHelper) return;
+        const modules = join(temp, "project/node_modules");
+        const pkg = join(modules, "react/package.json");
+        const app = process.getuid!();
+        assert.notEqual(app, 0);
+        assert.equal(statSync(modules).uid, 0);
+        assert.equal(statSync(pkg).uid, 0);
+        assert.equal(statSync(join(modules, ".cache")).uid, app);
+        assert.throws(() => writeFileSync(pkg, "modified"), { code: "EACCES" });
+        assert.throws(() => chmodSync(pkg, 0o644), { code: "EPERM" });
+        assert.throws(() => renameSync(modules, modules + "-old"), /EPERM|EACCES/);
+        t.diagnostic(mode + " Linux permissions: package uid 0, app and cache uid " + app);
+      },
+    });
+    assert.match(result.html, /Prepared from scratch/);
+    if (mode === "save") assert(ready);
+  }
+});
+
 test("fresh VMs reuse only verified packages, including simultaneous reads and damage on disk", async () => {
   await buildEditorRunner(process.cwd());
   const { files, file } = fixture("fresh-next");
@@ -150,6 +202,7 @@ test("fresh VMs reuse only verified packages, including simultaneous reads and d
       input: tar, encoding: "utf8", maxBuffer: 8 * 2 ** 20,
     }).trim().split("\n");
     assert(names.length > 100 && names.every(name => /^(project|studio)\/node_modules\//.test(name)));
+    assert(!names.some(name => name.includes("/node_modules/.cache/")));
     assert(!names.some(name => /\/(?:\.package-lock\.json|editor-runner\.mjs|result\.json)$/.test(name)));
     files[file] = Buffer.from(files[file].toString().replace(marker, "DifferentSourceForTheSecondOpen"));
     const [a, b] = await Promise.all([build(reader(receipt), true), build(reader(receipt), true)]);

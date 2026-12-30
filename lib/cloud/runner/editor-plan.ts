@@ -160,6 +160,9 @@ const tooling = new Set(["next", "eslint", "eslint-config-next", "typescript", "
 function clientOnly(sources: Files) {
   let total = 0;
   for (const [file, bytes] of Object.entries(sources)) {
+    // create-next-app ships tooling imports in eslint.config.mjs. Lint and
+    // formatting configs stay in the snapshot but aren't part of the preview.
+    if (/(?:^|\/)(?:eslint|prettier|stylelint|oxlint|oxfmt)\.config\.[cm]?[jt]s$/.test(file)) continue;
     if (/(^|\/)(?:postcss|tailwind)\.config\.|\.(?:scss|sass|less|styl|mdx)$/.test(file)) return false;
     if (!/\.(?:[cm]?[jt]sx?|css)$/.test(file)) continue;
     if ((total += bytes.length) > 400_000) return false;

@@ -16,6 +16,7 @@ import { cloudStore } from "../../lib/editor/cloud/store";
 import { STUDIO_EDITOR_APP_HTML } from "../../lib/mcp-apps/studio-editor-app-html";
 import { testStore } from "../cloud/test-store";
 import { launchBrowser } from "./browser";
+import common from "./next-common.json";
 import { origin, serveOwner, expectSize } from "./owner-browser";
 import { ownerPage } from "./owner-page";
 import { testBuild, type BuildTimes } from "./test-build";
@@ -28,11 +29,11 @@ assert(Number.isInteger(runs) && runs >= 1 && Number.isInteger(rtt) && rtt >= 0)
 const bytes = (s: string) => ({ raw: Buffer.byteLength(s), gzip: gzipSync(s).length });
 const round = (n: number) => Math.round(n * 10) / 10;
 const percentile = (ns: number[], p: number) => [...ns].sort((a, b) => a - b)[Math.ceil(ns.length * p) - 1];
-const fixtures = ["vite", "fresh-next", "large"] as const;
+const fixtures = ["vite", "fresh-next", "next-common", "large"] as const;
 type Fixture = typeof fixtures[number];
 
 function fixture(name: Fixture) {
-  const next = name === "fresh-next";
+  const next = name === "fresh-next" || name === "next-common";
   const dir = next ? "scripts/editor/fresh-next" : "scripts/cloud/runner/vite";
   const file = next ? "app/page.tsx" : "src/Checkout.jsx";
   const files: Record<string, Buffer> = {};
@@ -40,6 +41,21 @@ function fixture(name: Fixture) {
     const path = join(entry.parentPath, entry.name);
     const key = relative(dir, path).replaceAll("\\", "/").replace(/\.fixture$/, "");
     if (entry.isFile() && !/(^|\/)(node_modules|\.)/.test(key)) files[key] = readFileSync(path);
+  }
+  if (next) assert(files["eslint.config.mjs"], "Use the generated Next.js lint config");
+  if (name === "next-common") {
+    // The exact npm --save-exact additions to the starter lock. Keep one
+    // copy of the other 442 entries and actually render both dependencies.
+    const pkg = JSON.parse(files["package.json"].toString());
+    const lock = JSON.parse(files["package-lock.json"].toString());
+    for (const [id, entry] of Object.entries(common)) {
+      pkg.dependencies[id] = lock.packages[""].dependencies[id] = entry.version;
+      lock.packages["node_modules/" + id] = entry;
+    }
+    files["package.json"] = Buffer.from(JSON.stringify(pkg, null, 2));
+    files["package-lock.json"] = Buffer.from(JSON.stringify(lock, null, 2));
+    files[file] = Buffer.from('import { BookOpen } from "lucide-react";\nimport clsx from "clsx";\n' +
+      files[file].toString().replace("Documentation", '<BookOpen className={clsx("book", "size-4")} /> Documentation'));
   }
   // Distinct editable source parts plus a repeated list, both in the live frame.
   if (name === "large") files[file] = Buffer.from(`import React from "react";
@@ -161,6 +177,7 @@ async function measure(browser: Browser, bundle: ReturnType<typeof ownerPage>, n
     await page.locator(".object iframe, [role=alert]").first().waitFor({ timeout });
     if (await page.getByRole("alert").count()) assert.fail(await page.getByRole("alert").first().innerText());
     const firstMs = await painted(title, size) - await start();
+    if (name === "next-common") await page.frameLocator(".object iframe").locator("svg.book.size-4").waitFor();
     const initial = [bundle.html, ...Array.from(loaded, path => bundle.scripts.get(path)!)].map(bytes);
     const initialBytes = initial.reduce((sum, b) => sum + b.raw, 0);
     const initialGzip = initial.reduce((sum, b) => sum + b.gzip, 0);
@@ -221,11 +238,12 @@ async function measure(browser: Browser, bundle: ReturnType<typeof ownerPage>, n
     assert.match(draft.change.diff, /fontSize.*33/);
     check();
     const [first, keep] = builds;
+    assert(first.lockEntries > 0 && first.lockEntries === keep.lockEntries);
     return Object.fromEntries(Object.entries({ firstMs, repeatMs, repeatCalls, dragFps, frameP95Ms,
       typingP50Ms: percentile(typing, 0.5), typingP95Ms: percentile(typing, 0.95),
       keepMs, beforeMiB, afterMiB, growthMiB: afterMiB - beforeMiB,
       parts, initialBytes, initialGzip, componentBytes: component.raw, componentGzip: component.gzip,
-      installMs: first.installWallMs, appMs: first.appMs, toolsMs: first.toolsMs, viteMs: first.viteMs,
+      lockEntries: first.lockEntries, installMs: first.installWallMs, appMs: first.appMs, toolsMs: first.toolsMs, viteMs: first.viteMs,
       keepInstallMs: keep.installWallMs, keepViteMs: keep.viteMs,
     }).map(([key, n]) => [key, round(n)]));
   } finally { await page.close(); }

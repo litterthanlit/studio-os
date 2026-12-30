@@ -22,6 +22,12 @@ const files = {
 const plan = (more: Record<string, Buffer> = {}) => prepareEditor({ ...files, ...more }, "apps/demo");
 const packages = (extra = {}) => (plan(extra).metadata[lockfile] as typeof lock).packages;
 const chosen = packages();
+assert.equal(Object.keys(chosen).length, 51);
+const eslint = { [prefix + "eslint.config.mjs"]: read("eslint.config.mjs") };
+assert.equal(Object.keys(packages(eslint)).length, 51, "The generated ESLint config must not pull in the full toolchain");
+assert.deepEqual(packages(eslint), chosen);
+assert(plan(eslint).sources[prefix + "eslint.config.mjs"]);
+assert.deepEqual(packages({ [prefix + "prettier.config.cjs"]: Buffer.from('module.exports = require("style-guide")') }), chosen);
 assert.equal(plan().install, "npm " + installArgs.join(" "));
 assert(installArgs.includes("--ignore-scripts"));
 assert.equal(plan().sources[lockfile], files[lockfile]);
@@ -41,6 +47,7 @@ for (const text of ['import dynamic from "next/dynamic"', 'import "./a"; import(
   full({ [prefix + "lib.ts"]: Buffer.from(text) });
 }
 full({ [prefix + "postcss.config.js"]: Buffer.from("export default {}") });
+full({ [prefix + "src/formatter.ts"]: Buffer.from('import prettier from "prettier"') });
 full({ [prefix + "app/card.css"]: Buffer.from('@plugin "daisyui"') });
 full({ [manifest]: json({ ...pkg, scripts: { ...pkg.scripts, predev: "node generate.mjs" } }), [prefix + "generate.mjs"]: Buffer.from("") });
 full({ [manifest]: json({ ...pkg, dependencies: { ...pkg.dependencies, lodash: "1.0.0" } }) });

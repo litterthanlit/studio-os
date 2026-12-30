@@ -13,7 +13,7 @@ import { installArgs } from "../../lib/cloud/runner/plan";
 const home = "/vercel/sandbox";
 const project = home + "/project";
 const execute = promisify(execFile);
-export type BuildTimes = { appMs: number; toolsMs: number; viteMs: number; installWallMs: number };
+export type BuildTimes = { lockEntries: number; appMs: number; toolsMs: number; viteMs: number; installWallMs: number };
 export async function testBuild(input: EditorBuildInput, folders: string[], forbidden: RegExp,
   options?: { framework: "vite" | "next"; measure(times: BuildTimes): void }) {
   const prefix = input.rootPath ? input.rootPath + "/" : "";
@@ -26,7 +26,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
   let stops = 0;
   const installs: string[] = [];
   let finished = 0;
-  const times = { appMs: 0, toolsMs: 0, viteMs: 0, installWallMs: 0 };
+  const times = { lockEntries: 0, appMs: 0, toolsMs: 0, viteMs: 0, installWallMs: 0 };
   let firstInstall = 0;
   const sources: string[] = [];
   const session = {
@@ -46,6 +46,8 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
           assert.doesNotMatch(content.toString(), forbidden);
           assert.doesNotMatch(content.toString(), /"(scripts|postinstall)":/);
           if (path.startsWith(project + "/")) assert.doesNotMatch(content.toString(), /"hasInstallScript":/);
+          if (path.startsWith(project + "/") && path.endsWith("/package-lock.json"))
+            times.lockEntries = Object.keys(JSON.parse(content.toString()).packages).length;
         } else if (path.startsWith(home + "/incoming/")) {
           const file = relative(home + "/incoming", path);
           assert(Object.hasOwn(input.files, file), file);

@@ -6,6 +6,7 @@ import { chatHost, type SyncReply } from "@/lib/editor/chat";
 import { chatCodeHost, type ChatCodeHost } from "@/lib/editor/chat-code";
 import { component } from "@/lib/editor/component";
 import type { EditorDoc } from "@/lib/editor/document";
+import { tidied } from "@/lib/editor/groups";
 import type { EditorLoad } from "@/lib/editor/host";
 import { ownerDraft, type DraftWarning } from "@/lib/editor/cloud/draft";
 import { editorPath, projectAnchor } from "@/lib/editor/cloud/link";
@@ -98,7 +99,7 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
       }
     };
     const host = chatCodeHost(chatHost<EditorDoc>({
-      document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: d => d },
+      document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: tidied },
       draft: ownerDraft(ownerId, projectId, designId, issue => { if (!closed) warn(issue); }),
       dark: () => document.documentElement.dataset.theme === "dark",
       link: {

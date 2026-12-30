@@ -18,6 +18,7 @@ import {
   Focus,
   Layers,
   Link2,
+  ListTree,
   Minus,
   Monitor,
   Moon,
@@ -45,8 +46,10 @@ import {
   linesOf,
   same,
 } from "../../lib/editor/document";
+import * as grouping from "../../lib/editor/groups";
 import { openFrame, shownIn, SILENT } from "../../lib/editor/frame";
 import { B, Slider, clamp, ic } from "./controls";
+import { Layers as LayersPanel } from "./Layers.jsx";
 import { Segmented } from "./Segmented";
 import { changed, isUse, nodeOf, pick, scopesOf } from "./parts.mjs";
 import { useGlide, useSelectionGlide, useStable } from "./smooth.mjs";
@@ -189,6 +192,25 @@ function LostValues({ values }) {
   );
 }
 
+/** Where a group is on screen. When every layer is drawn as often as the others, such as in a list, there is one frame for each time. */
+function framesOf(parts, places) {
+  const found = parts.map((id) => places[id]).filter(Boolean);
+  if (!found.length) return NONE;
+  const around = (boxes) => {
+    const x = Math.min(...boxes.map((b) => b.x));
+    const y = Math.min(...boxes.map((b) => b.y));
+    return {
+      x,
+      y,
+      w: Math.max(...boxes.map((b) => b.x + b.w)) - x,
+      h: Math.max(...boxes.map((b) => b.y + b.h)) - y,
+    };
+  };
+  return found.every((boxes) => boxes.length === found[0].length)
+    ? found[0].map((_, i) => around(found.map((boxes) => boxes[i])))
+    : [around(found.flat())];
+}
+
 export function CodeEditor({ host, opened, root, loadInspector }) {
   const rail = useRailResize({
     side: "right",
@@ -261,6 +283,15 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     return [r.width || innerWidth, r.height || innerHeight, r.left, r.top];
   };
   const [[W, H, L, T], resize] = state(area);
+  const [listed, list] = state(W >= 1200 || !!doc.suggested);
+  const [several, pickSeveral] = state(NONE);
+  const [group, holdGroup] = state(null);
+  const [naming, nameGroup] = state(null);
+  const [pointed, point] = state(NONE);
+  const [places, setPlaces] = state({});
+  const [request, ask] = state(null);
+  const [asked, setAsked] = state(false);
+  const fromList = ref(false);
 
   const mobile = W < 560;
   const snug = !mobile && W < 820;
@@ -268,7 +299,11 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   const pageWidth = device ?? (W < 820 ? 390 : 816);
   const edit = mode === "edit";
   const compare = mode === "compare";
-  const panelOn = edit && !folded && !!spot;
+  const listOn = edit && listed;
+  const docked = listOn && !mobile;
+  // Below this width the page would be hidden between the list and the inspector, so one shows at a time.
+  const single = W < 980;
+  const panelOn = edit && !folded && !!spot && !(single && listOn);
   const variant = activeOf(doc);
   const entry = doc.source.entry.name;
   const title = entry !== "default" ? entry
@@ -286,7 +321,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   const [later, setLater] = state(null);
   const [wrote, setWrote] = state(null);
   // With room for it, it stands next to the controls, so other places are in view while a hand is on a slider.
-  const apart = panelOn && W >= 1280 && !!others.reach?.places.length && !others.waits;
+  const apart = panelOn && W >= (docked ? 1520 : 1280) && !!others.reach?.places.length && !others.waits;
   const taken = railWidth + (apart ? 312 : 0);
 
   const note = (words) => {
@@ -416,6 +451,9 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     setSeen(null);
     setSpot(next && { part: next.part, copy: next.copy });
     setPath(along);
+    pickSeveral(NONE);
+    holdGroup(null);
+    fromList.current = false;
     force("Default");
     pop(null);
     if (next) fold(false);
@@ -426,7 +464,11 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   }, [spot, forced, html, frameRun]);
   const hear = (message) => {
     if (message.type === "size") setSize(message);
-    else if (message.type === "selected") setSeen(message.part === spot?.part ? message : null);
+    else if (message.type === "watched") setPlaces(message.boxes);
+    else if (message.type === "selected") {
+      setSeen(message.part === spot?.part ? message : null);
+      if (fromList.current && message.part === spot?.part) find(message);
+    }
     else if (message.type === "gone") setSeen(null);
     else if (message.type === "problem") setFrameProblem(message.message);
     else if (message.type === "ready") setFrameProblem("");
@@ -454,20 +496,115 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     const next = pick(found, doc.parts, spot, deeper);
     setHover(null);
     select(next, found);
+    if (single) list(false);
   };
+
+  /* The layers list. Groups live in the document, so undo and saving work as they do for any edit. */
+
+  const chooseLayers = (ids) => {
+    if (ids.length > 1) {
+      select(null, NONE);
+      return pickSeveral(ids);
+    }
+    if (!ids.length) return select(null, NONE);
+    const along = [];
+    for (let id = ids[0]; id; id = doc.parts[id].parent) along.push({ part: id, copy: 0 });
+    select(along[0], along);
+    fromList.current = true;
+    if (mobile) list(false);
+  };
+  /** A layer chosen in the list is brought into view, and gets the same choices as one picked on the page. */
+  const find = async ({ part: id, boxes, copy }) => {
+    fromList.current = false;
+    const box = boxes[copy];
+    const at = place(box);
+    if (at.top + at.height < 110 || at.top > H - 150) {
+      step();
+      panTo(offset[0], offset[1] + H / 2 - at.top - Math.min(at.height, room) / 2);
+    }
+    const found = await line.current?.at(box.x + box.w / 2, box.y + box.h / 2);
+    if (!opening.current && found?.some((s) => s.part === id) && found.every((s) => Object.hasOwn(current.current.parts, s.part)))
+      setPath((now) => (now[0]?.part === id && !now[0].box ? found : now));
+  };
+  const regroup = (next) => next !== current.current && put(next, "add");
+  const makeGroup = () => {
+    const why = several.length > 1 ? grouping.whyNotTogether(current.current, several) : "Choose two or more layers first";
+    if (why) return note(why);
+    const id = "g" + uid();
+    finish();
+    regroup(grouping.group(current.current, several, "New group", id));
+    pickSeveral(NONE);
+    holdGroup(id);
+    nameGroup(id);
+  };
+  const breakGroup = (id) => {
+    if (!id) return;
+    finish();
+    regroup(grouping.ungroup(current.current, [id]));
+    holdGroup(null);
+  };
+  const inspect = () => {
+    fold(false);
+    if (single) list(false);
+  };
+  const childless = spot && !Object.values(doc.parts).some((p) => p.parent === spot.part);
+  const inside = spot && (childless ? part.parent : spot.part);
+  const askForGroups = async () => {
+    const words = grouping.groupingRequest(current.current, title, host.designId, inside ?? undefined);
+    setAsked(true);
+    if (!(await host.ask(words))) {
+      setAsked(false);
+      ask(words);
+    }
+  };
+  // An agent may answer in words alone, so the button comes back by itself.
+  effect(() => {
+    if (!asked) return;
+    const late = setTimeout(() => setAsked(false), 90_000);
+    return () => clearTimeout(late);
+  }, [asked]);
+  const layerActs = {
+    choose: chooseLayers,
+    hold: (id) => (select(null, NONE), holdGroup(id)),
+    close: () => list(false),
+    group: makeGroup,
+    ungroup: breakGroup,
+    ask: askForGroups,
+    forget: () => ask(null),
+    name: nameGroup,
+    rename: (id, name) => (nameGroup(null), regroup(grouping.rename(current.current, id, name))),
+    leaveOut: (id, layer) => regroup(grouping.leaveOut(current.current, id, layer)),
+    dismiss: (ids) => (point(NONE), regroup(grouping.ungroup(current.current, ids))),
+    accept: (ids) => {
+      point(NONE);
+      regroup(grouping.accept(current.current, ids));
+      note("Grouped in your layers list. Your code stays the same");
+    },
+  };
+  const marked = !edit || orig ? NONE : [
+    ...(listOn ? Object.entries(doc.suggested ?? {}).map(([id, it]) => ({ id, ...it, idea: true })) : NONE),
+    ...(group && doc.groups?.[group] ? [{ id: group, ...doc.groups[group] }] : NONE),
+    ...several.map((id) => ({ id, parts: [id] })),
+    ...(listOn && pointed.length && !same(pointed, [spot?.part]) ? [{ id: "pointed", parts: pointed, light: true }] : NONE),
+  ];
+  const watching = [...new Set(marked.flatMap((it) => it.parts))].sort();
+  effect(() => {
+    line.current?.watch(watching);
+    if (!watching.length) setPlaces({});
+  }, [watching.join("\n"), html, frameRun]);
 
   /* Where it is on screen */
 
   const height = size?.height ?? 500;
   // The view holds still under a drag, and makes room once the hand lets go.
   const fit = gesture?.height ?? height;
-  const sheet = panelOn && mobile ? Math.min(324, H * 0.405) : 0;
+  const sheet = !mobile ? 0 : listOn ? Math.min(420, H * 0.52) : panelOn ? Math.min(324, H * 0.405) : 0;
   const beside = panelOn && !mobile;
   const factor =
     clamp(
       Math.min(
         (mobile ? H - 154 - sheet : H - 252) / fit,
-        (W - (mobile ? 34 : beside ? taken + (snug ? 56 : 112) : 160)) /
+        (W - (mobile ? 34 : (beside ? taken + (snug ? 56 : 112) : 160) + (docked ? 236 : 0))) /
           pageWidth,
       ),
       // A long page stays readable and is scrolled instead.
@@ -480,10 +617,10 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   const G = useGlide(
     {
       factor,
-      X: (W - (beside ? taken + (snug ? 10 : -16) : 0)) / 2 + offset[0],
+      X: (W - (beside ? taken + (snug ? 10 : -16) : 0) + (docked ? 236 : 0)) / 2 + offset[0],
       top: middle + offset[1] - Math.min(tall, room) / 2,
     },
-    [panelOn, apart, steps, fit].join(),
+    [panelOn, listOn, apart, steps, fit].join(),
   );
   const panTo = (x, y, z = zoom) => {
     const spareX = Math.max(0, pageWidth * factor - W * 0.6) / 2;
@@ -773,6 +910,12 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       finish();
       const next = onto(current.current);
       const moved = !same(next.source, current.current.source);
+      const known = current.current.suggested ?? {};
+      if (Object.keys(next.suggested ?? {}).some((id) => !known[id])) {
+        list(true);
+        setAsked(false);
+        ask(null);
+      }
       put(next, "add");
       note(words);
       if (moved) {
@@ -820,6 +963,11 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       if (e.metaKey || e.ctrlKey) {
         if (k === "z") (e.preventDefault(), restore(!e.shiftKey));
         if (k === "d") (e.preventDefault(), duplicate());
+        if (k === "g" && edit) {
+          e.preventDefault();
+          if (e.shiftKey) breakGroup(group);
+          else makeGroup();
+        }
         return;
       }
       if (e.repeat) return;
@@ -830,7 +978,8 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       if (k === "c") open("capture");
       if (k === "k") keep();
       if (k === "0") fitView();
-      if (k === "[") fold(!folded);
+      if (k === "[") panelOn ? fold(true) : inspect();
+      if (k === "l" && edit) list(!listed);
       if (k === "?") open("help");
     },
     up: (e) => e.key.toLowerCase() === "o" && hold(false),
@@ -991,6 +1140,9 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
               </B>
             </div>
           )}
+          {!mobile && edit && (
+            <B i={ListTree} className={listed ? "on" : ""} aria-pressed={listed} label="Layers (L)" onClick={() => list(!listed)} />
+          )}
         </div>
         {!mobile && modes}
         <div className="pod actions">
@@ -1095,6 +1247,11 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
               onDoubleClick={(e) => click(e, true)}
             />
           )}
+          {marked.map((it) => framesOf(it.parts, places).map((box, i) => (
+            <div key={it.id + i} className={"group-mark" + (it.idea ? " idea-mark" : "") + (it.light ? " light" : "")} style={place(box, it.name ? 5 : 2)}>
+              {it.name && !i && <span>{it.name}</span>}
+            </div>
+          )))}
           {edit && hover && <div className="code-hover" style={place(hover.box, 3)} />}
           {edit && !orig && seen && (
             <>
@@ -1134,6 +1291,21 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       )}
 
       {apart && whatElse}
+      {listOn && (
+        <LayersPanel
+          doc={doc}
+          chosen={spot ? [spot.part] : several}
+          held={doc.groups?.[group] ? group : null}
+          naming={naming}
+          request={request}
+          waiting={asked}
+          canAsk={!!host.designId}
+          inside={inside ? "“" + doc.parts[inside].name.replace(/[“”]/g, "") + "”" : title}
+          act={layerActs}
+          point={point}
+          style={{ top: mobile ? undefined : H <= 750 ? 70 : 84 }}
+        />
+      )}
       {panelOn && !compare && (
         <aside
           className="inspector full-rail"
@@ -1275,6 +1447,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
         <div className="mobiletools">
           {modes}
           <div className="pod">
+            {edit && <B i={ListTree} className={listed ? "on" : ""} aria-pressed={listed} label="Layers" onClick={() => list(!listed)} />}
             <B i={Layers} label="Preview state" onClick={() => open("state")} />
             <B i={Copy} label="Duplicate" onClick={duplicate} />
             <B i={Columns2} label="Compare" onClick={() => choose("compare")} />
@@ -1310,10 +1483,10 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
               <B i={Columns2} label="Compare versions" onClick={() => choose("compare")}>
                 Compare{doc.variants.length > 1 ? " · " + doc.variants.length : ""}
               </B>
-              {edit && folded && spot && (
+              {edit && spot && !panelOn && (
                 <>
                   <i />
-                  <B i={PanelRightOpen} label="Open inspector" onClick={() => fold(false)} />
+                  <B i={PanelRightOpen} label="Open inspector" onClick={inspect} />
                 </>
               )}
             </>
@@ -1406,6 +1579,8 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
                 {[
                   ["Edit / Interact", "E / I"],
                   ["Select what is around it", "Esc"],
+                  ["Layers", "L"],
+                  ["Group layers", "⌘ G"],
                   ["Hold original", "O"],
                   ["Capture moment", "C"],
                   ["Duplicate", "⌘ D"],

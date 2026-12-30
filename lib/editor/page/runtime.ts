@@ -29,6 +29,8 @@ export function start(hosted = false, fontFallback = false) {
   let seq = 0;
   let selected: Spot | null = null;
   let last = "";
+  let watched: string[] = [];
+  let where = "";
   let size = "";
   const say = (message: FromPage) => port?.postMessage(message);
   let stopped = false;
@@ -371,6 +373,14 @@ export function start(hosted = false, fontFallback = false) {
       size = dimensions;
       say(now);
     }
+    if (watched.length) {
+      const boxes = Object.fromEntries(watched.map((part) => [part, every(part).map(boxOf).filter((b) => b.w && b.h)]).filter(([, found]) => found.length));
+      const text = JSON.stringify(boxes);
+      if (text !== where) {
+        where = text;
+        say({ type: "watched", boxes });
+      }
+    }
     if (!selected) return;
     const copies = every(selected.part);
     const element = copies[Math.min(selected.copy, copies.length - 1)];
@@ -411,7 +421,11 @@ export function start(hosted = false, fontFallback = false) {
     } else if (message.type === "at") say({ type: "at", seq: message.seq, path: at(message.x, message.y) });
     else if (message.type === "read") say({ type: "read", seq: message.seq, values: read(message.ask) });
     else if (message.type === "scan") say({ type: "scan", seq: message.seq, ...scan(message.shown) });
-    else if (message.type === "theme") dress(message.theme);
+    else if (message.type === "watch") {
+      watched = message.parts;
+      where = "";
+      look();
+    } else if (message.type === "theme") dress(message.theme);
     else {
       selected = message.spot;
       last = "";
@@ -432,7 +446,7 @@ export function start(hosted = false, fontFallback = false) {
     event.stopImmediatePropagation();
     port = event.ports[0];
     port.onmessage = (e) => hear(e.data as ToPage);
-    say({ type: "ready", protocol: PROTOCOL });
+    say({ type: "ready", protocol: PROTOCOL, watches: true });
     follow();
   });
   const here = () => window.parent !== window && window.parent.postMessage({ studio: "editable", protocol: PROTOCOL }, "*");

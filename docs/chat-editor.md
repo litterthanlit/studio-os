@@ -80,13 +80,25 @@ On the hosted page every picture is a private build and counts toward the owner'
 
 The parts: [who uses what](../lib/editor/source/places.ts), [what a component accepts](../lib/editor/source/accept.ts), [what is different](../lib/editor/differences.ts) and [the panel](../prototypes/matter-editor/WhatElse.jsx). `npm run proof:editor-places` checks the reading. `npm run test:editor:reach` goes through the whole journey, including a shared edit that misses one screen and has to be caught.
 
+## Groups in the layers list
+
+A real component opens with a list of its layers. Press **Group this** and Studio asks the agent, in the chat, for named groups inside the selected layer. Each suggestion is outlined on the component. The person can rename it, leave a layer out, accept it or dismiss it. They can also hold ⌘ or Ctrl, click layers and press ⌘G. ⇧⌘G ungroups and L shows or hides the list.
+
+- **A group only tidies the list.** It is saved with the design. Nothing that draws the component or writes code reads it, so the look, the layout and the source stay the same.
+- **The agent can only suggest.** Its `group` operation adds a suggestion, and only the person accepts one.
+- **Layers in a group sit side by side in the code.** They share a parent, there are at least two, and a layer is in one group at a time.
+- **Groups follow the code.** When the source changes, a group keeps the layers that are still there. If fewer than two are left, the person is told that it is gone.
+- **Some chats can’t pass on a request from the panel.** The list then shows the words to copy into the chat.
+
+The sample design has no layers list. Wrapping layers in a real element in the source is not built.
+
 ## Tools
 
 | Tool | Who calls it | What it does |
 | --- | --- | --- |
 | `open_design_editor` | Agent | Opens the project’s latest design, or a new one with `fresh`. The only tool with a page, because a chat opens a new view for each call to a tool that has one. |
 | `read_open_design` | Agent | Selection, pins, part ids, current values and revision. Some chats drop the panel’s notes, so an agent must be able to ask. |
-| `edit_open_design` | Agent | Changes named properties, words, layout, or adds a version. Returns the values that are now on screen. |
+| `edit_open_design` | Agent | Changes named properties, words or layout, adds a version, or suggests a group of layers. Returns the values that are now on screen. |
 | `app_sync_design` | Panel only | Saves hand edits and picks up the agent’s. |
 | `find_component` | Agent | Searches the local app. Hosted search checks the most recent shared component and links to the owner’s private search. |
 | `app_load_design` | Panel only | Sends the running component in pieces, because Claude [drops a reply of more than about 150,000 characters](https://claude.com/docs/connectors/building/mcp-apps/troubleshooting.md). |
@@ -122,7 +134,7 @@ That suite includes `npm run test:editor:next`. The [standalone starter](../scri
 
 The [workspace fixture](../scripts/editor/next-workspace) has a Next.js app, two linked packages and an unrelated sibling. It installs the filtered lock and editor tools, runs the packed builder, checks the font Chromium used for the title, selects it, types a size and verifies both the exact CSS module patch and the rebuilt component. It also checks server refusals, empty and failed renders, local fonts and static assets. The test adapter is only for trusted fixtures. It checks the sequence of sandbox operations locally and does not provide a VM.
 
-`npm run proof:editor-session` runs the saving rules on the real Convex functions in memory. `npm run test:editor` runs the full round in Chromium, inside a sandbox with no network that follows the published MCP Apps rules. It then opens a real component through the local server, started the way a desktop app starts it, and goes from the agent’s search to the written file, a restart, and code that changed in between. Set `STUDIO_MCP_URL`, `STUDIO_MCP_TOKEN` and `STUDIO_MCP_PROJECT` to run the same round against a running copy of Studio. `npm run demo:editor` writes the simulated chat as one file to try by hand.
+`npm run proof:editor-session` runs the saving rules on the real Convex functions in memory. `npm run test:editor` runs the full round in Chromium, inside a sandbox with no network that follows the published MCP Apps rules. It then opens a real component through the local server, started the way a desktop app starts it, and goes from the agent’s search to the written file, a restart, and code that changed in between. It also suggests, renames, accepts, dismisses and makes groups, and checks that the source file did not change. Set `STUDIO_MCP_URL`, `STUDIO_MCP_TOKEN` and `STUDIO_MCP_PROJECT` to run the same round against a running copy of Studio. `npm run demo:editor` writes the simulated chat as one file to try by hand.
 
 **None of this is Claude or ChatGPT.** Check these in a real chat. The local server is enough for Claude Desktop:
 

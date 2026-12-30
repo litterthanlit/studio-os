@@ -98,6 +98,7 @@ function setStyle(board: Board, op: Extract<Op, { op: "style" }>) {
 }
 
 function run(doc: MatterDoc, op: Op) {
+  if (op.op === "group") return fail("This sample has no layers to group. Groups are for components from the project’s own code.");
   if (op.op === "variant") {
     if (doc.boards.some((b) => b.id === op.id)) fail(`A variant called ${op.id} already exists.`);
     if (doc.boards.length >= MAX_VARIANTS) fail(`This design already has ${MAX_VARIANTS} variants. The person can remove one.`);

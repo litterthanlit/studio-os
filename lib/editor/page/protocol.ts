@@ -23,11 +23,14 @@ export type ToPage =
   | { type: "select"; spot: Spot | null; state: InteractionState | null }
   /** Everything on the page as it would be with these edits. What is on screen stays as it is. */
   | { type: "scan"; seq: number; shown: Shown[] }
+  /** Say where these parts are, now and whenever they move. Only for a page that said it can. */
+  | { type: "watch"; parts: PartId[] }
   /** Light or dark, without starting the component again. */
   | { type: "theme"; theme: "light" | "dark" };
 
 export type FromPage =
-  | { type: "ready"; protocol: number }
+  /** `watches` is missing on a page saved before it could. */
+  | { type: "ready"; protocol: number; watches?: true }
   /** A frame with these edits has been drawn. */
   | { type: "drawn"; seq: number }
   | { type: "size"; width: number; height: number }
@@ -42,6 +45,8 @@ export type FromPage =
   | { type: "gone"; part: PartId }
   /** `more` when the page holds more than Studio looks at. */
   | { type: "scan"; seq: number; marks: Mark[]; more: boolean }
+  /** Every copy of each watched part. One that isn't on screen is left out. */
+  | { type: "watched"; boxes: Record<PartId, Box[]> }
   | { type: "problem"; message: string };
 
 /* The component is someone's running code, and everything it loads runs with it. What comes back is read as strictly as
@@ -61,7 +66,7 @@ const isLook = (it: unknown): boolean => table(it, (v) => short(v) || Number.isF
 export function fromPage(it: unknown): FromPage | undefined {
   if (!plain(it)) return;
   const fine = {
-    ready: () => count(it.protocol),
+    ready: () => count(it.protocol) && (it.watches === undefined || it.watches === true),
     drawn: () => count(it.seq),
     size: () => Number.isFinite(it.width) && Number.isFinite(it.height),
     at: () => count(it.seq) && list(it.path, isSpot),
@@ -70,6 +75,7 @@ export function fromPage(it: unknown): FromPage | undefined {
       && short(it.text, 100_000) && plain(it.drives) && typeof it.drives.size === "boolean" && typeof it.drives.ink === "boolean",
     gone: () => short(it.part),
     scan: () => count(it.seq) && list(it.marks, isMark) && typeof it.more === "boolean",
+    watched: () => table(it.boxes, (v) => list(v, isBox)),
     problem: () => short(it.message, 10_000),
   } satisfies Record<FromPage["type"], () => boolean>;
   if (typeof it.type !== "string" || !Object.hasOwn(fine, it.type) || !fine[it.type as FromPage["type"]]()) return;

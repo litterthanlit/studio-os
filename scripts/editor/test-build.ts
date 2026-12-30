@@ -9,7 +9,7 @@ import { dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import type { Sandbox } from "@vercel/sandbox";
 import { buildHostedComponent, type EditorBuildInput } from "../../lib/cloud/runner/editor";
-import { appEnvironment, builderInstall, driveParent } from "../../lib/cloud/runner/editor-install";
+import { appEnvironment, builderInstall, driveParent, MissingInstallDrive } from "../../lib/cloud/runner/editor-install";
 import { installArgs } from "../../lib/cloud/runner/plan";
 
 const home = "/vercel/sandbox";
@@ -176,7 +176,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
         const path = join(options.drives, mount.drive);
         writer = mount.mode === "read-write";
         if (writer) mkdirSync(path);
-        else if (!existsSync(path)) throw Error("No saved drive");
+        else if (!existsSync(path)) throw new MissingInstallDrive();
         drive = path;
       }
       return { persistent: false, mounts: options?.omitMount ? undefined : config.mounts, currentSession: () => session,

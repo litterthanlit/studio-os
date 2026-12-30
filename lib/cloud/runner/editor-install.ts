@@ -18,6 +18,7 @@ const env = ["PATH=/usr/local/bin:/usr/bin:/bin", "NEXT_TELEMETRY_DISABLED=1", "
 export const appEnvironment = ["HOME=/home/studioapp", ...env];
 export const builderInstall = (dir: string) => ["-i", "HOME=" + dir, "TMPDIR=" + dir, ...env, "npm", ...installArgs];
 export const driveParent = "/studio-install";
+export class MissingInstallDrive extends Error {}
 const drive = driveParent + "/data";
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const receipt = z.strictObject({ runtime: hash, sha256: hash, bytes: z.number().int().positive().max(maxArchiveBytes) });
@@ -60,7 +61,7 @@ export async function editorInstall(files: RenderInput["files"], plan: Plan, bui
   const script = await readFile(join(base(), "install.mjs"), "utf8");
   let slot: InstallSlot | null = store ? await optional(() => store.reserve(key)) : null;
   let saved: InstallReceipt | undefined;
-  let hit = false;
+  let retire = false;
   if (slot && (!driveName.test(slot.drive) || (slot.ready && !receipt.safeParse(slot.ready).success))) slot = null;
   const mode = slot?.ready ? "snapshot" : "read-write";
   const mounts: SandboxMounts | undefined = slot ? { [drive]: { drive: slot.drive, mode } } : undefined;
@@ -77,14 +78,16 @@ export async function editorInstall(files: RenderInput["files"], plan: Plan, bui
     get reader() { return !!slot?.ready; },
     get writer() { return !!slot && !slot.ready; },
     args,
-    restored() { hit = true; },
+    invalidate() { retire = true; },
     sealed(raw: unknown) { saved = receipt.parse(raw); },
     async finish(stopped: boolean) {
       // Vercel saves a drive on unmount. Publish only after stop succeeds.
       // Unacknowledged writes expire even if this process never comes back.
-      if (!store || !slot || hit) return;
+      // An interrupted open or a refused VM says nothing about a ready drive.
+      // Only a confirmed absence or a failed restore may retire a reader.
+      if (!store || !slot || (slot.ready && !retire)) return;
       const { drive } = slot;
-      await optional(() => store.finish(drive, stopped ? saved : undefined));
+      await optional(() => store.finish(drive, stopped && !slot.ready ? saved : undefined));
     },
   };
 }

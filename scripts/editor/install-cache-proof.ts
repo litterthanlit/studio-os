@@ -67,6 +67,42 @@ test("the full lock, chosen tree, builder and install settings must match", asyn
   assert.deepEqual(published, [undefined], "Never publish after an unconfirmed stop");
 });
 
+test("a cancelled or refused start preserves a reader unless the Drive itself is missing", async t => {
+  const { Drive, DriveAPIError, Sandbox } = await import("@vercel/sandbox");
+  const { files, file } = fixture("vite");
+  const ready = { sha256: "a".repeat(64), runtime: "b".repeat(64), bytes: 42 };
+  const controller = new AbortController();
+  const starts: boolean[] = [], lookups: string[] = [], retired: string[] = [];
+  let fault = "cancel";
+  const installs: InstallStore = {
+    async reserve() {
+      if (fault === "cancel") controller.abort();
+      return { drive, ready };
+    },
+    async finish(name) { retired.push(name); },
+  };
+  t.mock.method(Sandbox, "create", async (options: { mounts?: unknown }) => {
+    starts.push(!!options.mounts);
+    throw new DriveAPIError(new Response(null, { status: 404 })); // A VM error is inconclusive.
+  });
+  t.mock.method(Drive, "get", async ({ name }: { name: string }) => {
+    lookups.push(name);
+    if (fault === "present") return { name };
+    throw new DriveAPIError(new Response(null, { status: fault === "missing" ? 404 : 403 }));
+  });
+  const open = (signal?: AbortSignal) =>
+    buildHostedComponent({ files, rootPath: "", repo: "test/shop", commit, wanted: { file }, installs, signal });
+  await assert.rejects(open(controller.signal), /cancelled/);
+  assert.deepEqual(starts, []);
+  assert.deepEqual(retired, []);
+  for (fault of ["present", "denied", "missing"]) {
+    await assert.rejects(open(), /Private preview is unavailable/);
+    assert.deepEqual(starts.splice(0), [true, false]);
+    assert.deepEqual(lookups.splice(0), [drive]);
+    assert.deepEqual(retired, fault === "missing" ? [drive] : []);
+  }
+});
+
 test("a stop that never acknowledges preserves the checked page but cannot publish its saved install", async t => {
   await buildEditorRunner(process.cwd());
   const { files, file } = fixture("vite");
@@ -211,6 +247,7 @@ test("fresh VMs reuse only verified packages, including simultaneous reads and d
     assert.equal(retired, 0);
 
     await build(reader(receipt), false, true); // no mount confirmation
+    assert.equal(retired, 0, "An open without a restore attempt cannot retire a reader");
     await build(reader({ ...receipt, runtime: "0".repeat(64) }), false);
     data[Math.floor(data.length / 2)] ^= 1;
     writeFileSync(path, data);
@@ -219,6 +256,6 @@ test("fresh VMs reuse only verified packages, including simultaneous reads and d
     await build(reader(receipt), false);
     rmSync(join(drives, drive), { recursive: true });
     await build(reader(receipt), false);
-    assert.equal(retired, 5, "Each damaged or missing generation was retired");
+    assert.equal(retired, 4, "Each damaged or missing generation was retired");
   } finally { rmSync(drives, { recursive: true, force: true }); }
 });

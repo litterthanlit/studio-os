@@ -16,7 +16,7 @@ import { playbackTooLarge, prepareAdaptive, type AdaptiveRequest } from "./adapt
 export type { AdaptiveBuild, AdaptiveRequest } from "./adaptive-plan";
 import { installArgs, port, previewRuntime, validPath } from "./plan";
 import { prepareEditor } from "./editor-plan";
-import { appEnvironment, builderFiles, builderInstall, driveParent, editorInstall, sandboxImage, type EditorInstall } from "./editor-install";
+import { appEnvironment, builderFiles, builderInstall, driveParent, editorInstall, MissingInstallDrive, sandboxImage, type EditorInstall } from "./editor-install";
 
 const home = "/vercel/sandbox";
 const project = home + "/project";
@@ -38,6 +38,7 @@ export type Create = (
 ) => Promise<Pick<Sandbox, "persistent" | "currentSession" | "stop"> & { name?: string; mounts?: SandboxMounts }>;
 
 type VM = Awaited<ReturnType<Create>>;
+class CommandFailure extends Error {}
 const unconfirmed = () => new CloudError("Sandbox shutdown unconfirmed. Wait for automatic expiry before retrying.", 503);
 
 // Bound our wait even when the SDK ignores cancellation. The VM's original
@@ -242,9 +243,10 @@ export async function runIsolated(
       try {
         vm = await create({ ...vmOptions(signal), mounts: packages.mounts });
         requestedMount = true;
-      } catch {
+      } catch (error) {
         // A missing drive, unsupported region or storage quota is a miss.
         signal.throwIfAborted();
+        if (error instanceof MissingInstallDrive) packages.invalidate();
         vm = await create(vmOptions(signal));
       }
       mounted = requestedMount && packages.mounted(vm.mounts);
@@ -280,7 +282,7 @@ export async function runIsolated(
       if (!done) return;
       const { exitCode } = done;
       if (exitCode === 65 && adaptive && args.includes(home + "/adaptive-build.mjs")) throw playbackTooLarge();
-      if (exitCode !== 0) throw new Error();
+      if (exitCode !== 0) throw new CommandFailure();
     }
     const asApp = (command: string[], launch = false, cwd = app) =>
       run(
@@ -368,9 +370,12 @@ export async function runIsolated(
       if (mounted && packages?.reader) {
         try {
           await run("env", packages.args("restore"), home, true);
-          packages.restored();
           restored = true;
-        } catch { signal.throwIfAborted(); }
+        } catch (error) {
+          signal.throwIfAborted();
+          // A refused command or interrupted wait does not prove corruption.
+          if (error instanceof CommandFailure) packages.invalidate();
+        }
       }
       if (runtime.kind !== "static" && !restored) {
         const install = () => asApp(["npm", ...installArgs], false, runtime.kind === "component" && runtime.workspaces.length ? project : app);

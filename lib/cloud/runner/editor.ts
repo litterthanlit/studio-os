@@ -8,6 +8,7 @@ import { writePage, type PageParts } from "../../editor/lock";
 import type { Built, Wanted } from "../../editor/workshop";
 import type { InstallStore } from "../../editor/cloud/install";
 import { CloudError, editable } from "../edits";
+import { MissingInstallDrive } from "./editor-install";
 import { validPath } from "./plan";
 import { runIsolated, type Create } from "./sandbox";
 
@@ -92,16 +93,28 @@ function safePage(page: PageParts) {
 }
 
 const createComponentVM: Create = async options => {
-  const { Drive, Sandbox } = await import("@vercel/sandbox");
-  for (const mount of Object.values(options.mounts ?? {})) {
-    if ("mode" in mount && mount.mode === "read-write") {
-      const maxSize = 1024 ** 3;
-      const drive = await Drive.getOrCreate({ name: mount.drive, maxSize,
-        signal: AbortSignal.any([options.signal, AbortSignal.timeout(5000)]) });
-      if (drive.name !== mount.drive || drive.maxSize !== maxSize) throw new Error();
-    }
+  const { Drive, DriveAPIError, Sandbox } = await import("@vercel/sandbox");
+  const [mount] = Object.values(options.mounts ?? {});
+  if (mount && "mode" in mount && mount.mode === "read-write") {
+    const maxSize = 1024 ** 3;
+    const drive = await Drive.getOrCreate({ name: mount.drive, maxSize,
+      signal: AbortSignal.any([options.signal, AbortSignal.timeout(5000)]) });
+    if (drive.name !== mount.drive || drive.maxSize !== maxSize) throw new Error();
   }
-  return Sandbox.create(options);
+  try {
+    return await Sandbox.create(options);
+  } catch (error) {
+    // A start failure (even a 404) may be unrelated to storage. Only look
+    // up the reserved drive on failure, keeping successful opens to one call.
+    if (mount && "mode" in mount && mount.mode === "snapshot" && !options.signal.aborted) {
+      try {
+        await Drive.get({ name: mount.drive, signal: AbortSignal.any([options.signal, AbortSignal.timeout(2000)]) });
+      } catch (lookup) {
+        if (lookup instanceof DriveAPIError && lookup.response.status === 404) throw new MissingInstallDrive();
+      }
+    }
+    throw error;
+  }
 };
 
 /** A fresh offline VM for each owner-authorized build, including the rebuild at Keep.

@@ -1,11 +1,17 @@
-/** Real owner checks, transactions and scheduled jobs.
- * The deployment URL and Vercel Drives are simulated. No live requests. */
+/** Real owner checks, transactions and scheduled jobs. Vite uses npm ci.
+ * The deployment URL and Vercel Drives are simulated. */
 import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { api } from "../../convex/_generated/api";
+import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { deletionHeader, installLifetime, maxArchiveBytes } from "../../lib/editor/cloud/install";
 import { cloudStore, installStore } from "../../lib/editor/cloud/store";
 import { testStore } from "../cloud/test-store";
+import { fixture } from "./benchmark-fixtures";
+import { testBuild, type BuildTimes } from "./test-build";
 
 const first = "a".repeat(64), changed = "b".repeat(64);
 const receipt = { runtime: "c".repeat(64), sha256: "d".repeat(64), bytes: 42 };
@@ -131,4 +137,40 @@ test("private installs serialize publication, reject stale writes, expire and fo
   assert(cleanup.has(final.drive));
   assert.equal(attempts.filter(name => name === final.drive).length, 2);
   assert.equal((await rows()).length, 0);
+});
+
+test("two simultaneous Vite opens build once each, then reuse until the raw lock changes", async t => {
+  process.env.STUDIO_CLOUD_RUNNER = "vercel";
+  process.env.SITE_URL = site;
+  await buildEditorRunner(process.cwd());
+  // Hold Convex's expiry timers. The two real npm installs and builds still run concurrently.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
+  const { files, file } = fixture("vite");
+  const commit = "a".repeat(40), repo = "test/vite";
+  const { auth, project, ownerId } = await testStore(commit, repo);
+  const pin = await cloudStore(auth as never, project).link();
+  const installs = installStore(auth as never, project, ownerId, pin);
+  const drives = mkdtempSync(join(tmpdir(), "studio-vite-drives-"));
+  t.after(() => rmSync(drives, { recursive: true, force: true }));
+  const open = async () => {
+    let stats!: BuildTimes;
+    const { html } = await testBuild({ files, rootPath: "", repo, commit, wanted: { file }, installs },
+      [], /private-value/, { drives, framework: "vite", measure: times => { stats = times; } });
+    return { html, ...stats };
+  };
+  const pair = await Promise.all([open(), open()]);
+  assert(pair.every(build => build.appMs > 0 && !build.hit && build.html.includes("Spring sencha")));
+  assert.equal(pair.filter(build => build.saveMs > 0).length, 1);
+  assert.equal(readdirSync(drives).length, 1);
+
+  files[file] = Buffer.from(files[file].toString().replaceAll("Spring sencha", "Autumn tea"));
+  const edit = await open();
+  assert(edit.hit && !edit.appMs && edit.html.includes("Autumn tea") && !edit.html.includes("Spring sencha"));
+
+  files["package-lock.json"] = Buffer.from(files["package-lock.json"] + "\n");
+  const changed = await open();
+  assert(!changed.hit && changed.appMs > 0 && changed.saveMs > 0);
+  assert.equal(readdirSync(drives).length, 2, "A new generation was written");
+  assert((await open()).hit);
 });

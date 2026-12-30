@@ -24,7 +24,7 @@ import { buildKey, cases, type Case } from "./vercel-cases";
 
 const rehearse = process.argv.includes("--rehearse");
 const out = "proof-output";
-/** An open, a Keep and a reopen. Four apps make twelve at most. */
+/** An open, a Keep and a reopen. One app has nothing to reopen, so a run makes at most twelve with the control. */
 const perApp = 3;
 let started = 0;
 
@@ -42,7 +42,7 @@ const reason = (error: unknown) => {
 
 /** The real SDK, with a note of each step. The runner hides provider errors from
  * people on purpose, so this is the only place they can be read. */
-function watched(stage: string, machines: Machine[]): Create {
+function watched(stage: string, machines: Machine[], skipFolder = false): Create {
   return async options => {
     assert(++started <= perApp, "Sandbox limit for one app");
     const machine: Machine = { stage, steps: [] };
@@ -67,6 +67,7 @@ function watched(stage: string, machines: Machine[]): Create {
       get(target, key) {
         const value = Reflect.get(target, key, target);
         if (key === "runCommand") return async (job: { cmd: string; args: string[]; cwd: string }) => {
+          if (skipFolder && job.cmd === "mkdir") return { wait: async () => ({ exitCode: 0 }) };
           const shown = (job.cmd === "runuser" ? job.args.slice(9) : [job.cmd, ...job.args]).slice(0, 4).join(" ").slice(0, 120);
           const command = await timed("start " + shown, () => target.runCommand(job as never)) as unknown as { wait(o: object): Promise<{ exitCode: number }> };
           return { wait: (o: object) => timed("run " + shown, () => command.wait(o), done => done.exitCode ? "exit " + done.exitCode : undefined) };
@@ -161,6 +162,22 @@ async function prove({ checkout, example, framework, mark }: Case): Promise<Reco
   return record;
 }
 
+/** The same Vite app without the runner's first step, which makes its working
+ * folder. Vercel must refuse it, or this run can't see the defect it guards. */
+async function control({ checkout, example }: Case): Promise<Recorded> {
+  const record: Recorded = { name: "control", ok: false, reached: [], timings: {}, machines: [], builds: {} };
+  const { files, root, repo, commit } = checkout;
+  try {
+    await buildHostedComponent({ files, rootPath: root, repo, commit, wanted: { file: example.file } }, watched("control", record.machines, true));
+    record.error = "Opened without the folder";
+  } catch {
+    const refused = record.machines[0]?.steps.find(it => it.failed && it.step !== "stop")?.failed;
+    record.ok = /chdir|no such file/i.test(refused ?? "");
+    record.error = refused;
+  }
+  return record;
+}
+
 async function main() {
   if (!rehearse) {
     assert.equal(process.env.STUDIO_TEST_AUTHORIZED, "staging-only", "Run only with the owner's authorization");
@@ -169,20 +186,24 @@ async function main() {
   process.env.STUDIO_CLOUD_RUNNER = "vercel";
   const all = cases();
   const saved = (name: string) => out + "/" + name + ".json.gz";
-  const one = all.find(it => it.example.name === process.argv[process.argv.indexOf("--app") + 1]);
-  if (one) return writeFileSync(saved(one.example.name), gzipSync(JSON.stringify(await prove(one))));
+  const app = process.argv.includes("--app") && process.argv[process.argv.indexOf("--app") + 1];
+  if (app) {
+    const one = all.find(it => it.example.name === (app === "control" ? "vite-checkout" : app))!;
+    return writeFileSync(saved(app), gzipSync(JSON.stringify(await (app === "control" ? control : prove)(one))));
+  }
 
   await buildEditorRunner(process.cwd());
   mkdirSync(out, { recursive: true });
   // The in-memory database allows one store per process, so each app gets its own.
-  await Promise.all(all.map(({ example }) => new Promise(done =>
-    spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1), "--app", example.name], { stdio: "inherit" }).on("close", done))));
-  const summary = all.map(({ example }) => {
+  const names = [...all.map(it => it.example.name), ...rehearse ? [] : ["control"]];
+  await Promise.all(names.map(name => new Promise(done =>
+    spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1), "--app", name], { stdio: "inherit" }).on("close", done))));
+  const summary = names.map(name => {
     try {
-      const { builds, ...rest } = JSON.parse(gunzipSync(readFileSync(saved(example.name))).toString()) as Recorded;
+      const { builds, ...rest } = JSON.parse(gunzipSync(readFileSync(saved(name))).toString()) as Recorded;
       return { ...rest, pages: Object.keys(builds).length };
     } catch (error) {
-      return { name: example.name, ok: false, reached: [], error: reason(error), timings: {}, machines: [], pages: 0 };
+      return { name, ok: false, reached: [], error: reason(error), timings: {}, machines: [], pages: 0 };
     }
   });
   writeFileSync(out + "/summary.json", JSON.stringify({ commit: process.env.VERCEL_GIT_COMMIT_SHA, rehearse, summary }, null, 2));

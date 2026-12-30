@@ -281,6 +281,8 @@ export async function runIsolated(
       if (!policy || typeof policy === "string" || policy.subnets?.allow?.length ||
           !Array.isArray(policy.allow) || policy.allow.length !== 1 || policy.allow[0] !== registry)
         throw new Error();
+      // The image starts in /vercel. A command whose working folder is missing is refused.
+      await run("mkdir", ["-p", home], "/");
       if (nextComponent) {
         // A Next project may have no Vite, or a different copy used only by tests.
         // Keep the editor tools under a separate lock outside the app's resolution tree.

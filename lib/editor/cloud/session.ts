@@ -14,6 +14,7 @@ import { issues } from "../source/issues";
 import { changeFor, pathIn } from "../source/write";
 import type { Built } from "../workshop";
 import { drawnKey, type CloudDesignStore } from "./store";
+import type { InstallStore } from "./install";
 
 const validFile = (file: string) => validPath(file) && editable(file, "") && /\.[jt]sx$/.test(file);
 const entry = z.object({
@@ -48,7 +49,8 @@ export type WorkshopServices = {
   role: "owner" | "agent";
   source(link: CloudLink, omitted?: string[]): Promise<Files>;
   head(link: CloudLink): Promise<string>;
-  build(input: { files: Files; rootPath: string; repo: string; commit: string; wanted: Drawing; signal?: AbortSignal }): Promise<Built>;
+  installs?(link: CloudLink): InstallStore;
+  build(input: { files: Files; rootPath: string; repo: string; commit: string; wanted: Drawing; signal?: AbortSignal; installs?: InstallStore }): Promise<Built>;
   signal?: AbortSignal;
 };
 
@@ -112,7 +114,8 @@ async function build(services: WorkshopServices, link: CloudLink, files: Files, 
   const { store, signal } = services;
   await current(services, link);
   await store.start(link);
-  const built = await services.build({ files, wanted, repo: link.repoKey, commit: link.baseSha, rootPath: link.rootPath, signal })
+  const built = await services.build({ files, wanted, repo: link.repoKey, commit: link.baseSha, rootPath: link.rootPath,
+    signal, installs: services.installs?.(link) })
     .catch(error => {
       // Only name paths from the owner's scoped snapshot. A compiler or a
       // sandbox can put arbitrary text in its errors, including source bytes.

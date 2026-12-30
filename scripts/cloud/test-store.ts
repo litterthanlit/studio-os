@@ -25,6 +25,8 @@ export async function testStore(baseSha: string, repo = "test/flora", rootPath =
     "/convex/captures.ts": () => import("../../convex/captures"),
     "/convex/approvals.ts": () => import("../../convex/approvals"),
     "/convex/editorDesigns.ts": () => import("../../convex/editorDesigns"),
+    "/convex/editorInstalls.ts": () => import("../../convex/editorInstalls"),
+    "/convex/projects.ts": () => import("../../convex/projects"),
     "/convex/cloudSessions.ts": () => import("../../convex/cloudSessions"),
   });
   const serviceSecret = (process.env.CONVEX_INTERNAL_API_SECRET = crypto.randomUUID());
@@ -106,5 +108,5 @@ export async function testStore(baseSha: string, repo = "test/flora", rootPath =
       },
     };
   }
-  return { db, auth, projectId, project, otherId, installId, store };
+  return { db, auth, projectId, project, ownerId, otherId, installId, store };
 }

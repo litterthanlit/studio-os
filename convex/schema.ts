@@ -170,6 +170,13 @@ export default defineSchema({
     projectId: v.id("projects"), ownerId: v.id("users"),
     preference: v.union(v.literal("visual"),v.literal("always"),v.literal("manual")),
   }).index("by_project", ["projectId"]),
+  // One install per project. During deletion only the opaque drive name
+  // and next retry time survive, with no reference to the owner or project.
+  editorInstalls: defineTable({
+    drive: v.string(), expiresAt: timestamp,
+    projectId: v.optional(v.id("projects")), ownerId: v.optional(v.id("users")), key: v.optional(v.string()),
+    ready: v.optional(v.object({ runtime: v.string(), sha256: v.string(), bytes: v.number() })),
+  }).index("by_project", ["projectId"]),
   // A design open in a chat. Polling reads this small row and leaves the document alone.
   editorDesigns: defineTable({
     projectId: v.id("projects"), designId: v.string(), kind: v.string(), revision: v.number(),

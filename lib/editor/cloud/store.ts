@@ -11,9 +11,25 @@ import type { Json } from "../patch";
 import type { DesignHead, DesignRecord, DesignSnapshot, DesignState, DesignStore } from "../session";
 import type { Change } from "../source/change";
 import { PIECE, type Built, type PagePiece } from "../workshop";
+import type { InstallStore } from "./install";
 
 type Client = Pick<NonNullable<ReturnType<typeof getConvexClient>>, "query" | "mutation">;
 type Access = { projectId: Id<"projects">; serviceSecret: string; actingUserId?: Id<"users"> };
+
+// Bound by the owner route, never by a request field. Convex separately
+// checks the browser's unscoped identity and the project pin on both writes.
+export function installStore(db: Client, { projectId, serviceSecret }: Access, ownerId: string, pin: CloudLink): InstallStore {
+  const access = { projectId, serviceSecret, pin };
+  return {
+    reserve: key => db.mutation(api.editorInstalls.reserve, {
+      ...access, drive: "studio-deps-" + crypto.randomUUID().replaceAll("-", ""),
+      key: digest([ownerId, projectId, pin.repoId, pin.installationId, pin.rootPath, key]),
+    }),
+    async finish(drive, receipt) {
+      await db.mutation(api.editorInstalls.finish, { ...access, drive, receipt });
+    },
+  };
+}
 /** Without `props`, whichever values it was last drawn with. */
 type About = { file: string; name?: string; props?: Record<string, unknown> };
 

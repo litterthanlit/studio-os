@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ownerPage } from "./owner-page";
+import { expectSize } from "./owner-browser";
 import { hostedRequest, hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { openComponent } from "../../lib/editor/source/open";
@@ -53,7 +54,8 @@ async function main() {
     tip = commit;
     assert.equal(builds, 0);
     const { html, js } = ownerPage();
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    // Keep the artboard from gliding between measuring a part and clicking it.
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     page.setDefaultTimeout(12_000);
     const errors: string[] = [];
     page.on("pageerror", e => errors.push(e.message));
@@ -80,6 +82,7 @@ async function main() {
     await selectInArtboard(page, title);
     await page.getByLabel("Type size value", { exact: true }).fill("30");
     await page.keyboard.press("Enter");
+    await expectSize(title, 30);
     if (evidence) await page.screenshot({ path: join(evidence, "workshop-editor.png") });
     // Drop one greeting in the review dialog only. Its retry must redraw
     // the same sealed result without consuming another sandbox or draft.
@@ -218,7 +221,6 @@ async function main() {
     const badgeId = new URL(page.url()).searchParams.get("designId")!;
     // The badge moves when the component reports its height.
     await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
-    await page.waitForTimeout(400);
     await selectInArtboard(page, pill);
     const size = page.getByLabel("Type size value", { exact: true });
     await size.fill("40");

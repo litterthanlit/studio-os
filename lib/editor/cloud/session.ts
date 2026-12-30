@@ -10,6 +10,7 @@ import { linesOf, type EditorDoc } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
 import { editorPath } from "./link";
 import { targets } from "./search";
+import { packedPage } from "./store";
 import { DesignError, designRequest, designSession, pageRequest, propValues, refreshed, type DesignRecord, type DesignRequest, type DrawnPlace } from "../session";
 import { componentsIn } from "../source/exports";
 import { inspectComponents, type Prop } from "../source/props";
@@ -17,7 +18,7 @@ import { issues } from "../source/issues";
 import { placesIn, readable, type Sources } from "../source/places";
 import { changeFor, pathIn } from "../source/write";
 import type { Built } from "../workshop";
-import { drawnKey, packedPage, type CloudDesignStore } from "./store";
+import { drawnKey, type CloudDesignStore } from "./store";
 
 const validFile = (file: string) => validPath(file) && editable(file, "") && /\.[jt]sx$/.test(file);
 const entry = z.object({

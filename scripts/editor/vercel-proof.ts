@@ -7,7 +7,7 @@
  * the real editor with them in a browser. `--rehearse` uses local stand-ins. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Sandbox } from "@vercel/sandbox";
 import { applyEdits, digest } from "../../lib/cloud/edits";
@@ -195,6 +195,8 @@ async function main() {
   mkdirSync(out, { recursive: true });
   // The in-memory database allows one store per process, so each app gets its own.
   const names = [...Object.keys(cases), ...rehearse ? [] : ["control"]];
+  // A recording from an earlier run must not stand in for an app that crashes in this one.
+  for (const name of names) rmSync(saved(name), { force: true });
   await Promise.all(names.map(name => new Promise(done =>
     spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1), "--app", name], { stdio: "inherit" }).on("close", done))));
   const summary = names.map(name => {
@@ -206,10 +208,13 @@ async function main() {
     }
   });
   writeFileSync(out + "/summary.json", JSON.stringify({ commit: process.env.VERCEL_GIT_COMMIT_SHA, rehearse, summary }, null, 2));
+  // On Vercel a failure must still publish its record, or the evidence is lost.
+  // The replay fails for any app that didn't finish.
+  if (rehearse && summary.some(it => !it.ok)) process.exitCode = 1;
   for (const { name, ok, reached, error, timings, machines, pages } of summary)
     console.log("STUDIO_EDITOR", JSON.stringify({ name, ok, reached, error, timings, pages,
       stopped: machines.map(it => it.stopped ?? "unknown"), refused: machines.flatMap(it => it.steps.filter(step => step.failed)) }));
 }
 
 // convex-test leaves timers behind, so finish explicitly.
-main().then(() => process.exit(0), error => { console.error(reason(error)); process.exit(1); });
+main().then(() => process.exit(process.exitCode ?? 0), error => { console.error(reason(error)); process.exit(1); });

@@ -401,7 +401,8 @@ export function start(hosted = false, fontFallback = false) {
     const drawn = document.getElementById("root") ?? document.body;
     const now = { type: "size" as const, width: root.scrollWidth, height: heightOf(drawn) };
     const dimensions = JSON.stringify(now);
-    if (dimensions !== size) {
+    // A frame that is hidden has no room, so what it measures would cut the page off when it is shown.
+    if (window.innerWidth && dimensions !== size) {
       size = dimensions;
       say(now);
     }

@@ -1,16 +1,27 @@
 import { likelySecretPath } from "../repo/repo-file-filter";
 import type { RenderInput } from "./types";
 
-const credentialField = /(?:^|[_-])(?:private[_-]?key|client[_-]?secret|api[_-]?key|(?:aws[_-]?)?secret(?:[_-]?access)?[_-]?key|password|(?:refresh|access|auth)?[_-]?token|secret)$/i;
+const credentialField = /(?:^|[._-])(?:private[_-]?key|client[_-]?secret|api[_-]?key|(?:aws[_-]?)?secret(?:[_-]?access)?[_-]?key|password|(?:refresh|access|auth)?[_-]?token|secret)$/i;
+const keyPrefix = /^(?:(?:sk|rk)_(?:live|test)_|gh[pousr]_|github_pat_|sk-(?:proj|ant)-|xox[baprs]-)\S+/;
 
 // Field names alone commonly describe labels, npm dependencies and API schemas.
 function credential(key: string, value: string) {
+  // Provider prefixes are meaningful even in an array or under an unrelated name.
+  if (keyPrefix.test(value.trimStart())) return true;
   if (key === "type" && /^service[_-]account$/i.test(value)) return true;
-  if (!credentialField.test(key) || value.length < 8 || /\s/.test(value)) return false;
+  const field = key.replace(/([a-z\d])([A-Z])/g, "$1_$2");
+  if (!credentialField.test(field) || value.length < 8 || /\s/.test(value)) return false;
+  // A file path, a dotted design token or an npm alias points to another value.
+  // A slash alone isn't enough to identify a path in an opaque key.
+  if (/^(?:[a-z]:|~|\.{1,2})?[\\/][\w.\\/-]+$/i.test(value) ||
+      /^(?:[\w.-]+[\\/])+[\w.-]+\.[\w-]+$/.test(value) ||
+      /^[a-z][a-z\d_-]*(?:[./\\][a-z\d_-]+)+$/.test(value) ||
+      /^npm:(?:@[\w.-]+\/)?[\w.-]+(?:@\S+)?$/.test(value)) return false;
   if (/^[~^<>=]*v?\d+(?:\.[\dx*]+){1,3}(?:[-+][\w.+-]+)?$/i.test(value) ||
       /^(?:\$\{|\{\{|<|\*+$|x+$|undefined$|changeme$|redacted$|placeholder$)/i.test(value) ||
       value.replace(/[-_]/g, "").toLowerCase() === key.replace(/[-_]/g, "").toLowerCase()) return false;
-  return /[a-z]/i.test(value) && (value.length >= 20 || /[\d+/=_!@#$%&*?.-]/.test(value));
+  // Hyphens and periods are common in translated labels and autocomplete names.
+  return /[a-z]/i.test(value) && (value.length >= 20 || /[\d+/=_!@#$%&*?]/.test(value));
 }
 
 function structuredSecret(root: unknown) {

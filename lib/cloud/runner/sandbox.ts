@@ -37,6 +37,29 @@ export type Create = (
   options: ReturnType<typeof vmOptions> & { mounts?: SandboxMounts },
 ) => Promise<Pick<Sandbox, "persistent" | "currentSession" | "stop"> & { name?: string; mounts?: SandboxMounts }>;
 
+type VM = Awaited<ReturnType<Create>>;
+const unconfirmed = () => new CloudError("Sandbox shutdown unconfirmed. Wait for automatic expiry before retrying.", 503);
+
+// Bound our wait even when the SDK ignores cancellation. The VM's original
+// 180-second deadline is independent of the shutdown request.
+async function stopSandbox(vm: VM, sessionOnly = false) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<false>(resolve => {
+    timer = setTimeout(() => {
+      resolve(false);
+      controller.abort();
+    }, sandboxStopMs);
+  });
+  try {
+    const options = { signal: controller.signal };
+    const stop = sessionOnly ? vm.currentSession().stop(options).then(reply => reply.session) : vm.stop(options);
+    return await Promise.race([stop.then(reply => reply.status === "stopped"), deadline]);
+  } catch {
+    return false;
+  } finally { clearTimeout(timer); }
+}
+
 // Frames contain only validated geometry and pixels. A live bundle travels
 // separately to the owner’s opaque iframe on an explicit Play request.
 const png = z
@@ -194,8 +217,9 @@ export async function runIsolated(
     throw new CloudError("Invalid scroll position.");
   const timeout = AbortSignal.timeout(wallTime);
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
-  let vm: Awaited<ReturnType<Create>> | undefined;
+  let vm: VM | undefined;
   let packages: EditorInstall | undefined;
+  let componentAccepted = false;
   let requestedMount = false, mounted = false;
   const previous = editing?.edit.ticket && editing.pool.valid(editing.edit.ticket, editing.edit.scope);
   // A warm miss must not spin up a new VM without a new usage reservation.
@@ -407,7 +431,9 @@ export async function runIsolated(
         await asApp(["node", bundle, target, result]);
         const built = await readResult(session, signal, result, 6_100_000);
         signal.throwIfAborted();
-        return editor.accept(built, runtime.sources);
+        await editor.accept(built, runtime.sources);
+        componentAccepted = true;
+        return;
       }
       if (adaptive) {
         // Only now, after verified deny-all. The app user can read the
@@ -498,17 +524,10 @@ export async function runIsolated(
       throw new CloudError("The sandbox timed out. Try building the component again.", 504);
     throw new CloudError(signal.aborted ? "Private preview expired or was cancelled." : reason, 503);
   } finally {
-    let stopped = false;
-    if (vm && !retain) {
-      try {
-        const stop = { signal: AbortSignal.timeout(sandboxStopMs) };
-        if (previous) await vm.currentSession().stop(stop);
-        else stopped = (await vm.stop(stop))?.status === "stopped";
-      } catch {
-        await packages?.finish(false);
-        throw new CloudError("Sandbox shutdown unconfirmed. Wait for automatic expiry before retrying.", 503);
-      }
-    }
+    const stopped = vm && !retain ? await stopSandbox(vm, !!previous) : false;
+    // The checked component is independent of shutdown. A Drive write is
+    // durable only after a confirmed stop, even if the page was accepted.
     await packages?.finish(stopped);
+    if (vm && !retain && !stopped && !componentAccepted) throw unconfirmed();
   }
 }

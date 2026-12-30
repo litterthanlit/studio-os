@@ -138,7 +138,7 @@ async function inlineTransport() {
     },
   };
   await runIsolated(input, async () => ({
-    persistent: false, currentSession: () => vm, stop: async () => { stopped = true; },
+    persistent: false, currentSession: () => vm, stop: async () => { stopped = true; return { status: "stopped" }; },
   }) as unknown as Sandbox, undefined, undefined, { paths, receive(build) {
     const option = createAdaptiveOption({ ...input, ...build, id: "inline", paths });
     const padding = option.controls.find(c => /padding/i.test(c.label))!;
@@ -203,7 +203,7 @@ async function transport(path: string, page: Buffer, frame: CloudFrame) {
         return Readable.from([Buffer.from(JSON.stringify(frame))]);
       },
     };
-    const vm = { persistent: false, currentSession: () => session, stop: async () => stops++ };
+    const vm = { persistent: false, currentSession: () => session, stop: async () => { stops++; return { status: "stopped" }; } };
     const result = runIsolated(
       { files, rootPath, route, theme: "dark", reducedMotion: false },
       async (options) => {

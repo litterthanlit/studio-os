@@ -113,7 +113,7 @@ async function proof() {
             builds++;
             if (fault === "timeout") throw new DOMException("PRIVATE PROVIDER LOGS", "TimeoutError");
             if (fault === "failure") throw Error("PRIVATE PROVIDER LOGS");
-            if (!fault) {
+            if (!fault || fault === "shutdown") {
               execFileSync(process.execPath, args.slice(-3).map(path => join(temp, path.split("/").pop()!)),
                 { cwd: app, env: { PATH: process.env.PATH, HOME: temp, NODE_ENV: "production" } });
               raw = readFileSync(join(temp, "result.json"));
@@ -141,15 +141,17 @@ async function proof() {
         return { persistent: false, currentSession: () => session, stop: async () => {
           stops++;
           if (fault === "shutdown") throw Error("PRIVATE PROVIDER LOGS");
+          return { status: "stopped" };
         } } as unknown as Sandbox;
       });
-      if (fault) await assert.rejects(built, (e: Error) => {
+      const expectedFailure = fault && fault !== "shutdown";
+      if (expectedFailure) await assert.rejects(built, (e: Error) => {
         assert.doesNotMatch(e.message, /PRIVATE PROVIDER LOGS/);
         if (fault === "timeout") assert.match(e.message, /sandbox timed out/);
         if (fault === "install") assert.match(e.message, /Install failed/);
         return true;
       });
-      const answer = fault ? undefined : await built;
+      const answer = expectedFailure ? undefined : await built;
       assert.equal(stops, 1);
       assert.equal(builds, fault && ["port", "network", "cancel", "install", "permissions"].includes(fault) ? 0 : 1);
       assert.equal(installs, fault === "port" ? 0 : 1);
@@ -193,7 +195,8 @@ async function proof() {
       [rootPath + "/package.json"]: Buffer.from(JSON.stringify({ ...next, scripts: { ...next.scripts, predev: "node prepare.mjs" } })) };
     const filled = await run(undefined, prepared, { file: badge, name: "ConfidenceBadge", props: { confidence: 0.85 } });
     assert.deepEqual(filled?.doc.source.drawn, { props: { confidence: 0.85 } });
-    for (const fault of ["port", "network", "cancel", "install", "permissions", "timeout", "failure", "large", "wrong-source", "wrong-part", "shutdown"] as const)
+    assert((await run("shutdown"))?.html, "A shutdown error must not discard an accepted component");
+    for (const fault of ["port", "network", "cancel", "install", "permissions", "timeout", "failure", "large", "wrong-source", "wrong-part"] as const)
       await run(fault);
     const browser = await launchBrowser();
     try {

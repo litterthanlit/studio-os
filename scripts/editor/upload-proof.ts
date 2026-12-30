@@ -105,7 +105,7 @@ test("Play transfers the same files after network isolation", async () => {
     },
   };
   await runIsolated({ files: play, rootPath: "", route: "/", theme: "light", reducedMotion: true },
-    async () => ({ persistent: false, currentSession: () => session, stop: async () => {} }) as unknown as Sandbox);
+    async () => ({ persistent: false, currentSession: () => session, stop: async () => ({ status: "stopped" }) }) as unknown as Sandbox);
   assert.deepEqual(paths.sort(), expected);
 });
 

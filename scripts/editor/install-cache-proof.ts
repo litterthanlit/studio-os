@@ -67,6 +67,38 @@ test("the full lock, chosen tree, builder and install settings must match", asyn
   assert.deepEqual(published, [undefined], "Never publish after an unconfirmed stop");
 });
 
+test("a stop that never acknowledges preserves the checked page but cannot publish its saved install", async t => {
+  await buildEditorRunner(process.cwd());
+  const { files, file } = fixture("vite");
+  const drives = mkdtempSync(join(tmpdir(), "studio-stop-"));
+  t.after(() => rmSync(drives, { recursive: true, force: true }));
+  const finishes: (InstallReceipt | undefined)[] = [];
+  const installs: InstallStore = {
+    async reserve() { return { drive }; },
+    async finish(_, ready) { finishes.push(ready); },
+  };
+  const stopping = Promise.withResolvers<AbortSignal>();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let stats!: BuildTimes;
+  const result = testBuild({ files, rootPath: "", repo: "test/shop", commit, wanted: { file }, installs },
+    [], /private-value/, {
+      framework: "vite", drives, measure: times => { stats = times; },
+      stop(signal) {
+        stopping.resolve(signal);
+        return new Promise<never>(() => {}); // Deliberately ignore even an aborted SDK request.
+      },
+    });
+  const signal = await Promise.race([stopping.promise, result.then(() => assert.fail("Missing shutdown"))]);
+  t.mock.timers.tick(14_999);
+  assert(!signal.aborted);
+  assert.deepEqual(finishes, []);
+  t.mock.timers.tick(1);
+  assert(signal.aborted);
+  assert.match((await result).html, /Spring sencha/);
+  assert(stats.saveMs > 0 && stats.archiveBytes > 0);
+  assert.deepEqual(finishes, [undefined]);
+});
+
 test("fresh VMs reuse only verified packages, including simultaneous reads and damage on disk", async () => {
   await buildEditorRunner(process.cwd());
   const { files, file } = fixture("fresh-next");

@@ -87,7 +87,7 @@ async function failedInstalls() {
     };
     const build = runIsolated({ files, rootPath: "apps/demo", route: "/", theme: "light", reducedMotion: true },
       async () => ({ persistent: false, currentSession: () => session,
-        stop: async () => { events.push("stop"); } } as unknown as Sandbox),
+        stop: async () => { events.push("stop"); return { status: "stopped" }; } } as unknown as Sandbox),
       undefined, undefined, { component: { file: "app/page.tsx" }, accept: () => assert.fail() });
     await assert.rejects(build, failed === "app" ? /Install failed/ : /offline component builder/);
     assert.deepEqual(events, ["builder", "app", "finished", "stop"]);

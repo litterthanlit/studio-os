@@ -21,7 +21,8 @@ export type BuildTimes = {
 };
 export async function testBuild(input: EditorBuildInput, folders: string[], forbidden: RegExp,
   options?: { framework: "vite" | "next"; measure(times: BuildTimes): void; drives?: string; cold?: boolean;
-    omitMount?: boolean; cleanup?: (remove: () => Promise<void>) => void; inspect?(dir: string): void }) {
+    omitMount?: boolean; stop?(signal: AbortSignal): Promise<void>;
+    cleanup?: (remove: () => Promise<void>) => void; inspect?(dir: string): void }) {
   const prefix = input.rootPath ? input.rootPath + "/" : "";
   const temp = mkdtempSync(join(tmpdir(), "studio-next-"));
   const local = (path: string) => {
@@ -160,6 +161,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
   try {
     return await buildHostedComponent(input, async config => {
       assert.equal(config.persistent, false);
+      assert.equal(config.timeout, 180_000);
       assert.deepEqual(config.ports, []);
       assert.deepEqual(config.networkPolicy, session.networkPolicy);
       const mount = config.mounts?.[driveParent + "/data"];
@@ -172,7 +174,11 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
         drive = path;
       }
       return { persistent: false, mounts: options?.omitMount ? undefined : config.mounts, currentSession: () => session,
-        stop: async () => { stops++; return { status: "stopped" }; } } as unknown as Sandbox;
+        stop: async ({ signal }: { signal: AbortSignal }) => {
+          stops++;
+          await options?.stop?.(signal);
+          return { status: "stopped" };
+        } } as unknown as Sandbox;
     });
   } finally {
     const cleanup = async () => {

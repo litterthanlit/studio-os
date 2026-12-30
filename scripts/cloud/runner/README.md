@@ -47,9 +47,9 @@ The app needs a single HTML entry and a self-contained client build. The preview
 
 ## Component editor on real Vercel
 
-`npm run test:editor:vercel` opens, edits, keeps and reopens components from two Next.js and two Vite apps in real sandboxes. Run it only as the build command of an authorized Vercel Preview, with `STUDIO_TEST_AUTHORIZED=staging-only`. It starts at most 12 sandboxes, which can incur charges. Convex runs in memory and GitHub is a pinned checkout, so it changes no project, database or repository. Real sign-in and GitHub access stay untested.
+`npm run test:editor:vercel` opens, edits, keeps and reopens components from two Next.js and two Vite apps in real sandboxes. Run it only in the build command of an authorized Vercel Preview: `STUDIO_TEST_AUTHORIZED=staging-only STUDIO_PROOF_OUTPUT=public/share/editor-proof npm run test:editor:vercel && npm run build`. It starts at most 12 sandboxes, which can incur charges. Convex runs in memory and GitHub is a pinned checkout, so it changes no project, database or repository. Real sign-in and GitHub access stay untested.
 
-The build saves every returned page in `proof-output`. Download that folder, then run `npm run test:editor:vercel:replay -- FOLDER` to repeat the journey in the real editor with those pages. A browser edit that produces different source from the Vercel run fails. Add `-- --rehearse` to the first command to try both steps without Vercel.
+The build saves every returned page as `/share/editor-proof/<app>.json.gz` on that protected Preview. Download the four files into a folder, then run `npm run test:editor:vercel:replay -- FOLDER` to repeat the journey in the real editor with those pages. A browser edit that produces different source from the Vercel run fails. Add `-- --rehearse` to the first command to try both steps without Vercel.
 
 ## Offline proof
 

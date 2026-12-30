@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Sandbox } from "@vercel/sandbox";
-import { applyEdits } from "../../lib/cloud/edits";
+import { applyEdits, digest } from "../../lib/cloud/edits";
 import { buildHostedComponent } from "../../lib/cloud/runner/editor";
 import type { Create } from "../../lib/cloud/runner/sandbox";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
@@ -23,7 +23,7 @@ import { testBuild } from "./test-build";
 import { buildKey, cases, type Case } from "./vercel-cases";
 
 const rehearse = process.argv.includes("--rehearse");
-const out = "proof-output";
+const out = process.env.STUDIO_PROOF_OUTPUT ?? "proof-output";
 /** An open, a Keep and a reopen. One app has nothing to reopen, so a run makes at most twelve with the control. */
 const perApp = 3;
 let started = 0;
@@ -200,15 +200,14 @@ async function main() {
   const summary = names.map(name => {
     try {
       const { builds, ...rest } = JSON.parse(gunzipSync(readFileSync(saved(name))).toString()) as Recorded;
-      return { ...rest, pages: Object.keys(builds).length };
+      return { ...rest, pages: Object.fromEntries(Object.entries(builds).map(([key, built]) => [key.slice(0, 12), digest(built.html).slice(0, 12)])) };
     } catch (error) {
-      return { name, ok: false, reached: [], error: reason(error), timings: {}, machines: [], pages: 0 };
+      return { name, ok: false, reached: [], error: reason(error), timings: {}, machines: [], pages: {} };
     }
   });
   writeFileSync(out + "/summary.json", JSON.stringify({ commit: process.env.VERCEL_GIT_COMMIT_SHA, rehearse, summary }, null, 2));
-  writeFileSync(out + "/index.html", "<!doctype html><title>Editor proof</title><p>See summary.json");
-  for (const { name, ok, reached, error, timings, machines } of summary)
-    console.log("STUDIO_EDITOR", JSON.stringify({ name, ok, reached, error, timings,
+  for (const { name, ok, reached, error, timings, machines, pages } of summary)
+    console.log("STUDIO_EDITOR", JSON.stringify({ name, ok, reached, error, timings, pages,
       stopped: machines.map(it => it.stopped ?? "unknown"), refused: machines.flatMap(it => it.steps.filter(step => step.failed)) }));
 }
 

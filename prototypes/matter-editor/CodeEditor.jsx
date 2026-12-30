@@ -101,7 +101,10 @@ function Live({ html, shown, line: lineRef, hear, width, height, title, inert, t
     <>
     {starting && <span className="code-starting" role="status">Opening component…</span>}
     {silent && <p className="code-silent" style={{ width }}>{SILENT}</p>}
+    {/* A new build gets a new frame. Replacing the page inside a loaded one adds
+        a browser Back step that reloads the component without its edits. */}
     <iframe
+      key={html}
       ref={frame}
       hidden={silent}
       title={title}

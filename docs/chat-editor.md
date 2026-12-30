@@ -25,6 +25,12 @@ The owner page backs up pending edit operations in this tab’s session storage,
 
 If Studio asks you to sign in, leave the editor open. **Sign in** opens another tab. Use the account that opened the design, then return to the editor. Studio hides the design and unsaved values when a different account signs in. If the connection drops, Studio keeps trying to save. Choose **Retry saving** to try immediately. Closing the tab can discard unsaved work. The embedded chat depends on its host for storage.
 
+### Which styles can a nested app read outside its folder?
+
+For a nested app with its own npm lock, **What runs** lists each shared stylesheet before you start the build. Studio looks for direct, top-level `readFileSync` calls in the listed `predev` scripts and, for Vite apps, the active Vite config. It can follow literal paths and simple Node path expressions relative to the app or script. It reads no environment values from the host.
+
+Only individually named CSS files from that same commit can be added. The credential filter applies to them too. Studio skips other packages, directory scans, dynamic paths and imported helpers. Check that the list includes the files your scripts need. Studio adds them after network access is off and keeps edits inside the app. A build may fail if it needs a file outside this list.
+
 ### Which workspace files are included?
 
 Studio reads the pinned GitHub archive on the server. It checks the root workspace list against the lock and follows dependencies declared by the app and its linked packages. The app's development dependencies are included for tools such as PostCSS. Development dependencies of linked libraries and unrelated siblings stay out. A relative import, tsconfig alias or registry dependency cannot add a folder to this list. Root workspace patterns can use exact folders or a whole path segment such as `packages/*`.
@@ -37,6 +43,7 @@ For up to 24 hours, a new build can reuse a [private copy of the installed packa
 
 Studio runs the isolated React build with a separately pinned copy of Vite. It reads the root App Router layout or Pages Router `_app` for direct global CSS imports. It handles tsconfig aliases, the app's PostCSS and Tailwind configuration, CSS modules and static layout classes. For the standard Turbopack `*.css` rule, Studio runs the app’s locked `@tailwindcss/turbopack` loader offline. It does not evaluate Next config or run arbitrary loader chains. Layout code, providers, middleware, API routes and the Next.js server stay off. An isolated component can look different if its styles depend on a surrounding page or a signed-in theme.
 
+- Imported `.js` files in the app and its linked workspace packages can contain JSX. Select a `.jsx` or `.tsx` component to edit.
 - Static image imports provide an offline `src` and intrinsic `width` and `height`. `next/image` uses those dimensions and also shows literal paths in the app's `public` folder. Remote images and the image optimizer are unavailable. `next/link` produces an anchor without navigation. The `next/navigation` hooks use `/`, empty search and route parameters, and an inert router.
 - `next/font/local` reads files in the app and included packages. The root layout can declare the fonts or import their bindings directly from a font module. For `next/font/google`, Studio uses offline Fontsource files for Geist, Geist Mono, Inter, Archivo Narrow and Michroma. For other families Studio looks for matching Fontsource packages in the app. When a Google face is unavailable, the preview shows a note and uses the system font without fetching anything. Use literal font options. Missing or out-of-scope local files still stop the build.
 - Choose a visible client component and supply its data as props. Studio explains when an async Server Component, server-only import, missing provider, failed render or empty result prevents a preview.

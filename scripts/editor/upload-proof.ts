@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { createGzip } from "node:zlib";
 import type { Sandbox } from "@vercel/sandbox";
 import { pack } from "tar-stream";
+import { editable } from "../../lib/cloud/edits";
 import { unpack, unpackEditor } from "../../lib/cloud/github";
 import { prepareEditor } from "../../lib/cloud/runner/editor-plan";
 import { runIsolated } from "../../lib/cloud/runner/sandbox";
@@ -121,6 +122,168 @@ test("Play transfers the same files after network isolation", async () => {
   await runIsolated({ files: play, rootPath: "", route: "/", theme: "light", reducedMotion: true },
     async () => ({ persistent: false, currentSession: () => session, stop: async () => ({ status: "stopped" }) }) as unknown as Sandbox);
   assert.deepEqual(paths.sort(), expected);
+});
+
+// A nested app needs one stylesheet in its Vite config and a second one
+// in the predev script. There is no workspace or parent lockfile.
+const shared = ["design/assets/scale.css", "design/assets/tokens.css"];
+const nested: Record<string, Buffer> = {
+  [shared[0]]: Buffer.from(":root{--space:6px}"),
+  "design/assets/unused.css": Buffer.from(marker),
+  "design/assets/tool.js": Buffer.from(marker),
+  "other/package.json": json({ name: "unrelated" }),
+  "other/private.css": Buffer.from(marker),
+  "web/package.json": json({ ...pkg, scripts: { dev: "vite", predev: "npm run -s sync", sync: "node scripts/sync.mjs" } }),
+  "web/package-lock.json": app["package-lock.json"],
+  "web/src/Checkout.jsx": app["src/Checkout.jsx"],
+  "web/vite.config.ts": Buffer.from(`
+    import fs from "node:fs";
+    import { fileURLToPath } from "node:url";
+    const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+    const theme = fs.readFileSync(here("../design/assets/tokens.css"), "utf8");
+    if (!theme.includes("--ink") || !fs.readFileSync("scale.css", "utf8").includes("--space")) throw Error();
+    export default {};
+  `),
+  "web/scripts/sync.mjs": Buffer.from(`
+    import fs from "node:fs";
+    import path from "node:path";
+    import { fileURLToPath } from "node:url";
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const repo = path.resolve(process.env.THEME_PATH || path.join(root, ".."));
+    const assets = path.join(repo, "design", "assets");
+    const css = "/* generated */" + fs.readFileSync(path.join(assets, "scale.css"), "utf8");
+    fs.writeFileSync("scale.css", css);
+  `),
+  [shared[1]]: Buffer.from(":root{--ink:black}"),
+};
+
+test("nested Vite config and predev read only the named styles after network isolation", async () => {
+  const files = await unpackEditor(archive(nested), "web");
+  assert.deepEqual(Object.keys(files).filter(p => !p.startsWith("web/")).sort(), shared);
+  const plan = prepareEditor(files, "web");
+  assert.deepEqual(plan.sharedFiles, shared);
+  assert.deepEqual(plan.workspaces, []);
+  assert.deepEqual(plan.generators, ["scripts/sync.mjs"]);
+  assert.doesNotMatch(JSON.stringify(plan.metadata), /design|--space|--ink/);
+  assert(shared.every(path => !editable(path, "web")));
+  const pin = (path: string) => prepareEditor({ ...nested, [path]: Buffer.from("changed") }, "web").pin;
+  assert.equal(pin("design/assets/unused.css"), plan.pin);
+  for (const path of shared) assert.notEqual(pin(path), plan.pin);
+
+  const commit = "b".repeat(40), repo = "test/nested";
+  const { auth, project, projectId } = await testStore(commit, repo, "web");
+  let source = nested;
+  const services: WorkshopServices = {
+    store: cloudStore(auth as never, project), origin: "https://studio.invalid", role: "owner", head: async () => commit,
+    source: async () => source,
+    build(input) {
+      assert.deepEqual(Object.keys(input.files).sort(), Object.keys(files).sort());
+      return testBuild(input, ["web", "design/assets"], /unused\.css|tool\.js|private\.css|Fictitious-/,
+        { framework: "vite", measure() {} });
+    },
+  };
+  const catalog = await hostedSession(services, { action: "catalog", projectId, words: "Checkout" }) as Catalog;
+  assert.deepEqual(catalog.sharedFiles, shared);
+  for (const path of shared) assert(catalog.install.includes(path), "What runs must disclose " + path);
+  const { name, file, pin: consent } = catalog.candidates[0];
+  const request = hostedRequest.parse({ action: "build", projectId, entry: { name, file }, pin: consent });
+  source = { ...nested, [shared[0]]: Buffer.from("changed") };
+  await assert.rejects(hostedSession(services, request), /component changed/);
+  source = nested;
+  process.env.STUDIO_CLOUD_RUNNER = "vercel";
+  await buildEditorRunner(process.cwd());
+  await hostedSession(services, request);
+  assert(await services.store.latest());
+});
+
+test("extra styles use the editor secret filter and cannot expand into other files or folders", async () => {
+  const read = 'import { readFileSync as read } from "node:fs";\n';
+  const files = {
+    ...nested,
+    "web/vite.config.js": Buffer.from(read + `
+      read("../design/assets/tokens.css");
+      read("../design/assets/id_rsa.css");
+      read("../design/assets/key.css");
+      read("../design/assets/renamed.css");
+      read("../design/assets/tool.js");
+      read("../other/private.css");
+      read("../other/key.css");
+      read("../node_modules/unused.css");
+      read("../design/.hidden/theme.css");
+      read("/design/assets/unused.css");
+      read("../../design/assets/unused.css");
+      read("../design/assets/" + process.env.NAME);
+      if (false) read("../design/assets/unused.css");
+      // read("../design/assets/unused.css");
+      const text = 'read("../design/assets/unused.css")';
+      function unused() { read("../design/assets/unused.css") }
+    `),
+    "web/vite.config.ts": Buffer.from(read + 'read("../design/assets/unused.css");'),
+    "web/scripts/not-run.mjs": Buffer.from(read + 'read("../design/assets/unused.css");'),
+    "design/assets/id_rsa.css": Buffer.from(marker),
+    "design/assets/key.css": Buffer.from("-----BEGIN PRIVATE KEY-----\n" + marker),
+    "design/assets/renamed.css": json({ type: "service_account", private_key: marker }),
+    "other/key.css": json({ api_key: marker }),
+    "node_modules/unused.css": Buffer.from(marker),
+    "design/.hidden/theme.css": Buffer.from(marker),
+    "design/assets/unrelated.key": Buffer.from(marker),
+  };
+  const omitted: string[] = [];
+  const snapshot = await unpackEditor(archive(files), "web", omitted);
+  assert.deepEqual(omitted, ["design/assets/id_rsa.css", "design/assets/key.css", "design/assets/renamed.css"]);
+  assert.deepEqual(Object.keys(snapshot).filter(p => !p.startsWith("web/")).sort(), shared);
+  assert.deepEqual(prepareEditor(files, "web").omitted, omitted);
+  assert.deepEqual(prepareEditor(snapshot, "web", omitted).omitted, omitted);
+  assert.equal(prepareEditor(files, "web").pin, prepareEditor(snapshot, "web", omitted).pin);
+});
+
+test("top-level config reads resolve from the config, predev reads from the app or script", () => {
+  const files = {
+    ...nested,
+    "web/package.json": json({ ...pkg, scripts: { dev: "vite", predev: "node scripts/sync.cjs" } }),
+    "web/scripts/sync.cjs": Buffer.from(
+      'const {readFileSync: read} = require("node:fs"); const path = require("path");' +
+      'read(path.resolve(__dirname, "../../design/assets/scale.css"));' +
+      'read(process.env.HOME || "../design/assets/unused.css");'),
+  };
+  for (const [ext, config] of [
+    ["ts", 'import { readFileSync } from "fs"; export default { css: { value: readFileSync(new URL("../design/assets/tokens.css", import.meta.url)) } };'],
+    ["js", 'import * as fs from "node:fs"; export default defineConfig({ value: fs.readFileSync("../design/assets/tokens.css", "utf8").trim() });'],
+    ["mjs", 'import {join} from "node:path"; import fs from "fs"; fs.readFileSync(join(process.cwd(), "..", "design/assets/tokens.css"));'],
+    ["cjs", 'const fs = require("fs"); module.exports = { value: fs.readFileSync("../design/assets/tokens.css") };'],
+  ]) {
+    const app: Record<string, Buffer> = { ...files, ["web/vite.config." + ext]: Buffer.from(config) };
+    if (ext === "cjs") delete app["web/vite.config.ts"];
+    assert.deepEqual(prepareEditor(app, "web").sharedFiles, shared, ext);
+  }
+});
+
+test("a standalone Next app only gets the stylesheet its predev reads, even with a Vite config", () => {
+  const next = JSON.parse(readFileSync("scripts/cloud/runner/next/package.json", "utf8"));
+  const plan = prepareEditor({
+    ...nested,
+    "web/package.json": json({ ...next, scripts: { ...next.scripts, predev: "node scripts/sync.mjs" } }),
+    "web/package-lock.json": readFileSync("scripts/cloud/runner/next/package-lock.json"),
+  }, "web");
+  assert.equal(plan.framework, "next");
+  assert.deepEqual(plan.sharedFiles, [shared[0]]);
+  assert.equal(plan.sources[shared[1]], undefined);
+});
+
+test("an invalid path, fake read or oversized group cannot expand the upload", () => {
+  const plan = (config: string, extra: Record<string, Buffer> = {}) => prepareEditor({
+    ...nested, ...extra, "web/package.json": app["package.json"], "web/vite.config.ts": Buffer.from(config),
+  }, "web");
+  assert.deepEqual(plan('import fs from "./fixture"; fs.readFileSync("../design/assets/unused.css");').sharedFiles, []);
+  const read = 'import fs from "node:fs"; ';
+  assert.deepEqual(plan(read + 'import URL from "./local"; fs.readFileSync(new URL("../design/assets/unused.css", import.meta.url));').sharedFiles, []);
+  assert.deepEqual(plan('const require = fake; require("fs").readFileSync("../design/assets/unused.css");').sharedFiles, []);
+  assert.deepEqual(plan('const { load: require } = fake; require("fs").readFileSync("../design/assets/unused.css");').sharedFiles, []);
+  assert.deepEqual(plan(read + 'fs.readFileSync("../design/assets/unused.css"').sharedFiles, []);
+  const many = Array.from({ length: 17 }, (_, i) => "design/" + i + ".css");
+  const config = read + many.map(p => 'fs.readFileSync("../' + p + '");').join("");
+  assert.throws(() => plan(config, Object.fromEntries(many.map(p => [p, Buffer.from("body{}")]))), /Too many shared/);
+  assert.throws(() => plan(config, { [many[0]]: Buffer.alloc(2_000_001, 65) }), /Too many shared/);
 });
 
 test("a real failed import names the omitted file without disclosing its contents", async () => {

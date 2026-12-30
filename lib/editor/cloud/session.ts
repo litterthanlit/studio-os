@@ -46,7 +46,7 @@ export type Catalog = {
   repo: string; root: string; commit: string; candidates: Candidate[];
   /** The app's own scripts, which run before the build. */
   prepare: string[];
-  install: string; workspaces: string[]; omitted: string[]; next: boolean; more: boolean;
+  install: string; workspaces: string[]; sharedFiles: string[]; omitted: string[]; next: boolean; more: boolean;
 };
 
 type Files = RenderInput["files"];
@@ -109,7 +109,11 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
     const { props, issue } = read.get(it.file)!(it.name);
     return { ...it, props, ...(plan.framework === "next" && issue ? { problem: issues[issue] } : {}) };
   });
-  return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install,
+  // The owner's "What runs" lists the scope before consent. Only the
+  // fixed install arguments, never this display string, go to npm.
+  const sharedFiles = plan.sharedFiles;
+  const install = plan.install + (sharedFiles.length ? "  # Shared styles added offline · " + sharedFiles.join(", ") : "");
+  return { repo, root, commit, candidates: listed, more: candidates.length > 60, install, sharedFiles,
     prepare: plan.generators, workspaces: plan.workspaces, omitted: plan.omitted, next: plan.framework === "next" };
 }
 

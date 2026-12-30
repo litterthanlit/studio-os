@@ -5,6 +5,7 @@ import { build } from "esbuild";
 import { launchBrowser } from "./runner/browser";
 import { verifyPreloader } from "./preloader-proof";
 import { liveRoute, screenRoute, screenStrip } from "../../lib/cloud/canvas";
+import { buildCaptureReferences } from "../../lib/repo/setup-steps";
 import { cloudRouteSchema } from "../../lib/cloud/schema";
 import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import type { CloudRecord } from "../../lib/cloud/store";
@@ -61,6 +62,12 @@ const saved: CloudResponse = {
 };
 async function proof() {
   assert.equal(screenRoute(item), "/work/shop");
+  const [pay] = buildCaptureReferences([
+    { path: "/pay", imageUrl: "https://images.invalid/pay.jpg", width: 1440, height: 900 },
+  ], "https://site.invalid/shop");
+  assert.equal(screenRoute({ ...pay, title: "/checkout" }), "/pay");
+  assert.equal(screenRoute({ ...pay, captureSourceRoute: "//host.invalid" }), undefined);
+  assert.equal(screenRoute({ ...pay, captureSourceRoute: "/_studio/scene/halo" }), undefined);
   assert.equal(screenRoute({ ...item, sourceUrl: "https://site.invalid//elsewhere" }), undefined);
   assert.equal(screenRoute({ ...item, referenceKind: "inspiration" }), undefined);
   assert.equal(liveRoute("screen", "/"), "/");
@@ -105,6 +112,8 @@ async function proof() {
     "next/navigation": `export const useRouter=()=>({}), notFound=()=>{throw Error("Not found")},
       redirect=url=>{throw Error("Redirect "+url)};`,
     "@convex-dev/auth/react": 'export const useAuthToken=()=>"test-only";',
+    "@/lib/repo/use-repo-snapshot":
+      'export const useRepoSnapshot=id=>({snapshot:{projectId:id, routes:["/pay","/(store)/pay","/shop","/invoice/:id","/docs/*"].map(path=>({path}))}});',
     "@/hooks/use-studio-projects":
       'import {useState} from "react"; export const useStudioProjects=()=>{const [ready,set]=useState(!location.search.includes("disabled"));window.enableProject=()=>set(true);return {signedIn:true,projects:ready?[{id:"brand",name:"Test App",convexProjectId:"project",source:"convex",linkedRepo:{source:"github"},cloudEligible:!location.search.includes("setup")}]:[]}};',
     "@/lib/canvas/canvas-context":
@@ -281,6 +290,7 @@ async function proof() {
     await page.getByTestId("cloud-editor").waitFor();
     const first = calls.find((b) => b.action === "open");
     assert.equal(first?.route, "/work/shop");
+    assert.equal(first.legacyCapture, undefined);
     await page.waitForURL(/live=session/);
     await page.reload();
     await page.getByTestId("cloud-editor").waitFor();
@@ -353,10 +363,34 @@ async function proof() {
     await page.getByTestId("canvas-live").click();
     await page.getByText("Open a screen or artwork").click();
     const launch = page.getByRole("button", { name: "Review launch" });
+    const choices = page.locator("#live-screen-paths option");
+    await choices.first().waitFor({ state: "attached" });
+    assert.deepEqual(await choices.evaluateAll(options => options.map(o => o.getAttribute("value"))), ["/pay", "/shop"]);
+    await page.getByLabel("Path in this app").fill("/invoice/:id");
+    await launch.click();
+    await page.getByText(/Replace each placeholder/).waitFor();
     await page.getByLabel("Path in this app").fill("//outside.invalid");
     await launch.click();
     await page.getByRole("alert").waitFor();
     assert.equal(calls.filter((b) => b.action === "open").length, 1);
+    await page.getByTestId("canvas-live-new").click();
+    await page.getByTestId("cloud-editor").waitFor();
+    const legacy = calls.filter(b => b.action === "open").at(-1);
+    assert.equal(legacy?.route, "/work/shop");
+    assert.equal(legacy.legacyCapture, true);
+    assert(!JSON.stringify(legacy).includes("private=ignored"));
+    await page.goto(origin);
+    await page.getByTestId("canvas-live").click();
+    await page.getByText("Open a screen or artwork").click();
+    await page.getByLabel("Path in this app").fill("/work/shop");
+    await launch.click();
+    await page.getByTestId("cloud-editor").waitFor();
+    const typed = calls.filter(b => b.action === "open").at(-1);
+    assert.equal(typed?.route, "/work/shop");
+    assert.equal(typed.legacyCapture, undefined);
+    await page.goto(origin);
+    await page.getByTestId("canvas-live").click();
+    await page.getByText("Open a screen or artwork").click();
     await page.getByLabel("Preview type").selectOption("html");
     await page.getByLabel("File in the app folder").fill("art/Poster v2.html");
     await launch.click();

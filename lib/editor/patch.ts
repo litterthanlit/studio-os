@@ -19,7 +19,8 @@ const unsafe = (key: string) => key === "__proto__" || key === "constructor" || 
 
 export function diff(from: Json | undefined, to: Json | undefined, path: string[] = []): Step[] {
   if (same(from, to)) return [];
-  if (to === undefined) return [{ path }];
+  // Clearing one of the document's own maps takes out what was in it, not what someone else puts there meanwhile.
+  if (to === undefined) return path.length === 1 && isObj(from) ? Object.keys(from).map((key) => ({ path: [...path, key] })) : [{ path }];
   if (isKeyed(from) && isKeyed(to) && from.length + to.length > 0) {
     const steps: Step[] = [];
     const before = new Map(from.map((x) => [x.id, x]));

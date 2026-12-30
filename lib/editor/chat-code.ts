@@ -4,6 +4,8 @@ import type { ChatHost } from "./chat";
 import type { EditorDoc } from "./document";
 import type { EditorLoad } from "./host";
 import type { CodeHost } from "./local";
+import type { Entry, Reach } from "./reach";
+import type { DrawnPlace } from "./session";
 import type { Kept } from "./source/change";
 import { unpack, type Done, type PagePiece } from "./workshop";
 
@@ -15,7 +17,7 @@ export type ChatCodeHost = Omit<ChatHost<EditorDoc>, "keep" | "load"> & CodeHost
 export function chatCodeHost(
   host: ChatHost<EditorDoc>,
   call: (tool: "app_load_design" | "app_keep_design", args: Record<string, unknown>) => Promise<object>,
-  destination: { key: string } | { openStudio(): Promise<void> } | { reviewOnly: true },
+  destination: { key: string } | { openStudio(): Promise<void> } | { reviewOnly: true; around?: (action: "reach" | "draw", args: object) => Promise<object> },
 ): ChatCodeHost {
   const whole = async (first: PagePiece) => {
     const pieces = [first.text];
@@ -28,8 +30,9 @@ export function chatCodeHost(
   };
   const codeOf = ({ source }: EditorDoc) => JSON.stringify([source.commit, source.files]);
   let drawn = "";
-  const open = async (again: boolean) => {
-    const first = await call("app_load_design", again ? { again } : {}) as First;
+  const open = async (again: boolean, without?: string) => {
+    const choice = without && "reviewOnly" in destination ? { without } : {};
+    const first = await call("app_load_design", again ? { again, ...choice } : {}) as First;
     const html = await whole(first);
     // A newer page is not a newer document. What the person did while it loaded stays, and saves as usual.
     if (again || !drawn) host.restart(first.doc, first.revision);
@@ -40,11 +43,11 @@ export function chatCodeHost(
   const shared = {
     ...host,
     stale: () => drawn !== "" && codeOf(host.current()!) !== drawn,
-    async load(again: boolean | "page" = false): Promise<EditorLoad<EditorDoc>> {
+    async load(again: boolean | "page" = false, without?: string): Promise<EditorLoad<EditorDoc>> {
       // Edits that are still on their way belong on the code as it is now.
       if (again === true) await host.settle(host.current()!);
       if (again || !opened) {
-        opened = open(again === true);
+        opened = open(again === true, without);
         opened.catch(() => { opened = undefined; });
       }
       const opening = opened;
@@ -65,17 +68,33 @@ export function chatCodeHost(
   const review: ChatCodeHost = {
     ...shared,
     async keep(doc, lost = []): Promise<Kept> {
+      const revision = await host.settle(doc);
+      if (host.current() !== doc) throw new Error("The design changed while saving. Review your edits and try Keep again.");
       const { kept, ...page } = await call("app_keep_design", {
         ...("key" in destination ? { key: destination.key, step: "keep" } : {}),
-        revision: await host.settle(doc), lost,
+        revision, lost,
       }) as { kept: Kept } & Partial<PagePiece>;
       return kept.ok && page.page ? { ...kept, html: await whole(page as PagePiece) } : kept;
     },
   };
-  if ("reviewOnly" in destination) return review;
+  const elsewhere = (ask: (action: "reach" | "draw", args: object) => Promise<object>) => ({
+    reach: async (parts: string[]) => await ask("reach", { parts }) as Reach,
+    draw: async (places: Entry[], change?: string) => {
+      const { drawn } = await ask("draw", { places, ...(change === undefined ? {} : { change }) }) as { drawn: DrawnPlace[] };
+      return Promise.all(drawn.map(async (it) => (it.ok ? { ok: true as const, html: await whole(it) } : it)));
+    },
+  });
+  // Every place is a private build here, and there are only so many in an hour. The person says when.
+  if ("reviewOnly" in destination) return destination.around ? { ...review, ...elsewhere(destination.around), drawAsked: "Each place is one private build. You have 20 an hour." } : review;
   const step = (name: string, args: object) => call("app_keep_design", { key: destination.key, step: name, ...args });
   return {
     ...review,
+    ...elsewhere(step),
+    async undo() {
+      const it = await step("undo", {}) as Done;
+      if (it.ok) host.mention(`The person took their last change back out of the code. ${it.note}.`);
+      return it;
+    },
     async approve(change, reason) {
       const it = await step("approve", { change, reason }) as Done;
       if (!it.ok) throw new Error(it.why);

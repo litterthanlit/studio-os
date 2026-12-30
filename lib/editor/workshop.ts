@@ -1,4 +1,5 @@
-import type { Drawn, EditorDoc } from "./document";
+import type { Drawn, EditorDoc, PartId } from "./document";
+import type { Drawing, Entry, Reach } from "./reach";
 import type { Kept, Lost } from "./source/change";
 
 /** Which component to open, as someone would say it. */
@@ -25,14 +26,21 @@ export interface Workshop {
   approve(change: string, reason: string): Promise<Done>;
   /** Makes an approved change in the code. */
   write(change: string): Promise<Done>;
+  /** Everywhere else these parts show, read from the code. Runs nothing. */
+  reach?(parts: PartId[], here: Entry): Promise<Reach>;
+  /** Builds other places from the code as it is, or as a kept change would make it. One that fails says why by itself. */
+  draw?(places: Entry[], change?: string): Promise<Drawing[]>;
+  /** Takes back the last change that was written, in one step, if nobody touched those files since. */
+  undo?(): Promise<Done>;
 }
 
 /** A chat app can drop a reply of more than about 150,000 characters, so a page travels in pieces. */
 export const PIECE = 100_000;
 export type PagePiece = { page: string; text: string; next?: number };
 
-/** Built pages, ready to send. They can always be built again, so only the last few are held. */
-export function pages(most = 8) {
+/** Built pages, ready to send. They can always be built again, so only the last few are held: enough for every place a
+ *  change reaches, before and after. */
+export function pages(most = 32) {
   const held = new Map<string, string>();
   const current = new Map<string, { page: string; source: string }>();
   const pack = async (html: string) => {
@@ -67,6 +75,9 @@ export type Pages = ReturnType<typeof pages>;
 
 /** The page again, in the view that asked for it. */
 export async function unpack(pieces: string[]): Promise<string> {
-  const bytes = Uint8Array.from(atob(pieces.join("")), (c) => c.charCodeAt(0));
+  // Avoid allocating an intermediate array of one string per byte.
+  const binary = atob(pieces.join(""));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
   return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
 }

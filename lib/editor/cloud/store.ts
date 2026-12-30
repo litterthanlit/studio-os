@@ -11,9 +11,25 @@ import type { Json } from "../patch";
 import type { DesignHead, DesignRecord, DesignSnapshot, DesignState, DesignStore } from "../session";
 import type { Change } from "../source/change";
 import { PIECE, type Built, type PagePiece } from "../workshop";
+import type { InstallStore } from "./install";
 
 type Client = Pick<NonNullable<ReturnType<typeof getConvexClient>>, "query" | "mutation">;
 type Access = { projectId: Id<"projects">; serviceSecret: string; actingUserId?: Id<"users"> };
+
+// Bound by the owner route, never by a request field. Convex separately
+// checks the browser's unscoped identity and the project pin on both writes.
+export function installStore(db: Client, { projectId, serviceSecret }: Access, ownerId: string, pin: CloudLink): InstallStore {
+  const access = { projectId, serviceSecret, pin };
+  return {
+    reserve: key => db.mutation(api.editorInstalls.reserve, {
+      ...access, drive: "studio-deps-" + crypto.randomUUID().replaceAll("-", ""),
+      key: digest([ownerId, projectId, pin.repoId, pin.installationId, pin.rootPath, key]),
+    }),
+    async finish(drive, receipt) {
+      await db.mutation(api.editorInstalls.finish, { ...access, drive, receipt });
+    },
+  };
+}
 /** Without `props`, whichever values it was last drawn with. */
 type About = { file: string; name?: string; props?: Record<string, unknown> };
 
@@ -22,7 +38,7 @@ const sorted = (it: unknown): unknown => Array.isArray(it) ? it.map(sorted)
 /** Two components drawn with the same values are the same picture. No values is the empty string. */
 export const drawnKey = (props: Record<string, unknown> = {}) => Object.keys(props).length ? digest(sorted(props)) : "";
 const compress = promisify(gzip);
-const packedPage = async (html: string) => (await compress(html)).toString("base64");
+export const packedPage = async (html: string) => (await compress(html)).toString("base64");
 
 export function designStore(db: Client, access: Access & { cloud?: boolean }) {
   return {
@@ -58,6 +74,7 @@ const packed = async (built: Built, state: Omit<DesignState, "doc">) => ({
 export function cloudStore(db: Client, access: Access) {
   return {
     ...designStore(db, { ...access, cloud: true }),
+    recent: () => db.query(api.editorDesigns.recent, access),
     link: () => db.query(api.editorDesigns.link, access),
     async start(pin: CloudLink) {
       await db.mutation(api.editorDesigns.start, { ...access, pin });
@@ -65,13 +82,16 @@ export function cloudStore(db: Client, access: Access) {
     async create(built: Built, pin: CloudLink) {
       const designId = crypto.randomUUID();
       const doc = component.parse(built.doc);
-      await db.mutation(api.editorDesigns.create, { ...access, pin, designId, ...await packed({ ...built, doc }, { hand: {}, agent: {}, notes: [] }) });
-      return snapshot(designId, 1, doc);
+      const saved = await packed({ ...built, doc }, { hand: {}, agent: {}, notes: [] });
+      await db.mutation(api.editorDesigns.create, { ...access, pin, designId, ...saved });
+      return { ...snapshot(designId, 1, doc), initial: { page: saved.page, text: saved.packed, doc, revision: 1 } };
     },
     /** Puts a saved design on a fresh build of its component. Resolves nothing when an edit landed meanwhile. */
     async reopen({ designId, revision, hand, agent, notes }: DesignRecord, built: Built, pin: CloudLink) {
-      const done = await db.mutation(api.editorDesigns.reopen, { ...access, pin, designId, expected: revision, ...await packed(built, { hand, agent, notes }) });
-      return done ? snapshot(designId, revision + 1, built.doc) : undefined;
+      const saved = await packed(built, { hand, agent, notes });
+      const done = await db.mutation(api.editorDesigns.reopen, { ...access, pin, designId, expected: revision, ...saved });
+      return done ? { ...snapshot(designId, revision + 1, built.doc),
+        initial: { page: saved.page, text: saved.packed, doc: built.doc, revision: revision + 1 } } : undefined;
     },
     async page(designId: string, page?: string, at = 0): Promise<PagePiece & Partial<DesignSnapshot>> {
       const row = await db.query(api.editorDesigns.page, { ...access, designId, page, at });
@@ -79,10 +99,11 @@ export function cloudStore(db: Client, access: Access) {
       const { text, next } = row;
       return { ...snapshot(designId, row.revision, JSON.parse(row.state).doc), text, page: row.page, ...(next ? { next } : {}) };
     },
-    async keep(designId: string, revision: number, { html, ...change }: Change & { html: string }): Promise<Change & PagePiece> {
+    async keep(designId: string, revision: number, { html, ...change }: Change & { html: string }, whole = false): Promise<Change & PagePiece> {
       const page = crypto.randomUUID(), packed = await packedPage(html);
       await db.mutation(api.editorDesigns.keep, { ...access, designId, revision, page, packed, change: JSON.stringify(change) });
-      return { ...change, page, text: packed.slice(0, PIECE), ...(packed.length > PIECE ? { next: PIECE } : {}) };
+      return whole ? { ...change, page, text: packed }
+        : { ...change, page, text: packed.slice(0, PIECE), ...(packed.length > PIECE ? { next: PIECE } : {}) };
     },
     async draft(designId: string) {
       const row = await db.query(api.editorDesigns.draft, { ...access, designId });

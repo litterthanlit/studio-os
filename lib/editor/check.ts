@@ -1,7 +1,8 @@
 // Is the changed code what was on screen? Two fresh copies of the component run side by side out of sight: the code
 // as it is with the edits drawn over it, and the code with the change built in. Every edited property has to agree.
 import { type EditorDoc, type PartId } from "./document";
-import { openFrame, shownIn, type Values } from "./frame";
+import { differences, sentence, type Difference } from "./differences";
+import { openFrame, shownIn, type Live, type Scan } from "./frame";
 import type { Shown } from "./page/protocol";
 import { longhands } from "./properties";
 import type { Change, Lost, Unresolved } from "./source/change";
@@ -11,10 +12,12 @@ export type Checked = {
   lost: Lost[];
   /** Parts that only show after someone uses the component, so this couldn't look at them. */
   unseen: PartId[];
+  /** What the code gave each edited property before, and the words it had. */
+  before: Record<PartId, { css: Record<string, string>; text?: string }>;
 };
 
 /** Leaves out what the change already says it can't write. */
-function written(doc: EditorDoc, unresolved: Unresolved[]): Shown[] {
+export function written(doc: EditorDoc, unresolved: Unresolved[]): Shown[] {
   const no = new Set(unresolved.map((u) => `${u.part} ${u.field}`));
   return shownIn(doc).filter((s) => !no.has(`${s.part} everything`)).map(({ text, ...s }) => ({
     ...s,
@@ -27,30 +30,57 @@ function written(doc: EditorDoc, unresolved: Unresolved[]): Shown[] {
 export async function checkChange(doc: EditorDoc, change: Change, before: string, after: string, width: number): Promise<Checked> {
   const shown = written(doc, change.unresolved).filter((s) => Object.keys(s.css).length);
   const ask = Object.fromEntries(shown.map((s) => [s.part, Object.keys(s.css).flatMap(longhands)]));
-  const [was, now] = await Promise.all([look(before, shown, ask, width), look(after, [], ask, width)]);
+  const worded = shownIn(doc).filter((s) => s.text !== undefined).map((s) => s.part);
+  const [[old, was], now] = await Promise.all([
+    onPage(before, width, async (live) => {
+      // Nothing is drawn over a page that just opened. A second `show` would wait for the first, and the read would overtake it.
+      const css = await live.read(ask);
+      const marks = worded.length ? (await live.scan([])).marks : [];
+      live.show(shown, false);
+      return [{ css, marks }, await live.read(ask)] as const;
+    }),
+    onPage(after, width, (live) => live.read(ask)),
+  ]);
   const lost: Checked["lost"] = [];
   const unseen: PartId[] = [];
   for (const [part, properties] of Object.entries(ask)) {
     if (!was[part] || !now[part]) unseen.push(part);
     else for (const property of properties) if (was[part][property] !== now[part][property]) lost.push({ part, property });
   }
-  return { lost, unseen };
+  const start = Object.fromEntries([...new Set([...Object.keys(ask), ...worded])].map((part) => {
+    const text = worded.includes(part) ? old.marks.find((m) => m.part === part)?.text : undefined;
+    return [part, { css: old.css[part] ?? {}, ...(text ? { text } : {}) }];
+  }));
+  return { lost, unseen, before: start };
+}
+
+/** What one edited line was before, as a person reads it. Undefined when nobody could look. */
+export function before(checked: Checked | null | undefined, part: PartId, property: string): string | undefined {
+  const was = checked?.before[part];
+  if (property === "words") return was?.text;
+  const values = longhands(property).map((p) => was?.css[p]).filter((v) => v !== undefined);
+  if (!values.length) return;
+  return (new Set(values).size === 1 ? values[0] : values.join(" ")).replace(/rgba?\((\d+), (\d+), (\d+)\)/g, (_, ...n) =>
+    `#${n.slice(0, 3).map((x) => Number(x).toString(16).padStart(2, "0")).join("").toUpperCase()}`);
 }
 
 const LONG = 15_000;
-async function look(html: string, shown: Shown[], ask: Record<PartId, string[]>, width: number): Promise<Values> {
+
+/** Runs the page out of sight for as long as it takes to ask it something. */
+async function onPage<T>(html: string, width: number, run: (live: Live) => Promise<T>): Promise<T> {
   const frame = document.createElement("iframe");
   Object.assign(frame.style, { position: "fixed", left: "0", top: "0", width: `${width}px`, height: "900px", opacity: "0", pointerEvents: "none", zIndex: "-1", border: "0" });
   frame.setAttribute("aria-hidden", "true");
   frame.tabIndex = -1;
   let close = () => {};
+  let started = false;
   try {
-    return await new Promise<Values>((resolve, reject) => {
+    return await new Promise<T>((resolve, reject) => {
       const late = setTimeout(() => reject(new Error("The component took too long to draw.")), LONG);
       const live = openFrame(frame, html, (m) => {
-        if (m.type !== "size" || !m.height) return;
-        live.show(shown, false);
-        void live.read(ask).then(resolve);
+        if (m.type !== "size" || !m.height || started) return;
+        started = true;
+        void run(live).then(resolve, reject);
       });
       close = () => (clearTimeout(late), live.close());
       document.body.append(frame);
@@ -58,6 +88,51 @@ async function look(html: string, shown: Shown[], ask: Record<PartId, string[]>,
   } finally {
     close();
     frame.remove();
+  }
+}
+
+/* Every place a change reaches */
+
+const settle = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** Looks until two looks agree, so a screen that is still arriving isn't taken for a different one. */
+async function still(live: Live): Promise<Scan & { moving: boolean }> {
+  let was = await live.scan([]);
+  for (let i = 0; i < 8; i += 1) {
+    await settle(80);
+    const now = await live.scan([]);
+    if (now.marks.length && !differences(was.marks, now.marks).length) return { ...now, moving: false };
+    was = now;
+  }
+  return { ...was, moving: true };
+}
+
+/** What a place says about a change, once its page was built both ways. */
+export type Verdict = {
+  /** `differs` when the built page isn't what the edit looked like. */
+  state: "changes" | "same" | "differs" | "unchecked";
+  words: string;
+};
+export const EMPTY = "It drew nothing here. It may need a sign-in, data or a value.";
+
+/** The edits drawn over the page as it is, next to the page built from the changed code. They have to agree, all over. */
+export async function checkPlace({ before, after, shown = [], parts = [], width }: { before: string; after: string; shown?: Shown[]; parts?: PartId[]; width: number }): Promise<Verdict> {
+  try {
+    const [[was, wanted], now] = await Promise.all([
+      onPage(before, width, async (live) => [await still(live), await live.scan(shown)] as const),
+      onPage(after, width, still),
+    ]);
+    if (!was.marks.length || !now.marks.length) return { state: "unchecked", words: EMPTY };
+    const loose = was.moving || now.moving;
+    const real = (found: Difference[]) => (loose ? found.filter((d) => d.looks.length) : found);
+    const wrong = real(differences(wanted.marks, now.marks));
+    if (wrong.length) return { state: "differs", words: `The built version isn’t what you saw. ${sentence(wrong)}` };
+    const changes = real(differences(was.marks, now.marks));
+    const seen = !parts.length || was.marks.some((m) => parts.includes(m.part) && m.box.w && m.box.h);
+    if (!changes.length && !seen) return { state: "unchecked", words: "It isn’t on screen when this opens, so look at it yourself." };
+    const more = was.more || now.more ? " Only the first 1,500 elements were compared." : loose ? " This screen keeps moving, so positions weren’t compared." : "";
+    return { state: changes.length ? "changes" : "same", words: sentence(changes) + more };
+  } catch (error) {
+    return { state: "unchecked", words: (error as Error).message };
   }
 }
 

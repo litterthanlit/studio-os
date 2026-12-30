@@ -28,7 +28,7 @@ import type { CanvasItem } from "../lib/canvas/unified-canvas-state";
 import type { DesignMemorySnapshot } from "../lib/design-memory/types";
 import { ANALYZER_VERSION } from "../lib/engine/types";
 import { hexToRgb, rgbToOklab } from "../lib/intent/measure/color";
-import { launchRenderBrowser, lockDownPage } from "../lib/render/browser";
+import { launchRenderBrowser, lockDownPage, setContentAndWaitForIdle } from "../lib/render/browser";
 import { withRenderCsp } from "../lib/render/render";
 import { parseColor } from "../lib/verify/color";
 import { checkTaste } from "../lib/taste-check/check-taste";
@@ -937,7 +937,7 @@ async function assertUniqueSelectorsInBrowser(html: string, keys: string[]): Pro
     const page = await browser.newPage();
     await lockDownPage(page, "design");
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
-    await page.setContent(withRenderCsp(html, "design"), { waitUntil: "networkidle0", timeout: 15_000 });
+    await setContentAndWaitForIdle(page, withRenderCsp(html, "design"), 15_000);
     const counts = await page.evaluate(
       (selectors: string[]) => selectors.map((sel) => ({ sel, count: document.querySelectorAll(sel).length })),
       keys,

@@ -21,6 +21,8 @@ export type ReadPart = Part & {
   id: PartId;
   /** An app component where it is used, not the element that draws it. */
   use: boolean;
+  /** Where the element starts. */
+  from: number;
   /** Where a new attribute goes: after the class names, or first. */
   at: number;
   classes: Classes;
@@ -61,7 +63,7 @@ export function readFile(source: string, file: string): ReadFile {
         const id = `${file}#${key}.${nth}`;
         const at = (open.typeParameters ?? open.typeArguments ?? open.name).end;
         const copy = copyOf(element, source);
-        parts.push({ id, name: nameOf(element, tag, host, root ? component : "", copy), tag, file, line: node.loc.start.line, parent, use: !host, at: attributeNode(open.attributes, "className")?.end ?? at, classes: classesOf(attribute(open.attributes, "className"), source, imports), inline: inlineOf(attribute(open.attributes, "style")), copy });
+        parts.push({ id, name: nameOf(element, tag, host, root ? component : "", copy), tag, file, line: node.loc.start.line, parent, use: !host, from: node.start, at: attributeNode(open.attributes, "className")?.end ?? at, classes: classesOf(attribute(open.attributes, "className"), source, imports), inline: inlineOf(attribute(open.attributes, "style")), copy });
         marks.push({ at, text: ` ${host ? PART : USE}=${JSON.stringify(id)}` });
         inside = id;
       }
@@ -216,5 +218,5 @@ function nameOf(element: Element, tag: string, host: boolean, root: string, copy
   if (!host) return words ? `${spaced(tag)} “${short(words)}”` : spaced(tag);
   if (copy) return `“${short(copy.text)}”`;
   if (written) return short(words);
-  return /^h[1-6]$/.test(tag) ? "Heading" : (KINDS[tag] ?? "Group");
+  return /^h[1-6]$/.test(tag) ? "Heading" : (KINDS[tag] ?? "Box");
 }

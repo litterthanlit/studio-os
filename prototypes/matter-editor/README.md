@@ -18,7 +18,7 @@ The prototype accepts `card`, `wallet`, `activity`, `amount`, `person` and `send
 
 `npm run editor:open -- <app folder> <component file> [export]`, from the root of this repository, opens a React component from an app on this computer in the same editor. It prints an address to open. Try `npm run editor:open -- . components/marketing-collab/dark-cards.tsx`.
 
-The app's own Vite, plugins and styles build the component. An app without Vite, such as a Next one, uses Studio's. The component runs in a sandboxed frame with no network. Click a part to select it. A shared component is selected where it is used first, and **Every Button** changes the code all of them share. Edits are drawn over the running component, and nothing is written while you work.
+The app's own Vite, plugins and styles build the component. An app without Vite, such as a Next one, uses Studio's. The component runs in a sandboxed frame with no network. Click a part to select it. A shared component is selected where it is used first, and **Everywhere** changes the code all of them share. **What else changes?** shows the other places before and after. See [the guide](../../docs/chat-editor.md#what-else-changes). Edits are drawn over the running component, and nothing is written while you work.
 
 1. **Keep** works out the change to the source and builds a copy of the app with it. It compares every edited value with what you made, and shows the diff, what changed and what it couldn't write.
 2. **Approve** records a yes to exactly that change. No file changes.
@@ -46,7 +46,7 @@ Drag the bottom handle vertically for size, the left handle horizontally for pad
 
 Two-finger scroll pans. Pinch, or hold Ctrl or ⌘ and scroll, to zoom at the cursor. Press 0 to fit. While you resize something the top of the screen stays still, so the handle stays under your pointer. The view makes room afterwards if the screen no longer fits.
 
-Below 820 px wide, such as a chat side panel, the panel stays beside the screen with icon-only toolbars. Below 560 px it becomes a bottom sheet. The editor measures its own container, not the window.
+Below 820 px wide, such as a chat side panel, the panel stays beside the screen with icon-only toolbars. Below 980 px the layers list and the inspector take turns, so the component is never hidden between them. Below 560 px it becomes a bottom sheet. The editor measures its own container, not the window.
 
 ## What moves
 

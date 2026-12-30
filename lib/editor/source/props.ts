@@ -1,5 +1,6 @@
 // The values a component asks for, read from its code without running it, so a person can fill them in.
 import { parse, type ParserPlugin } from "@babel/parser";
+import { serverModule, type Issue } from "./issues";
 
 export type Prop = {
   name: string;
@@ -19,12 +20,20 @@ const LONGEST_TYPE = 80;
 
 /** Reads a file once, then gives the props of any component it exports. Code it can't follow gives none. */
 export function propsIn(source: string, file: string): (name: string) => Prop[] {
+  const inspect = inspectComponents(source, file);
+  return name => inspect(name).props;
+}
+
+export function inspectComponents(source: string, file: string): (name: string) => { props: Prop[]; issue?: Issue } {
   let body: Node[];
+  let server = false;
   try {
     const plugins: ParserPlugin[] = file.endsWith(".tsx") ? ["typescript", "jsx"] : ["jsx"];
-    body = (parse(source, { sourceType: "module", plugins }) as unknown as { program: { body: Node[] } }).program.body;
+    const { program } = parse(source, { sourceType: "module", plugins });
+    server = serverModule(program);
+    body = program.body as unknown as Node[];
   } catch {
-    return () => [];
+    return () => ({ props: [] });
   }
   const values = new Map<string, Node>();
   const types = new Map<string, Node>();
@@ -41,10 +50,13 @@ export function propsIn(source: string, file: string): (name: string) => Prop[] 
     if (it.type === "ExportDefaultDeclaration") exported.set("default", node(it.declaration));
     for (const s of nodes(it.specifiers)) if (it.type === "ExportNamedDeclaration" && !it.source) exported.set(nameOf(s.exported), node(s.local));
   }
-  return (name) => propsFrom(exported.get(name) ?? values.get(name), source, values, types);
+  return name => {
+    const { wanted, hinted } = resolveFunction(exported.get(name) ?? values.get(name), values);
+    return { props: propsFrom(wanted, source, hinted, types), issue: wanted?.async ? "async" : server ? "server" : undefined };
+  };
 }
 
-function propsFrom(wanted: Node | undefined, source: string, values: Map<string, Node>, types: Map<string, Node>): Prop[] {
+function resolveFunction(wanted: Node | undefined, values: Map<string, Node>) {
   // `memo`, `forwardRef` and a name stand between the export and the function.
   let hinted: Node | undefined;
   for (let i = 0; wanted && i < 8 && !/Function/.test(wanted.type); i++) {
@@ -56,6 +68,10 @@ function propsFrom(wanted: Node | undefined, source: string, values: Map<string,
     } else if (wanted.type === "CallExpression") wanted = nodes(wanted.arguments)[0];
     else wanted = node(wanted.expression);
   }
+  return { wanted, hinted };
+}
+
+function propsFrom(wanted: Node | undefined, source: string, hinted: Node | undefined, types: Map<string, Node>): Prop[] {
   let param: Node | undefined = nodes(wanted?.params)[0];
   if (param?.type === "AssignmentPattern") param = node(param.left);
   if (!param) return [];

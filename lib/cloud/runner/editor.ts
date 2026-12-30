@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
-import { Sandbox } from "@vercel/sandbox";
 import { z } from "zod";
 import { newDoc, type Part } from "../../editor/document";
 import { componentsIn } from "../../editor/source/exports";
+import { issues } from "../../editor/source/issues";
 import { readFile as readParts } from "../../editor/source/read";
 import { writePage, type PageParts } from "../../editor/lock";
 import type { Built, Wanted } from "../../editor/workshop";
+import type { InstallStore } from "../../editor/cloud/install";
 import { CloudError, editable } from "../edits";
-import { KEY_FILE } from "../../repo/repo-file-filter";
+import { MissingInstallDrive } from "./editor-install";
 import { validPath } from "./plan";
 import { runIsolated, type Create } from "./sandbox";
 
@@ -17,6 +18,7 @@ export type EditorBuildInput = {
   repo: string;
   commit: string;
   wanted: Wanted;
+  installs?: InstallStore;
   signal?: AbortSignal;
 };
 
@@ -39,6 +41,9 @@ const result = z.object({
 
 function checked(input: EditorBuildInput, entry: { file: string; name: string }, raw: unknown, props?: Wanted["props"]): Built {
   const { repo, commit, rootPath: root, files } = input;
+  const failure = z.object({ issue: z.string() }).strict().safeParse(raw);
+  if (failure.success && Object.hasOwn(issues, failure.data.issue))
+    throw new CloudError(issues[failure.data.issue as keyof typeof issues], 422);
   const { page, doc } = result.parse(raw);
   if (Buffer.byteLength(JSON.stringify(page)) > 5_500_000 || Buffer.byteLength(JSON.stringify(doc)) > 250_000)
     throw new CloudError("Choose a smaller component to open.", 413);
@@ -87,11 +92,36 @@ function safePage(page: PageParts) {
   }
 }
 
+const createComponentVM: Create = async options => {
+  const { Drive, DriveAPIError, Sandbox } = await import("@vercel/sandbox");
+  const [mount] = Object.values(options.mounts ?? {});
+  if (mount && "mode" in mount && mount.mode === "read-write") {
+    const maxSize = 1024 ** 3;
+    const drive = await Drive.getOrCreate({ name: mount.drive, maxSize,
+      signal: AbortSignal.any([options.signal, AbortSignal.timeout(5000)]) });
+    if (drive.name !== mount.drive || drive.maxSize !== maxSize) throw new Error();
+  }
+  try {
+    return await Sandbox.create(options);
+  } catch (error) {
+    // A start failure (even a 404) may be unrelated to storage. Only look
+    // up the reserved drive on failure, keeping successful opens to one call.
+    if (mount && "mode" in mount && mount.mode === "snapshot" && !options.signal.aborted) {
+      try {
+        await Drive.get({ name: mount.drive, signal: AbortSignal.any([options.signal, AbortSignal.timeout(2000)]) });
+      } catch (lookup) {
+        if (lookup instanceof DriveAPIError && lookup.response.status === 404) throw new MissingInstallDrive();
+      }
+    }
+    throw error;
+  }
+};
+
 /** A fresh offline VM for each owner-authorized build, including the rebuild at Keep.
  * Access checks, the usage reservation and fetching the pinned bytes precede this step. */
 export async function buildHostedComponent(
   input: EditorBuildInput,
-  create: Create = options => Sandbox.create(options),
+  create: Create = createComponentVM,
 ): Promise<Built> {
   if (process.env.STUDIO_CLOUD_RUNNER !== "vercel")
     throw new CloudError("Private preview is not configured for this environment.", 503);
@@ -109,15 +139,11 @@ export async function buildHostedComponent(
   if (!name || !names.includes(name)) throw new CloudError("Choose which component to open in this file.", 422);
   const props = Object.keys(wanted.props ?? {}).length ? wanted.props : undefined;
   const component = { file, name, ...(props ? { props } : {}) };
-  // Keep assets such as fonts but omit hidden directories, credentials, and
-  // shared files outside the selected app even if the snapshot includes them.
-  const files = Object.fromEntries(Object.entries(input.files).filter(([path]) =>
-    path.startsWith(prefix) && !/(^|\/)\./.test(path) && !KEY_FILE.test(path)));
   let built: Built | undefined;
-  await runIsolated({ files, rootPath, signal, route: "/", theme: "light", reducedMotion: true },
+  await runIsolated({ files: input.files, rootPath, signal, route: "/", theme: "light", reducedMotion: true },
     create, undefined, undefined, {
-      component,
-      accept(raw) { built = checked({ ...input, rootPath, files }, { file, name }, raw, props); },
+      component, installs: input.installs,
+      accept(raw, files) { built = checked({ ...input, rootPath, files }, { file, name }, raw, props); },
     });
   if (!built) throw new CloudError("The app did not return an editable component.", 422);
   return built;

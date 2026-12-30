@@ -1,0 +1,346 @@
+// Finds every place a component is used, from the code alone. Nothing is run. An app's own files are read once, and
+// only the ones that lead to the changed component are looked at closely.
+import { parse, type ParserPlugin } from "@babel/parser";
+import type { PartId } from "../document";
+import { keyOf, type Place, type Reach } from "../reach";
+import { issues } from "./issues";
+import { inspectComponents } from "./props";
+import { readFile, type ReadPart } from "./read";
+
+/** The app's own code by its path in the app. */
+export type Sources = Record<string, string>;
+export const readable = (file: string) => /(?:\.[cm]?[jt]sx?|(?:^|\/)[jt]sconfig\.json)$/.test(file) && !/\.(?:test|spec|stories|d)\.[cm]?[jt]sx?$/.test(file);
+
+type Node = { type: string; start: number; end: number; [key: string]: unknown };
+/** A file and one name declared at the top of it. */
+type Top = { file: string; name: string };
+type Link = { to: { file: string; name: string }; part?: ReadPart };
+type Module = {
+  file: string;
+  parts: ReadPart[];
+  tops: { name: string; start: number; end: number; links: Link[] }[];
+  exports: Map<string, { local: string } | { file: string; name: string }>;
+  stars: string[];
+};
+
+const node = (it: unknown) => (it && typeof (it as Node).type === "string" ? (it as Node) : undefined);
+const nodes = (it: unknown) => (Array.isArray(it) ? it.filter((n): n is Node => !!node(n)) : []);
+const nameOf = (it: unknown) => String(node(it)?.name ?? node(it)?.value ?? "");
+const id = ({ file, name }: Top) => `${file}#${name}`;
+const EVERY = "*";
+const ENDS = ["", ".tsx", ".ts", ".jsx", ".js", ".mjs", "/index.tsx", "/index.ts", "/index.jsx", "/index.js"];
+
+function join(from: string, step: string) {
+  const path = from.split("/").filter(Boolean);
+  for (const part of step.split("/")) {
+    if (part === "..") {
+      if (!path.length) return;
+      path.pop();
+    } else if (part && part !== ".") path.push(part);
+  }
+  return path.join("/");
+}
+
+/** Which of the app's files an import means. A package's own files aren't the app's. */
+function resolver(files: Sources) {
+  const has = (path: string | undefined) => (path === undefined ? undefined : ENDS.map((end) => path + end).find((p) => Object.hasOwn(files, p) && !p.endsWith(".json")));
+  const aliases: [string, string, string[]][] = [];
+  let base: string | undefined;
+  for (const config of ["tsconfig.json", "jsconfig.json"]) {
+    if (!Object.hasOwn(files, config)) continue;
+    const text = files[config].replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_, s: string | undefined) => s ?? "").replace(/,(\s*[}\]])/g, "$1");
+    try {
+      const { baseUrl, paths = {} } = (JSON.parse(text) as { compilerOptions?: { baseUrl?: string; paths?: Record<string, string[]> } }).compilerOptions ?? {};
+      base = baseUrl === undefined ? undefined : join("", baseUrl);
+      for (const [from, to] of Object.entries(paths)) {
+        const [head, tail = ""] = from.split("*");
+        aliases.push([head, tail, to.flatMap((t) => join(base ?? "", t) ?? [])]);
+      }
+    } catch {}
+    break;
+  }
+  // The name most starters give their own folder, for a config that gets it from somewhere else.
+  if (!aliases.length) aliases.push(["@/", "", ["*", "src/*"]]);
+  return (from: string, spec: string) => {
+    if (spec.startsWith(".")) {
+      const at = from.split("/").slice(0, -1).join("/");
+      return has(join(at, spec)) ?? has(join(at, spec)?.replace(/\.[cm]?js$/, ""));
+    }
+    for (const [head, tail, to] of aliases) {
+      if (!spec.startsWith(head) || !spec.endsWith(tail)) continue;
+      const rest = spec.slice(head.length, spec.length - tail.length);
+      for (const t of to) {
+        const found = has(t.replace("*", rest));
+        if (found) return found;
+      }
+    }
+    return base === undefined ? undefined : has(join(base, spec));
+  };
+}
+
+const SPECS = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["']([^"'\n]+)["']/g;
+
+function moduleOf(file: string, source: string, resolve: (from: string, spec: string) => string | undefined): Module {
+  const plugins: ParserPlugin[] = /\.[cm]?tsx?$/.test(file) ? (/x$/.test(file) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx"];
+  const body = nodes((parse(source, { sourceType: "module", plugins }) as unknown as { program: Node }).program.body);
+  const parts = /x$/.test(file) || plugins[0] === "jsx" ? readFile(source, file).parts : [];
+  const local = new Map<string, { file: string; name: string }>();
+  const exports: Module["exports"] = new Map();
+  const stars: string[] = [];
+  const tops: { name: string; it: Node }[] = [];
+  const declare = (it: Node | undefined) => {
+    if (!it) return [];
+    const made = it.type === "VariableDeclaration" ? nodes(it.declarations).flatMap((d) => (node(d.id)?.type === "Identifier" ? [{ name: nameOf(d.id), it: d }] : []))
+      : /^(?:Function|Class)Declaration$/.test(it.type) && it.id ? [{ name: nameOf(it.id), it }] : [];
+    tops.push(...made);
+    return made.map((m) => m.name);
+  };
+  for (const it of body) {
+    const from = it.source ? resolve(file, nameOf(it.source)) : undefined;
+    if (it.type === "ImportDeclaration") {
+      if (from && it.importKind !== "type") for (const s of nodes(it.specifiers)) local.set(nameOf(s.local), { file: from, name: s.type === "ImportDefaultSpecifier" ? "default" : s.type === "ImportNamespaceSpecifier" ? EVERY : nameOf(s.imported) });
+    } else if (it.type === "ExportAllDeclaration") from && stars.push(from);
+    else if (it.type === "ExportNamedDeclaration") {
+      for (const name of declare(node(it.declaration))) exports.set(name, { local: name });
+      for (const s of nodes(it.specifiers)) if (!it.source) exports.set(nameOf(s.exported), { local: nameOf(s.local) });
+      else if (from) exports.set(nameOf(s.exported), { file: from, name: nameOf(s.local) });
+    } else if (it.type === "ExportDefaultDeclaration") {
+      const [name] = declare(node(it.declaration));
+      if (!name) tops.push({ name: "default", it: node(it.declaration)! });
+      exports.set("default", { local: name ?? "default" });
+    } else if (declare(it).length === 0) tops.push({ name: `run ${it.start}`, it });
+  }
+  for (const [name, at] of exports) if ("local" in at && local.has(at.local)) exports.set(name, local.get(at.local)!);
+
+  const names = new Set(tops.map((t) => t.name));
+  const drawn = new Map(parts.map((p) => [p.id, p]));
+  // The place a tag starts is the same in both readings of the file.
+  const opens = new Map([...drawn.values()].map((p) => [p.from, p]));
+  const target = (name: string) => local.get(name) ?? (names.has(name) ? { file, name: `=${name}` } : undefined);
+  const linksIn = (top: Node, own: string) => {
+    const links: Link[] = [];
+    const visit = (it: Node) => {
+      if (/^TS(?!AsExpression|NonNull|Satisfies)/.test(it.type)) return;
+      if (it.type === "JSXElement") {
+        const open = it.openingElement as Node;
+        let tag = open.name as Node;
+        const member = tag.type === "JSXMemberExpression" ? nameOf(tag.property) : undefined;
+        while (tag.type === "JSXMemberExpression") tag = tag.object as Node;
+        const to = target(nameOf(tag));
+        if (to && (member || /^[A-Z_$]/.test(nameOf(tag)))) links.push({ to: to.name === EVERY && member ? { ...to, name: member } : to, part: opens.get(it.start) });
+        for (const child of [...nodes(open.attributes), ...nodes(it.children)]) visit(child);
+        return;
+      }
+      if (it.type === "Identifier") {
+        const to = nameOf(it) !== own ? target(nameOf(it)) : undefined;
+        if (to) links.push({ to });
+        return;
+      }
+      if (it.type === "ImportExpression" || (it.type === "CallExpression" && node(it.callee)?.type === "Import")) {
+        const spec = node(it.source) ?? nodes(it.arguments)[0];
+        const to = spec?.type === "StringLiteral" ? resolve(file, nameOf(spec)) : undefined;
+        if (to) links.push({ to: { file: to, name: EVERY } });
+      }
+      for (const [key, value] of Object.entries(it)) {
+        if (key === "loc" || key === "extra" || key.endsWith("Comments")) continue;
+        // `card.Button` and `{ Button: 1 }` only share a name with it.
+        if (!it.computed && ((it.type === "MemberExpression" && key === "property") || (/^Object(?:Property|Method)$/.test(it.type) && key === "key"))) continue;
+        for (const child of Array.isArray(value) ? value : [value]) if (node(child)) visit(child as Node);
+      }
+    };
+    visit(top);
+    return links;
+  };
+  return { file, parts, exports, stars, tops: tops.map(({ name, it }) => ({ name, start: it.start, end: it.end, links: linksIn(it, name) })) };
+}
+
+/* Screens */
+
+type Screen = { file: string; route: string; title: string };
+const words = (step: string) => step.replace(/[-_]+/g, " ").replace(/^./, (c) => c.toUpperCase());
+const spaced = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`);
+function screenAt(file: string): Screen | undefined {
+  const app = /^(?:src\/)?app\/(?:(.*)\/)?page\.[jt]sx?$/.exec(file);
+  const old = app ? null : /^(?:src\/)?pages\/(?!api\/|_)(.*)\.[jt]sx$/.exec(file);
+  if (!app && !old) return;
+  const steps = (app ? (app[1] ?? "") : old![1].replace(/(?:^|\/)index$/, "")).split("/").filter((s) => s && !/^\(.*\)$|^@/.test(s));
+  return { file, route: `/${steps.join("/")}`, title: steps.length ? steps.map(words).join(", ") : "Home" };
+}
+const FRAME = /^(?:src\/)?(?:app\/(?:.*\/)?(layout|template|loading|error|not-found|default)|pages\/(_app|_document))\.[jt]sx?$/;
+
+const list = (all: string[]) => (all.length < 2 ? (all[0] ?? "") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
+const titled = (file: string, name: string) => spaced(name === "default" ? file.split("/").pop()!.replace(/\.\w+$/, "").replace(/^./, (c) => c.toUpperCase()) : name);
+
+/** Reads the app and answers for any set of parts. Keep one while the files stay the same. */
+export function placesIn(files: Sources) {
+  const resolve = resolver(files);
+  const modules = new Map<string, Module | null>();
+  const read = (file: string) => {
+    if (!modules.has(file)) {
+      let it: Module | null = null;
+      try {
+        it = moduleOf(file, files[file], resolve);
+      } catch {}
+      modules.set(file, it);
+    }
+    return modules.get(file)!;
+  };
+  const code = Object.keys(files).filter((f) => !f.endsWith(".json"));
+  const importers = new Map<string, Set<string>>();
+  for (const file of code) for (const [, spec] of files[file].matchAll(SPECS)) {
+    const to = resolve(file, spec);
+    if (to) importers.set(to, (importers.get(to) ?? new Set()).add(file));
+  }
+  /** Follows a name through files that only pass it on. */
+  const found = ({ file, name }: { file: string; name: string }, seen = new Set<string>()): Top[] => {
+    if (name.startsWith("=")) return [{ file, name: name.slice(1) }];
+    if (seen.has(`${file}#${name}`)) return [];
+    seen.add(`${file}#${name}`);
+    const it = read(file);
+    if (!it) return [];
+    if (name === EVERY) return [...it.exports.keys()].flatMap((n) => found({ file, name: n }, seen));
+    const at = it.exports.get(name);
+    if (at) return "local" in at ? [{ file, name: at.local }] : found(at, seen);
+    return name === "default" ? [] : it.stars.flatMap((star) => found({ file: star, name }, seen));
+  };
+  const topOf = (part: PartId): Top | undefined => {
+    const file = part.slice(0, part.indexOf("#"));
+    const it = Object.hasOwn(files, file) ? read(file) : null;
+    const at = it?.parts.find((p) => p.id === part)?.at;
+    const top = at === undefined ? undefined : it!.tops.find((t) => t.start <= at && at <= t.end);
+    return top && { file, name: top.name };
+  };
+  /** The component a use draws, when the app made it. */
+  const usedBy = (part: PartId): Top | undefined => {
+    for (const top of read(part.slice(0, part.indexOf("#")))?.tops ?? []) for (const link of top.links) if (link.part?.id === part) return found(link.to)[0];
+  };
+  const exportOf = ({ file, name }: Top) => {
+    const names = [...(read(file)?.exports ?? [])].filter(([, at]) => "local" in at && at.local === name).map(([as]) => as);
+    return names.includes("default") ? "default" : names[0];
+  };
+
+  /** Why this one can't be drawn by itself. */
+  const reasons = new Map<string, string | undefined>();
+  const whyNot = (top: Top, screen?: Screen) => {
+    const key = id(top);
+    if (reasons.has(key)) return reasons.get(key);
+    const name = exportOf(top);
+    let why: string | undefined;
+    if (!/\.[jt]sx$/.test(top.file) || !name || (name !== "default" && !/^[A-Z]/.test(name))) why = "It isn’t exported as a component, so Studio can’t draw it by itself.";
+    else {
+      const { props, issue } = inspectComponents(files[top.file], top.file)(name);
+      const needs = props.filter((p) => p.required || (p.kind === "other" && !p.type)).map((p) => p.name).filter((p) => !/^(?:children|className|style|ref|on[A-Z].*)$/.test(p));
+      if (issue) why = issue === "async" || issue === "server" ? "It loads its data on a server, which Studio doesn’t run here." : issues[issue];
+      else if (screen && (/\[/.test(screen.route) || needs.length)) why = /\[/.test(screen.route) ? `It needs a real address, such as ${screen.route}.` : `It needs values from its address (${list(needs)}).`;
+      else if (needs.length) why = `It needs values Studio doesn’t have (${list(needs)}).`;
+    }
+    reasons.set(key, why);
+    return why;
+  };
+
+  function reachOf(parts: PartId[], here?: { file: string; name: string }): Reach {
+    const seeds = new Map<string, Top>();
+    for (const part of parts) for (const top of [topOf(part), usedBy(part)]) if (top) seeds.set(id(top), top);
+    // Which files could lead here, before any of them is read closely.
+    const near = new Set([...seeds.values()].map((s) => s.file));
+    for (const file of near) for (const by of importers.get(file) ?? []) near.add(by);
+
+    const users = new Map<string, { by: Top; part?: ReadPart }[]>();
+    for (const file of near) for (const top of read(file)?.tops ?? []) for (const { to, part } of top.links) {
+      if (!near.has(to.file)) continue;
+      for (const used of found(to)) if (id(used) !== `${file}#${top.name}`) users.set(id(used), [...(users.get(id(used)) ?? []), { by: { file, name: top.name }, part }]);
+    }
+    const reached = new Map<string, { top: Top; down?: string }>([...seeds].map(([key, top]) => [key, { top }]));
+    for (const [key] of reached) for (const { by } of users.get(key) ?? []) if (!reached.has(id(by))) reached.set(id(by), { top: by, down: key });
+
+    /** Everything from here down to the change, the outermost first. */
+    const chain = (key: string) => {
+      const out: Top[] = [];
+      for (let at: string | undefined = key; at !== undefined && !seeds.has(at); at = reached.get(at)!.down) out.push(reached.get(at)!.top);
+      return out;
+    };
+    /** Every use of the change that shows up inside this one. */
+    const usesUnder = (key: string) => {
+      const inside = new Set([key]);
+      for (const at of inside) {
+        const { file, name } = reached.get(at)!.top;
+        for (const link of read(file)?.tops.find((t) => t.name === name)?.links ?? []) for (const to of found(link.to)) if (reached.has(id(to)) && !seeds.has(at)) inside.add(id(to));
+      }
+      return [...seeds.keys()].filter((s) => inside.has(s)).flatMap((s) => (users.get(s) ?? []).filter(({ by, part }) => part && inside.has(id(by)) && !seeds.has(id(by))))
+        .map(({ part }) => ({ part: part!.id, name: part!.name, file: part!.file, line: part!.line }));
+    };
+
+    const places: Place[] = [];
+    const covered = new Set<string>();
+    const cover = (key: string) => {
+      const todo = [key];
+      for (let at = todo.pop(); at !== undefined; at = todo.pop()) {
+        if (covered.has(at)) continue;
+        covered.add(at);
+        const { file, name } = reached.get(at)!.top;
+        for (const link of read(file)?.tops.find((t) => t.name === name)?.links ?? []) for (const to of found(link.to)) if (reached.has(id(to))) todo.push(id(to));
+      }
+    };
+    const add = (place: Omit<Place, "id" | "uses">, key: string) => {
+      places.push({ id: place.draw && !place.route ? keyOf(place.draw) : id(reached.get(key)!.top), uses: usesUnder(key), ...place });
+      cover(key);
+    };
+    const shown = new Set<string>();
+    for (const [key, { top }] of reached) {
+      const screen = screenAt(top.file);
+      if (!screen || exportOf(top) !== "default") continue;
+      shown.add(top.file);
+      const why = whyNot(top, screen);
+      const base = { title: screen.title, route: screen.route, file: top.file };
+      if (!why) add({ ...base, draw: { file: top.file, name: "default", title: screen.title } }, key);
+      else {
+        const piece = chain(key).slice(1).find((t) => !whyNot(t));
+        if (piece && here && keyOf({ file: piece.file, name: exportOf(piece)! }) === keyOf(here)) add({ ...base, why: `${why} The piece of it that changes is the one you have open.` }, key);
+        else add({ ...base, ...(piece ? { draw: { file: piece.file, name: exportOf(piece)!, title: titled(piece.file, piece.name), because: why } } : { why }) }, key);
+      }
+    }
+    for (const [key, { top }] of reached) {
+      const frame = FRAME.exec(top.file);
+      if (!frame || exportOf(top) !== "default") continue;
+      const kind = frame[1] ?? frame[2];
+      add({ title: `${words(kind.replace("_", ""))} in ${top.file.split("/").slice(0, -1).join("/")}`, file: top.file, why: /layout|template|app/.test(kind) ? "It wraps other screens, and Studio can’t draw what goes around a screen yet." : "The app only shows it in a certain moment, such as while loading." }, key);
+    }
+    // Used by something no screen leads to, or in an app without screens as files: the nearest thing that draws by itself.
+    for (const seed of seeds.keys()) for (const { by } of users.get(seed) ?? []) {
+      if (seeds.has(id(by)) || covered.has(id(by))) continue;
+      let at = [id(by)];
+      const seen = new Set(at);
+      let drawn: string | undefined;
+      while (at.length && !drawn) {
+        drawn = at.find((key) => !whyNot(reached.get(key)!.top));
+        at = drawn ? at : at.flatMap((key) => (users.get(key) ?? []).map((u) => id(u.by))).filter((key) => !seen.has(key) && seen.add(key));
+      }
+      const { file, name } = reached.get(drawn ?? id(by))!.top;
+      if (drawn ? covered.has(drawn) : name.startsWith("run ")) continue;
+      const title = titled(file, name);
+      add({ title, file, ...(drawn ? { draw: { file, name: exportOf({ file, name })!, title } } : { why: whyNot({ file, name }) }) }, drawn ?? id(by));
+    }
+    const current = here && keyOf(here);
+    return {
+      parts: [...seeds.values()].flatMap(({ file, name }) => {
+        const top = read(file)!.tops.find((t) => t.name === name)!;
+        return read(file)!.parts.filter((p) => !p.use && top.start <= p.at && p.at <= top.end).map((p) => p.id);
+      }),
+      of: [...new Set([...seeds].filter(([key]) => !places.length || users.has(key)).map(([, s]) => titled(s.file, s.name)))],
+      places: places.filter((p) => !p.draw || keyOf(p.draw) !== current).sort((a, b) => Number(!!a.why) - Number(!!b.why) || a.title.localeCompare(b.title)),
+      clear: code.flatMap((file) => {
+        const screen = shown.has(file) || file === here?.file ? undefined : screenAt(file);
+        return screen ? [{ title: screen.title, route: screen.route }] : [];
+      }).sort((a, b) => a.route.localeCompare(b.route)),
+    };
+  }
+
+  /** Whether another file's element also takes its look from this rule, so changing the rule would change that too. */
+  const sharesRule = (part: ReadPart, sheet: string, name: string) => {
+    const word = new RegExp(`(?<![\\w-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`);
+    return code.some((file) => file !== part.file && word.test(files[file]) && !!read(file)?.parts.some((p) => p.classes.how === "written" &&
+      (p.classes.modules.some((m) => m.file === sheet && m.name === name) || (!sheet.endsWith(".module.css") && p.classes.words.some((w) => w.text.split(/\s+/).includes(name))))));
+  };
+  return { reachOf, usedBy, topOf, sharesRule };
+}
+export type Places = ReturnType<typeof placesIn>;

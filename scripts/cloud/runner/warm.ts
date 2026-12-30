@@ -329,6 +329,7 @@ async function transport(input: RenderInput, frame: CloudFrame) {
       assert(signal && !signal.aborted);
       assert.notEqual(signal, lookupSignal, "lookup time must not consume the shutdown budget");
       stops++;
+      return { session: { status: "stopped" } };
     },
     async update() { this.networkPolicy = "deny-all"; },
     async writeFiles(files: Array<{path: string; content: Buffer}>) {
@@ -362,7 +363,8 @@ async function transport(input: RenderInput, frame: CloudFrame) {
       return Readable.from([Buffer.from(JSON.stringify(response))]);
     },
   };
-  const vm = { name: "test-vm", persistent: false, currentSession: () => session, stop: session.stop } as unknown as Sandbox;
+  const vm = { name: "test-vm", persistent: false, currentSession: () => session,
+    stop: async (options: { signal: AbortSignal }) => (await session.stop(options)).session } as unknown as Sandbox;
   const create = async () => {
     starts++;
     session.networkPolicy = { allow: ["registry.npmjs.org"] };

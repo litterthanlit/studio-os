@@ -7,16 +7,21 @@ import { unpack } from "../../../lib/cloud/github";
 import type { Sandbox } from "@vercel/sandbox";
 import { applyEdits, editable, exactEdits } from "../../../lib/cloud/edits";
 import { preparePlan } from "../../../lib/cloud/runner";
+import { previewRuntime } from "../../../lib/cloud/runner/plan";
+import { screenLaunch, screenRoute } from "../../../lib/cloud/canvas";
+import { cloudSession, type CloudServices } from "../../../lib/cloud/session";
+import type { CloudRecord } from "../../../lib/cloud/store";
+import { buildCaptureReferences } from "../../../lib/repo/setup-steps";
 import { runIsolated, sanitizeFrame } from "../../../lib/cloud/runner/sandbox";
 import { capture, measure } from "../../../lib/cloud/runner/capture.mjs";
 import { launchBrowser } from "./browser";
 import type { CloudFrame, RenderInput } from "../../../lib/cloud/types";
-import { fixtureRunner, loadFixture, sampleOptions, sampleRefinement } from "./index";
+import { fixtureRunner, loadFixture, paymentFixture, renderPayScreen, sampleOptions, sampleRefinement } from "./index";
 import { verifyWarmRunner } from "./warm";
 
 async function transport(input: RenderInput, fixture: CloudFrame) {
   // No SDK calls. Exercise the same upload/boot/read/stop code with recorded bytes.
-  for (const test of ["ok", "ports", "egress", "exit", "cancel", "credential", "invalid frame"]) {
+  for (const test of ["ok", "ports", "egress", "exit", "cancel", "credential", "invalid frame", "shutdown"]) {
     let stops = 0,
       installs = 0,
       launches = 0;
@@ -70,6 +75,7 @@ async function transport(input: RenderInput, fixture: CloudFrame) {
       },
       async stop() {
         stops++;
+        return { status: test === "shutdown" ? "stopping" : "stopped" };
       },
     };
     const run = runIsolated({ ...input, signal: controller.signal }, async (options) => {
@@ -91,6 +97,9 @@ async function transport(input: RenderInput, fixture: CloudFrame) {
         assert(uploaded.has("tokens/theme.css") && uploaded.has("tokens/brand.css"));
         assert(!uploaded.has("tokens/tools.js") && !uploaded.has("unrelated/data.css"));
       } else assert.equal(launches, 1);
+    } else if (test === "shutdown") {
+      await assert.rejects(run, /Sandbox shutdown unconfirmed/);
+      assert(privateCode, "An ordinary preview still requires confirmed shutdown even after rendering");
     } else {
       await assert.rejects(run, (error: Error) => !error.message.includes("DO_NOT_RETURN"));
       if (test !== "invalid frame") assert.equal(privateCode, false);
@@ -98,7 +107,7 @@ async function transport(input: RenderInput, fixture: CloudFrame) {
     assert.equal(stops, 1);
   }
   console.log(
-    "Sandbox SDK transport fixture passed. Seven simulated outcomes including cancellation and cleanup.",
+    "Sandbox SDK transport fixture passed. Eight simulated outcomes including cancellation and cleanup.",
   );
 }
 
@@ -260,7 +269,106 @@ async function longPage(input: RenderInput) {
   }
 }
 
+// Exercise the real open → plan boundary with an in-memory session. The
+// runner must see the same app route if the owner reviews startup twice.
+async function plannedRoute(files: RenderInput["files"], launch: NonNullable<ReturnType<typeof screenLaunch>>) {
+  const link = { repoKey: "sample/checkout", baseSha: "a".repeat(40), repoId: 7, branch: "main", installationId: 1, rootPath: "" };
+  let saved: CloudRecord | undefined;
+  const services: CloudServices = {
+    projectId: "project", role: "owner", origin: "https://studio.invalid",
+    store: {
+      async read() { return { record: saved, link, preference: "manual" }; },
+      async write({ record }) { saved = structuredClone(record); },
+    },
+    source: async () => files, head: async () => link.baseSha, plan: preparePlan,
+    runner: { render: async () => { throw new Error("Cannot render before consent"); } },
+  };
+  await cloudSession(services, { action: "open", projectId: "project", taskId: "charge", intent: "Checkout",
+    ...launch });
+  const plan = async () => {
+    const { sessionId, revision } = saved!.session;
+    await cloudSession(services, { action: "plan", projectId: "project", sessionId, revision });
+    assert.equal(saved!.session.status, "consent");
+    return saved!.session.route;
+  };
+  const path = await plan();
+  assert.equal(await plan(), path);
+  return path;
+}
+
+async function basePaths() {
+  const [fresh] = buildCaptureReferences([
+    { path: "/pay", imageUrl: "https://images.invalid/pay.jpg", width: 1440, height: 900 },
+  ], "https://me.github.io/repo/");
+  // Older screens recorded only the public URL, which includes the mount point.
+  const older = { ...fresh };
+  delete older.captureSourceRoute;
+  const currentPage = screenRoute(fresh);
+  const olderPage = screenRoute(older);
+  assert.equal(currentPage, "/pay");
+  assert.equal(olderPage, "/repo/pay");
+  assert.deepEqual(screenLaunch(older), { route: "/repo/pay", legacyCapture: true });
+  assert.deepEqual(screenLaunch({ ...older, sourceUrl: undefined, title: "/repo/pay" }), { route: "/repo/pay" });
+  for (const name of ["vite", "next"] as const) {
+    // Both deployments exposed /repo/pay, but only one dev server mounts /repo.
+    for (const configured of [false, true]) {
+      const frame = await renderPayScreen(name, configured, currentPage);
+      assert(frame.targets.some(t => t.label === "Pay"), name + " must open the payment screen");
+    }
+    const mounted = (await paymentFixture(name, true)).files;
+    // The very same pathname has different meanings depending on its origin.
+    const normalized = await plannedRoute(mounted, screenLaunch(older)!);
+    assert.equal(normalized, "/pay");
+    const legacy = await renderPayScreen(name, true, normalized);
+    assert(legacy.targets.some(t => t.label === "Pay"), name + " must reopen an older payment screen");
+    const [repeated] = buildCaptureReferences([
+      { path: "/repo/pay", imageUrl: fresh.imageUrl, width: 1440, height: 900 },
+    ], "https://me.github.io/repo/");
+    const nestedPage = await plannedRoute(mounted, screenLaunch(repeated)!);
+    assert.equal(nestedPage, olderPage);
+    const repeatedFrame = await renderPayScreen(name, true, nestedPage);
+    assert(repeatedFrame.targets.some(t => t.label === "Nested payment"), name + " must keep the app's own /repo");
+    assert.equal(await plannedRoute(mounted, { route: "/repo" }), "/repo");
+    assert.equal(await plannedRoute(mounted, { route: "/repo", legacyCapture: true }), "/");
+    assert.equal(await plannedRoute(mounted, { route: "/repo/repo/pay", legacyCapture: true }), "/repo/pay");
+    assert.equal(await plannedRoute(mounted, { route: "/repository/pay", legacyCapture: true }), "/repository/pay");
+    await assert.rejects(plannedRoute(mounted, { route: "/repo/_studio/scene/halo", legacyCapture: true }), /local app route/);
+    const { files } = await loadFixture(name);
+    const nested = Object.fromEntries(Object.entries(files).map(([p, bytes]) => ["app/" + p, bytes]));
+    const config = name === "vite" ? "vite.config.ts" : "next.config.mjs";
+    const key = name === "vite" ? "base" : "basePath";
+    const route = (source: string, page = "/pay") => previewRuntime({
+      ...nested, [config]: Buffer.from('export default { ' + key + ': "/wrong" }'),
+      ["app/" + config]: Buffer.from(source),
+    }, "app", page).route;
+    const literal = name === "vite"
+      ? 'export default defineConfig({ base: "/a/b/" })'
+      : 'module.exports = { "basePath": "/a/b" }';
+    assert.equal(route(literal), "/a/b/pay");
+    assert.equal(route(literal, "/"), "/a/b/");
+    assert.equal(route(literal, "/a/b"), "/a/b/a/b");
+    assert.equal(route(literal, "/a/b/pay"), "/a/b/a/b/pay");
+    assert.equal(route(literal, "/a/beta/pay"), "/a/b/a/beta/pay");
+    assert.equal(route('const ' + key + ' = "/repo"; export default { ' + key + ' }'), "/repo/pay");
+    if (name === "vite") {
+      assert.equal(route('export default defineConfig(({ mode }) => ({ base: "/repo/" }))'), "/repo/pay");
+      assert.equal(route('export default defineConfig(({ command }) => ({ base: command === "build" ? "/repo/" : "/" }))'), "/pay");
+    }
+    assert.equal(route('const app = { ' + key + ': `/shop` } as const; export default app'), "/shop/pay");
+    assert.throws(() => route(literal, "//foreign.invalid"), /local app route/);
+    for (const source of [
+      '// ' + key + ': "/wrong"\nexport default { nested: { ' + key + ': "/wrong" } }',
+      'export default { ' + key + ': process.env.BUILD ? "/prod/" : "/" }',
+      'export default { ' + key + ': "/repo", ...dynamic }',
+      ...["//foreign", "/../admin", "/shop?x", "https://foreign", "/a//b", "/.hidden", "/_studio/scene"].map(
+        path => 'export default { ' + key + ': "' + path + '" }'),
+    ]) assert.equal(route(source), "/pay");
+  }
+  console.log("Chromium opened /pay on Vite and Next.js with configured and deployment-only prefixes.");
+}
+
 async function main() {
+  await basePaths();
   const original = await loadFixture("vite");
   await verifyWarmRunner();
   await longPage(original);

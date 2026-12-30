@@ -19,14 +19,19 @@ async function saveTestCapture<T>(save: () => Promise<T>) {
   finally { globalThis.setTimeout = nativeTimeout; }
 }
 
-export async function testStore(baseSha: string, repo = "test/flora", rootPath = "") {
-  const db = convexTest(schema, {
+export function testDatabase() {
+  return convexTest(schema, {
     "/convex/_generated/api.ts": () => import("../../convex/_generated/api"),
     "/convex/captures.ts": () => import("../../convex/captures"),
     "/convex/approvals.ts": () => import("../../convex/approvals"),
     "/convex/editorDesigns.ts": () => import("../../convex/editorDesigns"),
+    "/convex/editorInstalls.ts": () => import("../../convex/editorInstalls"),
+    "/convex/projects.ts": () => import("../../convex/projects"),
     "/convex/cloudSessions.ts": () => import("../../convex/cloudSessions"),
   });
+}
+
+export async function testStore(baseSha: string, repo = "test/flora", rootPath = "", db = testDatabase()) {
   const serviceSecret = (process.env.CONVEX_INTERNAL_API_SECRET = crypto.randomUUID());
 
   const { ownerId, otherId, projectId, installId } = await db.run(async (ctx) => {
@@ -73,6 +78,9 @@ export async function testStore(baseSha: string, repo = "test/flora", rootPath =
       async recent() {
         return client.query(api.cloudSessions.recent, creds);
       },
+      matching(args) {
+        return client.query(api.cloudSessions.matching, { ...creds, ...args });
+      },
       async read(key, byTask = false, includeFrame = false, includeChoices = false, captureId) {
         const { state, frame, choices, ...rest } = await client.query(api.cloudSessions.read, {
           ...creds,
@@ -103,5 +111,5 @@ export async function testStore(baseSha: string, repo = "test/flora", rootPath =
       },
     };
   }
-  return { db, auth, projectId, project, otherId, installId, store };
+  return { db, auth, projectId, project, ownerId, otherId, installId, store };
 }

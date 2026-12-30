@@ -10,12 +10,37 @@ A design opens in the conversation. The person edits it by hand beside the chat,
 
 ## Open a linked component
 
-The flags are off by default. Hosted components need the [cloud setup](cloud-hosts.md), the Convex functions and schema for `editorDesigns` and `editorPages`, and the owner's GitHub App installation. This version supports exported JSX and TSX components in a standalone Vite React app with a public npm v3 lockfile. It does not yet support Next.js apps or npm workspaces. A project with no JSX or TSX, such as an artwork drawn on a canvas, has no components to open here. Open it in Play.
+The flags are off by default. Hosted components need the [cloud setup](cloud-hosts.md), the Convex functions and schema for `editorDesigns` and `editorPages`, and the owner's GitHub App installation. Choose a React app with a standard `vite` or `next dev` script and a public npm v3 lockfile. Studio opens exported components in JSX and TSX files. In an npm workspace, choose the app folder, for example `apps/shop`. The lockfile can stay at the repository root.
 
-1. Ask the agent to open the component by name. Follow **Open in Studio** and sign in as the project owner. Studio lists matching exports without running the app. Check the repository, commit, file and export. Fill in the values the component asks for. An agent can suggest them, and you see them before anything runs. Studio reads which values to ask for from the code. Lists and objects are written as JSON. Functions are left out.
-2. **Run & share in Studio** starts a fresh sandbox. Installation permits the public npm registry and skips install scripts. Studio blocks sandbox networking before adding application files and running Vite. Treat the whole selected app as shared with agents authorized for the project. Its build can include private content in the resulting bundle. Private key files and dotfiles are left out, but a secret under another name, such as `secrets.json`, is not. With the app at the root of the repository, every folder in it is included. Do not select a project containing secrets.
+Sign in as the project owner and choose **Edit in Studio** on the connected project in **Projects**. Search by component name or file path. **Find** searches the whole app when the list is long. You can also follow **Open in Studio** from a connected agent.
+
+**Recent** lists saved designs, most recently edited first. If a component has several designs, use the edit times to tell them apart. **Reopen** restores that design’s values and edits without another build. **Components** returns to the list. **Back to project** waits for edits to save and takes you to the same project card.
+
+1. Choose a component from **All components**. Studio lists matching exports without running the app. Check the repository, commit, file and export. Fill in the values the component asks for. An agent can suggest them, and you see them before anything runs. Studio reads which values to ask for from the code. Lists and objects are written as JSON. Functions are left out.
+2. Check **Included workspaces** and **What runs**. **Run & share in Studio** starts a fresh sandbox. Installation permits the public npm registry and skips install scripts. Studio confirms that networking is blocked before adding application files, running any listed preparation scripts and building the component. Treat the selected app and every listed package as shared with agents authorized for the project. A build can include private content in the resulting bundle. Review **Left out of the sandbox** before you run. Studio lists the paths of likely credential files, including `secrets.json`, environment files, private keys and service account files it recognizes by name or content. If bundling fails, check whether a component imports a listed file. Put only the public data it needs in a separate file. Cloud Play keeps its previous filter. The filter can miss secrets in code and other files. With a standalone app at the repository root, every folder in it is in scope. Do not select a project containing secrets.
 3. Edit in Studio or ask a connected agent to reopen the same design by ID. Studio stores the design and compressed page together. The sandbox shuts down after the build. Direct edits run in the browser. The agent can resume the saved page and edit it. Only the owner can search the repository, start a build or Keep. Running the same component with the same values goes on with the same design. A project holds 100 designs. When it is full, a new one replaces the oldest component nobody has edited.
-4. In Studio, **Keep** rebuilds a copy from pinned source and shows the draft patch. If the branch moved, re-sync the project. Then choose **Open it again** to rebuild the component and put your edits on the new code. Studio names any element whose edits no longer have a place. The agent can open the design once you have done this. Each build counts toward the shared Cloud Play limit. Hosted approval, GitHub writes and publishing are disabled for components.
+4. In Studio, **Keep** rebuilds a copy from pinned source and shows the draft patch. If the branch moved, re-sync the project. Then choose **Open it again** to rebuild the component and put your edits on the new code. If an element is gone, Studio lists the affected values by version and capture. Use **Copy values** to save them. **Keep editing** leaves the old design intact. **Open without these edits** drops just the listed changes and keeps the rest, including the remaining values in each capture. If the code or edits change again, review the new list before confirming. The agent can open the design once its code matches the project again. Each build counts toward the shared Cloud Play limit. Hosted approval, GitHub writes and publishing are disabled for components.
+
+The owner page backs up pending edit operations in this tab’s session storage, scoped to the signed-in user, project and design. A reload can restore a valid value even before Enter. Studio applies changes only to the same commit, after authorizing the design again. Older values remain available under **Unsaved values**. The backup clears when the server confirms the edits.
+
+If Studio asks you to sign in, leave the editor open. **Sign in** opens another tab. Use the account that opened the design, then return to the editor. Studio hides the design and unsaved values when a different account signs in. If the connection drops, Studio keeps trying to save. Choose **Retry saving** to try immediately. Closing the tab can discard unsaved work. The embedded chat depends on its host for storage.
+
+### Which workspace files are included?
+
+Studio reads the pinned GitHub archive on the server. It checks the root workspace list against the lock and follows dependencies declared by the app and its linked packages. The app's development dependencies are included for tools such as PostCSS. Development dependencies of linked libraries and unrelated siblings stay out. A relative import, tsconfig alias or registry dependency cannot add a folder to this list. Root workspace patterns can use exact folders or a whole path segment such as `packages/*`.
+
+The install uses stripped manifests and a reduced lock with the original package versions, hashes, nested dependencies and workspace links. Both app and tool installs use `npm ci --ignore-scripts`. Private registries, Git dependencies, arbitrary file links, install-time code generation and other package managers are unsupported. During a workspace build, Studio sends only files in the selected folders to the offline sandbox. Only the chosen app is editable.
+
+For up to 24 hours, a new build can reuse a [private copy of the installed packages](editor-installs.md) for the same owner and project. A different lockfile, selected dependency tree, runtime or install settings requires another install. Packages stay read-only during preparation and build. Preparation scripts get a fresh, writable `node_modules/.cache` on every build, including when storage is disabled. Opening a saved design at its original commit still skips the build entirely.
+
+### What a Next.js component sees
+
+Studio runs the isolated React build with a separately pinned copy of Vite. It reads the root App Router layout or Pages Router `_app` for direct global CSS imports. It handles tsconfig aliases, the app's PostCSS and Tailwind configuration, CSS modules and static layout classes. For the standard Turbopack `*.css` rule, Studio runs the app’s locked `@tailwindcss/turbopack` loader offline. It does not evaluate Next config or run arbitrary loader chains. Layout code, providers, middleware, API routes and the Next.js server stay off. An isolated component can look different if its styles depend on a surrounding page or a signed-in theme.
+
+- Static image imports provide an offline `src` and intrinsic `width` and `height`. `next/image` uses those dimensions and also shows literal paths in the app's `public` folder. Remote images and the image optimizer are unavailable. `next/link` produces an anchor without navigation. The `next/navigation` hooks use `/`, empty search and route parameters, and an inert router.
+- `next/font/local` reads files in the app and included packages. The root layout can declare the fonts or import their bindings directly from a font module. For `next/font/google`, Studio uses offline Fontsource files for Geist, Geist Mono, Inter, Archivo Narrow and Michroma. For other families Studio looks for matching Fontsource packages in the app. When a Google face is unavailable, the preview shows a note and uses the system font without fetching anything. Use literal font options. Missing or out-of-scope local files still stop the build.
+- Choose a visible client component and supply its data as props. Studio explains when an async Server Component, server-only import, missing provider, failed render or empty result prevents a preview.
+- **Keep** writes the change to a copy of the app. For Next.js, a type edit can update an existing inline value, a component's own CSS module rule, or a new inline style. This avoids changing shared global selectors or generating a utility that the app's Tailwind configuration would omit.
 
 ## Try it on your own app
 
@@ -33,17 +58,53 @@ There is no sign-in, website or database. Designs are kept in `~/.studio-os`. Th
 4. The agent calls `edit_open_design`. The open panel picks the edit up, eases into it and shows the agent’s note. One undo takes it back.
 5. In the local editor, the person presses **Keep**. Studio works out the exact change, builds a copy of the app with it and compares the two. **Approve** and **Write to my files** are separate presses, and the agent hears about each. Nothing in the project changes before the last one, and only if the files still say what they said at Keep.
 
+The controls, sizes and where their code lives are in [Editor look for UI work](editor-look.md).
+
+## What else changes?
+
+Select a part that belongs to a shared component and Studio lists every other place that uses it. The list comes from reading the app's imports. Nothing runs for that. Each place it can draw is then shown before and after, and follows the edit.
+
+- **Only here** or **Everywhere** decides where the edit goes. An edit you already made moves with the choice, as one step to undo. For **Only here**, a component that takes no `style` is taught to, so two files can change.
+- Each picture says which version it is: your saved code, your edit that isn't saved yet, or a build of the changed code.
+- **Keep** builds every place again from the changed code and compares it with what you saw. The review groups them: doesn't match your edit, changes too, stays the same, not checked. A place that doesn't match turns the button into **Approve anyway**.
+- **Write to my files** writes one approved change, reads the places again from disk and says whether they match. **Undo this change** puts every file back in one step. It refuses when someone has edited one of those files since.
+
+| Studio says so when | What you see |
+| --- | --- |
+| A screen loads its data on a server | The piece of that screen that holds the shared component, if it can run on its own. Otherwise the screen is named under **Not checked**. |
+| A layout or a loading screen uses the component | Its name and the reason, under **Not checked** |
+| There are more than 12 places (4 on the hosted page) | The rest by name, under **Not checked** |
+| A name can only be known while the app runs, such as `components[kind]` | Nothing. This is a gap. |
+
+It compares size, position, words and styles at one width, just after each screen opens. It doesn't compare other widths, other themes, hover, or anything behind a click or a sign-in. The places are components drawn on their own. They aren't your signed-in screens with real data.
+
+On the hosted page every picture is a private build and counts toward the owner's 20 an hour, so Studio lists the places and draws them when the owner asks. It stays a draft there. Approve, Write and Undo need the local editor.
+
+The parts: [who uses what](../lib/editor/source/places.ts), [what a component accepts](../lib/editor/source/accept.ts), [what is different](../lib/editor/differences.ts) and [the panel](../prototypes/matter-editor/WhatElse.jsx). `npm run proof:editor-places` checks the reading. `npm run test:editor:reach` goes through the whole journey, including a shared edit that misses one screen and has to be caught.
+
+## Groups in the layers list
+
+A real component opens with a list of its layers. Press **Group this** and Studio asks the agent, in the chat, for named groups inside the selected layer. Each suggestion is outlined on the component. The person can rename it, leave a layer out, accept it or dismiss it. They can also hold ⌘ or Ctrl, click layers and press ⌘G. ⇧⌘G ungroups and L shows or hides the list.
+
+- **A group only tidies the list.** It is saved with the design. Nothing that draws the component or writes code reads it, so the look, the layout and the source stay the same.
+- **The agent can only suggest.** Its `group` operation adds a suggestion, and only the person accepts one.
+- **Layers in a group sit side by side in the code.** They share a parent, there are at least two, and a layer is in one group at a time.
+- **Groups follow the code.** When the source changes, a group keeps the layers that are still there. If fewer than two are left, the person is told that it is gone.
+- **Some chats can’t pass on a request from the panel.** The list then shows the words to copy into the chat.
+
+The sample design has no layers list. Wrapping layers in a real element in the source is not built.
+
 ## Tools
 
 | Tool | Who calls it | What it does |
 | --- | --- | --- |
 | `open_design_editor` | Agent | Opens the project’s latest design, or a new one with `fresh`. The only tool with a page, because a chat opens a new view for each call to a tool that has one. |
 | `read_open_design` | Agent | Selection, pins, part ids, current values and revision. Some chats drop the panel’s notes, so an agent must be able to ask. |
-| `edit_open_design` | Agent | Changes named properties, words, layout, or adds a version. Returns the values that are now on screen. |
+| `edit_open_design` | Agent | Changes named properties, words or layout, adds a version, or suggests a group of layers. Returns the values that are now on screen. |
 | `app_sync_design` | Panel only | Saves hand edits and picks up the agent’s. |
 | `find_component` | Agent | Searches the local app. Hosted search checks the most recent shared component and links to the owner’s private search. |
 | `app_load_design` | Panel only | Sends the running component in pieces, because Claude [drops a reply of more than about 150,000 characters](https://claude.com/docs/connectors/building/mcp-apps/troubleshooting.md). |
-| `app_keep_design` | Panel only, local only | Keep, Approve and Write. It needs a key that only the panel is given, so an agent can’t approve even in a chat app that shows it this tool. |
+| `app_keep_design` | Panel only, local only | Keep, Approve, Write and Undo, and the other places a change reaches. It needs a key that only the panel is given, so an agent can’t approve even in a chat app that shows it this tool. |
 
 ## Rules
 
@@ -65,9 +126,17 @@ The panel asks for changes every 1.5 seconds for two minutes after the person le
 
 ## What has been tested
 
+`npm run smoke:app` opens a connected project in the built app, searches, edits a component, tests a failed save and retries, then reopens the edit at phone width. A second signed-in account is refused for both the project and the saved design. The test uses local Convex accounts and storage, a fixture repository and a local build in place of GitHub and the hosted sandbox.
+
 `npm run test:editor:hosted` exercises the owner link, permissions, sandbox setup, live edits, Keep, a phone-sized reload, conflicting changes, components that need values, reopening on newer code and a component that tries to leave its frame. Chromium and Vite run locally with simulated accounts, chat, GitHub, Convex storage and the sandbox provider. A hosted run with real credentials is still required.
 
-`npm run proof:editor-session` runs the saving rules on the real Convex functions in memory. `npm run test:editor` runs the full round in Chromium, inside a sandbox with no network that follows the published MCP Apps rules. It then opens a real component through the local server, started the way a desktop app starts it, and goes from the agent’s search to the written file, a restart, and code that changed in between. Set `STUDIO_MCP_URL`, `STUDIO_MCP_TOKEN` and `STUDIO_MCP_PROJECT` to run the same round against a running copy of Studio. `npm run demo:editor` writes the simulated chat as one file to try by hand.
+For just the recovery journey, run `npm run test:editor:recovery`. After `npx playwright install --with-deps firefox webkit`, run it again with `-- firefox` and `-- webkit`. It injects failures at the owner HTTP endpoint, sandbox build, branch check and frame handshake. The separate Chromium leak test requires its unprotected control to reach a local UDP listener. A blocked control is inconclusive. See the [editor benchmark](editor-performance.md) for measurements and reproduction steps.
+
+That suite includes `npm run test:editor:next`. The [standalone starter](../scripts/editor/fresh-next) comes from `create-next-app@16.5.3 --yes --use-npm` with its generated npm v3 lock and `eslint.config.mjs`. The test removes the layout’s `.fixture` suffix so its generated Next types stay out of Studio’s type check. It verifies Tailwind layout, Geist glyphs, a live heading edit, reload before Keep, and the precise one-line TSX diff. The benchmark also runs a copy with `lucide-react` and `clsx` that renders an icon and checks its class names.
+
+The [workspace fixture](../scripts/editor/next-workspace) has a Next.js app, two linked packages and an unrelated sibling. It installs the filtered lock and editor tools, runs the packed builder, checks the font Chromium used for the title, selects it, types a size and verifies both the exact CSS module patch and the rebuilt component. It also checks server refusals, empty and failed renders, local fonts and static assets. The test adapter is only for trusted fixtures. It checks the sequence of sandbox operations locally and does not provide a VM.
+
+`npm run proof:editor-session` runs the saving rules on the real Convex functions in memory. `npm run test:editor` runs the full round in Chromium, inside a sandbox with no network that follows the published MCP Apps rules. It then opens a real component through the local server, started the way a desktop app starts it, and goes from the agent’s search to the written file, a restart, and code that changed in between. It also suggests, renames, accepts, dismisses and makes groups, and checks that the source file did not change. Set `STUDIO_MCP_URL`, `STUDIO_MCP_TOKEN` and `STUDIO_MCP_PROJECT` to run the same round against a running copy of Studio. `npm run demo:editor` writes the simulated chat as one file to try by hand.
 
 **None of this is Claude or ChatGPT.** Check these in a real chat. The local server is enough for Claude Desktop:
 

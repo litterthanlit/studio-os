@@ -1,10 +1,21 @@
 // The editor's host when Studio runs on this computer. Drafts stay in this browser, and the server next to the code
 // opens the component, works out a change and writes it once it is approved.
-import { carry, parseDoc, type EditorDoc } from "./document";
+import { carry, parseDoc, type EditorDoc, type PartId } from "./document";
 import { localHost, type EditorHost, type EditorLoad } from "./host";
+import type { Drawing, Entry, Reach } from "./reach";
 import type { Kept } from "./source/change";
+import type { Done } from "./workshop";
 
-export type CodeHost = EditorHost<EditorDoc, Kept>;
+export type CodeHost = EditorHost<EditorDoc, Kept> & {
+  /** Where else these parts show. Missing when the host can't read the rest of the app. */
+  reach?(parts: PartId[]): Promise<Reach>;
+  /** Other places, built from the code as it is or with a kept change in it. */
+  draw?(places: Entry[], change?: string): Promise<Drawing[]>;
+  /** Set when drawing costs something, so the person asks for it. Says what it costs. */
+  drawAsked?: string;
+  /** Takes back what was written last. */
+  undo?(): Promise<Done>;
+};
 
 export function serverHost(key: string): CodeHost {
   const ask = async (name: string, body: object = {}) => {
@@ -40,6 +51,9 @@ export function serverHost(key: string): CodeHost {
       if (!it.ok) throw new Error(it.why);
     },
     next: { label: "Write to my files", run: (id) => ask("write", { id }) },
+    reach: (parts) => ask("reach", { parts }),
+    draw: (places, change) => ask("draw", { places, change }),
+    undo: () => ask("undo"),
     saved: () => drafts?.saved() ?? "",
   };
 }

@@ -139,7 +139,9 @@ jobs:
         run: npm --prefix prototypes/matter-editor run test:linked
       - name: Design editor inside a simulated chat
         run: npm run test:editor
-      - name: Hosted component editor with simulated accounts and sandbox
+      - name: Hosted component editor with simulated sandbox and Linux permission checks
+        env:
+          STUDIO_EDITOR_TEST_SUDO: "1"
         run: npm run test:editor:hosted
       - name: Render, layout, and lockdown proofs (real Chromium)
         run: |
@@ -174,6 +176,26 @@ jobs:
           # This one holds real imports to the product's 15-second page-load limit, so nothing else
           # may compete for the machine while it runs.
           npm run proof:all -- --strict proof:html-import
+
+  editor-browsers:
+    needs: verify
+    if: needs.verify.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps ${{ matrix.engine }}
+      - name: Edit, recover and Keep in the hosted owner fixture
+        run: npm run test:editor:recovery -- ${{ matrix.engine }}
 
   cloud:
     needs: verify

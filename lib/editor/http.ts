@@ -3,7 +3,7 @@ import { canonicalOriginFromRequest } from "@/lib/security/origin";
 import { CloudError } from "@/lib/cloud/edits";
 import { hostedEditorEnabled } from "./cloud/enabled";
 import { hostedRequest, hostedSession, type WorkshopServices } from "./cloud/session";
-import { cloudStore, designStore } from "./cloud/store";
+import { cloudStore, designStore, installStore } from "./cloud/store";
 import type { Id } from "@/convex/_generated/dataModel";
 import { authorizeAgentProjectAccess, authorizeAgentRequest } from "@/lib/agent/agent-api-auth";
 import { getConvexErrorCode } from "@/lib/convex/convex-error";
@@ -45,7 +45,9 @@ export async function editorRoute(req: NextRequest, runner?: Runner) {
     }
     const input = parsed.data;
     const access = await authorizeAgentProjectAccess(req, input.projectId, auth);
-    if (!access.ok) return fail(access.error, access.status);
+    if (!access.ok) return fail(runner && access.status === 403
+      ? "Only the owner can edit this project. Check that you’re using the right account."
+      : access.error, access.status);
     const db = getConvexClient(), serviceSecret = getConvexInternalApiSecret();
     if (!db || !serviceSecret) return fail("Studio storage is unavailable.", 503);
     const creds = { projectId: input.projectId as Id<"projects">, serviceSecret, actingUserId: auth.userId as Id<"users"> };
@@ -54,10 +56,11 @@ export async function editorRoute(req: NextRequest, runner?: Runner) {
       const store = cloudStore(db, runner ? { projectId: creds.projectId, serviceSecret } : creds);
       return NextResponse.json(await hostedSession({
         store, role: runner ? "owner" : "agent", origin: canonicalOriginFromRequest(req), signal: req.signal,
+        installs: runner ? pin => installStore(db, creds, creds.actingUserId, pin) : undefined,
         ...(runner ?? { head: noRun, source: noRun, build: noRun }),
       }, input), { headers });
     }
-    if (input.action === "catalog" || input.action === "build" || (input.action === "open" && input.words))
+    if (input.action === "recent" || input.action === "catalog" || input.action === "build" || (input.action === "open" && input.words))
       return fail("Hosted components are disabled.", 404);
     return NextResponse.json(await designSession(designStore(db, creds), input), { headers });
   } catch (error) {
@@ -69,7 +72,8 @@ export async function editorRoute(req: NextRequest, runner?: Runner) {
       case "DESIGN_MISSING": return fail("That version is unavailable. Reopen this component.", 404);
       case "RECONNECT_REQUIRED": return fail("Reconnect your own GitHub installation to open this project.", 403);
       case "SYNC_REQUIRED": return fail("Link this project to your GitHub repository and re-sync it first.", 422);
-      case "UNAUTHORIZED":
+      case "UNAUTHENTICATED":
+      case "UNAUTHORIZED": return fail("Sign in again to continue.", 401);
       case "FORBIDDEN": return fail("Access to this project was revoked.", 403);
       case "DESIGN_LIMIT": return fail("There’s no room for more in this project. Open an existing design.", 413);
       case "SAMPLE_DESIGN": return fail("That design is the sample screen. This Studio opens your project’s own components.", 409);

@@ -21,6 +21,11 @@ export const opSchema = z.discriminatedUnion("op", [
     columns: z.number().int().min(1).max(4).optional(),
   }).strict(),
   z.object({ op: z.literal("variant"), id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), name: z.string().max(60), from: variant }).strict(),
+  z.object({
+    op: z.literal("group"),
+    name: z.string().trim().min(1).max(60).describe("What the layers are for, in one to three plain words, for example ‘Price summary’."),
+    parts: z.array(part).min(2).max(60).describe("Parts with the same ‘inside’ value."),
+  }).strict().describe("Suggest one group for the layers list of a component. The person accepts, changes or dismisses it. It never changes the design or the code."),
 ]);
 export type Op = z.infer<typeof opSchema>;
 

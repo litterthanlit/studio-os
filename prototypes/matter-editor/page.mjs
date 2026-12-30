@@ -16,13 +16,13 @@ const url = (f, type) =>
   fs.readFileSync(path.join(here, f)).toString("base64");
 
 /** Studio's own styles, with only the classes the inspector uses. */
-async function railCss() {
+export async function railCss() {
   const globals = path.join(repo, "app/globals.css");
   const source = fs
     .readFileSync(globals, "utf8")
     .replace(
       '@import "tailwindcss";',
-      '@import "tailwindcss" source(none);\n@source "./canvas-v1/components/inspector";\n@source "./canvas-v1/components/ColorPickerPopover.tsx";\n@source "./canvas-v1/components/EditorIcons.tsx";\n@source "../components/ui";',
+      '@import "tailwindcss" source(none);\n@source "./canvas-v1/components/inspector";\n@source "./canvas-v1/components/ColorPickerPopover.tsx";\n@source "./canvas-v1/components/EditorIcons.tsx";\n@source "../components/ui";\n@source "../components/matter";',
     );
   const { css } = await postcss([
     tailwind({ base: path.dirname(globals), optimize: true }),
@@ -56,7 +56,7 @@ export async function editorParts(entry) {
   );
   return {
     js: js.replace(/<\\?\/script/gi, "<\\/script"),
-    css: [await railCss(), [css, get("rail.css"), get("code.css")].join("\n")],
+    css: [await railCss(), [css, get("rail.css"), get("code.css"), get("look.css")].join("\n")],
     licenses: fs
       .readdirSync(path.join(here, "licenses"))
       .map((f) => get("licenses/" + f))

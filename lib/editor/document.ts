@@ -1,5 +1,6 @@
 // The editor's document: which code is open, and what a hand or an agent changed on top of it.
 // It never holds source text. No DOM and no Node, so the editor, a chat host and a server run the same rules.
+import { organized, suggest, type Organized } from "./groups";
 import { cssOf, stateCss, whyNot, type Style } from "./style";
 
 /** The JSX element that draws a part: file, component, tag and which one of those. Every copy it draws has this id. */
@@ -43,14 +44,16 @@ export type Source = {
   /** What it is drawn with, so the same thing can be opened again. */
   drawn?: Drawn;
 };
-export type EditorDoc = { version: 1; source: Source; parts: Record<PartId, Part>; variants: Variant[]; active: string; captures: Capture[] };
+export type EditorDoc = { version: 1; source: Source; parts: Record<PartId, Part>; variants: Variant[]; active: string; captures: Capture[] } & Organized;
 
 export type Op =
   /** `null` goes back to what the code says. */
   | { op: "style"; part: PartId; set: Record<string, unknown>; variant?: string }
   | { op: "text"; part: PartId; text: string | null; variant?: string }
   /** A separate idea, so the version in someone's hands stays as it is. */
-  | { op: "variant"; id: string; name: string; from?: string };
+  | { op: "variant"; id: string; name: string; from?: string }
+  /** A suggestion for the layers list. Only the person can take it. */
+  | { op: "group"; name: string; parts: PartId[] };
 export type Applied = { doc: EditorDoc; applied: Op[]; refused: { op: unknown; why: string }[] };
 
 export const MAX_VARIANTS = 12;
@@ -108,7 +111,14 @@ export function applyOps(doc: EditorDoc, ops: unknown): Applied {
       continue;
     }
     const op = raw as Op;
-    if (op.op === "variant") {
+    if (op.op === "group") {
+      const it = suggest(next, op.name, op.parts);
+      if ("why" in it) {
+        refused.push({ op: raw, why: it.why });
+        continue;
+      }
+      next = it.doc;
+    } else if (op.op === "variant") {
       const from = next.variants.find((v) => v.id === (op.from ?? next.active))!;
       next = { ...next, variants: [...next.variants, { id: op.id, name: op.name.trim(), edits: copy(from.edits) }] };
     } else {
@@ -129,6 +139,10 @@ function refusal(doc: EditorDoc, op: unknown): string | undefined {
     if (doc.variants.some((v) => v.id === op.id)) return `There is already a version “${op.id}”.`;
     if (op.from !== undefined && !doc.variants.some((v) => v.id === op.from)) return `There is no version “${String(op.from)}”.`;
     return doc.variants.length >= MAX_VARIANTS ? `There are already ${MAX_VARIANTS} versions.` : undefined;
+  }
+  if (op.op === "group") {
+    if (typeof op.name !== "string" || !op.name.trim() || op.name.length > 60) return "A group needs a name of up to 60 characters.";
+    return Array.isArray(op.parts) && op.parts.every((id) => typeof id === "string") ? undefined : "A group needs a list of part ids.";
   }
   if (op.op !== "style" && op.op !== "text") return `There is no edit called “${String(op.op)}”.`;
   if (typeof op.part !== "string" || !has(doc.parts, op.part)) return `There is no part “${String(op.part)}” in this component.`;
@@ -180,19 +194,29 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
     variants,
     active: variants.some((v) => v.id === raw.active) ? (raw.active as string) : variants[0].id,
     captures: (Array.isArray(raw.captures) ? raw.captures : []).filter(named).map((c) => ({ id: c.id, name: c.name, at: Number(c.at) || 0, edits: clean(c.edits) })),
+    ...organized(parts, raw),
   };
 }
+
+/** A plain container was called “Group” before layers could be grouped. Work saved then still finds it. */
+const titleOf = ({ name }: Part) => (name === "Group" ? "Box" : name);
 
 /** Puts saved work on the code as it is now. A place in the code that holds something else gets no edits, and is named. */
 export function carry(fresh: EditorDoc, saved: EditorDoc): { doc: EditorDoc; left: string[] } {
   const left = new Set<string>();
-  const still = (edits: Edits) => Object.fromEntries(Object.entries(edits).filter(([id]) => {
+  const stays = (id: PartId) => {
     const [was, now] = [has(saved.parts, id) ? saved.parts[id] : undefined, has(fresh.parts, id) ? fresh.parts[id] : undefined];
-    if (was && now && was.tag === now.tag && was.name === now.name && was.parent === now.parent) return true;
-    left.add(was?.name ?? id);
+    return !!was && !!now && was.tag === now.tag && titleOf(was) === titleOf(now) && was.parent === now.parent;
+  };
+  const still = (edits: Edits) => Object.fromEntries(Object.entries(edits).filter(([id]) => {
+    if (stays(id)) return true;
+    left.add(has(saved.parts, id) ? saved.parts[id].name : id);
     return false;
   }));
-  const doc = { ...fresh, variants: saved.variants.map((v) => ({ ...v, edits: still(v.edits) })), active: saved.active, captures: saved.captures.map((c) => ({ ...c, edits: still(c.edits) })) };
+  const grouped = (groups: Organized["groups"]) => Object.fromEntries(Object.entries(groups ?? {}).map(([id, it]) => [id, { ...it, parts: it.parts.filter(stays) }]));
+  const tidy = organized(fresh.parts, { groups: grouped(saved.groups), suggested: grouped(saved.suggested) });
+  for (const [id, { name }] of Object.entries(saved.groups ?? {})) if (!tidy.groups?.[id]) left.add(`the group “${name}”`);
+  const doc = { ...fresh, variants: saved.variants.map((v) => ({ ...v, edits: still(v.edits) })), active: saved.active, captures: saved.captures.map((c) => ({ ...c, edits: still(c.edits) })), ...tidy };
   return { doc, left: [...left] };
 }
 

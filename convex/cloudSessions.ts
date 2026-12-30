@@ -9,7 +9,7 @@ import { joinFrame, maxFrameParts, splitFrame } from "../lib/cloud/frame-parts";
 import { sha256Hex } from "../lib/verify/approval";
 import { pastChoices } from "../lib/verify/choice";
 import type { CloudFrame } from "../lib/cloud/types";
-import { sameLink, type CloudRecord } from "../lib/cloud/store";
+import { sameLink, sharesSelection, type CloudRecord } from "../lib/cloud/store";
 
 const access = {
   projectId: v.id("projects"),
@@ -370,9 +370,37 @@ export const commit = mutation({
   },
 });
 
+const summary = v.object({ sessionId: v.string(), revision: v.number(), intent: v.string() });
+
+// Only an explicit route or capture lookup reads beyond the recent list.
+// Each state can be 750 KB. Bound each read and keep private state inside Convex.
+export const matching = query({
+  args: { ...access, link, cursor: v.union(v.string(), v.null()),
+    route: v.optional(v.string()), captureName: v.optional(v.string()) },
+  returns: v.object({ matches: v.array(summary), cursor: v.union(v.string(), v.null()) }),
+  handler: async (ctx, args) => {
+    const { ownerId, pinned } = await authorize(ctx, args);
+    if (!sameLink(args.link, pinned)) fail("LINK_CHANGED");
+    const name = args.captureName?.toLowerCase();
+    if (!args.route && !name) return { matches: [], cursor: null };
+    const page = await ctx.db.query("cloudSessions")
+      .withIndex("by_project_and_updated", q => q.eq("projectId", args.projectId))
+      .order("desc").paginate({ cursor: args.cursor, numItems: 8 });
+    const matches = page.page.flatMap(row => {
+      if (row.ownerId !== ownerId) return [];
+      const { session, link, captures } = JSON.parse(row.state) as CloudRecord;
+      if (!sameLink(link, pinned) || session.dismissed || session.projectId !== args.projectId ||
+          session.sessionId !== row.sessionId || (args.route && session.route !== args.route)) return [];
+      if (name && (!sharesSelection(session) || !captures?.some(c => c.name.toLowerCase() === name))) return [];
+      return [{ sessionId: row.sessionId, revision: row.revision, intent: session.intent }];
+    });
+    return { matches, cursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
 export const recent = query({
   args: access,
-  returns: v.array(v.object({ sessionId: v.string(), revision: v.number(), intent: v.string() })),
+  returns: v.array(summary),
   handler: async (ctx, args) => {
     const { ownerId, pinned } = await authorize(ctx, args);
     const rows = await ctx.db

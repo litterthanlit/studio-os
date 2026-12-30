@@ -21,7 +21,7 @@ export type BuildTimes = {
 };
 export async function testBuild(input: EditorBuildInput, folders: string[], forbidden: RegExp,
   options?: { framework: "vite" | "next"; measure(times: BuildTimes): void; drives?: string; cold?: boolean;
-    cleanup?: ((remove: () => Promise<void>) => void); inspect?(dir: string): void }) {
+    omitMount?: boolean; cleanup?: (remove: () => Promise<void>) => void; inspect?(dir: string): void }) {
   const prefix = input.rootPath ? input.rootPath + "/" : "";
   const temp = mkdtempSync(join(tmpdir(), "studio-next-"));
   const local = (path: string) => {
@@ -58,6 +58,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
             times.lockEntries = Object.keys(JSON.parse(content.toString()).packages).length;
         } else if (path.startsWith(home + "/incoming/")) {
           assert(locked);
+          if (drive) assert(guarded, "Even a mount missing from SDK metadata must be inaccessible");
           const file = relative(home + "/incoming", path);
           assert(Object.hasOwn(input.files, file), file);
           if (prefix) assert(folders.some(folder => file.startsWith(folder + "/")), file);
@@ -170,7 +171,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
         else if (!existsSync(path)) throw Error("No saved drive");
         drive = path;
       }
-      return { persistent: false, mounts: config.mounts, currentSession: () => session,
+      return { persistent: false, mounts: options?.omitMount ? undefined : config.mounts, currentSession: () => session,
         stop: async () => { stops++; return { status: "stopped" }; } } as unknown as Sandbox;
     });
   } finally {

@@ -88,11 +88,11 @@ test("fresh VMs reuse only verified packages, including simultaneous reads and d
       retired++;
     },
   });
-  const build = async (installs: InstallStore, hit: boolean) => {
+  const build = async (installs: InstallStore, hit: boolean, omitMount = false) => {
     let stats!: BuildTimes;
     const result = await testBuild({ files, rootPath: "", repo: "test/shop", commit, wanted: { file }, installs },
       [], /only-in-dot-env|\.env\.local/, {
-        framework: "next", drives, measure: times => { stats = times; },
+        framework: "next", drives, omitMount, measure: times => { stats = times; },
         inspect(temp) {
           assert.equal(statSync(join(temp, "project")).mode & 0o7777, 0o1775);
           for (const dir of ["project/node_modules/react", "studio/node_modules/vite"]) {
@@ -113,7 +113,10 @@ test("fresh VMs reuse only verified packages, including simultaneous reads and d
     assert.equal(data.length, receipt.bytes);
     const tar = zstdDecompressSync(data, { maxOutputLength: 180 * 2 ** 20 });
     assert(!tar.includes(marker) && !tar.includes("only-in-dot-env"));
-    const names = execFileSync("tar", ["-tf", "-"], { input: tar, encoding: "utf8", maxBuffer: 8 * 2 ** 20 }).trim().split("\n");
+    // Read through the last padded block, just as the real restore does.
+    const names = execFileSync("tar", ["-tf", "-", "--ignore-zeros"], {
+      input: tar, encoding: "utf8", maxBuffer: 8 * 2 ** 20,
+    }).trim().split("\n");
     assert(names.length > 100 && names.every(name => /^(project|studio)\/node_modules\//.test(name)));
     assert(!names.some(name => /\/(?:\.package-lock\.json|editor-runner\.mjs|result\.json)$/.test(name)));
     files[file] = Buffer.from(files[file].toString().replace(marker, "DifferentSourceForTheSecondOpen"));
@@ -122,6 +125,7 @@ test("fresh VMs reuse only verified packages, including simultaneous reads and d
     assert.deepEqual(readFileSync(path), data);
     assert.equal(retired, 0);
 
+    await build(reader(receipt), false, true); // no mount confirmation
     await build(reader({ ...receipt, runtime: "0".repeat(64) }), false);
     data[Math.floor(data.length / 2)] ^= 1;
     writeFileSync(path, data);
@@ -130,6 +134,6 @@ test("fresh VMs reuse only verified packages, including simultaneous reads and d
     await build(reader(receipt), false);
     rmSync(join(drives, drive), { recursive: true });
     await build(reader(receipt), false);
-    assert.equal(retired, 4, "Each damaged or missing generation was retired");
+    assert.equal(retired, 5, "Each damaged or missing generation was retired");
   } finally { rmSync(drives, { recursive: true, force: true }); }
 });

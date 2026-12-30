@@ -196,7 +196,7 @@ export async function runIsolated(
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
   let vm: Awaited<ReturnType<Create>> | undefined;
   let packages: EditorInstall | undefined;
-  let mounted = false;
+  let requestedMount = false, mounted = false;
   const previous = editing?.edit.ticket && editing.pool.valid(editing.edit.ticket, editing.edit.scope);
   // A warm miss must not spin up a new VM without a new usage reservation.
   if (editing?.edit.ticket && !previous) throw new CloudError("Preview expired. Retry to restart.", 409);
@@ -217,12 +217,13 @@ export async function runIsolated(
     } else if (packages?.mounts) {
       try {
         vm = await create({ ...vmOptions(signal), mounts: packages.mounts });
+        requestedMount = true;
       } catch {
         // A missing drive, unsupported region or storage quota is a miss.
         signal.throwIfAborted();
         vm = await create(vmOptions(signal));
       }
-      mounted = packages.mounted(vm.mounts);
+      mounted = requestedMount && packages.mounted(vm.mounts);
     } else {
       vm = await create(vmOptions(signal));
     }
@@ -299,9 +300,9 @@ export async function runIsolated(
       if (!policy || typeof policy === "string" || policy.subnets?.allow?.length ||
           !Array.isArray(policy.allow) || policy.allow.length !== 1 || policy.allow[0] !== registry)
         throw new Error();
-      // Even the first writer's mount is unreachable from the app account.
-      // This parent is on the ephemeral root filesystem, outside the drive.
-      if (mounted) await run("install", ["-d", "-m", "0700", "-o", "root", "-g", "root", driveParent], home, true);
+      // Protect the parent on the VM's ephemeral filesystem even if the SDK
+      // omitted the mount metadata. Only a confirmed mount is used below.
+      if (requestedMount) await run("install", ["-d", "-m", "0700", "-o", "root", "-g", "root", driveParent], home, true);
       if (nextComponent) {
         // A Next project may have no Vite, or a different copy used only by tests.
         // Keep the editor tools under a separate lock outside the app's resolution tree.

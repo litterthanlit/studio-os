@@ -99,7 +99,8 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
             cwd: temp, timeout: 65_000, env: { PATH: process.env.PATH, HOME: temp, NODE_ENV: "production" },
           });
         } catch (error) {
-          if (action === "protect" || process.env.STUDIO_INSTALL_DEBUG) throw error;
+          if (process.env.STUDIO_INSTALL_DEBUG) console.error(action, (error as { stderr: string }).stderr);
+          if (action === "protect") throw error;
           return { wait: async () => ({ exitCode: 1 }) };
         } finally {
           const elapsed = performance.now() - start;

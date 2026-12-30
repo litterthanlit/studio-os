@@ -1,0 +1,135 @@
+/** Real npm, archive, mode bits and offline builds. Drives and distinct OS
+ * users are simulated here. See install-store-proof.ts for authorization. */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import zlib from "node:zlib";
+import { buildHostedComponent } from "../../lib/cloud/runner/editor";
+import { appEnvironment, builderFiles, editorInstall, installKey } from "../../lib/cloud/runner/editor-install";
+import { prepareEditor } from "../../lib/cloud/runner/editor-plan";
+import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
+import type { InstallReceipt, InstallStore } from "../../lib/editor/cloud/install";
+import { fixture } from "./benchmark-fixtures";
+import { testBuild, type BuildTimes } from "./test-build";
+
+process.env.STUDIO_CLOUD_RUNNER = "vercel";
+const tools = "/vercel/sandbox/studio";
+const drive = "studio-deps-" + "0".repeat(32);
+const lock = "package-lock.json";
+const commit = "a".repeat(40);
+// The repo targets older Node types. This proof runs on Node 22.15+ in CI.
+const { zstdDecompressSync } = zlib as typeof zlib & {
+  zstdDecompressSync(data: Buffer, options: { maxOutputLength: number }): Buffer;
+};
+
+test("the full lock, chosen tree, builder and install settings must match", async () => {
+  const { files, file } = fixture("fresh-next");
+  const builder = await builderFiles(tools);
+  const plan = prepareEditor(files, "");
+  const key = installKey(files, plan, builder);
+  const sourceEdit = { ...files, [file]: Buffer.from(files[file] + "\n// new source") };
+  assert.equal(installKey(sourceEdit, prepareEditor(sourceEdit, ""), builder), key);
+  const full = { ...files, [file]: Buffer.from('import "next/server";\n' + files[file]) };
+  assert.notEqual(installKey(full, prepareEditor(full, ""), builder), key);
+  const changed = JSON.parse(files[lock].toString());
+  changed.packages["node_modules/next"].license = "another value";
+  const edited = { ...files, [lock]: Buffer.from(JSON.stringify(changed)) };
+  const elided = prepareEditor(edited, "");
+  assert.deepEqual(elided.metadata, plan.metadata);
+  assert.notEqual(installKey(edited, elided, builder), key, "Even a change to an omitted entry invalidates the install");
+  assert.notEqual(installKey(files, plan, [builder[0], { ...builder[1], content: Buffer.from("changed") }]), key);
+  appEnvironment.push("NPM_CONFIG_INCLUDE=dev");
+  try { assert.notEqual(installKey(files, plan, builder), key); }
+  finally { appEnvironment.pop(); }
+  const workspace = fixture("next-workspace");
+  const before = prepareEditor(workspace.files, workspace.root);
+  const newLock = { ...workspace.files, [lock]: Buffer.from(workspace.files[lock] + "\n") };
+  assert.notEqual(installKey(workspace.files, before, builder),
+    installKey(newLock, prepareEditor(newLock, workspace.root), builder));
+
+  let reservations = 0, starts = 0;
+  await assert.rejects(buildHostedComponent({ files: { ...files, [lock]: Buffer.from("{}") },
+    repo: "owner/repo", commit, rootPath: "", wanted: { file },
+    installs: { async reserve() { reservations++; return null; }, async finish() {} },
+  }, async () => { starts++; throw Error(); }));
+  assert.equal(reservations + starts, 0, "Validation precedes both cache access and sandbox creation");
+
+  const published: (InstallReceipt | undefined)[] = [];
+  const writer = await editorInstall(files, plan, builder, {
+    async reserve() { return { drive }; },
+    async finish(_, receipt) { published.push(receipt); },
+  });
+  writer.sealed({ sha256: "a".repeat(64), runtime: "b".repeat(64), bytes: 42 });
+  await writer.finish(false);
+  assert.deepEqual(published, [undefined], "Never publish after an unconfirmed stop");
+});
+
+test("fresh VMs reuse only verified packages, including simultaneous reads and damage on disk", async () => {
+  await buildEditorRunner(process.cwd());
+  const { files, file } = fixture("fresh-next");
+  const drives = mkdtempSync(join(tmpdir(), "studio-install-test-"));
+  const path = join(drives, drive, "packages.tar.zst");
+  const marker = "OnlyInTheComponentSource";
+  files[file] = Buffer.from(files[file].toString().replace("To get started", marker));
+  files[".env.local"] = Buffer.from("PRIVATE=only-in-dot-env");
+  let expected: string, receipt: InstallReceipt | undefined, retired = 0;
+  const writer: InstallStore = {
+    async reserve(key) { expected = key; return { drive }; },
+    async finish(name, ready) { assert.equal(name, drive); receipt = ready; },
+  };
+  const reader = (ready: InstallReceipt): InstallStore => ({
+    async reserve(key) { assert.equal(key, expected); return { drive, ready }; },
+    async finish(name, receipt) {
+      assert.equal(name, drive);
+      assert.equal(receipt, undefined, "Readers cannot publish an install");
+      retired++;
+    },
+  });
+  const build = async (installs: InstallStore, hit: boolean) => {
+    let stats!: BuildTimes;
+    const result = await testBuild({ files, rootPath: "", repo: "test/shop", commit, wanted: { file }, installs },
+      [], /only-in-dot-env|\.env\.local/, {
+        framework: "next", drives, measure: times => { stats = times; },
+        inspect(temp) {
+          assert.equal(statSync(join(temp, "project")).mode & 0o7777, 0o1775);
+          for (const dir of ["project/node_modules/react", "studio/node_modules/vite"]) {
+            for (const entry of [dir, dir + "/package.json"]) assert.equal(statSync(join(temp, entry)).mode & 0o222, 0);
+          }
+        },
+      });
+    assert.equal(stats.hit, hit, JSON.stringify(stats));
+    assert.equal(stats.appMs === 0 && stats.toolsMs === 0, hit);
+    if (!hit) assert(stats.appMs && stats.toolsMs);
+    return result;
+  };
+  try {
+    await build(writer, false);
+    assert(receipt);
+    assert.deepEqual(readdirSync(join(drives, drive)), ["packages.tar.zst"]);
+    const data = readFileSync(path);
+    assert.equal(data.length, receipt.bytes);
+    const tar = zstdDecompressSync(data, { maxOutputLength: 180 * 2 ** 20 });
+    assert(!tar.includes(marker) && !tar.includes("only-in-dot-env"));
+    const names = execFileSync("tar", ["-tf", "-"], { input: tar, encoding: "utf8", maxBuffer: 8 * 2 ** 20 }).trim().split("\n");
+    assert(names.length > 100 && names.every(name => /^(project|studio)\/node_modules\//.test(name)));
+    assert(!names.some(name => /\/(?:\.package-lock\.json|editor-runner\.mjs|result\.json)$/.test(name)));
+    files[file] = Buffer.from(files[file].toString().replace(marker, "DifferentSourceForTheSecondOpen"));
+    const [a, b] = await Promise.all([build(reader(receipt), true), build(reader(receipt), true)]);
+    for (const item of [a, b]) assert.match(item.html, /DifferentSourceForTheSecondOpen/);
+    assert.deepEqual(readFileSync(path), data);
+    assert.equal(retired, 0);
+
+    await build(reader({ ...receipt, runtime: "0".repeat(64) }), false);
+    data[Math.floor(data.length / 2)] ^= 1;
+    writeFileSync(path, data);
+    await build(reader(receipt), false); // same size, changed bytes
+    renameSync(path, path + ".partial");
+    await build(reader(receipt), false);
+    rmSync(join(drives, drive), { recursive: true });
+    await build(reader(receipt), false);
+    assert.equal(retired, 4, "Each damaged or missing generation was retired");
+  } finally { rmSync(drives, { recursive: true, force: true }); }
+});

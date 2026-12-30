@@ -497,16 +497,17 @@ export async function runIsolated(
       throw new CloudError("The sandbox timed out. Try building the component again.", 504);
     throw new CloudError(signal.aborted ? "Private preview expired or was cancelled." : reason, 503);
   } finally {
+    let stopped = false;
     if (vm && !retain) {
       try {
         const stop = { signal: AbortSignal.timeout(sandboxStopMs) };
         if (previous) await vm.currentSession().stop(stop);
-        else await vm.stop(stop);
+        else stopped = (await vm.stop(stop))?.status === "stopped";
       } catch {
         await packages?.finish(false);
         throw new CloudError("Sandbox shutdown unconfirmed. Wait for automatic expiry before retrying.", 503);
       }
     }
-    await packages?.finish(!!vm);
+    await packages?.finish(stopped);
   }
 }

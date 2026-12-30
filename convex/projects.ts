@@ -230,11 +230,8 @@ async function purgeProjectChildrenBatch(
     }
 
     for (const row of toDelete) {
-      if (table === "editorInstalls") {
-        await retireInstall(ctx, row);
-        continue;
-      }
-      await ctx.db.delete(row._id);
+      if (table === "editorInstalls") await retireInstall(ctx, row);
+      else await ctx.db.delete(row._id);
       // Each private capture owns one blob. Let storage failures roll back its deletion.
       if (table === "captures" && await ctx.db.system.get(row.storageId)) {
         await ctx.storage.delete(row.storageId);

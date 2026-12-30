@@ -53,7 +53,7 @@ async function main() {
     await assert.rejects(send(build), /branch moved/);
     tip = commit;
     assert.equal(builds, 0);
-    const { html, js } = ownerPage();
+    const { html, js } = await ownerPage();
     // Keep the artboard from gliding between measuring a part and clicking it.
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     page.setDefaultTimeout(12_000);
@@ -74,7 +74,7 @@ async function main() {
     await button("Run & share in Studio").click();
     const title = page.frameLocator(".object iframe").locator("h1");
     await title.waitFor();
-    assert.equal(await button("Interact (I)").evaluate(el => getComputedStyle(el).borderTopWidth), "0px");
+    assert.equal(await button("Use the app (I)").evaluate(el => getComputedStyle(el).borderTopWidth), "0px");
     const designId = new URL(page.url()).searchParams.get("designId")!;
     assert.equal(designId, await agent.latest(entry));
     assert.equal(builds, 1);

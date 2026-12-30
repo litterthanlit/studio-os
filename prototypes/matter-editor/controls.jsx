@@ -1,5 +1,6 @@
 // The buttons and sliders both editors are made of.
-import { useRef as ref, useState as state } from "react";
+import { memo, useRef as ref, useState as state } from "react";
+import { Slider as Matte } from "../../components/matter/slider";
 import { labels, unit } from "./model.mjs";
 
 export const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
@@ -33,11 +34,11 @@ const typed = (text, suffix) => {
   const [, digits, tail] = /^\s*(-?\d*\.?\d+)\s*(\D*?)\s*$/.exec(text) ?? [];
   return digits && (!tail || tail.toLowerCase() === suffix) ? Math.round(+digits) : undefined;
 };
-export function Slider({ id, label, min, max, value, change, finish, cancel, mixed }) {
+/** The number next to a slider. It can always be typed, and it stays once the field is left. */
+function Typed({ name, min, max, value, suffix, change, finish, cancel, mixed }) {
   const [typing, setTyping] = state(null);
   const start = ref("");
   const undo = ref(false);
-  const suffix = unit(id);
   const type = (text) => {
     setTyping(text);
     if (mixed) return;
@@ -53,8 +54,53 @@ export function Slider({ id, label, min, max, value, change, finish, cancel, mix
     setTyping(null);
   };
   return (
+    <div className="value">
+      <input
+        aria-label={name + " value"}
+        inputMode="numeric"
+        value={typing ?? (mixed ? "–" : value)}
+        title={mixed ? "Mixed. Type a number to set them all." : undefined}
+        onFocus={(e) => {
+          // Mixed starts empty, so typing the first side's own number still sets them all.
+          start.current = mixed ? "" : String(value);
+          setTyping(start.current);
+          e.target.select();
+        }}
+        onBlur={() => {
+          if (undo.current) setTyping(null);
+          else leave();
+          undo.current = false;
+        }}
+        onChange={(e) => type(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.target.blur();
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            const by = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 4 : 1);
+            const next = clamp((typed(typing ?? "", suffix) ?? value) + by, min, max);
+            start.current = String(next);
+            setTyping(start.current);
+            change(next);
+            finish();
+          }
+          if (e.key === "Escape") {
+            // Only the number goes back. The part stays selected.
+            e.stopPropagation();
+            cancel();
+            undo.current = true;
+            e.target.blur();
+          }
+        }}
+      />
+      <span>{suffix}</span>
+    </div>
+  );
+}
+export function Slider({ id, label, min, max, value, change, finish, cancel, mixed }) {
+  const name = label || labels[id];
+  return (
     <div className="slider">
-      <label htmlFor={"s-" + id}>{label || labels[id]}</label>
+      <label htmlFor={"s-" + id}>{name}</label>
       <input
         id={"s-" + id}
         type="range"
@@ -68,46 +114,28 @@ export function Slider({ id, label, min, max, value, change, finish, cancel, mix
         onBlur={finish}
         style={{ "--progress": ((value - min) / (max - min)) * 100 + "%" }}
       />
-      <div className="value">
-        <input
-          aria-label={(label || labels[id]) + " value"}
-          inputMode="numeric"
-          value={typing ?? (mixed ? "–" : value)}
-          title={mixed ? "Mixed. Type a number to set every side." : undefined}
-          onFocus={(e) => {
-            // Mixed starts empty, so typing the first side's own number still sets them all.
-            start.current = mixed ? "" : String(value);
-            setTyping(start.current);
-            e.target.select();
-          }}
-          onBlur={() => {
-            if (undo.current) setTyping(null);
-            else leave();
-            undo.current = false;
-          }}
-          onChange={(e) => type(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") e.target.blur();
-            if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-              e.preventDefault();
-              const by = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 4 : 1);
-              const next = clamp((typed(typing ?? "", suffix) ?? value) + by, min, max);
-              start.current = String(next);
-              setTyping(start.current);
-              change(next);
-              finish();
-            }
-            if (e.key === "Escape") {
-              // Only the number goes back. The part stays selected.
-              e.stopPropagation();
-              cancel();
-              undo.current = true;
-              e.target.blur();
-            }
-          }}
-        />
-        <span>{suffix}</span>
-      </div>
+      <Typed name={name} suffix={unit(id)} {...{ min, max, value, change, finish, cancel, mixed }} />
     </div>
   );
 }
+/** Matter's own slider, at the size docs/editor-look.md gives it, with a number that can be typed.
+ *  `on` never changes, so only the slider in the hand draws again while it moves. */
+export const Tune = memo(function Tune({ id, label, name = label, min = 0, max, value, suffix = "px", mixed, on }) {
+  // The track keeps its length under a hand, also when the value came from past its end.
+  const [end, setEnd] = state(Math.max(max, value));
+  const held = ref(false);
+  if (!held.current && end !== Math.max(max, value)) setEnd(Math.max(max, value));
+  const change = (next) => on.set(id, next);
+  const finish = () => {
+    held.current = false;
+    on.finish();
+  };
+  return (
+    <div className="tune">
+      <div onPointerDown={() => (held.current = true)} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} onKeyUp={finish} onBlur={finish}>
+        <Matte id={"s-" + id} label={label} value={value} onValueChange={change} range={{ min, max: end }} format={(n) => n + suffix} />
+      </div>
+      <Typed min={min} max={end} change={change} finish={on.finish} cancel={on.cancel} {...{ name, value, suffix, mixed }} />
+    </div>
+  );
+});

@@ -5,8 +5,9 @@ import zlib from "node:zlib";
 const ROOT = process.cwd();
 const APP = path.join(ROOT, "packages/mcp-app-editor/src");
 const OUT = path.join(ROOT, "lib/mcp-apps/studio-editor-app-html.ts");
-// The inspector and the MCP Apps SDK are most of this. Raise these only with a reason. The last one was opening real components.
-const MAX_RAW = 1950 * 1024, MAX_GZIP = 570 * 1024;
+// The inspector and the MCP Apps SDK are most of this. Raise these only with a reason. The last ones were the layers list,
+// What else changes? and Matter's slider (18 KB compressed, most of it Radix).
+const MAX_RAW = 2060 * 1024, MAX_GZIP = 600 * 1024;
 
 async function main() {
   const { editorParts } = await import("../prototypes/matter-editor/page.mjs");

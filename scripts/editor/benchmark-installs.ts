@@ -40,7 +40,7 @@ function childCpuMs() {
   return (Number(fields[13]) + Number(fields[14])) * tickMs;
 }
 
-async function measure(browser: Browser, bundle: ReturnType<typeof ownerPage>, name: NextFixture, cache: boolean) {
+async function measure(browser: Browser, bundle: Awaited<ReturnType<typeof ownerPage>>, name: NextFixture, cache: boolean) {
   process.env.STUDIO_EDITOR_SAVED_INSTALLS = cache ? "1" : "0";
   const { files, file, size, root } = fixture(name);
   const commit = "a".repeat(40);
@@ -116,7 +116,7 @@ async function main() {
     return new Response(null, { status: 204 });
   };
   await buildEditorRunner(process.cwd());
-  const bundle = ownerPage(true);
+  const bundle = await ownerPage(true);
   const browser = await launchBrowser();
   try {
     console.error({ node: process.version, browser: browser.version(), rtt, runs,

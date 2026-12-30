@@ -67,7 +67,7 @@ async function journey(browser: Browser) {
       return built;
     },
   };
-  const bundle = ownerPage(true, true);
+  const bundle = await ownerPage(true, true);
   const { button, field, title, select, loaded, check } = await serveOwner(page, bundle, async () => assert.fail("Expected HTTP"));
   const calls: string[] = [];
   await page.route(origin + "/api/cloud/editor", async route => {
@@ -147,12 +147,16 @@ async function journey(browser: Browser) {
       await page.locator(".mobiletools").waitFor({ state: width < 560 ? "visible" : "hidden" });
       const notice = await summary.evaluate(el => {
         const panel = el.closest('[role="status"]')!;
+        const probe = panel.parentElement!.appendChild(document.createElement("i"));
+        probe.style.background = "var(--panel)";
+        const bar = getComputedStyle(probe).backgroundColor;
+        probe.remove();
         const toolbar = document.querySelector(".mobiletools") ?? document.querySelector("[data-component-editor] header")!;
         return {
           top: panel.getBoundingClientRect().top,
           toolbar: toolbar.getBoundingClientRect().bottom,
           background: getComputedStyle(panel).backgroundColor,
-          bar: getComputedStyle(document.querySelector("nav")!).backgroundColor,
+          bar,
         };
       });
       assert(notice.top >= notice.toolbar, "The file list must clear the editor toolbar");

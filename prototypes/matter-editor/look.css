@@ -1,0 +1,686 @@
+/* The look Nick approved for a real component: layers left, controls right, the component between them.
+   Sizes and rules: docs/editor-look.md. The colors and the slider are Matter UI's own, in its Matte world. */
+main[data-code] {
+  --canvas: var(--matter-matte-ground);
+  --dot: transparent;
+  --ink: var(--matter-matte-ink);
+  --contrast: var(--matter-matte-on-ink);
+  --secondary: var(--matter-matte-muted);
+  --muted: var(--matter-matte-muted);
+  --paper: var(--matter-matte-paper);
+  --faint: var(--matter-matte-well);
+  --hover: color-mix(in srgb, var(--ink) 6%, transparent);
+  --line: var(--matter-matte-hairline);
+  --darkline: var(--matter-matte-line-strong);
+  --elev: 0 0 0 0.5px var(--matter-matte-ring), 0 1px 2px var(--matter-matte-drop-1), 0 12px 32px -12px var(--matter-matte-drop-2);
+  --shadow: var(--elev);
+  --key: 0 0 0 0.5px var(--matter-matte-key-ring), 0 1px 2px var(--matter-matte-drop-key), 0 3px 8px -4px var(--matter-matte-drop-2);
+  letter-spacing: -0.01em;
+}
+
+/* Keys: white for what is at hand, ink for the one thing that goes forward, words alone for the rest. */
+[data-code] .b {
+  border-radius: 10px;
+  font-weight: 450;
+}
+[data-code] .b.key {
+  background: var(--paper);
+  box-shadow: var(--key);
+}
+[data-code] .b.key:not(:disabled):hover {
+  background: color-mix(in srgb, var(--ink) 3%, var(--paper));
+}
+[data-code] .b.key:not(.hold):is([aria-pressed="false"], :disabled) {
+  background: transparent;
+  box-shadow: none;
+  color: var(--secondary);
+}
+[data-code] .b.key.on {
+  background: var(--ink);
+  color: var(--contrast);
+}
+[data-code] .b.ink {
+  border: 0;
+  background: linear-gradient(color-mix(in srgb, var(--contrast) 16%, var(--ink)), var(--ink) 70%);
+  box-shadow: 0 1px 2px var(--matter-matte-drop-2);
+}
+.dark[data-code] .b.ink {
+  background: var(--ink);
+}
+
+/* Top row */
+[data-code] header {
+  inset: 18px 20px auto;
+  height: 44px;
+  gap: 12px;
+}
+[data-code] header :is(.project, .actions) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+[data-code] .project > .selector {
+  flex: none;
+  margin-right: 6px;
+}
+[data-code] .brand {
+  gap: 6px;
+  padding: 0 8px;
+  margin-left: -8px;
+  font-size: 15px;
+  font-weight: 500;
+}
+[data-code] .brand span {
+  overflow: hidden;
+  max-width: 260px;
+  text-overflow: ellipsis;
+}
+[data-code] .brand svg {
+  color: var(--secondary);
+}
+[data-code] .actions {
+  flex: none;
+}
+[data-code] .actions .b:is(.ink, .hold, .key) {
+  min-height: 44px;
+  margin: 0;
+  padding: 0 16px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+[data-code] .actions .b.all {
+  color: var(--secondary);
+  padding: 0 10px;
+}
+[data-code] .menu {
+  min-width: 232px;
+  z-index: 15;
+}
+[data-code] .menu.right {
+  right: 0;
+  min-width: 152px;
+}
+[data-code] .menu small {
+  overflow: hidden;
+  max-width: 260px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-code] .menu hr {
+  height: 1px;
+  margin: 6px 10px;
+  border: 0;
+  background: var(--line);
+}
+
+/* Between the panels */
+[data-code] > .grid {
+  display: none;
+}
+[data-code] .code-frame {
+  /* A dark app has no white line around it. */
+  background: linear-gradient(#fff 0 0) center / calc(100% - 2px) calc(100% - 2px) no-repeat;
+  border-radius: 22px;
+  box-shadow: var(--elev);
+}
+[data-code] :is(.code-small, .else-crop) .code-frame {
+  border-radius: 0;
+  box-shadow: none;
+}
+[data-code] .stand {
+  position: absolute;
+  z-index: 4;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+[data-code] .segmented.modes {
+  width: 248px;
+  padding: 4px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--ink) 4%, var(--paper));
+  box-shadow: inset 0 0 0 2px var(--paper), var(--key);
+}
+[data-code] .segmented .thumb {
+  border-radius: 9px;
+  background: var(--matter-matte-chosen-a);
+  box-shadow: var(--key);
+}
+[data-code] .modes .thumb {
+  inset: 4px auto 4px 4px;
+  width: calc((100% - 8px) / var(--count));
+  border-radius: 10px;
+}
+[data-code] .modes .b {
+  min-height: 40px;
+  font-size: 14px;
+}
+[data-code] .scope-bar .b.current {
+  color: var(--ink);
+}
+[data-code] .quiet {
+  position: absolute;
+  z-index: 4;
+  bottom: 26px;
+  display: flex;
+  align-items: center;
+  color: var(--secondary);
+}
+[data-code] .quiet .b {
+  min-width: 32px;
+  min-height: 32px;
+}
+[data-code] .quiet .b[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--hover);
+}
+[data-code] .zoom {
+  left: 20px;
+}
+[data-code] .zoom .percentage {
+  min-width: 48px;
+}
+[data-code] .widths {
+  right: 20px;
+  gap: 2px;
+}
+
+/* The frame around the selected part. Every corner rounds it. */
+[data-code] :is(.selection, .selection-frame) {
+  border-radius: 2px;
+}
+[data-code] .handle {
+  inset: auto;
+  width: 32px;
+  height: 32px;
+}
+[data-code] .handle:is(.nw, .ne) {
+  top: -17px;
+}
+[data-code] .handle:is(.sw, .se) {
+  bottom: -17px;
+}
+[data-code] .handle:is(.nw, .sw) {
+  left: -17px;
+}
+[data-code] .handle:is(.ne, .se) {
+  right: -17px;
+}
+[data-code] .handle:is(.nw, .se) {
+  cursor: nwse-resize;
+}
+[data-code] .handle:is(.ne, .sw) {
+  cursor: nesw-resize;
+}
+[data-code] .handle::after {
+  width: 9px;
+  height: 9px;
+  border-radius: 2.5px;
+  background: #fff;
+}
+[data-code] .gap-handle {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+[data-code] .gap-handle.row {
+  cursor: ew-resize;
+}
+[data-code] .gap-handle.column {
+  cursor: ns-resize;
+}
+[data-code] .gap-handle::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+[data-code] .gap-handle::after {
+  content: "";
+  width: 3px;
+  height: min(16px, 70%);
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 0 0 0 0.5px var(--accent);
+}
+[data-code] .gap-handle.column::after {
+  width: min(16px, 70%);
+  height: 3px;
+}
+
+/* Layers */
+[data-code] .layers-panel {
+  width: 232px;
+  border-radius: 22px;
+}
+[data-code]:not(.mobile) .layers-head {
+  display: none;
+}
+[data-code] .layers-panel {
+  max-height: calc(100% - 152px);
+}
+[data-code]:not(.mobile) .layers-tree {
+  padding: 12px 10px 8px;
+}
+[data-code] .layer-row {
+  border-radius: 10px;
+}
+[data-code] .layer-row:is([aria-selected="true"], .group, .component) > svg {
+  color: inherit;
+}
+[data-code] .layer-row[aria-selected="true"] {
+  background: var(--matter-matte-well);
+  box-shadow: inset 0 0 0 99px color-mix(in srgb, var(--ink) 3%, transparent);
+  font-weight: 450;
+}
+[data-code] .ideas {
+  margin-top: 10px;
+}
+[data-code] .layers-foot {
+  border-top: 0;
+}
+
+/* The panel */
+[data-code].wide .full-rail {
+  max-height: calc(100% - 152px);
+  border-radius: 22px;
+}
+[data-code] .else.beside {
+  max-height: calc(100% - 152px);
+  border-radius: 22px;
+}
+[data-code] .inspector .inshead {
+  align-items: flex-start;
+  gap: 8px;
+  padding: 18px 12px 10px 18px;
+}
+[data-code] .inshead > .selector:first-child {
+  flex: 1;
+  min-width: 0;
+}
+[data-code] .inshead > .selector:first-child > .b {
+  justify-content: flex-start;
+  max-width: 100%;
+  min-height: 28px;
+  margin-left: -8px;
+  padding: 0 8px;
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+[data-code] .inshead .selector > .b > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-code] .inshead > .selector > .b > svg {
+  color: var(--secondary);
+}
+[data-code] .inshead p {
+  overflow: hidden;
+  margin: 2px 0 0;
+  color: var(--secondary);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-code] .inshead .state {
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 6px;
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 400;
+}
+[data-code] .inspectscroll {
+  padding: 0 18px 12px;
+}
+[data-code] .scope-bar {
+  margin-inline: -6px;
+}
+[data-code] .segmented {
+  background: color-mix(in srgb, var(--ink) 6%, var(--paper));
+}
+
+/* Studio's own Layout block. It keeps the inspector's colors, so nothing here restyles what is inside it. */
+.full-rail .editor-shell:has(> .layout-block) {
+  --ed-group: revert-layer;
+  --ed-field: revert-layer;
+  margin: 2px -12px 16px;
+}
+.full-rail .editor-shell[data-editor-theme="light"]:has(> .layout-block) {
+  --ed-group: #f5f5f4;
+  --ed-field: #fff;
+}
+.full-rail .editor-shell[data-editor-theme="dark"]:has(> .layout-block) {
+  --ed-group: #232327;
+  --ed-field: #2a2a2f;
+}
+
+/* Numbers */
+[data-code] .tunes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+  margin: 0 0 20px;
+}
+[data-code] .tunes h3 {
+  margin: 0;
+  align-self: center;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+[data-code] .tunes .each {
+  justify-self: end;
+  min-height: 24px;
+  margin: 0 -8px 0 0;
+  padding: 0 8px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+[data-code] .tunes .each[aria-pressed="true"] {
+  color: var(--ink);
+}
+.tune {
+  --matter-control-md: 24px;
+  --matter-radius-control: 8px;
+  position: relative;
+}
+/* The slider writes its number at the end of its label. Here that number can be typed, in the same place. */
+.tune > div:first-child > div > div:first-child > [aria-hidden] {
+  visibility: hidden;
+}
+.tune > div:first-child > div {
+  gap: 6px;
+}
+.tune > div:first-child span[id] {
+  font-weight: 400;
+}
+.tune .matter-tray {
+  --slab: 22px;
+}
+/* 32 px to grab, 24 px to look at. */
+.tune .matter-tray::before {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+.tune .matter-slab {
+  inset-block: 2px;
+  box-sizing: content-box;
+  margin-left: -1px;
+  padding-right: 2px;
+}
+.tune .value {
+  position: absolute;
+  top: -5px;
+  right: -6px;
+  height: 28px;
+  gap: 1px;
+  padding: 0 6px;
+  background: none;
+}
+.tune .value:is(:hover, :focus-within) {
+  background: var(--faint);
+}
+.tune .value input {
+  width: 4ch;
+  color: var(--secondary);
+}
+.tune .value input:focus {
+  color: var(--ink);
+}
+.tune .value span {
+  width: auto;
+}
+
+/* Words and colors */
+[data-code] .code-words {
+  margin: 0 0 16px;
+}
+[data-code] .paints {
+  display: grid;
+  gap: 4px;
+}
+[data-code] .fillrow {
+  min-height: 36px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+}
+[data-code] .code-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+[data-code] .faint-words {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--faint);
+}
+[data-code] .faint-words p {
+  margin: 0;
+  color: var(--secondary);
+  font-size: 13px;
+}
+[data-code] .faint-words b {
+  color: var(--ink);
+  font-weight: 500;
+}
+[data-code] .faint-words .dot {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--swatch);
+  box-shadow: inset 0 0 0 1px #8885;
+}
+[data-code] .drill {
+  margin-top: 12px;
+}
+[data-code] .drill .b {
+  font-size: 13px;
+  font-weight: 450;
+}
+[data-code].wide .full-rail .under {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px 10px 18px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+[data-code] .under .code-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-code] .under .b {
+  min-height: 32px;
+  padding: 0 8px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+[data-code] .else {
+  margin-top: 14px;
+}
+
+/* Keep says what each value was. */
+[data-code] .dialog {
+  border-radius: 22px;
+}
+[data-code] .diffrow {
+  flex-wrap: wrap;
+}
+[data-code] .diffrow div {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
+  gap: 2px 6px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+[data-code] .diffrow s {
+  text-decoration-color: color-mix(in srgb, currentColor 50%, transparent);
+}
+
+/* Beside a chat */
+[data-code].snug header {
+  inset-inline: 12px;
+}
+[data-code].snug .brand span {
+  max-width: 130px;
+}
+[data-code].snug .actions .b:not(.icon) {
+  min-width: 0;
+  padding: 0 14px;
+  font-size: 14px;
+}
+[data-code].snug .stand .modes .b {
+  padding: 0 7px;
+  font-size: 14px;
+}
+[data-code].snug .zoom {
+  left: 12px;
+}
+[data-code].snug .widths {
+  right: 12px;
+}
+@container studio (min-width: 560px) and (max-height: 750px) {
+  [data-code] header {
+    top: 12px;
+  }
+  [data-code].wide :is(.full-rail, .layers-panel, .else.beside) {
+    max-height: calc(100% - 136px);
+  }
+  [data-code] .stand {
+    bottom: 14px;
+  }
+  [data-code] .quiet {
+    bottom: 20px;
+  }
+}
+
+/* On a phone the same controls come up from the bottom. */
+[data-code].mobile header {
+  inset: max(env(safe-area-inset-top), 8px) 12px auto;
+  gap: 4px;
+}
+[data-code].mobile header :is(.project, .actions) {
+  gap: 0;
+}
+[data-code].mobile .project > .selector {
+  margin: 0;
+}
+[data-code].mobile .brand span {
+  max-width: 26cqw;
+}
+[data-code].mobile .actions .b:not(.icon) {
+  margin-left: 4px;
+}
+[data-code].mobile .mobiletools {
+  inset-inline: 12px;
+}
+[data-code].mobile .modes {
+  width: 204px;
+  padding: 3px;
+}
+[data-code].mobile .modes .thumb {
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 6px) / var(--count));
+}
+[data-code].mobile .modes .b {
+  padding: 0 4px;
+}
+[data-code].mobile .mobiletools .b.key {
+  background: none;
+  box-shadow: none;
+}
+[data-code].mobile .handle {
+  width: 44px;
+  height: 44px;
+}
+[data-code].mobile .handle:is(.nw, .ne) {
+  top: -23px;
+}
+[data-code].mobile .handle:is(.sw, .se) {
+  bottom: -23px;
+}
+[data-code].mobile .handle:is(.nw, .sw) {
+  left: -23px;
+}
+[data-code].mobile .handle:is(.ne, .se) {
+  right: -23px;
+}
+[data-code].mobile .inspector {
+  border-radius: 22px 22px 0 0;
+}
+[data-code].mobile .inspector .inshead {
+  padding: 12px 10px 6px 18px;
+}
+[data-code].mobile .inspectscroll {
+  padding-inline: 18px;
+}
+[data-code].mobile .inshead > .selector:first-child > .b {
+  min-height: 32px;
+}
+[data-code].mobile .inspector .menu {
+  bottom: auto;
+  top: 100%;
+  max-height: 200px;
+}
+[data-code].mobile .under {
+  display: none;
+}
+[data-code].mobile .fillrow {
+  display: flex;
+  min-height: 44px;
+}
+[data-code].mobile .tunes {
+  gap: 18px 20px;
+}
+[data-code].mobile .tune > div:first-child > div {
+  gap: 10px;
+}
+[data-code].mobile .tune .matter-tray::before {
+  inset: -10px 0;
+}
+[data-code].mobile .tune .value {
+  top: -11px;
+  height: 42px;
+}
+[data-code].mobile .tune .value input {
+  width: 3.4ch;
+  font-size: 16px;
+}
+[data-code].mobile .tunes .each {
+  min-height: 44px;
+  margin-block: -10px;
+}
+@media (pointer: coarse) {
+  [data-code].wide .tune .matter-tray::before {
+    inset: -10px 0;
+  }
+  [data-code].wide .tunes {
+    row-gap: 24px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-code] :is(.b, .thumb, .handle::after) {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  [data-code] :is(.b.key, .b.ink, .full-rail, .layers-panel, .segmented, .segmented .thumb, .matter-tray, .matter-slab) {
+    border: 1px solid;
+  }
+}

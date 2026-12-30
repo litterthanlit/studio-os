@@ -292,8 +292,9 @@ export function start(hosted = false, fontFallback = false) {
     const style: Record<string, unknown> = {
       width: Math.abs(e.getBoundingClientRect().width - room) < 1 ? "fill" : "hug",
       height: "hug",
-      ...(flex || grid ? { display: flex ? "flex" : "grid", gap: row === column ? row : `${row} ${column}`, alignItems: c.alignItems === "normal" ? "stretch" : c.alignItems.replace(/^(start|end)$/, "flex-$1"), justifyContent: c.justifyContent === "normal" ? "flex-start" : c.justifyContent.replace(/^(start|end)$/, "flex-$1") } : {}),
+      ...(flex || grid ? { display: flex ? "flex" : "grid", gap: row === column ? row : `${row} ${column}`, alignItems: c.alignItems === "normal" ? "stretch" : c.alignItems.replace(/^(?:flow-)?(start|end)$/, "flex-$1"), justifyContent: c.justifyContent === "normal" ? "flex-start" : c.justifyContent.replace(/^(?:flow-)?(start|end)$/, "flex-$1") } : {}),
       ...(flex ? { flexDirection: c.flexDirection.replace("-reverse", ""), flexWrap: c.flexWrap === "wrap" ? "wrap" : "nowrap" } : {}),
+      ...(parent && /flex$/.test(parent.display) ? { flexGrow: number(c.flexGrow), flexShrink: number(c.flexShrink) } : {}),
       padding: { top: number(c.paddingTop), right: number(c.paddingRight), bottom: number(c.paddingBottom), left: number(c.paddingLeft) },
       fontFamily: c.fontFamily, fontSize: size, fontWeight: number(c.fontWeight), textAlign: c.textAlign.replace("start", "left").replace("end", "right"),
       ...(c.lineHeight === "normal" ? {} : { lineHeight: Math.round((parseFloat(c.lineHeight) / size) * 1000) / 1000 }),
@@ -307,6 +308,37 @@ export function start(hosted = false, fontFallback = false) {
       ...(c.overflow === "hidden" ? { overflow: "hidden" } : {}),
     };
     return style as Style;
+  }
+
+  /** Any color a browser can write, as red, green, blue and how solid it is. */
+  const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  const known = new Map<string, number[]>();
+  function solid(value: string): number[] {
+    const m = known.get(value);
+    if (m || !dot) return m ?? [0, 0, 0, 0];
+    dot.clearRect(0, 0, 1, 1);
+    dot.fillStyle = value;
+    dot.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = dot.getImageData(0, 0, 1, 1).data;
+    if (known.size > 500) known.clear();
+    known.set(value, [r, g, b, a / 255]);
+    return [r, g, b, a / 255];
+  }
+  const over = (top: number[], under: number[]) => under.map((n, i) => n + (top[i] - n) * top[3]);
+  const hex = (it: number[]) => `#${it.slice(0, 3).map((n) => Math.round(n).toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+  /** Its words' color and the one color behind them, as they are seen. A picture or a gradient isn't one color. */
+  function reads(e: HTMLElement): { ink: string; on: string } | undefined {
+    const layers: number[][] = [];
+    for (let at: HTMLElement | null = e; at; at = at.parentElement) {
+      const c = getComputedStyle(at);
+      if (c.backgroundImage !== "none" || +c.opacity < 1 || c.mixBlendMode !== "normal") return;
+      const it = solid(c.backgroundColor);
+      if (it[3]) layers.push(it);
+      if (it[3] === 1) break;
+    }
+    const page = getComputedStyle(document.documentElement).colorScheme === "dark" ? 18 : 255;
+    const on = layers.reduceRight((under, top) => over(top, under), [page, page, page]);
+    return { ink: hex(over(solid(getComputedStyle(e).color), on)), on: hex(on) };
   }
 
   function drives(e: HTMLElement) {
@@ -385,7 +417,7 @@ export function start(hosted = false, fontFallback = false) {
     const copies = every(selected.part);
     const element = copies[Math.min(selected.copy, copies.length - 1)];
     const message: FromPage = element
-      ? { type: "selected", part: selected.part, copy: copies.indexOf(element), boxes: copies.map(boxOf), look: measure(element), text: words(element)?.data.trim() ?? "", drives: drives(element) }
+      ? { type: "selected", part: selected.part, copy: copies.indexOf(element), boxes: copies.map(boxOf), look: measure(element), text: words(element)?.data.trim() ?? "", drives: drives(element), ...(reads(element) ? { reads: reads(element) } : {}) }
       : { type: "gone", part: selected.part };
     const text = JSON.stringify(message);
     if (text !== last) {

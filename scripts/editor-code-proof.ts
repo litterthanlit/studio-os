@@ -62,7 +62,7 @@ async function trip(browser: Browser, code: string, app: ReturnType<typeof copy>
     live.show(Editor.shownIn(doc), false);
     const drew = await live.read(Object.fromEntries(ops.flatMap((o) => (o.op === "style" ? [[o.part, ["padding-top", "font-size", "opacity", "background-color"]]] : []))));
     let kept = await host.keep(doc);
-    let checked: Checked = { lost: [], unseen: [] };
+    let checked: Checked = { lost: [], unseen: [], before: {} };
     if (kept.ok && kept.html) checked = await Editor.checkChange(doc, kept, html!, kept.html, 800);
     if (kept.ok && checked.lost.length) {
       kept = await host.keep(doc, checked.lost);
@@ -155,7 +155,7 @@ async function plain(browser: Browser, code: string) {
   assert.equal(t.drew[id("section.1")]["padding-top"], "32px");
 
   const change = ready(t.kept);
-  assert.deepEqual(t.checked, { lost: [], unseen: [] });
+  assert.deepEqual([t.checked.lost, t.checked.unseen], [[], []]);
   const now = added(change.diff);
   assert.ok(now.includes("padding: 32px;") && now.includes("background: #F4F1EA;") || now.includes("background-color: #F4F1EA;"), change.diff);
   assert.ok(now.some((l) => l.includes("fontSize: 28") && l.includes(`{"Your {basket}"}`)), change.diff);
@@ -202,7 +202,7 @@ async function tailwind(browser: Browser, code: string) {
   ]);
   assert.deepEqual(t.problems, []);
   const change = ready(t.kept);
-  assert.deepEqual(t.checked, { lost: [], unseen: [] });
+  assert.deepEqual([t.checked.lost, t.checked.unseen], [[], []]);
   const now = added(change.diff).join("\n");
   assert.match(now, /<main className="[^"]*\bp-5\b[^"]*">/);
   assert.doesNotMatch(now, /\bp-6\b|md:p-10/);
@@ -258,13 +258,13 @@ async function byHand(browser: Browser) {
   await selected(/Team/);
   await page.getByLabel("Words", { exact: true }).fill("People");
   const size = page.locator("#s-font");
-  const track = (await size.boundingBox())!;
+  const track = (await page.locator(".tune:has(#s-font) .matter-tray").boundingBox())!;
   const y = track.y + track.height / 2;
   await page.mouse.move(track.x + track.width * 0.2, y);
   await page.mouse.down();
   for (let i = 1; i <= 12; i += 1) await page.mouse.move(track.x + track.width * (0.2 + i * 0.03), y);
   await page.mouse.up();
-  const shown = await size.inputValue();
+  const shown = await size.getAttribute("aria-valuenow");
   assert.ok(Number(shown) > 25);
   assert.equal(await value("h1", "font-size"), `${shown}px`);
   assert.equal(await inside().locator("h1").innerText(), "People");

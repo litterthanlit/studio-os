@@ -58,7 +58,7 @@ function project(more: Record<string, string> = {}) {
   return { folder, read, write, changed: () => all.filter((f, i) => read(f) !== was[i]) };
 }
 
-async function open(browser: Browser, html: string, it: ReturnType<typeof project>, file: string, size = { width: 1440, height: 1000 }) {
+async function open(browser: Browser, html: string, it: ReturnType<typeof project>, file: string, size = { width: 1600, height: 1000 }) {
   const server = await serveEditor({ folder: it.folder, file }, () => html);
   const page = await browser.newPage({ viewport: size, deviceScaleFactor: evidence ? 2 : 1 });
   page.setDefaultTimeout(15_000);
@@ -112,13 +112,13 @@ async function everywhere(browser: Browser, html: string) {
   assert.match(await panel.innerText(), /Home never uses it/);
 
   // Other screens follow the hand, and nothing is asked of the server while it moves.
-  const track = (await page.locator("#s-radius").boundingBox())!;
+  const track = (await page.locator(".tune:has(#s-radius) .matter-tray").boundingBox())!;
   const y = track.y + track.height / 2;
   const before = at.asked.length;
   await page.mouse.move(track.x + track.width * 0.17, y);
   await page.mouse.down();
   for (let i = 1; i <= 10; i += 1) await page.mouse.move(track.x + track.width * (0.17 + i * 0.03), y);
-  const moving = `${await page.locator("#s-radius").inputValue()}px`;
+  const moving = `${await page.locator("#s-radius").getAttribute("aria-valuenow")}px`;
   assert.notEqual(moving, "8px");
   for (const title of ["Sign up", "Settings"]) {
     for (let i = 0; i < 40 && (await at.corner(title, "after")) !== moving; i += 1) await page.waitForTimeout(25);
@@ -127,7 +127,7 @@ async function everywhere(browser: Browser, html: string) {
   }
   assert.equal(at.asked.length, before, "A drag builds and sends nothing");
   await page.mouse.up();
-  await page.getByLabel("Radius value", { exact: true }).fill("16");
+  await page.getByLabel("Corners value", { exact: true }).fill("16");
   await page.keyboard.press("Enter");
   await at.place("Settings").getByText("Corners 8 to 16 px. Nothing else moves.").waitFor();
   await panel.getByText("2 places change too.").waitFor();
@@ -173,7 +173,7 @@ async function onlyHere(browser: Browser, html: string) {
   const { page, button } = at;
   await at.pick("Pay $28.00");
   await ready(page);
-  await page.getByLabel("Radius value", { exact: true }).fill("16");
+  await page.getByLabel("Corners value", { exact: true }).fill("16");
   await page.keyboard.press("Enter");
   await at.place("Settings").getByText("Corners 8 to 16 px.", { exact: false }).waitFor();
   // The look already chosen goes along, and it is one step to undo.
@@ -213,7 +213,7 @@ async function oneLeftBehind(browser: Browser, html: string) {
   const at = await open(browser, html, it, "app/checkout/page.jsx");
   await at.pick("Pay $28.00");
   await ready(at.page);
-  await at.page.getByLabel("Radius value", { exact: true }).fill("16");
+  await at.page.getByLabel("Corners value", { exact: true }).fill("16");
   await at.page.keyboard.press("Enter");
   const dialog = await at.review();
   assert.equal(await at.row("Settings").getAttribute("data-state"), "differs");
@@ -236,7 +236,9 @@ async function oneScreen(browser: Browser, html: string) {
   await at.page.waitForTimeout(400);
   const box = (await button.boundingBox())!;
   await at.page.mouse.click(box.x + 60, box.y - 2);
-  await at.page.getByLabel("Gap value", { exact: true }).fill("8");
+  // Studio's own Layout block, with a field for each way.
+  await at.page.getByLabel("Column gap", { exact: true }).fill("8");
+  await at.page.getByLabel("Row gap", { exact: true }).fill("8");
   await at.page.keyboard.press("Enter");
   await at.page.getByText("Nothing. Only Checkout uses this", { exact: false }).waitFor();
   const dialog = await at.review();

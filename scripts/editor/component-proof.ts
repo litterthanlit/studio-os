@@ -291,7 +291,7 @@ async function grouping(browser: Browser) {
     // A layer in the list is the same thing as the part on the page.
     await layer("“Team”").click();
     // There is no room for both panels beside a chat, so the controls take the list's place until it is asked for.
-    await button("Open inspector").click();
+    await button("Open the panel ([)").click();
     await view.getByLabel("Type size value", { exact: true }).waitFor();
     assert.equal(await layer("“Team”").count(), 0);
     await button("Layers (L)").click();

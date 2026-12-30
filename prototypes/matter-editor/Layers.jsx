@@ -1,5 +1,5 @@
 // The layers list, and the groups that tidy it. Nothing here changes the component or its code.
-import { useEffect as effect, useRef as ref, useState as state } from "react";
+import { memo, useEffect as effect, useRef as ref, useState as state } from "react";
 import {
   Check,
   ChevronRight,
@@ -153,7 +153,13 @@ function Request({ text, close }) {
   );
 }
 
-export function Layers({
+/** An edit changes neither the list nor its groups, so nothing here draws again under a drag. */
+const still = (a, b) =>
+  ["parts", "groups", "suggested"].every((k) => a.doc[k] === b.doc[k]) &&
+  a.chosen.join("\n") === b.chosen.join("\n") &&
+  ["held", "naming", "request", "waiting", "canAsk", "inside", "act", "point", "top"].every((k) => a[k] === b[k]);
+
+export const Layers = memo(function Layers({
   doc,
   chosen,
   held,
@@ -164,7 +170,7 @@ export function Layers({
   inside,
   act,
   point,
-  style,
+  top,
 }) {
   const [shut, setShut] = state(
     () => new Set(layersOf(doc).filter((it) => it.kind === "component").map(keyOf)),
@@ -238,7 +244,7 @@ export function Layers({
   };
 
   return (
-    <aside className="layers-panel" aria-label="Layers" style={style}>
+    <aside className="layers-panel" aria-label="Layers" style={{ top }}>
       <div className="layers-head">
         <h2>Layers</h2>
         <B i={PanelLeftClose} label="Hide layers (L)" onClick={act.close} />
@@ -326,4 +332,4 @@ export function Layers({
       </div>
     </aside>
   );
-}
+}, still);

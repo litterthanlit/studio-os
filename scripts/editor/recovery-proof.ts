@@ -294,9 +294,11 @@ async function journey(browser: Browser) {
       await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: next } });
     });
     await button("Retry Keep").click();
+    const steps = await page.evaluate(() => history.length);
     await button("Open it again").click();
     await page.frameLocator(".object iframe").getByText("New copy").waitFor({ timeout: 100_000 });
     await expectSize(title, 39);
+    assert.equal(await page.evaluate(() => history.length), steps, "Reopening must not add a browser Back step");
     await page.getByText("Left out of the sandbox (3)").click();
     assert.deepEqual(await omitted.getByRole("listitem").allTextContents(),
       ["config/secrets.json", "new/service-account.json", "public/renamed.json"]);

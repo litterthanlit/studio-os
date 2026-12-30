@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { Sandbox } from "@vercel/sandbox";
 import { z } from "zod";
 import { newDoc, type Part } from "../../editor/document";
 import { componentsIn } from "../../editor/source/exports";
@@ -7,7 +6,9 @@ import { issues } from "../../editor/source/issues";
 import { readFile as readParts } from "../../editor/source/read";
 import { writePage, type PageParts } from "../../editor/lock";
 import type { Built, Wanted } from "../../editor/workshop";
+import type { InstallStore } from "../../editor/cloud/install";
 import { CloudError, editable } from "../edits";
+import { MissingInstallDrive } from "./editor-install";
 import { validPath } from "./plan";
 import { runIsolated, type Create } from "./sandbox";
 
@@ -17,6 +18,7 @@ export type EditorBuildInput = {
   repo: string;
   commit: string;
   wanted: Wanted;
+  installs?: InstallStore;
   signal?: AbortSignal;
 };
 
@@ -90,11 +92,36 @@ function safePage(page: PageParts) {
   }
 }
 
+const createComponentVM: Create = async options => {
+  const { Drive, DriveAPIError, Sandbox } = await import("@vercel/sandbox");
+  const [mount] = Object.values(options.mounts ?? {});
+  if (mount && "mode" in mount && mount.mode === "read-write") {
+    const maxSize = 1024 ** 3;
+    const drive = await Drive.getOrCreate({ name: mount.drive, maxSize,
+      signal: AbortSignal.any([options.signal, AbortSignal.timeout(5000)]) });
+    if (drive.name !== mount.drive || drive.maxSize !== maxSize) throw new Error();
+  }
+  try {
+    return await Sandbox.create(options);
+  } catch (error) {
+    // A start failure (even a 404) may be unrelated to storage. Only look
+    // up the reserved drive on failure, keeping successful opens to one call.
+    if (mount && "mode" in mount && mount.mode === "snapshot" && !options.signal.aborted) {
+      try {
+        await Drive.get({ name: mount.drive, signal: AbortSignal.any([options.signal, AbortSignal.timeout(2000)]) });
+      } catch (lookup) {
+        if (lookup instanceof DriveAPIError && lookup.response.status === 404) throw new MissingInstallDrive();
+      }
+    }
+    throw error;
+  }
+};
+
 /** A fresh offline VM for each owner-authorized build, including the rebuild at Keep.
  * Access checks, the usage reservation and fetching the pinned bytes precede this step. */
 export async function buildHostedComponent(
   input: EditorBuildInput,
-  create: Create = options => Sandbox.create(options),
+  create: Create = createComponentVM,
 ): Promise<Built> {
   if (process.env.STUDIO_CLOUD_RUNNER !== "vercel")
     throw new CloudError("Private preview is not configured for this environment.", 503);
@@ -115,7 +142,7 @@ export async function buildHostedComponent(
   let built: Built | undefined;
   await runIsolated({ files: input.files, rootPath, signal, route: "/", theme: "light", reducedMotion: true },
     create, undefined, undefined, {
-      component,
+      component, installs: input.installs,
       accept(raw, files) { built = checked({ ...input, rootPath, files }, { file, name }, raw, props); },
     });
   if (!built) throw new CloudError("The app did not return an editable component.", 422);

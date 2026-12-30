@@ -21,7 +21,7 @@ import { verifyWarmRunner } from "./warm";
 
 async function transport(input: RenderInput, fixture: CloudFrame) {
   // No SDK calls. Exercise the same upload/boot/read/stop code with recorded bytes.
-  for (const test of ["ok", "ports", "egress", "exit", "cancel", "credential", "invalid frame"]) {
+  for (const test of ["ok", "ports", "egress", "exit", "cancel", "credential", "invalid frame", "shutdown"]) {
     let stops = 0,
       installs = 0,
       launches = 0;
@@ -75,6 +75,7 @@ async function transport(input: RenderInput, fixture: CloudFrame) {
       },
       async stop() {
         stops++;
+        return { status: test === "shutdown" ? "stopping" : "stopped" };
       },
     };
     const run = runIsolated({ ...input, signal: controller.signal }, async (options) => {
@@ -96,6 +97,9 @@ async function transport(input: RenderInput, fixture: CloudFrame) {
         assert(uploaded.has("tokens/theme.css") && uploaded.has("tokens/brand.css"));
         assert(!uploaded.has("tokens/tools.js") && !uploaded.has("unrelated/data.css"));
       } else assert.equal(launches, 1);
+    } else if (test === "shutdown") {
+      await assert.rejects(run, /Sandbox shutdown unconfirmed/);
+      assert(privateCode, "An ordinary preview still requires confirmed shutdown even after rendering");
     } else {
       await assert.rejects(run, (error: Error) => !error.message.includes("DO_NOT_RETURN"));
       if (test !== "invalid frame") assert.equal(privateCode, false);
@@ -103,7 +107,7 @@ async function transport(input: RenderInput, fixture: CloudFrame) {
     assert.equal(stops, 1);
   }
   console.log(
-    "Sandbox SDK transport fixture passed. Seven simulated outcomes including cancellation and cleanup.",
+    "Sandbox SDK transport fixture passed. Eight simulated outcomes including cancellation and cleanup.",
   );
 }
 

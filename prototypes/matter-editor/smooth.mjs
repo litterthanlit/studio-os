@@ -62,12 +62,13 @@ export function useGlide(target, step) {
   React.useLayoutEffect(() => {
     if (run.step === step && same(run.goal, target)) return;
     const ease = run.step !== step && !reduced();
-    const wasMoving = !!run.frame;
+    // This render drew where it was. Without motion, nothing else would draw where it is now.
+    const behind = run.step !== step || !!run.frame;
     cancelAnimationFrame(run.frame);
     Object.assign(run, { step, goal: target, frame: 0 });
     if (!ease) {
       run.now = target;
-      if (wasMoving) tick();
+      if (behind) tick();
       return;
     }
     const from = run.now;

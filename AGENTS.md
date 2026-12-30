@@ -1,6 +1,6 @@
 # Studio OS
 
-**Turn the app someone is building into an instrument they can play.** A designer should be able to point at something, try three ideas from their coding agent in place, shape one by hand and keep it in code. They should also be able to start by playing, before they know what to ask for.
+**Build software visually. Your app is like an instrument, and Studio is the designer’s best friend.** A designer should be able to point at something, try three ideas from their coding agent in place, shape one by hand and keep it in code. They should also be able to start by playing, before they know what to ask for.
 
 [VISION.md](VISION.md) describes the experience we’re building toward. Keep the current work order here. [README](README.md) explains what someone can use today. [Design](DESIGN.md) covers interaction and appearance. [Regression checks](docs/regression-checks.md) protect existing workflows.
 

@@ -1,6 +1,10 @@
 # Studio OS · The vision
 
-**Discover what you want to build by playing with it. When it feels right, it’s already real.**
+**Build software visually. Your app is like an instrument, and Studio is the designer’s best friend.**
+
+- **Build software visually.** You change the running app by eye and by hand. The version you approve ends up in its code.
+- **Your app is like an instrument.** Touch something and it responds under your hand. Discover what you want to build by playing with it. When it feels right, it’s already real.
+- **Studio is the designer’s best friend.** It works with the agent you already use. It keeps your hand edits safe, remembers why you chose something and stays quiet until you need it.
 
 Studio OS is for designers who build. Sometimes you know exactly what you want to change. Other times you only know that a screen feels crowded, a button feels weightless or a piece of art feels too predictable. You should be able to put your hands on the running software and find out what you mean.
 
@@ -85,7 +89,7 @@ Over time, choices, rejections and hand edits can suggest patterns. Ask before t
 
 ## Finish in code
 
-“Already real” means the design has been running against the project’s code all along. The designer decides what reaches the repository. Show the scope, protect intervening edits and check a fresh run against the approved result. A visual match still leaves behaviour to test.
+“Already real” means the design has been running against the project’s code all along. The designer decides what reaches the repository. Before approval, every edit answers one question, **What else changes?** Round a button on checkout and Studio shows sign-up and settings changing too. Choose “only here” or “everywhere”, approve once and undo once. Show the scope, protect intervening edits and check a fresh run against the approved result. A visual match still leaves behaviour to test.
 
 ## How we’ll know
 

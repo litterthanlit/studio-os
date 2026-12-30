@@ -54,12 +54,14 @@ export function installKey(files: RenderInput["files"], plan: Plan, builder: Bui
 }
 
 export async function editorInstall(files: RenderInput["files"], plan: Plan, builder: BuilderFile[], store?: InstallStore) {
-  const key = installKey(files, plan, builder);
+  // Only an explicit web-server opt-in can reserve storage. Package protection
+  // still runs on ordinary installs, even when a previous generation exists.
+  const key = store && process.env.STUDIO_EDITOR_SAVED_INSTALLS === "1" ? installKey(files, plan, builder) : undefined;
   const roots = plan.workspaces.length ? ["project", ...plan.workspaces.map(dir => "project/" + dir)]
     : ["project" + (plan.prefix ? "/" + plan.prefix.slice(0, -1) : "")];
   if (builder.length) roots.push("studio");
   const script = await readFile(join(base(), "install.mjs"), "utf8");
-  let slot: InstallSlot | null = store ? await optional(() => store.reserve(key)) : null;
+  let slot: InstallSlot | null = store && key ? await optional(() => store.reserve(key)) : null;
   let saved: InstallReceipt | undefined;
   let retire = false;
   if (slot && (!driveName.test(slot.drive) || (slot.ready && !receipt.safeParse(slot.ready).success))) slot = null;

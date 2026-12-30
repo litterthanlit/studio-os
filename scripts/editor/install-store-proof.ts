@@ -141,6 +141,7 @@ test("private installs serialize publication, reject stale writes, expire and fo
 
 test("two simultaneous Vite opens build once each, then reuse until the raw lock changes", async t => {
   process.env.STUDIO_CLOUD_RUNNER = "vercel";
+  process.env.STUDIO_EDITOR_SAVED_INSTALLS = "1";
   process.env.SITE_URL = site;
   await buildEditorRunner(process.cwd());
   // Hold Convex's expiry timers. The two real npm installs and builds still run concurrently.

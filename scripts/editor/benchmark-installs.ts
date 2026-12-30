@@ -41,6 +41,7 @@ function childCpuMs() {
 }
 
 async function measure(browser: Browser, bundle: ReturnType<typeof ownerPage>, name: NextFixture, cache: boolean) {
+  process.env.STUDIO_EDITOR_SAVED_INSTALLS = cache ? "1" : "0";
   const { files, file, size, root } = fixture(name);
   const commit = "a".repeat(40);
   const { auth, project, projectId, ownerId } = await testStore(commit, "test/" + name, root, db);
@@ -48,7 +49,7 @@ async function measure(browser: Browser, bundle: ReturnType<typeof ownerPage>, n
   const drives = mkdtempSync(join(tmpdir(), "studio-drives-"));
   const services: WorkshopServices = {
     store: cloudStore(auth as never, project), origin, role: "owner", source: async () => files, head: async () => commit,
-    installs: cache ? pin => installStore(auth as never, project, ownerId, pin) : undefined,
+    installs: pin => installStore(auth as never, project, ownerId, pin),
     build(input) {
       const start = childCpuMs();
       return testBuild(input, [root, "packages/content", "packages/labels"], /private-value|apps\/other/, {
@@ -88,7 +89,10 @@ async function measure(browser: Browser, bundle: ReturnType<typeof ownerPage>, n
       return { openMs, ...build };
     };
     const first = await open(false);
-    if (!cache) return { control: first };
+    if (!cache) {
+      assert(!first.saveMs && !first.archiveBytes);
+      return { control: first };
+    }
     assert(first.saveMs && first.archiveBytes, JSON.stringify(first));
     await page.reload();
     const reloadMs = await visible() - await page.evaluate(() => performance.timeOrigin);

@@ -17,6 +17,7 @@ import { fixture } from "./benchmark-fixtures";
 import { testBuild, type BuildTimes } from "./test-build";
 
 process.env.STUDIO_CLOUD_RUNNER = "vercel";
+process.env.STUDIO_EDITOR_SAVED_INSTALLS = "1";
 const tools = "/vercel/sandbox/studio";
 const drive = "studio-deps-" + "0".repeat(32);
 const lock = "package-lock.json";
@@ -25,6 +26,49 @@ const commit = "a".repeat(40);
 const { zstdDecompressSync } = zlib as typeof zlib & {
   zstdDecompressSync(data: Buffer, options: { maxOutputLength: number }): Buffer;
 };
+
+test("saved installs require STUDIO_EDITOR_SAVED_INSTALLS=1 even when a Drive already exists", async t => {
+  await buildEditorRunner(process.cwd());
+  const { files, file } = fixture("vite");
+  const drives = mkdtempSync(join(tmpdir(), "studio-opt-in-"));
+  t.after(() => {
+    process.env.STUDIO_EDITOR_SAVED_INSTALLS = "1";
+    rmSync(drives, { recursive: true, force: true });
+  });
+  let reservations = 0, finishes = 0, ready: InstallReceipt | undefined;
+  const installs: InstallStore = {
+    async reserve() { reservations++; return { drive, ready }; },
+    async finish(_, receipt) { finishes++; ready = receipt; },
+  };
+  const open = async () => {
+    let stats!: BuildTimes;
+    const page = await testBuild({ files, rootPath: "", repo: "test/shop", commit, wanted: { file }, installs },
+      [], /private-value/, { framework: "vite", drives, measure: times => { stats = times; } });
+    assert.match(page.html, /Spring sencha/);
+    return stats;
+  };
+  const ordinary = async () => {
+    const before = [reservations, finishes];
+    const build = await open();
+    assert(build.appMs > 0 && !build.hit && !build.saveMs && !build.restoreMs);
+    assert.deepEqual([reservations, finishes], before);
+  };
+  delete process.env.STUDIO_EDITOR_SAVED_INSTALLS;
+  await ordinary();
+  assert.deepEqual(readdirSync(drives), []);
+
+  process.env.STUDIO_EDITOR_SAVED_INSTALLS = "1";
+  const first = await open();
+  assert(first.appMs > 0 && first.saveMs > 0 && ready);
+  assert.deepEqual(readdirSync(drives), [drive]);
+  assert((await open()).hit);
+  assert.deepEqual([reservations, finishes], [2, 1]);
+
+  for (const value of ["0", "true"]) {
+    process.env.STUDIO_EDITOR_SAVED_INSTALLS = value;
+    await ordinary();
+  }
+});
 
 test("the full lock, chosen tree, builder and install settings must match", async () => {
   const { files, file } = fixture("fresh-next");

@@ -1,6 +1,12 @@
 # Private package installs for the cloud editor
 
-The owner still reviews the install plan and starts a fresh, nonpersistent sandbox. A new component build, rebuild or Keep can reuse the project's installed dependencies. Reopening an unchanged saved page continues to skip the sandbox entirely.
+The owner still reviews the install plan and starts a fresh, nonpersistent sandbox. Reopening an unchanged saved page continues to skip the sandbox entirely.
+
+## Enabling saved installs
+
+Saved package installs are **off by default**. To enable them, set `STUDIO_EDITOR_SAVED_INSTALLS=1` on the Studio web server that handles `/api/cloud/editor`. Only the exact value `1` enables reuse for component builds, rebuilds and Keep. The existing [storage and cleanup requirements](#expiry-and-deletion) still apply.
+
+Unset the variable or set it to `0` to turn reuse off. Each new build runs the ordinary `npm ci` with install scripts disabled and package protection intact. The editor skips storage reservations and never creates or mounts a Vercel Drive, even if a saved install exists. Existing installs still expire on schedule and are retired when the project is deleted.
 
 ## Opening the editor
 

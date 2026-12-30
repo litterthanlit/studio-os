@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { Sandbox } from "@vercel/sandbox";
 import { z } from "zod";
 import { newDoc, type Part } from "../../editor/document";
 import { componentsIn } from "../../editor/source/exports";
@@ -7,6 +6,7 @@ import { issues } from "../../editor/source/issues";
 import { readFile as readParts } from "../../editor/source/read";
 import { writePage, type PageParts } from "../../editor/lock";
 import type { Built, Wanted } from "../../editor/workshop";
+import type { InstallStore } from "../../editor/cloud/install";
 import { CloudError, editable } from "../edits";
 import { validPath } from "./plan";
 import { runIsolated, type Create } from "./sandbox";
@@ -17,6 +17,7 @@ export type EditorBuildInput = {
   repo: string;
   commit: string;
   wanted: Wanted;
+  installs?: InstallStore;
   signal?: AbortSignal;
 };
 
@@ -90,11 +91,24 @@ function safePage(page: PageParts) {
   }
 }
 
+const createComponentVM: Create = async options => {
+  const { Drive, Sandbox } = await import("@vercel/sandbox");
+  for (const mount of Object.values(options.mounts ?? {})) {
+    if ("mode" in mount && mount.mode === "read-write") {
+      const maxSize = 1024 ** 3;
+      const drive = await Drive.getOrCreate({ name: mount.drive, maxSize,
+        signal: AbortSignal.any([options.signal, AbortSignal.timeout(5000)]) });
+      if (drive.name !== mount.drive || drive.maxSize !== maxSize) throw new Error();
+    }
+  }
+  return Sandbox.create(options);
+};
+
 /** A fresh offline VM for each owner-authorized build, including the rebuild at Keep.
  * Access checks, the usage reservation and fetching the pinned bytes precede this step. */
 export async function buildHostedComponent(
   input: EditorBuildInput,
-  create: Create = options => Sandbox.create(options),
+  create: Create = createComponentVM,
 ): Promise<Built> {
   if (process.env.STUDIO_CLOUD_RUNNER !== "vercel")
     throw new CloudError("Private preview is not configured for this environment.", 503);
@@ -115,7 +129,7 @@ export async function buildHostedComponent(
   let built: Built | undefined;
   await runIsolated({ files: input.files, rootPath, signal, route: "/", theme: "light", reducedMotion: true },
     create, undefined, undefined, {
-      component,
+      component, installs: input.installs,
       accept(raw, files) { built = checked({ ...input, rootPath, files }, { file, name }, raw, props); },
     });
   if (!built) throw new CloudError("The app did not return an editable component.", 422);

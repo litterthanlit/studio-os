@@ -18,7 +18,7 @@ As built, light and dark, with sample content:
 
 The first picture is the sketch. The built editor differs in a few places:
 
-- The gap between parts can be pulled on the component itself. The Layout block shows the same number.
+- The gap between parts can be pulled on the component itself. The Layout block shows the same number. Only the gap in the direction of the pull changes, and the edge of the space stays under the pointer.
 - The name at the top left opens a menu with captures, versions and help. The hover, pressed and focus looks are in a menu beside the part's name.
 - On the hosted page, **Back to project** and **Components** are two icons before that name.
 - [What else changes?](chat-editor.md#what-else-changes) stands beside the panel from 1280px, or 1520px with the layers open. Below that it follows the controls.
@@ -31,7 +31,7 @@ The first picture is the sketch. The built editor differs in a few places:
 3. **Let people type every number.** A typed value stays after Tab. Arrow keys move the slider.
 4. **Use one accent for selection.** Studio's accent marks the selected part, the chosen idea and the Layout block. The main button is black, or white on dark panels.
 5. **Show the change before keeping it.** Keep lists each old and new value. Original compares without losing edits. Undo all returns to the starting values.
-6. **Say when text is hard to read.** Show the contrast ratio with words, never color alone. Small text needs 4.5:1. Offer a fix and leave the choice to the person.
+6. **Say when text is hard to read.** Show the contrast ratio with words, never color alone. Small text needs 4.5:1. Offer a fix and leave the choice to the person. Say nothing when a picture or another painted layer sits behind the words.
 
 ## Sizes
 

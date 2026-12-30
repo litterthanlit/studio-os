@@ -202,7 +202,7 @@ The local Studio builds at `d33a261e` and after the changes used the same depend
 
 The initial owner JavaScript is 56% smaller gzipped. Opening **All properties** loads the deferred inspector. Reproduce the measurement with `npm run build` and then run the following command at the repository root.
 
-The [new look](editor-look.md) was measured the same way on 30 December 2026, against `2c5d7120`. The initial owner JavaScript grew from 179,766 to 189,442 bytes gzipped. The slider and the Layout block, with the motion code they share, load after that, while the component opens. One run of `npm run benchmark:editor -- --runs 1` for each build gave these drags:
+The [new look](editor-look.md) was measured the same way on 30 December 2026, against `2c5d7120`. The initial owner JavaScript grew from 179,766 to 189,442 bytes gzipped. The slider and the Layout block, with the motion code they share, load after that, while the component opens. Once a component is open, everything the page has loaded grew from 153,336 to 269,995 bytes gzipped in the benchmark. That figure counts HTML, CSS and JavaScript. About 22 KB of it is site CSS that the benchmark page left out before and now includes, so the real growth is about 95 KB. One run of `npm run benchmark:editor -- --runs 1` for each build gave these drags:
 
 | Fixture | Before fps | After fps | Before p95 ms | After p95 ms |
 | --- | ---: | ---: | ---: | ---: |
@@ -210,6 +210,8 @@ The [new look](editor-look.md) was measured the same way on 30 December 2026, ag
 | Fresh Next.js | 59.5 | 59.4 | 17.2 | 17.1 |
 | Common Next.js | 59.5 | 59.6 | 17.1 | 17.2 |
 | Large (806 parts) | 59.7 | 59.9 | 19.1 | 18.4 |
+
+A second set of single runs, on a machine about three times slower, stayed at 59 fps for the three small fixtures. The large one fell to between 41 and 46 fps with the new look and between 37 and 54 before it, so a component of that size has little room to spare.
 
 The new handle stops short of each end of the track, so the benchmark now drags across the middle of it. At the ends the value rests, which would count as lost frames.
 

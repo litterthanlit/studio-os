@@ -374,9 +374,14 @@ async function controls(browser: Browser) {
     await page.mouse.down();
     await page.mouse.move(at.x + at.width / 2 + 12, at.y + at.height / 2, { steps: 4 });
     await page.mouse.up();
-    const wide = await css(ROW, "column-gap");
+    // The last move can still be on its way to the page and the field.
+    let wide = close, said = "";
+    for (let i = 0; i < 40 && !(parseFloat(wide) > parseFloat(close) + 8 && said === String(parseFloat(wide))); i += 1) {
+      await page.waitForTimeout(25);
+      [wide, said] = [await css(ROW, "column-gap"), await page.getByLabel("Column gap", { exact: true }).inputValue()];
+    }
     assert.ok(parseFloat(wide) > parseFloat(close) + 8, `${close} to ${wide}`);
-    assert.equal(await page.getByLabel("Column gap", { exact: true }).inputValue(), String(parseFloat(wide)));
+    assert.equal(said, String(parseFloat(wide)));
 
     // Keep lists the old and the new value.
     await page.getByRole("button", { name: "Keep", exact: true }).click();
@@ -395,6 +400,160 @@ async function controls(browser: Browser) {
     assert.deepEqual(problems, []);
     await page.close();
   }
+  await server.close();
+}
+
+const SPACES = `export function Team() {
+  return (
+    <main className="w-full bg-white p-6 text-sm">
+      <section className="relative h-20 overflow-hidden">
+        <div className="absolute inset-0 bg-gray-900" />
+        <h2 className="relative text-white">Over a layer</h2>
+      </section>
+      <section className="relative h-20 overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 bg-gray-900" />
+        <h2 className="relative text-white">Over a click-through layer</h2>
+      </section>
+      <section className="relative h-20 before:absolute before:inset-0 before:bg-gray-900">
+        <h2 className="relative text-white">Over a drawn layer</h2>
+      </section>
+      <section className="relative h-20">
+        <div className="absolute inset-0 bg-gray-900 opacity-0" />
+        <h2 className="relative text-gray-200">On the page itself</h2>
+      </section>
+      <div id="two" className="flex flex-wrap gap-x-6 gap-y-2"><b>One</b><b>Two</b><b>Three</b></div>
+      <div id="stack" className="flex flex-col gap-x-2 gap-y-6"><b>Four</b><b>Five</b></div>
+      <div id="end" className="flex justify-end gap-6"><b>Six</b><b>Seven</b></div>
+      <div id="middle" className="flex justify-center gap-6"><b>Eight</b><b>Nine</b></div>
+      <div id="back" className="flex flex-row-reverse gap-6"><b>Ten</b><b>Eleven</b></div>
+      <div id="share" className="flex gap-[5%]"><b>Twelve</b><b>Thirteen</b></div>
+      <div id="open" className="flex flex-col gap-y-[10%]"><b>Fourteen</b><b>Fifteen</b></div>
+    </main>
+  );
+}
+`;
+/** The spaces between parts, and what is behind words, on layouts a screen really has. */
+async function spaces(browser: Browser) {
+  const app = copy("tailwind");
+  writeFileSync(path.join(app.folder, "src/Team.tsx"), SPACES);
+  const html = await editorPage({ entry: "code.jsx", title: "Team", connect: "'self'" });
+  const server = await serveEditor({ folder: app.folder, file: "src/Team.tsx", root: app.app }, () => html);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  page.setDefaultTimeout(10_000);
+  const problems: string[] = [];
+  page.on("pageerror", (e) => problems.push(e.message));
+  await page.goto(server.url);
+  await page.locator(".code-hit").waitFor();
+  const gaps = (selector: string) => page.frames()[1].locator(selector).evaluate((e) => [getComputedStyle(e).rowGap, getComputedStyle(e).columnGap].map((it) => (it.endsWith("%") ? it : parseFloat(it))));
+  const until = async (what: string, now: () => Promise<unknown>, want: unknown) => {
+    for (let i = 0; i < 80 && JSON.stringify(await now()) !== JSON.stringify(want); i += 1) await page.waitForTimeout(25);
+    assert.deepEqual(await now(), want, what);
+  };
+  const chosen = () => page.locator(".inshead").innerText();
+  const pick = async (words: string) => {
+    if (!(await page.getByRole("tree").isVisible())) await page.getByRole("button", { name: "Layers", exact: true }).click();
+    await page.getByRole("treeitem", { name: `“${words}”`, exact: true }).click();
+    await until("picked", () => page.getByRole("textbox", { name: "Words", exact: true }).inputValue(), words);
+  };
+  /** The part that holds these words. */
+  const around = async (words: string) => {
+    await pick(words);
+    await page.keyboard.press("Escape");
+    await page.locator(".gap-handle").first().waitFor();
+  };
+
+  // What is behind the words has to be known before anyone can say they are hard to read.
+  const faint = page.getByText("Hard to read.");
+  await pick("On the page itself");
+  await faint.waitFor();
+  for (const words of ["Over a layer", "Over a click-through layer", "Over a drawn layer"]) {
+    await pick(words);
+    await until(`${words} says nothing`, () => faint.count(), 0);
+    await page.waitForTimeout(300);
+    assert.equal(await faint.count(), 0, words);
+  }
+
+  // Only the gap that is pulled changes, and the edge that was taken hold of stays under the pointer.
+  for (const [id, words, by, want, edge] of [
+    ["#two", "One", [20, 0], [8, 44], "right"],
+    ["#stack", "Four", [0, 20], [44, 8], "bottom"],
+    ["#end", "Six", [-20, 0], [24, 44], "left"],
+    ["#middle", "Eight", [20, 0], [24, 64], "right"],
+    ["#back", "Ten", [-20, 0], [24, 44], "left"],
+  ] as const) {
+    await around(words);
+    const handle = page.locator(".gap-handle").first();
+    const at = (await handle.boundingBox())!;
+    const zoom = at[edge === "bottom" ? "height" : "width"] / 24;
+    const edgeOf = (b: typeof at) => ({ left: b.x, right: b.x + b.width, bottom: b.y + b.height })[edge];
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width / 2 + by[0] * zoom, at.y + at.height / 2 + by[1] * zoom, { steps: 4 });
+    await until(`${id} while pulled`, () => gaps(id), want);
+    const pulled = `Gap ${id === "#stack" ? want[0] : want[1]}`;
+    await until(`${id} says the gap that is pulled`, () => page.locator(".measurement").innerText(), pulled);
+    await until(`${id} follows the pointer`, async () => Math.abs(edgeOf((await handle.boundingBox())!) - edgeOf(at) - (by[0] + by[1]) * zoom) < 1.5, true);
+    await page.mouse.up();
+    await until(`${id} stays`, () => gaps(id), want);
+  }
+
+  // Closing a gap doesn't let go of it.
+  await around("One");
+  const closing = (await page.locator(".gap-handle").first().boundingBox())!;
+  await page.mouse.move(closing.x + closing.width / 2, closing.y + closing.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(closing.x - 200, closing.y + closing.height / 2, { steps: 4 });
+  await until("closed", () => gaps("#two"), [8, 0]);
+  await page.mouse.move(closing.x + closing.width / 2, closing.y + closing.height / 2, { steps: 4 });
+  await until("opened again", () => gaps("#two"), [8, 44]);
+  await page.mouse.up();
+  await page.locator(".measurement").waitFor({ state: "detached" });
+
+  // A share of the width is pulled from the pixels it comes to.
+  assert.deepEqual(await gaps("#share"), ["5%", "5%"]);
+  await around("Twelve");
+  const share = (await page.locator(".gap-handle").first().boundingBox())!;
+  const real = await page.frames()[1].locator("#share").evaluate((e) => e.children[1].getBoundingClientRect().left - e.children[0].getBoundingClientRect().right);
+  await page.mouse.move(share.x + share.width / 2, share.y + share.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(share.x + share.width / 2 + (10 * share.width) / real, share.y + share.height / 2, { steps: 4 });
+  await until("pulled from where it was", async () => Math.abs(Number((await gaps("#share"))[1]) - real - 10) <= 1, true);
+  await page.mouse.up();
+
+  await around("Twelve");
+  assert.equal(await page.getByLabel("Column gap", { exact: true }).inputValue(), String((await gaps("#share"))[1]));
+  // A share of a height that follows its content is no space at all.
+  await pick("Fourteen");
+  await page.keyboard.press("Escape");
+  await until("no space", () => page.getByLabel("Row gap", { exact: true }).inputValue(), "0");
+
+  // Escape in a gap field takes back what was typed, and nothing else.
+  await page.getByRole("button", { name: "Undo all" }).click();
+  await until("as the code has it", () => gaps("#end"), [24, 24]);
+  const undo = page.getByRole("button", { name: "Undo (⌘Z)" });
+  await undo.click();
+  await until("and back", () => gaps("#end"), [24, 44]);
+  await around("Six");
+  const part = await chosen();
+  for (const all of [false, true]) {
+    if (all) {
+      await page.getByRole("button", { name: "All properties" }).click();
+      await page.getByRole("button", { name: "Main controls" }).waitFor();
+    }
+    const field = page.getByLabel("Column gap", { exact: true });
+    await field.fill("70");
+    await until("typed", async () => (await gaps("#end"))[1], 70);
+    await field.press("Escape");
+    await until("taken back", () => gaps("#end"), [24, 44]);
+    await until("the field too", () => field.inputValue(), "44");
+    assert.equal(await chosen(), part, "the part stays selected");
+  }
+  await page.getByRole("button", { name: "Main controls" }).click();
+  // Neither Escape left a step behind, so the first undo is the pull before them.
+  await undo.click();
+  await until("the step before typing", async () => (await gaps("#share"))[0], "5%");
+  assert.deepEqual(problems, []);
+  await page.close();
   await server.close();
 }
 
@@ -418,9 +577,10 @@ async function main() {
     await tailwind(browser, code);
     console.log("ok Tailwind classes, component uses and states");
     reads();
-    await Promise.all([byHand(browser), controls(browser)]);
+    await Promise.all([byHand(browser), controls(browser), spaces(browser)]);
     console.log("ok the editor, from a click to the file");
     console.log("ok the controls, typed, by keyboard, on the canvas and on a phone");
+    console.log("ok the spaces between parts follow the pointer, and nothing is said about words over another layer");
   } finally {
     await browser?.close();
     for (const at of temporary) rmSync(at, { recursive: true, force: true });

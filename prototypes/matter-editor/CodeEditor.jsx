@@ -45,6 +45,7 @@ import {
   linesOf,
   same,
 } from "../../lib/editor/document";
+import { formatGap, parseGap } from "../../lib/canvas/alignment-grid";
 import { nameOf } from "../../lib/editor/differences";
 import * as grouping from "../../lib/editor/groups";
 import { openFrame, shownIn, SILENT } from "../../lib/editor/frame";
@@ -285,6 +286,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   const frameRef = ref(null);
   const timer = ref(null);
   const drag = ref(null);
+  const spaces = ref(null);
   const asking = ref(false);
   // While other code is opening, the page on screen names parts the document may not have.
   const opening = ref(false);
@@ -391,6 +393,21 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     setGesture(null);
     host.preview?.();
     save(current.current);
+  };
+  /** All properties saves as it goes. This is what the part and the history were before a field was typed in. */
+  const typedOver = ref(null);
+  const beforeTyping = () => {
+    typedOver.current = { doc: current.current, part: spot.part, past: [...past.current], future: [...future.current] };
+  };
+  const untype = () => {
+    const was = typedOver.current;
+    if (!was || was.doc === current.current || was.part !== spot?.part) return;
+    const { [was.part]: _, ...others } = activeOf(current.current).edits;
+    const mine = activeOf(was.doc).edits[was.part];
+    const next = withActive(current.current, mine ? { ...others, [was.part]: mine } : others);
+    // Someone else's change in the meantime stays, and so does its step.
+    if (same(activeOf(next).edits, activeOf(was.doc).edits)) [past.current, future.current] = [was.past, was.future];
+    put(next, "quiet");
   };
   const change = (ops, how = "add") => {
     const { doc: next, refused } = applyOps(current.current, ops);
@@ -978,6 +995,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     down: (e) => {
       const k = e.key.toLowerCase();
       if (k === "escape") {
+        // In Studio's own fields it only takes back what was typed.
+        if (e.target.closest?.(".editor-inspector") && e.target.matches("input,textarea,select")) return;
         if (modal) return show("");
         if (popup) return pop(null);
         if (!edit) return choose("edit");
@@ -1063,6 +1082,9 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   effect(() => void fetchPanel(), []);
 
   const look = seen && { ...seen.look, ...mine?.style, padding: { ...seen.look.padding, ...mine?.style.padding } };
+  // The space between parts side by side is the column gap, and between parts in a column the row gap.
+  const sideways = look?.flexDirection === "row";
+  const between = sideways ? "column" : "row";
   const words = part?.words && (seen?.text || mine?.text !== undefined);
   const holds = !words && !!spot && (!!look?.display || !childless);
   const uneven = !!look && (look.padding.left !== look.padding.right || look.padding.top !== look.padding.bottom);
@@ -1298,28 +1320,36 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
                 (box, i) => i !== seen.copy && <div key={i} className="code-copy" style={place(box, 2)} />,
               )}
               <div ref={frameRef} aria-hidden="true" className="selection-frame" style={place(seen.boxes[seen.copy], 4)} />
-              {spacesOf(stack.flatMap((id) => places[id] ?? NONE), seen.boxes[seen.copy], look.flexDirection).map((box, i) => (
-                <div
-                  key={i}
-                  className={"gap-handle " + look.flexDirection}
-                  title="Drag to change the gap"
-                  style={place(box)}
-                  onPointerDown={(e) => {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                    drag.current = { at: look.flexDirection === "row" ? e.clientX : e.clientY, from: parseFloat(look.gap) || 0 };
-                    setRounding("gap");
-                  }}
-                  onPointerMove={(e) => {
-                    if (!drag.current) return;
-                    const moved = ((look.flexDirection === "row" ? e.clientX : e.clientY) - drag.current.at) / G.factor;
-                    adjust({ gap: clamp(Math.round(drag.current.from + moved), 0, 400) });
-                  }}
-                  onLostPointerCapture={() => {
-                    drag.current = null;
-                    finish();
-                  }}
-                />
-              ))}
+              {/* This holds the pointer, because a handle goes away when its space closes or its part wraps. */}
+              <div
+                ref={spaces}
+                className={"gap-handles " + look.flexDirection}
+                onPointerMove={(e) => {
+                  if (!drag.current) return;
+                  const { at, from, pull } = drag.current;
+                  const moved = ((sideways ? e.clientX : e.clientY) - at) / G.factor;
+                  const next = clamp(Math.round(from[between] + moved * pull), 0, 400);
+                  adjust({ gap: formatGap({ ...from, [between]: next }) });
+                }}
+                onLostPointerCapture={() => {
+                  drag.current = null;
+                  finish();
+                }}
+              >
+                {spacesOf(stack.flatMap((id) => places[id] ?? NONE), seen.boxes[seen.copy], look, rounding === "gap").map(({ box, pull }, i) => (
+                  <div
+                    key={i}
+                    className={"gap-handle " + look.flexDirection}
+                    title="Drag to change the gap"
+                    style={place(box)}
+                    onPointerDown={(e) => {
+                      spaces.current.setPointerCapture(e.pointerId);
+                      drag.current = { at: sideways ? e.clientX : e.clientY, from: parseGap(look.gap), pull };
+                      setRounding("gap");
+                    }}
+                  />
+                ))}
+              </div>
               <div className="selection" style={place(seen.boxes[seen.copy], 4)}>
                 {CORNERS.map(([corner, words, way]) => (
                   <button
@@ -1345,7 +1375,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
                     }}
                   />
                 ))}
-                {rounding && <span className="measurement">{rounding === "gap" ? "Gap " + (parseFloat(look.gap) || 0) : "Corner " + look.borderRadius}</span>}
+                {rounding && <span className="measurement">{rounding === "gap" ? "Gap " + parseGap(look.gap)[between] : "Corner " + look.borderRadius}</span>}
               </div>
             </>
           )}
@@ -1437,6 +1467,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
                     scrubbing.current = on;
                     if (!on) finish();
                   }}
+                  onTyping={beforeTyping}
+                  onCancel={untype}
                   dark={dark}
                   forced={forced}
                   force={force}
@@ -1458,7 +1490,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
                   </p>
                 )}
                 {panel && holds && (
-                  <panel.LayoutBlock key={spot.part} part={spot.part} look={look} dark={dark} finish={finish}
+                  <panel.LayoutBlock key={spot.part} part={spot.part} look={look} dark={dark} finish={finish} cancel={cancel}
                     write={(set, typing) => change({ op: "style", part: spot.part, set }, typing ? "drag" : "add")} />
                 )}
                 {panelFailed && <B className="full soft" i={RotateCcw} onClick={fetchPanel}>Load the controls again</B>}
@@ -1729,18 +1761,35 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   );
 }
 
-/** The empty space between each part of a stack and the next one, on one line. */
-function spacesOf(boxes, around, way) {
-  const [at, size, across, tall] = way === "row" ? ["x", "w", "y", "h"] : ["y", "h", "x", "w"];
+/** The empty space between each part of a stack and the next one, and how much its gap changes for each
+ *  pixel it is pulled, so that an edge of the space stays under the pointer. */
+function spacesOf(boxes, around, { flexDirection, justifyContent }, pulling) {
+  const [at, size, across, tall] = flexDirection === "row" ? ["x", "w", "y", "h"] : ["y", "h", "x", "w"];
   const inside = boxes
-    .filter((b) => b.x >= around.x - 1 && b.y >= around.y - 1 && b.x + b.w <= around.x + around.w + 1 && b.y + b.h <= around.y + around.h + 1)
-    .sort((a, b) => a[at] - b[at]);
-  return inside.slice(1, 13).flatMap((b, i) => {
-    const a = inside[i];
-    const [from, to] = [Math.max(a[across], b[across]), Math.min(a[across] + a[tall], b[across] + b[tall])];
-    const room = b[at] - a[at] - a[size];
-    return room >= 4 && to > from ? [{ [at]: a[at] + a[size], [size]: room, [across]: from, [tall]: to - from }] : [];
-  });
+    .filter((b) => b.x >= around.x - 1 && b.y >= around.y - 1 && b.x + b.w <= around.x + around.w + 1 && b.y + b.h <= around.y + around.h + 1);
+  // Parts that wrap start a new line, and each line is pushed from its own end.
+  const lines = [];
+  let end = -Infinity;
+  for (const b of [...inside].sort((a, b) => a[across] - b[across])) {
+    if (b[across] >= end) lines.push([]);
+    lines.at(-1).push(b);
+    end = Math.max(end, b[across] + b[tall]);
+  }
+  return lines.flatMap((line) => {
+    line.sort((a, b) => a[at] - b[at]);
+    const count = line.length - 1;
+    // A reversed or right-to-left stack grows the other way.
+    const backwards = inside.indexOf(line[0]) > inside.indexOf(line[count]);
+    const still = justifyContent === "center" ? count / 2 : (justifyContent === "flex-end") !== backwards ? count : 0;
+    return line.slice(1).flatMap((b, i) => {
+      const a = line[i];
+      const [from, to] = [Math.max(a[across], b[across]), Math.min(a[across] + a[tall], b[across] + b[tall])];
+      const room = Math.max(0, b[at] - a[at] - a[size]);
+      if (to <= from || (room < 4 && !pulling)) return [];
+      const [near, far] = [i - still, i + 1 - still];
+      return [{ box: { [at]: a[at] + a[size], [size]: room, [across]: from, [tall]: to - from }, pull: 1 / (far >= -near ? far : near) }];
+    });
+  }).slice(0, 12);
 }
 
 /** What kind of thing the selected part is, in a few words. */

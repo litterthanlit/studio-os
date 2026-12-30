@@ -233,6 +233,8 @@
   box-shadow: 0 0 0 1px var(--line), 0 8px 24px -8px rgb(0 0 0 / 10%);
 }
 .frame .nav > [role=status] { padding-block: 8px; }
+/* On a phone the tools have a row of their own under the top row, so a notice hangs under both. */
+.editor:has(.frame :global(.mobiletools)) .frame .nav > [role] { top: 116px; }
 .frame .nav .notice a { width: auto; color: var(--accent); }
 .values { border: 0; margin: 24px 0 0; padding: 0; min-width: 0; }
 .values legend { padding: 0; font-weight: 550; }
@@ -258,7 +260,7 @@
 @media (min-width: 600px) {
   .stage { padding: 36px 32px; }
   .box, .status { padding: 28px; }
-  .editor .nav { padding: 0 20px; justify-content: start; gap: 20px; }
+  .editor > .nav { padding: 0 20px; justify-content: start; gap: 20px; }
   .box input, .box select, .box textarea { font-size: 14px; }
   .box .row { padding-inline: 12px; }
   .list { margin-inline: -16px; }

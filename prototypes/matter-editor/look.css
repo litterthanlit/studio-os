@@ -234,10 +234,10 @@ main[data-code] {
   touch-action: none;
   background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
-[data-code] .gap-handle.row {
+[data-code] :is(.gap-handles, .gap-handle).row {
   cursor: ew-resize;
 }
-[data-code] .gap-handle.column {
+[data-code] :is(.gap-handles, .gap-handle).column {
   cursor: ns-resize;
 }
 [data-code] .gap-handle::before {

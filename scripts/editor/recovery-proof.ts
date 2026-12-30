@@ -224,6 +224,14 @@ async function journey(browser: Browser) {
     assert.equal(new URL(page.url()).searchParams.get("designId"), design);
     assert.equal(await page.getByRole("alert").count(), 1, "Sign-in replaces the offline failure");
     await expectSize(title, 35);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator(".mobiletools").waitFor();
+    const [notice, tools] = [(await page.getByRole("alert").boundingBox())!, (await page.locator(".mobiletools").boundingBox())!];
+    assert(notice.y >= tools.y + tools.height, "On a phone the notice clears the tools");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator(".mobiletools").waitFor({ state: "detached" });
+    const [back, list] = [(await page.locator("nav a").first().boundingBox())!, (await page.locator("nav a").nth(1).boundingBox())!];
+    assert.equal(list.x, back.x + back.width, "The two ways out sit together");
 
     // No Enter, no blur, no successful save. The latest visible value wins.
     await field.fill("41");

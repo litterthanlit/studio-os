@@ -182,3 +182,18 @@ export function useSmoothHeight(ref, key, enabled) {
   }, [ref, key, enabled]);
   return height;
 }
+
+/** Escape in one of Studio's own fields. The field writes its old value and leaves, which would count as an edit,
+ *  so nothing is written until `cancel` has taken back what was typed. */
+export function useEscape(cancel) {
+  const leaving = React.useRef(false);
+  const escape = (e) => {
+    if (e.key !== "Escape" || !e.target.matches("input,textarea")) return;
+    leaving.current = true;
+    setTimeout(() => {
+      leaving.current = false;
+      cancel();
+    });
+  };
+  return [leaving, escape];
+}

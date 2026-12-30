@@ -286,7 +286,18 @@ export function start(hosted = false, fontFallback = false) {
     const parent = e.parentElement && getComputedStyle(e.parentElement);
     const room = e.parentElement && parent ? e.parentElement.clientWidth - parseFloat(parent.paddingLeft) - parseFloat(parent.paddingRight) : 0;
     const flex = /flex$/.test(c.display), grid = /grid$/.test(c.display);
-    const [row, column] = [number(c.rowGap), number(c.columnGap)];
+    // A gap can be a share of the room inside. It is shown, and pulled, as the pixels it comes to.
+    const gap = (value: string, room: number) => {
+      const m = /^(?:calc\()?([\d.-]+)%(?: ([+-]) ([\d.]+)px\))?$/.exec(value);
+      return m ? number(String((+m[1] / 100) * room + +`${m[2] ?? "+"}${m[3] ?? 0}`)) : number(value);
+    };
+    // A height that only follows what is inside has no share to give, so there the parts touch.
+    const [first, second] = [e.children[0], e.children[1]].map((it) => it?.getBoundingClientRect());
+    const touching = c.rowGap.includes("%") && c.flexDirection.startsWith("column") && second && Math.min(Math.abs(second.top - first.bottom), Math.abs(first.top - second.bottom)) < 1;
+    const [row, column] = [
+      touching ? 0 : gap(c.rowGap, e.clientHeight - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom)),
+      gap(c.columnGap, e.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight)),
+    ];
     const border = number(c.borderTopWidth);
     const size = number(c.fontSize) || 16;
     const style: Record<string, unknown> = {
@@ -326,15 +337,49 @@ export function start(hosted = false, fontFallback = false) {
   }
   const over = (top: number[], under: number[]) => under.map((n, i) => n + (top[i] - n) * top[3]);
   const hex = (it: number[]) => `#${it.slice(0, 3).map((n) => Math.round(n).toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+  /** Whether something that isn't around these words is painted where they are, such as a picture they are laid over.
+   *  Where things are says so, because a hit test misses what the pointer goes through and what is scrolled away. */
+  function crossed(words: Text, within: Element) {
+    const run = document.createRange();
+    run.selectNodeContents(words);
+    const at = run.getBoundingClientRect();
+    const paints = (c: CSSStyleDeclaration) => c.backgroundImage !== "none" || solid(c.backgroundColor)[3] > 0;
+    // The words' own hover shade or underline can be drawn before or after them. Only one that fills their place counts.
+    const filled = (e: Element) => ["::before", "::after"].some((it) => {
+      const c = getComputedStyle(e, it);
+      return !/^(?:none|normal)$/.test(c.content) && /absolute|fixed/.test(c.position) && +c.opacity > 0 && paints(c)
+        && parseFloat(c.width) >= at.width / 2 && parseFloat(c.height) >= at.height / 2;
+    });
+    for (let e: Element | null = words.parentElement; e; e = e === within ? null : e.parentElement) if (filled(e)) return true;
+    for (const e of within.querySelectorAll("*")) {
+      const box = e.getBoundingClientRect();
+      if (box.left >= at.right - 1 || box.right <= at.left + 1 || box.top >= at.bottom - 1 || box.bottom <= at.top + 1) continue;
+      if (e.contains(words) || !(e.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true)) continue;
+      if (/^(?:img|picture|video|canvas|svg|iframe|object|embed)$/i.test(e.tagName) || paints(getComputedStyle(e)) || filled(e)) return true;
+    }
+    return false;
+  }
+  let asked: { words: Text; within: Element; at: number; crossed: boolean } | undefined;
   /** Its words' color and the one color behind them, as they are seen. A picture or a gradient isn't one color. */
   function reads(e: HTMLElement): { ink: string; on: string } | undefined {
     const layers: number[][] = [];
-    for (let at: HTMLElement | null = e; at; at = at.parentElement) {
+    const run = words(e);
+    let within: Element = document.documentElement;
+    for (let at = run?.parentElement ?? e; at; at = at.parentElement!) {
       const c = getComputedStyle(at);
       if (c.backgroundImage !== "none" || +c.opacity < 1 || c.mixBlendMode !== "normal") return;
       const it = solid(c.backgroundColor);
       if (it[3]) layers.push(it);
-      if (it[3] === 1) break;
+      if (it[3] === 1) {
+        within = at;
+        break;
+      }
+    }
+    if (run) {
+      // This looks at every element, so not in every frame, and not while a hand is moving.
+      const now = performance.now();
+      if (asked?.words !== run || asked.within !== within || (!live && now - asked.at > 1000)) asked = { words: run, within, at: now, crossed: crossed(run, within) };
+      if (asked.crossed) return;
     }
     const page = getComputedStyle(document.documentElement).colorScheme === "dark" ? 18 : 255;
     const on = layers.reduceRight((under, top) => over(top, under), [page, page, page]);
@@ -417,8 +462,9 @@ export function start(hosted = false, fontFallback = false) {
     if (!selected) return;
     const copies = every(selected.part);
     const element = copies[Math.min(selected.copy, copies.length - 1)];
+    const color = element && reads(element);
     const message: FromPage = element
-      ? { type: "selected", part: selected.part, copy: copies.indexOf(element), boxes: copies.map(boxOf), look: measure(element), text: words(element)?.data.trim() ?? "", drives: drives(element), ...(reads(element) ? { reads: reads(element) } : {}) }
+      ? { type: "selected", part: selected.part, copy: copies.indexOf(element), boxes: copies.map(boxOf), look: measure(element), text: words(element)?.data.trim() ?? "", drives: drives(element), ...(color ? { reads: color } : {}) }
       : { type: "gone", part: selected.part };
     const text = JSON.stringify(message);
     if (text !== last) {
@@ -448,7 +494,10 @@ export function start(hosted = false, fontFallback = false) {
       ({ shown, live, seq } = message);
       draw();
       // During a gesture follow() already measures once at the next animation frame.
-      if (!live) look();
+      if (!live) {
+        asked = undefined;
+        look();
+      }
       const drawn = seq;
       requestAnimationFrame(() => say({ type: "drawn", seq: drawn }));
     } else if (message.type === "at") say({ type: "at", seq: message.seq, path: at(message.x, message.y) });

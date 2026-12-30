@@ -317,8 +317,6 @@
 }
 /* A long review scrolls under its own answer, so what to do next is always in sight. */
 .dialog.review {
-  /* Chrome squares the corners beside a scrollbar without this. */
-  clip-path: inset(0 round 22px);
   scroll-padding-bottom: 96px;
   scrollbar-width: thin;
   scrollbar-color: var(--darkline) transparent;
@@ -331,9 +329,6 @@
   padding: 14px 24px 18px;
   border-top: 1px solid var(--line);
   background: var(--paper);
-}
-.mobile .dialog.review {
-  clip-path: inset(0 round 20px);
 }
 .mobile .dialog.review .foot {
   bottom: -20px;

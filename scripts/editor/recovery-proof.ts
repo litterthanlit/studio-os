@@ -144,11 +144,13 @@ async function journey(browser: Browser) {
     for (const [theme, width, height] of [["dark", 390, 844], ["light", 1440, 900]] as const) {
       await page.setViewportSize({ width, height });
       await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      await page.locator(".mobiletools").waitFor({ state: width < 560 ? "visible" : "hidden" });
       const notice = await summary.evaluate(el => {
         const panel = el.closest('[role="status"]')!;
+        const toolbar = document.querySelector(".mobiletools") ?? document.querySelector("[data-component-editor] header")!;
         return {
           top: panel.getBoundingClientRect().top,
-          toolbar: document.querySelector("[data-component-editor] header")!.getBoundingClientRect().bottom,
+          toolbar: toolbar.getBoundingClientRect().bottom,
           background: getComputedStyle(panel).backgroundColor,
           bar: getComputedStyle(document.querySelector("nav")!).backgroundColor,
         };

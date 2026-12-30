@@ -187,13 +187,14 @@
 /* Share the frame's row so a wrapping project bar never covers the notice.
    Leave the editor's own toolbar clear, too. */
 .warning {
+  --toolbar-space: 76px;
   grid-area: 2 / 1;
   place-self: start center;
   z-index: 1;
   box-sizing: border-box;
-  margin-top: 76px;
+  margin-top: var(--toolbar-space);
   max-width: min(calc(100% - 24px), 510px);
-  max-height: min(40dvh, 100% - 88px);
+  max-height: min(40dvh, 100% - var(--toolbar-space) - 12px);
   overflow: auto;
   overflow-wrap: anywhere;
   background: var(--panel);
@@ -202,6 +203,10 @@
   border-radius: 12px;
   padding: 0 16px;
   box-shadow: 0 8px 24px -8px rgb(0 0 0 / 10%);
+}
+/* On phones Edit and Interact move to a second row. */
+.editor:has(.frame :global(.mobiletools)) .warning {
+  --toolbar-space: calc(max(env(safe-area-inset-top), 8px) + 116px);
 }
 .warning[role=alert] { padding-block: 10px; color: var(--issue); }
 .warning summary { cursor: pointer; color: var(--ink); font-weight: 500; padding: 12px 0; }

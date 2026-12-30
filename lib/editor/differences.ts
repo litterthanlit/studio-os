@@ -15,6 +15,11 @@ const NAMES: Record<string, string> = {
   "border-radius": "Corners", padding: "Padding", margin: "Margin", gap: "Gap", "font-size": "Type size", "font-weight": "Weight", "font-family": "Typeface", "line-height": "Line height", "letter-spacing": "Letter spacing",
   color: "Ink", "background-color": "Fill", "border-width": "Border", "border-color": "Border color", opacity: "Opacity", "box-shadow": "Shadow", text: "Words",
 };
+/** What the controls call a CSS property. */
+export const nameOf = (property: string) => {
+  const words = property.replaceAll("-", " ");
+  return NAMES[property] ?? words[0].toUpperCase() + words.slice(1);
+};
 const GROUPS: [string, RegExp][] = [["border-radius", /^border-.*-radius$/], ["padding", /^padding-/], ["margin", /^margin-/], ["border-width", /^border-.*-width$/], ["border-color", /^border-.*-color$/], ["gap", /^(?:row|column)-gap$/]];
 /** These follow from another value, so on their own they say nothing. */
 const FOLLOWS: Record<string, string> = { "border-color": "color", "outline-color": "color", "line-height": "font-size", "letter-spacing": "font-size" };

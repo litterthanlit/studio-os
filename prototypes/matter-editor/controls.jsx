@@ -1,6 +1,5 @@
 // The buttons and sliders both editors are made of.
-import { memo, useRef as ref, useState as state } from "react";
-import { Slider as Matte } from "../../components/matter/slider";
+import { useRef as ref, useState as state } from "react";
 import { labels, unit } from "./model.mjs";
 
 export const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
@@ -35,7 +34,7 @@ const typed = (text, suffix) => {
   return digits && (!tail || tail.toLowerCase() === suffix) ? Math.round(+digits) : undefined;
 };
 /** The number next to a slider. It can always be typed, and it stays once the field is left. */
-function Typed({ name, min, max, value, suffix, change, finish, cancel, mixed }) {
+export function Typed({ name, min, max, value, suffix, change, finish, cancel, mixed }) {
   const [typing, setTyping] = state(null);
   const start = ref("");
   const undo = ref(false);
@@ -118,24 +117,3 @@ export function Slider({ id, label, min, max, value, change, finish, cancel, mix
     </div>
   );
 }
-/** Matter's own slider, at the size docs/editor-look.md gives it, with a number that can be typed.
- *  `on` never changes, so only the slider in the hand draws again while it moves. */
-export const Tune = memo(function Tune({ id, label, name = label, min = 0, max, value, suffix = "px", mixed, on }) {
-  // The track keeps its length under a hand, also when the value came from past its end.
-  const [end, setEnd] = state(Math.max(max, value));
-  const held = ref(false);
-  if (!held.current && end !== Math.max(max, value)) setEnd(Math.max(max, value));
-  const change = (next) => on.set(id, next);
-  const finish = () => {
-    held.current = false;
-    on.finish();
-  };
-  return (
-    <div className="tune">
-      <div onPointerDown={() => (held.current = true)} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} onKeyUp={finish} onBlur={finish}>
-        <Matte id={"s-" + id} label={label} value={value} onValueChange={change} range={{ min, max: end }} format={(n) => n + suffix} />
-      </div>
-      <Typed min={min} max={end} change={change} finish={on.finish} cancel={on.cancel} {...{ name, value, suffix, mixed }} />
-    </div>
-  );
-});

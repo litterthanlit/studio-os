@@ -50,7 +50,7 @@ The harness bundles the owner Workshop in production mode with esbuild and exerc
 
 - **First open** runs from the consent click to the first animation frame with a visible heading of the expected size and loaded fonts. It excludes the static catalog search.
 - **Repeat open** runs from the saved URL's reload navigation start to the same point. It includes the editor bundle. The browser must do this without a build.
-- **Drag** moves the type-size slider 120 steps in three passes. FPS counts distinct computed heading sizes observed in the component at animation frames during the gesture. Frame p95 measures the gaps between those changes. The test rejects editor calls or Web Storage writes while dragging.
+- **Drag** moves the type-size slider 120 steps in three passes across the middle of its track. FPS counts distinct computed heading sizes observed in the component at animation frames during the gesture. Frame p95 measures the gaps between those changes. The test rejects editor calls or Web Storage writes while dragging.
 - **Typing** measures the final digit's input event to the animation frame with that computed size, before Enter. Each of the 50 edits must save. Browser timestamps share a time origin across frames. The endpoint is a rendering opportunity. Physical display latency is outside the measurement.
 - **Memory** is the retained JavaScript heap after forced garbage collection just before and after the 50 edits. Chromium's separate frame heap is included when present. This excludes native, GPU and server memory.
 - **Keep** runs from the click through saving, a new build, the editor's visual check and both visible review headings.

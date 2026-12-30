@@ -1,5 +1,6 @@
 /** A real component is edited by hand, and what comes out is an exact change to the code that draws it. */
 import assert from "node:assert/strict";
+import { unreadable } from "../lib/editor/contrast";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -306,6 +307,104 @@ async function byHand(browser: Browser) {
   await server.close();
 }
 
+const ROW = "div:has(> button)";
+/** What docs/editor-look.md asks of the controls: typed, by keyboard, on the canvas, and back to where it started. */
+async function controls(browser: Browser) {
+  const app = copy("tailwind");
+  const html = await editorPage({ entry: "code.jsx", title: "Team", connect: "'self'" });
+  const server = await serveEditor({ folder: app.folder, file: "src/Team.tsx", root: app.app }, () => html);
+  for (const [width, height] of [[1440, 900], [390, 844], [320, 700]] as const) {
+    const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(10_000);
+    const problems: string[] = [];
+    page.on("pageerror", (e) => problems.push(e.message));
+    await page.goto(server.url);
+    await page.locator(".code-hit").waitFor();
+    const css = (selector: string, property: string) => page.frames()[1].locator(selector).first().evaluate((e, p) => getComputedStyle(e).getPropertyValue(p), property);
+    const until = async (what: string, selector: string, property: string, want: string) => {
+      for (let i = 0; i < 40 && (await css(selector, property)) !== want; i += 1) await page.waitForTimeout(25);
+      assert.equal(await css(selector, property), want, what);
+    };
+    const pick = async (name: string) => {
+      if (!(await page.getByRole("tree").isVisible())) await page.getByRole("button", { name: "Layers", exact: true }).click();
+      await page.getByRole("treeitem", { name }).first().click();
+      await page.locator(".inshead").waitFor();
+    };
+    const keep = (await page.getByRole("button", { name: "Keep", exact: true }).boundingBox())!;
+    assert.ok(keep.x + keep.width <= width, "Keep stays on screen");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+
+    await pick("“Team”");
+    const typed = page.getByLabel("Type size value", { exact: true });
+    const handle = page.locator("#s-font");
+    const from = await css("h1", "font-size");
+    await typed.fill("30");
+    await page.keyboard.press("Tab");
+    await until("a typed number stays after Tab", "h1", "font-size", "30px");
+    await handle.focus();
+    await page.keyboard.press("ArrowRight");
+    await until("arrows move the handle", "h1", "font-size", "31px");
+    assert.equal(await typed.inputValue(), "31");
+    if (width < 1000) {
+      const tray = (await page.locator(".tune:has(#s-font) .matter-tray").boundingBox())!;
+      assert.equal(tray.height, 24);
+      assert.deepEqual(problems, []);
+      await page.close();
+      continue;
+    }
+
+    // Words that are hard to read say so, and one press fixes them.
+    assert.equal(await page.getByText("Hard to read.").count(), 0);
+    await page.getByLabel("Ink", { exact: true }).fill("#dddddd");
+    await page.getByLabel("Ink", { exact: true }).blur();
+    await page.getByText("Hard to read.").waitFor();
+    await page.getByRole("button", { name: /^Use #/ }).click();
+    await page.getByText("Hard to read.").waitFor({ state: "detached" });
+
+    // The space between parts is pulled on the canvas, and Studio's own Layout block says the same number.
+    assert.equal(await page.locator(".gap-handle").count(), 0, "words have nothing to space out");
+    const button = (await page.frameLocator(".object iframe").getByText("Export").boundingBox())!;
+    await page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
+    await page.getByRole("button", { name: "Every Button" }).waitFor();
+    await page.keyboard.press("Escape");
+    const gap = page.locator(".gap-handle").first();
+    const close = await css(ROW, "column-gap");
+    const at = (await gap.boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(at.x + at.width / 2 + 12, at.y + at.height / 2, { steps: 4 });
+    await page.mouse.up();
+    const wide = await css(ROW, "column-gap");
+    assert.ok(parseFloat(wide) > parseFloat(close) + 8, `${close} to ${wide}`);
+    assert.equal(await page.getByLabel("Column gap", { exact: true }).inputValue(), String(parseFloat(wide)));
+
+    // Keep lists the old and the new value.
+    await page.getByRole("button", { name: "Keep", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.locator(".diffrow", { hasText: "Type size" }).getByText(from, { exact: true }).waitFor({ timeout: 30_000 });
+    assert.match(await dialog.locator(".diffrow", { hasText: "Type size" }).innerText(), new RegExp(`${from}\\s+to\\s+31px`));
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+
+    // Back to what the code says, in one step that can be undone.
+    await page.getByRole("button", { name: "Undo all" }).click();
+    await until("undo all", "h1", "font-size", from);
+    await until("undo all takes back every part", ROW, "column-gap", close);
+    await page.getByRole("button", { name: "Undo (⌘Z)" }).click();
+    await until("and back", "h1", "font-size", "31px");
+    assert.deepEqual(problems, []);
+    await page.close();
+  }
+  await server.close();
+}
+
+function reads() {
+  assert.equal(unreadable({ ink: "#767676", on: "#FFFFFF", size: 14, weight: 400 }), undefined);
+  assert.deepEqual(unreadable({ ink: "#777777", on: "#FFFFFF", size: 14, weight: 400 }), { ratio: 4.4, need: 4.5, fix: "#767676" });
+  assert.equal(unreadable({ ink: "#777777", on: "#FFFFFF", size: 24, weight: 400 }), undefined, "large words need 3 to 1");
+  assert.equal(unreadable({ ink: "#777777", on: undefined, size: 14, weight: 400 }), undefined, "nobody can say over a picture");
+}
+
 async function main() {
   let browser: Browser | undefined;
   try {
@@ -318,8 +417,10 @@ async function main() {
     console.log("ok plain CSS, CSS modules, inline styles and words");
     await tailwind(browser, code);
     console.log("ok Tailwind classes, component uses and states");
-    await byHand(browser);
+    reads();
+    await Promise.all([byHand(browser), controls(browser)]);
     console.log("ok the editor, from a click to the file");
+    console.log("ok the controls, typed, by keyboard, on the canvas and on a phone");
   } finally {
     await browser?.close();
     for (const at of temporary) rmSync(at, { recursive: true, force: true });

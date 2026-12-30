@@ -45,9 +45,10 @@ import {
   linesOf,
   same,
 } from "../../lib/editor/document";
+import { nameOf } from "../../lib/editor/differences";
 import * as grouping from "../../lib/editor/groups";
 import { openFrame, shownIn, SILENT } from "../../lib/editor/frame";
-import { B, Tune, clamp, ic } from "./controls";
+import { B, clamp, ic } from "./controls";
 import { Layers as LayersPanel } from "./Layers.jsx";
 import { Segmented } from "./Segmented";
 import { changed, isUse, nodeOf, pick, scopesOf } from "./parts.mjs";
@@ -218,8 +219,8 @@ function framesOf(parts, places) {
 }
 
 /** `nav` is where this page came from. Only a page on Studio's own site has one.
- *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadLayout: any, nav?: React.ReactNode }} props */
-export function CodeEditor({ host, opened, root, loadInspector, loadLayout, nav }) {
+ *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, nav?: React.ReactNode }} props */
+export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }) {
   const rail = useRailResize({
     side: "right",
     storageKey: "studio-panel-width",
@@ -260,8 +261,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadLayout, nav 
   const [FullInspector, setInspector] = state(null);
   const [loading, setLoading] = state(false);
   const [inspectorFailed, setInspectorFailed] = state(false);
-  const [LayoutBlock, setLayoutBlock] = state(null);
-  const [layoutFailed, setLayoutFailed] = state(false);
+  const [panel, setPanel] = state(null);
+  const [panelFailed, setPanelFailed] = state(false);
   const [each, setEach] = state(null);
   const scrubbing = ref(false);
   const [rounding, setRounding] = state("");
@@ -1049,17 +1050,17 @@ export function CodeEditor({ host, opened, root, loadInspector, loadLayout, nav 
     } finally { setLoading(false); }
   }
 
-  // The Layout block arrives while the component opens, so it is there at the first click.
-  const fetchLayout = async () => {
-    setLayoutFailed(false);
+  // The sliders and the Layout block arrive while the component opens, so they are there at the first click.
+  const fetchPanel = async () => {
+    setPanelFailed(false);
     try {
-      const block = await loadLayout();
-      if (!gone.current) setLayoutBlock(() => block);
+      const parts = await loadParts();
+      if (!gone.current) setPanel(parts);
     } catch {
-      if (!gone.current) setLayoutFailed(true);
+      if (!gone.current) setPanelFailed(true);
     }
   };
-  effect(() => void fetchLayout(), []);
+  effect(() => void fetchPanel(), []);
 
   const look = seen && { ...seen.look, ...mine?.style, padding: { ...seen.look.padding, ...mine?.style.padding } };
   const words = part?.words && (seen?.text || mine?.text !== undefined);
@@ -1080,19 +1081,21 @@ export function CodeEditor({ host, opened, root, loadInspector, loadLayout, nav 
   };
   const hand = useStable({ set: (id, v) => adjust(sets[id](v)), finish, cancel });
   const slide = (id, label, value, max, more) => (
-    <Tune key={spot.part + id} id={id} label={label} max={max} value={Math.round(value)} on={hand} {...more} />
+    <panel.Tune key={spot.part + id} id={id} label={label} max={max} value={Math.round(value)} on={hand} {...more} />
   );
   const side = (id, label, names) => slide(id, label, look.padding[names[0]], 64, {
     name: label + " padding",
     mixed: look.padding[names[0]] !== look.padding[names.at(-1)],
   });
   const faint = look && words && seen.drives.ink && !gesture && unreadable({ ...seen.reads, size: look.fontSize, weight: look.fontWeight });
+  // A solid color written another way, such as oklch, is shown as the hex a designer knows.
+  const named = (field) => (field === "foreground" && /^[a-z]+\([^/]*\)$/.test(look[field]) && seen.reads?.ink) || (look[field] ?? "None");
   const paint = (label, field) => (
     <div className="fillrow">
       <span>{label}</span>
       <span className="code-paint">
-        <code>{look[field] ?? "None"}</code>
-        <label className="code-swatch" style={{ "--swatch": look[field] ?? "transparent" }}>
+        <code>{named(field)}</code>
+        <label className={look[field] ? "code-swatch" : "code-swatch none"} style={{ "--swatch": look[field] ?? "transparent" }}>
           <input
             type="color"
             aria-label={label}
@@ -1454,12 +1457,11 @@ export function CodeEditor({ host, opened, root, loadInspector, loadLayout, nav 
                     {scopes && !isUse(spot.part) ? " Change only this one, or ask your agent." : " Your agent can."}
                   </p>
                 )}
-                {holds && (LayoutBlock ? (
-                  <LayoutBlock key={spot.part} part={spot.part} look={look} dark={dark} finish={finish}
+                {panel && holds && (
+                  <panel.LayoutBlock key={spot.part} part={spot.part} look={look} dark={dark} finish={finish}
                     write={(set, typing) => change({ op: "style", part: spot.part, set }, typing ? "drag" : "add")} />
-                ) : layoutFailed && (
-                  <B className="full soft" i={RotateCcw} onClick={fetchLayout}>Load the layout controls again</B>
-                ))}
+                )}
+                {panelFailed && <B className="full soft" i={RotateCcw} onClick={fetchPanel}>Load the controls again</B>}
                 {words && (
                   <input
                     className="field code-words"
@@ -1471,28 +1473,32 @@ export function CodeEditor({ host, opened, root, loadInspector, loadLayout, nav 
                     onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
                   />
                 )}
-                <section className="tunes" aria-label="Padding">
-                  <h3>Padding</h3>
-                  <B className="each" aria-pressed={eachSide} onClick={() => setEach(!eachSide)}>Each side</B>
-                  {eachSide ? (
-                    <>
-                      {side("top", "Top", ["top"])}
-                      {side("right", "Right", ["right"])}
-                      {side("bottom", "Bottom", ["bottom"])}
-                      {side("left", "Left", ["left"])}
-                    </>
-                  ) : (
-                    <>
-                      {side("sides", "Sides", ["left", "right"])}
-                      {side("ends", "Top, bottom", ["top", "bottom"])}
-                    </>
-                  )}
-                </section>
-                <section className="tunes" aria-label="Look">
-                  {seen.drives.size && slide("font", "Type size", look.fontSize, 72, { min: 8 })}
-                  {slide("radius", "Corners", look.borderRadius ?? 0, 48)}
-                  {slide("opacity", "Opacity", (look.opacity ?? 1) * 100, 100, { suffix: "%" })}
-                </section>
+                {panel && (
+                  <>
+                    <section className="tunes" aria-label="Padding">
+                      <h3>Padding</h3>
+                      <B className="each" aria-pressed={eachSide} onClick={() => setEach(!eachSide)}>Each side</B>
+                      {eachSide ? (
+                        <>
+                          {side("top", "Top", ["top"])}
+                          {side("right", "Right", ["right"])}
+                          {side("bottom", "Bottom", ["bottom"])}
+                          {side("left", "Left", ["left"])}
+                        </>
+                      ) : (
+                        <>
+                          {side("sides", "Sides", ["left", "right"])}
+                          {side("ends", "Top, bottom", ["top", "bottom"])}
+                        </>
+                      )}
+                    </section>
+                    <section className="tunes" aria-label="Look">
+                      {seen.drives.size && slide("font", "Type size", look.fontSize, 72, { min: 8 })}
+                      {slide("radius", "Corners", look.borderRadius ?? 0, 48)}
+                      {slide("opacity", "Opacity", (look.opacity ?? 1) * 100, 100, { suffix: "%" })}
+                    </section>
+                  </>
+                )}
                 <div className="paints">
                   {paint("Fill", "background")}
                   {seen.drives.ink && paint("Ink", "foreground")}
@@ -1819,7 +1825,7 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
             <div className="diffrow" key={id + name}>
               <span>{parts[id]?.name}</span>
               <div>
-                {name.replaceAll("-", " ")}
+                {nameOf(name)}
                 {old !== undefined && <><s>{old}</s> to</>}
                 <b>{now}</b>
               </div>

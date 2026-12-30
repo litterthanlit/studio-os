@@ -21,7 +21,7 @@ type DesignInfo = { designId: string; conflict?: ReopenConflict; omitted?: strin
 export type Built = DesignInfo & { initial?: object };
 type Props = { ownerId: string; projectId: string; post: Post };
 type Session = { onOpened?(): void; notice?: "signin" | "account" | "retry"; checking?: boolean };
-const loadLayout = async () => (await import("@/prototypes/matter-editor/LayoutBlock")).LayoutBlock;
+const loadParts = () => import("@/prototypes/matter-editor/parts");
 const loadInspector = async () => (await import("@/prototypes/matter-editor/FullInspector")).FullInspector;
 const reason = (error: unknown) => error instanceof Error ? error.message : "Couldn’t open this component.";
 
@@ -141,7 +141,7 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
     {notice === "account" && <ProjectNav projectId={projectId} host={view.host} notice={notice} problem={problem} />}
     <div className={styles.frame} data-component-editor="" hidden={notice === "account"}>
       <div id="app" ref={setRoot}>
-        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadLayout={loadLayout}
+        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts}
           nav={<ProjectNav projectId={projectId} host={view.host} notice={notice} problem={problem} />} />}
       </div>
     </div>

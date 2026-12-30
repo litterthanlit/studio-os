@@ -62,7 +62,7 @@ import {
 } from "./repeats.mjs";
 import { B, Slider, clamp, download, ic } from "./controls";
 import { CodeEditor } from "./CodeEditor";
-import { LayoutBlock } from "./LayoutBlock.jsx";
+import * as panelParts from "./parts.jsx";
 import { createRoot } from "react-dom/client";
 import {
   GripVertical,
@@ -3439,7 +3439,7 @@ export async function mount(root, host) {
   const view = createRoot(root);
   view.render(
     opened.html ? (
-      <CodeEditor host={host} opened={opened} root={root} loadInspector={() => FullInspector} loadLayout={() => LayoutBlock} />
+      <CodeEditor host={host} opened={opened} root={root} loadInspector={() => FullInspector} loadParts={() => panelParts} />
     ) : (
       <App
         host={host}

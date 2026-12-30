@@ -58,6 +58,8 @@ There is no sign-in, website or database. Designs are kept in `~/.studio-os`. Th
 4. The agent calls `edit_open_design`. The open panel picks the edit up, eases into it and shows the agent’s note. One undo takes it back.
 5. In the local editor, the person presses **Keep**. Studio works out the exact change, builds a copy of the app with it and compares the two. **Approve** and **Write to my files** are separate presses, and the agent hears about each. Nothing in the project changes before the last one, and only if the files still say what they said at Keep.
 
+The controls, sizes and where their code lives are in [Editor look for UI work](editor-look.md).
+
 ## What else changes?
 
 Select a part that belongs to a shared component and Studio lists every other place that uses it. The list comes from reading the app's imports. Nothing runs for that. Each place it can draw is then shown before and after, and follows the edit.

@@ -16,6 +16,9 @@ main[data-code] {
   --shadow: var(--elev);
   --key: 0 0 0 0.5px var(--matter-matte-key-ring), 0 1px 2px var(--matter-matte-drop-key), 0 3px 8px -4px var(--matter-matte-drop-2);
   letter-spacing: -0.01em;
+  /* Above the dots the site draws over its own pages. */
+  isolation: isolate;
+  z-index: 1;
 }
 
 /* Keys: white for what is at hand, ink for the one thing that goes forward, words alone for the rest. */
@@ -66,6 +69,7 @@ main[data-code] {
 }
 [data-code] .brand {
   gap: 6px;
+  max-width: 100%;
   min-width: 0;
   padding: 0 8px;
   font-size: 15px;
@@ -123,6 +127,9 @@ main[data-code] {
   background: linear-gradient(#fff 0 0) center / calc(100% - 2px) calc(100% - 2px) no-repeat;
   border-radius: 22px;
   box-shadow: var(--elev);
+}
+[data-code].dark .code-frame {
+  box-shadow: 0 0 0 1px var(--darkline), var(--elev);
 }
 [data-code] :is(.code-small, .else-crop) .code-frame {
   border-radius: 0;
@@ -480,6 +487,12 @@ main[data-code] {
   background: var(--swatch);
   box-shadow: inset 0 0 0 1px #8885;
 }
+[data-code] .code-swatch {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent);
+}
+[data-code] .code-swatch.none {
+  background: linear-gradient(to top right, transparent calc(50% - 0.75px), var(--muted) 0 calc(50% + 0.75px), transparent 0);
+}
 [data-code] .drill {
   margin-top: 12px;
 }
@@ -681,5 +694,14 @@ main[data-code] {
 @media (forced-colors: active) {
   [data-code] :is(.b.key, .b.ink, .full-rail, .layers-panel, .segmented, .segmented .thumb, .matter-tray, .matter-slab) {
     border: 1px solid;
+  }
+}
+@container studio (max-width: 365px) {
+  [data-code].mobile .mobiletools .modes {
+    width: 148px;
+  }
+  [data-code].mobile .mobiletools .modes .b:not(.icon) {
+    padding: 0;
+    font-size: 12px;
   }
 }

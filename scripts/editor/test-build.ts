@@ -2,7 +2,7 @@
  * the uploaded bytes. The SDK, users, permissions and firewall are simulated. */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { cpSync, createReadStream, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
@@ -17,7 +17,8 @@ export type BuildTimes = { lockEntries: number; appMs: number; toolsMs: number; 
 export async function testBuild(input: EditorBuildInput, folders: string[], forbidden: RegExp,
   options?: { framework: "vite" | "next"; measure(times: BuildTimes): void }) {
   const prefix = input.rootPath ? input.rootPath + "/" : "";
-  const temp = mkdtempSync(join(tmpdir(), "studio-next-"));
+  // As on Vercel, the workspace itself does not exist until something makes it.
+  const temp = join(mkdtempSync(join(tmpdir(), "studio-next-")), "sandbox");
   const local = (path: string) => {
     const location = relative(home, path);
     assert(!location.startsWith(".."));
@@ -34,7 +35,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
     routes: [],
     async update({ networkPolicy }: { networkPolicy: string }) {
       assert.equal(networkPolicy, "deny-all");
-      assert.deepEqual(installs, options?.framework === "vite" ? [project] : [home + "/studio", project]);
+      assert.deepEqual(installs, options?.framework === "vite" ? [!Object.hasOwn(input.files, "package-lock.json") ? project + "/" + input.rootPath : project] : [home + "/studio", project]);
       assert.equal(finished, installs.length, "Every install must finish before isolation and upload");
       this.networkPolicy = networkPolicy;
     },
@@ -62,6 +63,13 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
     async runCommand(job: { cmd: string; args: string[]; cwd: string; detached: boolean }) {
       assert(job.detached);
       const { cmd, args, cwd } = job;
+      if (cmd === "mkdir") {
+        assert.deepEqual([args, cwd], [["-p", home], "/"]);
+        mkdirSync(temp);
+        return { wait: async () => ({ exitCode: 0 }) };
+      }
+      // Vercel refuses the command itself, before anything runs.
+      if (!existsSync(local(cwd))) throw Error("chdir " + cwd + ": no such file or directory");
       const run = cmd === "runuser" ? args.slice(9) : [cmd, ...args];
       if (cmd === "runuser") assert.deepEqual(args.slice(0, 5), ["-u", "studioapp", "--", "env", "-i"]);
       if (run[0] === "npm") {
@@ -106,7 +114,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
       return { persistent: false, currentSession: () => session, stop: async () => { stops++; } } as unknown as Sandbox;
     });
   } finally {
-    rmSync(temp, { recursive: true, force: true });
+    rmSync(dirname(temp), { recursive: true, force: true });
     assert.equal(stops, 1);
     options?.measure(times);
   }

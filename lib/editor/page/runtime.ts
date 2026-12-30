@@ -1,11 +1,18 @@
 // Runs in the component's page, before its first script. It draws edits over the running component and says where
 // things are. It never reads or writes the project, and it reaches nothing but the editor that opened it.
 import type { Style } from "../style";
-import { PROTOCOL, type Box, type FromPage, type Shown, type Spot, type ToPage } from "./protocol";
+import { PROTOCOL, type Box, type FromPage, type Mark, type Shown, type Spot, type ToPage } from "./protocol";
 
 const PART = "data-studio-part";
 const USE = "data-studio-use";
+/** Set by Studio, for a component that doesn't pass on what it is given where it is used. */
+const LENT = "data-studio-lent";
 const FORCE = "data-studio-force";
+/** What a scan compares. Enough to see any edit, and anything an edit pushes around. */
+const LOOKS = ["display", "flex-direction", "flex-wrap", "align-items", "justify-content", "row-gap", "column-gap", "grid-template-columns", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "text-transform", "text-decoration-line", "color", "background-color", "background-image", "opacity", "box-shadow", "filter", "transform", "mix-blend-mode", "overflow-x", "overflow-y", "object-fit", "outline-width", "outline-color",
+  ...["top", "right", "bottom", "left"].flatMap((side) => [`padding-${side}`, `margin-${side}`, `border-${side}-width`, `border-${side}-color`]),
+  ...["top-left", "top-right", "bottom-right", "bottom-left"].map((corner) => `border-${corner}-radius`)];
+const MOST = 1500;
 const PSEUDO = { hover: ":hover", active: ":active", focus: ":focus-visible" };
 
 export function start(hosted = false, fontFallback = false) {
@@ -30,11 +37,19 @@ export function start(hosted = false, fontFallback = false) {
   const failed = "The component stopped while rendering. Check its values and whether it needs a provider, sign-in or a server.";
   const empty = "This component drew nothing. Try different values or open a visible client component.";
 
+  /** A first heading's margin falls outside the box that holds it, and pushes the whole page down by as much. Only in a
+   *  plain body: one that centers what it holds would grow with its window. */
+  function above(drawn: DOMRect) {
+    const body = getComputedStyle(document.body);
+    return body.display === "block" ? Math.max(0, Math.ceil(drawn.top + window.scrollY - parseFloat(body.paddingTop))) : 0;
+  }
+
   // An error may arrive before the MessagePort, or a component can return
   // null without an error. Leave the explanation visible until content appears.
   function heightOf(drawn: HTMLElement) {
-    const height = Math.ceil(drawn.getBoundingClientRect().height);
-    if (!hosted) return height;
+    const box = drawn.getBoundingClientRect();
+    const height = Math.ceil(box.height);
+    if (!hosted) return height + above(box);
     // A fixed dialog has a zero-height parent. Collapsing its viewport would
     // hide the dialog, even though React mounted it successfully.
     const visible = (el: Element) => {
@@ -64,7 +79,7 @@ export function start(hosted = false, fontFallback = false) {
       // for apps styled with min-height: 100vh. Don't add the padding to a
       // viewport-sized component on every resize either.
       const body = getComputedStyle(document.body);
-      return height + Math.ceil(parseFloat(body.paddingTop) + parseFloat(body.paddingBottom));
+      return height + above(box) + Math.ceil(parseFloat(body.paddingTop) + parseFloat(body.paddingBottom));
     }
     emptySince ||= performance.now();
     if (!stopped && performance.now() - emptySince < 800) return window.innerHeight;
@@ -156,8 +171,29 @@ export function start(hosted = false, fontFallback = false) {
   const sheet = document.createElement("style");
   const forced = document.createElement("style");
   const quote = (id: string) => `"${id.replace(/["\\]/g, "\\$&")}"`;
-  const selector = (part: string) => `:is([${PART}=${quote(part)}],[${USE}=${quote(part)}])`;
+  const selector = (part: string) => `:is([${PART}=${quote(part)}],[${USE}=${quote(part)}],[${LENT}=${quote(part)}])`;
   const every = (part: string) => [...document.querySelectorAll<HTMLElement>(selector(part))];
+
+  /** React remembers which use drew an element, also when the element itself doesn't say. */
+  let grown = true;
+  function lend() {
+    // Only after the page itself changed. An edit adds no elements, and this reads all of them.
+    if (!grown) return;
+    grown = false;
+    type Fiber = { type: unknown; memoizedProps?: Record<string, unknown> | null; return?: Fiber | null };
+    const home = (id: string) => id.split(".").slice(0, -2).join(".");
+    for (const e of document.querySelectorAll(`[${PART}]:not([${USE}],[${LENT}])`)) {
+      const key = Object.keys(e).find((k) => k.startsWith("__reactFiber$"));
+      let at = key ? (e as unknown as Record<string, Fiber>)[key].return : undefined;
+      for (; at && typeof at.type !== "string"; at = at.return) {
+        const use = at.memoizedProps?.[USE];
+        if (typeof use !== "string") continue;
+        // What is handed in as children is written next to the use. It isn't drawn by the component.
+        if (home(use) !== home(e.getAttribute(PART)!)) e.setAttribute(LENT, use);
+        break;
+      }
+    }
+  }
 
   let previous: { target: string; body: string }[] = [];
   function draw() {
@@ -191,10 +227,13 @@ export function start(hosted = false, fontFallback = false) {
 
   const originals = new Map<Text, string>();
   const watch = new MutationObserver(() => {
+    grown = true;
     write();
     look();
   });
   function write() {
+    if (watch.takeRecords().length) grown = true;
+    lend();
     const wanted = new Map(shown.flatMap((s) => (s.text === undefined ? [] : every(s.part).flatMap((e) => (words(e) ? [[words(e)!, s.text!] as const] : [])))));
     watch.disconnect();
     for (const [node, was] of originals) if (!wanted.has(node)) {
@@ -222,12 +261,12 @@ export function start(hosted = false, fontFallback = false) {
     return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
   };
   function at(x: number, y: number) {
-    const path: (Spot & { box: Box })[] = [];
+    const path: (Spot & { box: Box; lent?: true })[] = [];
     const under = document.elementsFromPoint(x - scrollX, y - scrollY)[0];
     for (let e: Element | null = under ?? null; e; e = e.parentElement)
-      for (const name of [PART, USE]) {
+      for (const name of [PART, USE, LENT]) {
         const part = e.getAttribute(name);
-        if (part) path.push({ part, copy: every(part).indexOf(e as HTMLElement), box: boxOf(e) });
+        if (part) path.push({ part, copy: every(part).indexOf(e as HTMLElement), box: boxOf(e), ...(name === LENT ? { lent: true as const } : {}) });
       }
     return path;
   }
@@ -297,6 +336,29 @@ export function start(hosted = false, fontFallback = false) {
     return values;
   }
 
+  /** All in one go, so nobody sees it and no script of the app runs in between. */
+  function scan(next: Shown[]) {
+    const [was, still] = [shown, document.createElement("style")];
+    still.textContent = "*,*::before,*::after{transition:none!important;animation:none!important}";
+    document.head.append(still);
+    shown = next;
+    draw();
+    const all = [...document.querySelectorAll<HTMLElement>(`[${PART}]`)];
+    const copies = new Map<string, number>();
+    const marks = all.slice(0, MOST).map((e): Mark => {
+      const part = e.getAttribute(PART)!;
+      const copy = copies.get(part) ?? 0;
+      copies.set(part, copy + 1);
+      const style = getComputedStyle(e);
+      const text = [...e.childNodes].flatMap((n) => (n.nodeType === 3 ? [(n as Text).data] : [])).join(" ").trim().slice(0, 200);
+      return { part, copy, box: boxOf(e), css: Object.fromEntries(LOOKS.map((p) => [p, style.getPropertyValue(p).slice(0, 1000)])), text };
+    });
+    shown = was;
+    draw();
+    still.remove();
+    return { marks, more: all.length > MOST };
+  }
+
   /** Says where the selected part is now, if anything about that is new. */
   function look() {
     if (!port) return;
@@ -348,6 +410,7 @@ export function start(hosted = false, fontFallback = false) {
       requestAnimationFrame(() => say({ type: "drawn", seq: drawn }));
     } else if (message.type === "at") say({ type: "at", seq: message.seq, path: at(message.x, message.y) });
     else if (message.type === "read") say({ type: "read", seq: message.seq, values: read(message.ask) });
+    else if (message.type === "scan") say({ type: "scan", seq: message.seq, ...scan(message.shown) });
     else if (message.type === "theme") dress(message.theme);
     else {
       selected = message.spot;

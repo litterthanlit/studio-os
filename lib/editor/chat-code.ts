@@ -4,6 +4,8 @@ import type { ChatHost } from "./chat";
 import type { EditorDoc } from "./document";
 import type { EditorLoad } from "./host";
 import type { CodeHost } from "./local";
+import type { Entry, Reach } from "./reach";
+import type { DrawnPlace } from "./session";
 import type { Kept } from "./source/change";
 import { unpack, type Done, type PagePiece } from "./workshop";
 
@@ -15,7 +17,7 @@ export type ChatCodeHost = Omit<ChatHost<EditorDoc>, "keep" | "load"> & CodeHost
 export function chatCodeHost(
   host: ChatHost<EditorDoc>,
   call: (tool: "app_load_design" | "app_keep_design", args: Record<string, unknown>) => Promise<object>,
-  destination: { key: string } | { openStudio(): Promise<void> } | { reviewOnly: true },
+  destination: { key: string } | { openStudio(): Promise<void> } | { reviewOnly: true; around?: (action: "reach" | "draw", args: object) => Promise<object> },
 ): ChatCodeHost {
   const whole = async (first: PagePiece) => {
     const pieces = [first.text];
@@ -75,10 +77,24 @@ export function chatCodeHost(
       return kept.ok && page.page ? { ...kept, html: await whole(page as PagePiece) } : kept;
     },
   };
-  if ("reviewOnly" in destination) return review;
+  const elsewhere = (ask: (action: "reach" | "draw", args: object) => Promise<object>) => ({
+    reach: async (parts: string[]) => await ask("reach", { parts }) as Reach,
+    draw: async (places: Entry[], change?: string) => {
+      const { drawn } = await ask("draw", { places, ...(change === undefined ? {} : { change }) }) as { drawn: DrawnPlace[] };
+      return Promise.all(drawn.map(async (it) => (it.ok ? { ok: true as const, html: await whole(it) } : it)));
+    },
+  });
+  // Every place is a private build here, and there are only so many in an hour. The person says when.
+  if ("reviewOnly" in destination) return destination.around ? { ...review, ...elsewhere(destination.around), drawAsked: "Each place is one private build. You have 20 an hour." } : review;
   const step = (name: string, args: object) => call("app_keep_design", { key: destination.key, step: name, ...args });
   return {
     ...review,
+    ...elsewhere(step),
+    async undo() {
+      const it = await step("undo", {}) as Done;
+      if (it.ok) host.mention(`The person took their last change back out of the code. ${it.note}.`);
+      return it;
+    },
     async approve(change, reason) {
       const it = await step("approve", { change, reason }) as Done;
       if (!it.ok) throw new Error(it.why);

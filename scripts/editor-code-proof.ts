@@ -249,7 +249,7 @@ async function byHand(browser: Browser) {
   await page.getByRole("button", { name: "Every Button" }).click();
   await page.locator(".code-copy").waitFor();
   assert.equal(await page.locator(".code-copy").count(), 1, "the other button is shown to change too");
-  await page.getByRole("button", { name: "Used here" }).or(page.getByRole("button", { name: "Only this one" })).click();
+  await page.getByRole("button", { name: "Only here" }).click();
   await selected(/Button.*Export/);
   await page.keyboard.press("Escape");
   await selected(/^(?!.*Export)/);

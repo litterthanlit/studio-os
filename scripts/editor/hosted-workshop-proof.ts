@@ -79,6 +79,12 @@ async function main() {
     assert.equal(designId, await agent.latest(entry));
     assert.equal(builds, 1);
     await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    // Fitting without motion has to finish by itself. Left until the next render, the page jumps from under the pointer.
+    const artboard = page.locator(".object iframe");
+    const settled = await artboard.boundingBox();
+    await page.mouse.move(settled!.x + settled!.width / 2, settled!.y + settled!.height / 2);
+    await page.waitForTimeout(400);
+    assert.deepEqual(await artboard.boundingBox(), settled, "The artboard moved when the pointer reached it");
     await selectInArtboard(page, title);
     await page.getByLabel("Type size value", { exact: true }).fill("30");
     await page.keyboard.press("Enter");

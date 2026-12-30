@@ -38,7 +38,7 @@ const sorted = (it: unknown): unknown => Array.isArray(it) ? it.map(sorted)
 /** Two components drawn with the same values are the same picture. No values is the empty string. */
 export const drawnKey = (props: Record<string, unknown> = {}) => Object.keys(props).length ? digest(sorted(props)) : "";
 const compress = promisify(gzip);
-const packedPage = async (html: string) => (await compress(html)).toString("base64");
+export const packedPage = async (html: string) => (await compress(html)).toString("base64");
 
 export function designStore(db: Client, access: Access & { cloud?: boolean }) {
   return {

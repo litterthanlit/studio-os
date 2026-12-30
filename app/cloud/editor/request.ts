@@ -10,10 +10,10 @@ export async function ownerRequest(body: object, token: string | null | undefine
   // A build has its own sandbox deadline. Bound stalled reads and saves too,
   // so a disconnected request cannot hold the only sync slot indefinitely.
   const { action, again } = body as { action?: string; again?: boolean };
-  const builds = action === "build" || action === "keep" || again;
+  const builds = action === "build" || action === "keep" || action === "draw" || again;
   const controller = new AbortController();
   const request = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-  const timer = setTimeout(() => controller.abort(), builds ? 240_000 : action === "catalog" ? 60_000 : 20_000);
+  const timer = setTimeout(() => controller.abort(), builds ? 240_000 : action === "catalog" || action === "reach" ? 60_000 : 20_000);
   try {
     const response = await fetch("/api/cloud/editor", {
       method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal: request,

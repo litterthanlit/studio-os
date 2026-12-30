@@ -7,7 +7,9 @@ const box = (spot) => [spot.box.x, spot.box.y, spot.box.w, spot.box.h].join();
  * A button inside a screen is meant as that one button, not as the code every button shares. A second click goes in.
  * `path` runs from the innermost part outwards, and a component's use comes right after the element it draws.
  */
-export function pick(path, parts, now, deeper = false) {
+export function pick(all, parts, now, deeper = false) {
+  // Only Studio knows about a lent one. The component is the same everywhere until someone says “Only here”.
+  const path = all.filter((s) => !s.lent);
   if (!path.length) return null;
   const files = new Set([parts[path[0].part]?.file]);
   let at = 0;

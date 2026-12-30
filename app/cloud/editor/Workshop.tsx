@@ -109,7 +109,7 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
     }), (tool, args) => {
       if (tool === "app_load_design" && initial.current && !Object.keys(args).length) return Promise.resolve(initial.current);
       return call(tool === "app_load_design" ? "page" : "keep", args);
-    }, { reviewOnly: true });
+    }, { reviewOnly: true, around: call });
 
     void host.load().then(opened => {
       if (closed) return;

@@ -50,6 +50,7 @@ import { B, Slider, clamp, ic } from "./controls";
 import { Segmented } from "./Segmented";
 import { changed, isUse, nodeOf, pick, scopesOf } from "./parts.mjs";
 import { useGlide, useSelectionGlide, useStable } from "./smooth.mjs";
+import { checkPlaces, PlacesReview, recheck, useReach, WhatElse } from "./WhatElse.jsx";
 
 const STATES = {
   Default: null,
@@ -270,13 +271,23 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   const panelOn = edit && !folded && !!spot;
   const variant = activeOf(doc);
   const entry = doc.source.entry.name;
-  const title = entry === "default" ? doc.source.entry.file.split("/").pop().replace(/\.\w+$/, "") : entry;
+  const title = entry !== "default" ? entry
+    // Every screen of a Next app is called page. Its folder is what people call it.
+    : (/([^/]+)\/page\.\w+$/.exec(doc.source.entry.file)?.[1].replace(/^./, (c) => c.toUpperCase()) ?? doc.source.entry.file.split("/").pop().replace(/\.\w+$/, ""));
   const shown = React.useMemo(() => (orig ? NONE : shownIn(doc)), [doc, orig]);
   const hasdraft = !!kept && same(kept.edits, variant.edits);
   const count = Object.keys(variant.edits).length;
   const part = spot && doc.parts[spot.part];
   const mine = spot ? variant.edits[spot.part] : undefined;
   const scopes = spot && scopesOf(path, spot.part);
+  const touched = [...new Set([...Object.keys(variant.edits), ...(spot ? [spot.part, ...(scopes ? [scopes.own.part] : NONE)] : NONE)])];
+  const others = useReach(host, html, touched);
+  const [rows, setRows] = state(null);
+  const [later, setLater] = state(null);
+  const [wrote, setWrote] = state(null);
+  // With room for it, it stands next to the controls, so other places are in view while a hand is on a slider.
+  const apart = panelOn && W >= 1280 && !!others.reach?.places.length && !others.waits;
+  const taken = railWidth + (apart ? 312 : 0);
 
   const note = (words) => {
     announce(words);
@@ -353,6 +364,21 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     if (!edits[spot.part]) return note("This part is as the code has it");
     delete edits[spot.part];
     put(withActive(current.current, edits), "add");
+  };
+  /** Only here, or everywhere. The look someone already gave it goes along, as one step. */
+  const rescope = (use) => {
+    const [from, to] = use ? [scopes.own, scopes.use] : [scopes.use, scopes.own];
+    if (from.part !== spot.part) return;
+    const edits = { ...activeOf(current.current).edits };
+    const { style, ...rest } = edits[from.part] ?? {};
+    if (style && Object.keys(style).length && !Object.keys(edits[to.part]?.style ?? {}).length) {
+      finish();
+      edits[to.part] = { ...edits[to.part], style };
+      if (rest.text === undefined) delete edits[from.part];
+      else edits[from.part] = { ...rest, style: {} };
+      put(withActive(current.current, edits), "add");
+    }
+    select(to);
   };
   const duplicate = () => {
     const names = current.current.variants.map((v) => v.name);
@@ -441,7 +467,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     clamp(
       Math.min(
         (mobile ? H - 154 - sheet : H - 252) / fit,
-        (W - (mobile ? 34 : beside ? railWidth + (snug ? 56 : 112) : 160)) /
+        (W - (mobile ? 34 : beside ? taken + (snug ? 56 : 112) : 160)) /
           pageWidth,
       ),
       // A long page stays readable and is scrolled instead.
@@ -454,10 +480,10 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   const G = useGlide(
     {
       factor,
-      X: (W - (beside ? railWidth + (snug ? 10 : -16) : 0)) / 2 + offset[0],
+      X: (W - (beside ? taken + (snug ? 10 : -16) : 0)) / 2 + offset[0],
       top: middle + offset[1] - Math.min(tall, room) / 2,
     },
-    [panelOn, steps, fit].join(),
+    [panelOn, apart, steps, fit].join(),
   );
   const panTo = (x, y, z = zoom) => {
     const spareX = Math.max(0, pageWidth * factor - W * 0.6) / 2;
@@ -554,15 +580,13 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
         setTrouble(result.why);
         return open("moved");
       }
-      setKept({
-        edits,
-        change: result,
-        checked,
-        unresolved: [
-          ...result.unresolved,
-          ...(checked ? unresolvedFrom(mineNow, checked.lost) : []),
-        ],
-      });
+      const unresolved = [
+        ...result.unresolved,
+        ...(checked ? unresolvedFrom(mineNow, checked.lost) : []),
+      ];
+      setKept({ edits, change: result, checked, unresolved });
+      setRows(null);
+      if (host.reach && host.draw && result.html && result.edits.length) lookAround(mineNow, result, unresolved);
       approve(false);
       reason("");
       code(false);
@@ -575,6 +599,26 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     } finally {
       keeping.current = false;
       setBusy("");
+    }
+  };
+  /** The review opens at once, and each place is added to it as it is checked. */
+  const looking = ref(0);
+  const lookAround = async (doc, change, unresolved, ask = !others.waits) => {
+    const mine = ++looking.current;
+    const tell = (next) => mine === looking.current && setRows(next);
+    const here = { id: "here", title, here: true };
+    tell([here]);
+    try {
+      let reach = await others.reachOf(Object.keys(activeOf(doc).edits));
+      setLater(null);
+      if (!ask && reach.places.some((p) => p.draw)) {
+        reach = { ...reach, places: reach.places.map((p) => (p.draw ? { ...p, draw: undefined, why: "Studio hasn’t drawn it yet." } : p)) };
+        setLater(() => () => (others.show(), lookAround(doc, change, unresolved, true)));
+      }
+      const pages = await others.draw(reach.places.slice(0, 12));
+      await checkPlaces({ host, doc, title, change, unresolved, before: html, reach, pages, width: pageWidth, tell });
+    } catch (error) {
+      tell([{ ...here, state: "same", words: "" }, { id: "failed", title: "The rest of your app", state: "unchecked", words: error.message }]);
     }
   };
   const again = async (next, without) => {
@@ -592,14 +636,14 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       setHtml(fresh.html);
       setKept(null);
       show("");
-      return fresh.note;
+      return fresh;
     } finally {
       opening.current = false;
       setBusy("");
     }
   };
   const reopen = async (without) => {
-    try { note((await again(undefined, without)) ?? "Opened the code as it is now"); }
+    try { note((await again(undefined, without))?.note ?? "Opened the code as it is now"); }
     catch (error) { setTrouble(error.conflict ?? error.message); open("reopen"); }
   };
   /** Someone else opened this design on newer code. Only the page is missing, so the document stays as it is here. */
@@ -660,8 +704,41 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       const edits = Object.fromEntries(
         Object.entries(kept.edits).filter(([id]) => left.has(id)),
       );
-      const said = await again(withActive(current.current, edits));
-      note(said ?? it.note);
+      const was = rows;
+      const fresh = await again(withActive(current.current, edits));
+      if (fresh?.note || !fresh || !host.undo) note(fresh?.note ?? it.note);
+      if (fresh && host.undo) await lookAgain(was, "after", { note: it.note, html: fresh.html });
+    } catch (error) {
+      note(error.message);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  /** From the files, not from the copy that was approved. `want` is what every place should look like now. */
+  const lookAgain = async (was, want, { note: what, html: now }) => {
+    setWrote({ what, back: want === "before", rows: was, busy: true });
+    let said = "";
+    try {
+      if (was?.length) {
+        const { count, wrong } = await recheck({ host, rows: was, html: now, width: pageWidth, want });
+        const like = want === "before" ? "as before" : "like the version you approved";
+        said = wrong.length ? "Look at " + wrong.join(" and ") + ". It isn’t " + like + "." : count === 1 ? "Checked again from your files. It looks " + like + "." : "Checked again from your files. All " + count + " places look " + like + ".";
+      }
+    } catch (error) {
+      said = "Studio couldn’t check it again. " + error.message;
+    }
+    setWrote({ what, said, back: want === "before", rows: was });
+  };
+  const takeBack = async () => {
+    setBusy("Taking it back");
+    try {
+      const it = await host.undo();
+      if (!it.ok) return setWrote({ ...wrote, said: it.why, back: true });
+      const was = wrote.rows;
+      const fresh = await again();
+      if (!fresh) return setWrote({ what: it.note, back: true });
+      await lookAgain(was, "before", { note: it.note, html: fresh.html });
     } catch (error) {
       note(error.message);
     } finally {
@@ -735,8 +812,9 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
         if (modal) return show("");
         if (popup) return pop(null);
         if (!edit) return choose("edit");
-        const at = path.findIndex((s) => s.part === spot?.part);
-        return select(at >= 0 ? (path[at + 1] ?? null) : null);
+        const steps = path.filter((s) => !s.lent);
+        const at = steps.findIndex((s) => s.part === spot?.part);
+        return select(at >= 0 ? (steps[at + 1] ?? null) : null);
       }
       if (modal || e.altKey || e.target.closest?.("input,textarea,select,[contenteditable=true]")) return;
       if (e.metaKey || e.ctrlKey) {
@@ -863,6 +941,22 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       {k === forced && ic(Check, 15)}
     </B>
   ));
+
+  const top = mobile ? undefined : H <= 750 ? 70 : 84;
+  const whatElse = look && others.reach && (
+    <WhatElse
+      Live={Live}
+      reach={others}
+      part={spot.part}
+      title={title}
+      shown={shown}
+      width={pageWidth}
+      theme={scheme}
+      dragging={!!first.current}
+      canDraw={!!host.draw}
+      style={apart ? { top, right: 20 + railWidth + 12 } : undefined}
+    />
+  );
 
   return (
     <main
@@ -1039,6 +1133,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
         </div>
       )}
 
+      {apart && whatElse}
       {panelOn && !compare && (
         <aside
           className="inspector full-rail"
@@ -1054,7 +1149,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
               {popup === "part" && (
                 <div className="menu left code-path">
                   <small>From the outside in</small>
-                  {[...path].reverse().map((s) => (
+                  {path.filter((s) => !s.lent).reverse().map((s) => (
                     <B key={s.part} onClick={() => select(s)}>
                       {doc.parts[s.part].name}
                       {s.part === spot.part && ic(Check, 15)}
@@ -1074,10 +1169,10 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
                 <Segmented
                   label="Change scope"
                   value={isUse(spot.part)}
-                  onChange={(use) => select(use ? scopes.use : scopes.own)}
+                  onChange={rescope}
                   options={[
-                    { value: true, text: seen?.boxes.length > 1 ? "Used here" : "Only this one" },
-                    { value: false, icon: Link2, text: "Every " + doc.parts[scopes.use.part].tag },
+                    { value: true, text: "Only here" },
+                    { value: false, icon: Link2, text: "Everywhere", title: "Every " + doc.parts[scopes.use.part].tag },
                   ]}
                 />
               </div>
@@ -1148,6 +1243,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
                 </div>
               </>
             )}
+            {!apart && whatElse}
           </div>
           <div className="under">
             <div className="rail-fit code-where" title={part.file + ":" + part.line}>
@@ -1222,6 +1318,15 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
               )}
             </>
           )}
+        </div>
+      )}
+      {wrote && (
+        <div className="pod else-wrote" role="status">
+          <p>
+            <b>{wrote.what}.</b> {wrote.busy ? "Checking every place again…" : wrote.said}
+          </p>
+          {!wrote.back && <B i={Undo2} disabled={!!busy || wrote.busy} onClick={takeBack}>Undo this change</B>}
+          <B i={X} label="Dismiss" disabled={wrote.busy} onClick={() => setWrote(null)} />
         </div>
       )}
       {(waiting || frameProblem) ? (
@@ -1344,6 +1449,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
                 approved={approved}
                 why={why}
                 reason={host.approve ? reason : undefined}
+                places={<PlacesReview Live={Live} rows={rows} check={later} cost={host.drawAsked} width={pageWidth} theme={scheme} />}
               >
                 <B onClick={() => show("")}>Keep editing</B>
                 {approved && host.next ? (
@@ -1355,8 +1461,13 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
                     Copy the patch
                   </B>
                 ) : (
-                  <B className="ink" i={Check} disabled={!hasdraft || !kept.change.edits.length} onClick={sayYes}>
-                    Approve
+                  <B
+                    className={rows?.some((r) => r.state === "differs") ? "soft" : "ink"}
+                    i={Check}
+                    disabled={!hasdraft || !kept.change.edits.length || !!rows?.some((r) => !r.state)}
+                    onClick={sayYes}
+                  >
+                    {approval(rows)}
                   </B>
                 )}
               </Review>
@@ -1368,6 +1479,14 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   );
 }
 
+/** One yes covers every place, so the button says how many. */
+function approval(rows) {
+  if (rows?.some((r) => !r.state)) return "Checking " + plural(rows.filter((r) => !r.state).length, "place");
+  if (rows?.some((r) => r.state === "differs")) return "Approve anyway";
+  const count = rows?.filter((r) => r.state === "changes").length ?? 0;
+  return count > 1 ? "Approve for " + count + " places" : "Approve";
+}
+
 /** A small live picture of the component with some edits on it. */
 export const Version = React.memo(function Version({ edits, ...rest }) {
   const shown = React.useMemo(
@@ -1377,7 +1496,7 @@ export const Version = React.memo(function Version({ edits, ...rest }) {
   return <Small shown={shown} {...rest} />;
 });
 
-function Review({ kept, parts, html, width, theme, showcode, code, approved, why, reason, children }) {
+function Review({ kept, parts, html, width, theme, showcode, code, approved, why, reason, places, children }) {
   const { change, checked, unresolved } = kept;
   const files = new Set(change.edits.map((e) => e.path)).size;
   const no = new Set(unresolved.map((u) => u.part + " " + u.field));
@@ -1433,6 +1552,7 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
           ))}
         </div>
       )}
+      {places}
       {!!unresolved.length && (
         <div className="code-left">
           <h3>{ic(TriangleAlert, 16)} Not in this change</h3>

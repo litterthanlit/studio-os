@@ -176,7 +176,7 @@
     "proof:editor-session": "npx tsx --conditions=import scripts/editor/session-proof.ts",
     "test:editor": "tsx --conditions=import scripts/editor/chat-proof.ts && npm run test:editor-component",
     "test:editor:hosted": "tsx scripts/editor/props-proof.ts && tsx scripts/editor/install-proof.ts && tsx scripts/editor/secret-proof.ts && tsx --conditions=import scripts/editor/upload-proof.ts && tsx scripts/editor/workspace-proof.ts && tsx scripts/editor/lock-proof.ts && tsx --conditions=import scripts/editor/cloud-store-proof.ts && tsx --conditions=import scripts/editor/reopen-proof.ts && tsx scripts/editor/sandbox-proof.ts && tsx --conditions=import scripts/editor/hosted-panel-proof.ts && tsx --conditions=import scripts/editor/hosted-workshop-proof.ts && npm run test:editor:recovery && npm run test:editor:next",
-    "test:editor:vercel": "tsx --conditions=import scripts/editor/vercel-proof.ts",
+    "test:editor:vercel": "esbuild scripts/editor/vercel-proof.ts --bundle --platform=node --format=esm --packages=external --conditions=import --log-level=warning --outfile=build/vercel-proof.mjs && node build/vercel-proof.mjs",
     "test:editor:vercel:replay": "tsx --conditions=import scripts/editor/vercel-replay.ts",
     "test:editor:recovery": "tsx --conditions=import scripts/editor/recovery-proof.ts",
     "test:editor:next": "tsx --conditions=import scripts/editor/next-proof.ts",

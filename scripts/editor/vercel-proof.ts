@@ -84,7 +84,7 @@ function watched(stage: string, machines: Machine[], skipFolder = false): Create
       persistent: vm.persistent, name: vm.name, currentSession: () => session,
       async stop(o: Parameters<typeof vm.stop>[0]) {
         const stopped = await timed("stop", () => vm.stop(o));
-        machine.stopped = stopped.status;
+        machine.stopped = stopped?.status;
         return stopped;
       },
     } as unknown as Awaited<ReturnType<Create>>;
@@ -184,18 +184,17 @@ async function main() {
     assert.equal(process.env.VERCEL_ENV, "preview");
   }
   process.env.STUDIO_CLOUD_RUNNER = "vercel";
-  const all = cases();
   const saved = (name: string) => out + "/" + name + ".json.gz";
   const app = process.argv.includes("--app") && process.argv[process.argv.indexOf("--app") + 1];
   if (app) {
-    const one = all.find(it => it.example.name === (app === "control" ? "vite-checkout" : app))!;
-    return writeFileSync(saved(app), gzipSync(JSON.stringify(await (app === "control" ? control : prove)(one))));
+    const record = app === "control" ? await control(cases["vite-checkout"]()) : await prove(cases[app]());
+    return writeFileSync(saved(app), gzipSync(JSON.stringify(record)));
   }
 
   await buildEditorRunner(process.cwd());
   mkdirSync(out, { recursive: true });
   // The in-memory database allows one store per process, so each app gets its own.
-  const names = [...all.map(it => it.example.name), ...rehearse ? [] : ["control"]];
+  const names = [...Object.keys(cases), ...rehearse ? [] : ["control"]];
   await Promise.all(names.map(name => new Promise(done =>
     spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1), "--app", name], { stdio: "inherit" }).on("close", done))));
   const summary = names.map(name => {

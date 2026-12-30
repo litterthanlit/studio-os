@@ -66,41 +66,53 @@ function newer(files: Files, path: string, before: string, after: string, text: 
   return { files: { ...files, [path]: Buffer.from(source.replace(before, after)) }, commit: "f".repeat(40), text };
 }
 
-export function cases(): Case[] {
-  const next = folder("scripts/editor/fresh-next");
-  const heading = '<h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">';
-  const shop = folder("scripts/editor/next-workspace");
-  const vite = folder("scripts/cloud/runner/vite");
-  const gallery = matterApp();
-  const forbidden = /unrelated-sibling|apps\/other/;
-  return [{
-    framework: "next", mark: heading,
-    checkout: { files: next, root: "", repo: "test/fresh-next", commit: "b".repeat(40), folders: [], forbidden,
-      newer: newer(next, "app/page.tsx", "To get started, edit the", "To see newer code, open the", "To see newer code, open the page.tsx file.") },
-    example: { name: "next-starter", file: "app/page.tsx", component: "default", selector: "h1", text: "To get started, edit the page.tsx file.",
-      font: "Geist", size: 30, edit: 36, change: { before: heading, after: heading.slice(0, -1) + " style={{ fontSize: 36 }}>" } },
-  }, {
-    framework: "next", mark: "<h2 className={styles.title}>",
-    checkout: { files: shop, root: "apps/shop", repo: "test/shop", commit: "a".repeat(40),
-      folders: ["apps/shop", "packages/content", "packages/labels"], forbidden },
-    example: { name: "next-workspace", file: "src/ui/HarvestCard.jsx", component: "HarvestCard", selector: "h2", text: "Spring harvest",
-      font: "Inter", size: 24, edit: 32, change: { file: "src/ui/HarvestCard.module.css", before: "font-size: 24px", after: "font-size: 32px" } },
-  }, {
-    framework: "vite", mark: "<h1>Spring sencha</h1>",
-    checkout: { files: vite, root: "", repo: "test/flora", commit: "c".repeat(40), folders: [], forbidden,
-      newer: newer(vite, "src/Checkout.jsx", "One tin of loose leaf", "Two tins of loose leaf", "Two tins of loose leaf") },
-    example: { name: "vite-checkout", file: "src/Checkout.jsx", component: "default", selector: "h1", text: "Spring sencha",
-      size: 52, edit: 60, change: { before: "<h1>Spring", after: "<h1 style={{ fontSize: 60 }}>Spring" } },
-  }, {
-    framework: "vite", mark: '<span className="font-label text-fg">',
-    checkout: { files: gallery, root: "gallery", repo: "litterthanlit/litt.md", commit: matter, folders: ["gallery"], forbidden,
-      newer: newer(gallery, "gallery/src/worlds/flat/pagination.tsx", "          Next\n", "          Next page\n", "Next page") },
-    example: { name: "matter-pagination", file: "src/components/pagination.tsx", component: "Pagination",
-      drawnIn: "src/worlds/flat/pagination.tsx", props: { label: "Pages of orders", page: 2, pageSize: 20, total: 312 },
-      selector: 'p[aria-live="polite"] > span', text: "21 to 40", size: 13, edit: 20,
-      change: { file: "src/worlds/flat/pagination.tsx", before: '"font-label text-fg"', after: '"font-label text-fg text-[20px]"' } },
-  }];
-}
+const forbidden = /unrelated-sibling|apps\/other/;
+/** Each app is prepared on its own, so one that cannot be fetched fails alone. */
+export const cases: Record<string, () => Case> = {
+  "next-starter"() {
+    const next = folder("scripts/editor/fresh-next");
+    const heading = '<h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">';
+    return {
+      framework: "next", mark: heading,
+      checkout: { files: next, root: "", repo: "test/fresh-next", commit: "b".repeat(40), folders: [], forbidden,
+        newer: newer(next, "app/page.tsx", "To get started, edit the", "To see newer code, open the", "To see newer code, open the page.tsx file.") },
+      example: { name: "next-starter", file: "app/page.tsx", component: "default", selector: "h1", text: "To get started, edit the page.tsx file.",
+        font: "Geist", size: 30, edit: 36, change: { before: heading, after: heading.slice(0, -1) + " style={{ fontSize: 36 }}>" } },
+    };
+  },
+  "next-workspace"() {
+    const shop = folder("scripts/editor/next-workspace");
+    return {
+      framework: "next", mark: "<h2 className={styles.title}>",
+      checkout: { files: shop, root: "apps/shop", repo: "test/shop", commit: "a".repeat(40),
+        folders: ["apps/shop", "packages/content", "packages/labels"], forbidden },
+      example: { name: "next-workspace", file: "src/ui/HarvestCard.jsx", component: "HarvestCard", selector: "h2", text: "Spring harvest",
+        font: "Inter", size: 24, edit: 32, change: { file: "src/ui/HarvestCard.module.css", before: "font-size: 24px", after: "font-size: 32px" } },
+    };
+  },
+  "vite-checkout"() {
+    const vite = folder("scripts/cloud/runner/vite");
+    return {
+      framework: "vite", mark: "<h1>Spring sencha</h1>",
+      checkout: { files: vite, root: "", repo: "test/flora", commit: "c".repeat(40), folders: [], forbidden,
+        newer: newer(vite, "src/Checkout.jsx", "One tin of loose leaf", "Two tins of loose leaf", "Two tins of loose leaf") },
+      example: { name: "vite-checkout", file: "src/Checkout.jsx", component: "default", selector: "h1", text: "Spring sencha",
+        size: 52, edit: 60, change: { before: "<h1>Spring", after: "<h1 style={{ fontSize: 60 }}>Spring" } },
+    };
+  },
+  "matter-pagination"() {
+    const gallery = matterApp();
+    return {
+      framework: "vite", mark: '<span className="font-label text-fg">',
+      checkout: { files: gallery, root: "gallery", repo: "litterthanlit/litt.md", commit: matter, folders: ["gallery"], forbidden,
+        newer: newer(gallery, "gallery/src/worlds/flat/pagination.tsx", "          Next\n", "          Next page\n", "Next page") },
+      example: { name: "matter-pagination", file: "src/components/pagination.tsx", component: "Pagination",
+        drawnIn: "src/worlds/flat/pagination.tsx", props: { label: "Pages of orders", page: 2, pageSize: 20, total: 312 },
+        selector: 'p[aria-live="polite"] > span', text: "21 to 40", size: 13, edit: 20,
+        change: { file: "src/worlds/flat/pagination.tsx", before: '"font-label text-fg"', after: '"font-label text-fg text-[20px]"' } },
+    };
+  },
+};
 
 /** Names a build by exactly what the sandbox was given. */
 export const buildKey = ({ files, rootPath, repo, commit, wanted }: BuildInput) => digest([rootPath, repo, commit,

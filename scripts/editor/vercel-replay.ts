@@ -14,7 +14,8 @@ async function main() {
   const browser = await launchBrowser();
   const failed: string[] = [];
   try {
-    for (const { checkout, example } of cases().filter(it => !only || it.example.name === only)) {
+    for (const name of Object.keys(cases).filter(it => !only || it === only)) {
+      const { checkout, example } = cases[name]();
       try {
         const { ok, error, builds } = JSON.parse(gunzipSync(readFileSync(join(dir, example.name + ".json.gz"))).toString()) as Recorded;
         if (!ok) throw Error("Did not finish on Vercel. " + error);

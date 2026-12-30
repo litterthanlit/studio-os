@@ -17,6 +17,13 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
   const reconnect = "Reconnect this repository.";
   const login = page.getByRole("link", { name: "Sign in", exact: true });
 
+  async function oneFailure(message: string) {
+    // Next also mounts an empty route-announcement live region with role=alert.
+    const messages = (await page.getByRole("alert").allInnerTexts()).filter(text => text.trim());
+    assert.equal(messages.length, 1, JSON.stringify(messages));
+    assert(messages[0].includes(message), messages[0]);
+  }
+
   async function signBackIn(as: "owner" | "visitor") {
     const popup = page.context().waitForEvent("page");
     await login.click();
@@ -87,7 +94,7 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
           await mounted();
           assert(refreshed, "401 must request a fresh token before resending");
           assert.equal(attempts, 2);
-          assert.equal(await page.getByRole("alert").count(), 1);
+          await oneFailure("Studio couldn’t confirm access.");
           await Promise.all([savedEdit(), checkSize(31)]);
           await retry.waitFor({ state: "hidden" });
           await mounted();
@@ -98,15 +105,22 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
     },
 
     async "GitHub 403 stays in All components, retry and reopen from Recent"() {
-      let offline = true;
+      let offline = true, recentFailed = true;
       await intercept(async route => {
-        if (offline && route.request().postDataJSON().action === "catalog") return refused(route, 403, reconnect);
+        const { action } = route.request().postDataJSON();
+        if (offline && action === "catalog") return refused(route, 403, reconnect);
+        if (recentFailed && action === "recent") return refused(route, 503, "Connection lost.");
         await route.fallback();
       }, async () => {
         await page.goto(picker);
         await page.getByText(reconnect, { exact: true }).waitFor();
         const all = page.getByRole("region", { name: "All components" });
         assert(await all.getByText(reconnect).isVisible());
+        const retryRecent = page.getByRole("button", { name: "Retry recent components" });
+        await retryRecent.waitFor();
+        await oneFailure(reconnect);
+        recentFailed = false;
+        await retryRecent.click();
         await recent.waitFor();
         offline = false;
         await all.getByRole("button", { name: /Try again/ }).click();
@@ -132,7 +146,7 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
         await page.getByText(reconnect, { exact: true }).waitFor();
         await mounted();
         await checkSize(32);
-        assert.equal(await page.getByRole("alert").count(), 1);
+        await oneFailure(reconnect);
         await page.getByRole("button", { name: "Keep editing" }).click();
       });
       await size.fill("33");
@@ -225,11 +239,25 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
       await values.click();
       const caption = page.getByText(marker, { exact: false });
       await caption.waitFor();
+      // The subscription can still report the owner while a replacement
+      // token is being checked. No draft values should be visible then.
+      const release = Promise.withResolvers<void>();
+      const lookup = "**/api/query";
+      const hold = async (route: Route) => { await release.promise; await route.continue(); };
+      await page.route(lookup, hold);
+      const checking = page.waitForRequest(lookup);
       const tab = await page.context().newPage();
       try {
         await tab.goto(origin + "/auth/login?next=/home");
         await signIn(tab, "visitor");
-      } finally { await tab.close(); await page.bringToFront(); }
+        await checking;
+        assert.equal(await caption.count(), 0, "Hide values while the new token is being checked");
+      } finally {
+        release.resolve();
+        await page.unroute(lookup, hold);
+        await tab.close();
+        await page.bringToFront();
+      }
       await page.getByText("Use the account that opened this design.").waitFor();
       await mounted();
       assert.equal(await values.count(), 0);

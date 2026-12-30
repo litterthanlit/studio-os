@@ -19,7 +19,7 @@ export type Post = (input: { action: string; [key: string]: unknown }, signal?: 
 type DesignInfo = { designId: string; conflict?: ReopenConflict; omitted?: string[] };
 export type Built = DesignInfo & { initial?: object };
 type Props = { ownerId: string; projectId: string; post: Post };
-type Session = { onOpened?(): void; notice?: "signin" | "account" | "retry" };
+type Session = { onOpened?(): void; notice?: "signin" | "account" | "retry"; checking?: boolean };
 const loadInspector = async () => (await import("@/prototypes/matter-editor/FullInspector")).FullInspector;
 const reason = (error: unknown) => error instanceof Error ? error.message : "Couldn’t open this component.";
 
@@ -70,7 +70,7 @@ function ProjectNav({ projectId, host, notice, problem }: {
   </nav>;
 }
 
-function Design({ ownerId, projectId, designId, post, conflict, initial, omitted = [], onOpened, notice }:
+function Design({ ownerId, projectId, designId, post, conflict, initial, omitted = [], onOpened, notice, checking }:
   Props & DesignInfo & Session & { initial: RefObject<object | undefined> }) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> & { conflict?: ReopenConflict } }>();
@@ -141,7 +141,7 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
         {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} />}
       </div>
     </div>
-    {!notice && !problem && (warning ? <div role="alert" className={styles.warning}>
+    {!checking && !notice && !problem && (warning ? <div role="alert" className={styles.warning}>
       {warning.message}
       {warning.pending && <details><summary>Unsaved values</summary><pre>{warning.pending}</pre></details>}
     </div> : !!paths.length && <div className={styles.warning} role="status">
@@ -154,13 +154,13 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
   </div>;
 }
 
-export function Workshop({ ownerId, query, post, onOpened, notice }: { ownerId: string; query: string; post: Post } & Session) {
+export function Workshop({ ownerId, query, post, ...session }: { ownerId: string; query: string; post: Post } & Session) {
   const params = new URLSearchParams(query);
   const projectId = params.get("projectId")!;
   const designId = params.get("designId");
   const [design, open] = useState<DesignInfo | undefined>(designId ? { designId } : undefined);
   const initial = useRef<object | undefined>(undefined);
-  if (design) return <Design {...design} {...{ ownerId, projectId, post, initial, onOpened, notice }} />;
+  if (design) return <Design {...design} {...session} {...{ ownerId, projectId, post, initial }} />;
   return <main className={styles.stage}>
     <div className={styles.picker}>
       <ProjectNav projectId={projectId} />

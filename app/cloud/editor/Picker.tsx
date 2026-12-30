@@ -88,7 +88,9 @@ function Confirm({ selected, catalog, back, post, projectId, onBuilt, params }: 
 }
 
 /** Load saved designs independently. Reopening one doesn't need GitHub or another build. */
-function RecentList({ projectId, post, words, catalog }: Pick<Props, "projectId" | "post"> & { words: string; catalog?: Catalog }) {
+function RecentList({ projectId, post, words, catalog, catalogFailed }: Pick<Props, "projectId" | "post"> & {
+  words: string; catalog?: Catalog; catalogFailed: boolean;
+}) {
   const [items, show] = useState<Recent[]>();
   const [error, report] = useState("");
   const [attempt, retry] = useState(0);
@@ -107,8 +109,9 @@ function RecentList({ projectId, post, words, catalog }: Pick<Props, "projectId"
     return () => controller.abort();
   }, [projectId, post, attempt]);
 
-  if (error) return <p role="alert">
-    {error} <StudioButton variant="secondary" aria-label="Try again to load recent components" onClick={() => { report(""); retry(attempt + 1); }}>Try again</StudioButton>
+  if (error) return <p role={catalogFailed ? undefined : "alert"}>
+    {!catalogFailed && error} <StudioButton variant="secondary" aria-label={catalogFailed ? undefined : "Try again to load recent components"}
+      onClick={() => { report(""); retry(attempt + 1); }}>{catalogFailed ? "Retry recent components" : "Try again"}</StudioButton>
   </p>;
   if (!items) return <p role="status">Looking for saved work…</p>;
   const matches = items.map(item => ({
@@ -207,7 +210,7 @@ export function Picker(props: Props) {
       </div>
       <StudioButton type="submit" disabled={busy}>Find</StudioButton>
     </form>
-    {!params.has("fresh") && <RecentList {...{ projectId, post, words, catalog }} />}
+    {!params.has("fresh") && <RecentList {...{ projectId, post, words, catalog }} catalogFailed={!!error} />}
     <section aria-labelledby="repo-title">
       <h2 id="repo-title">All components</h2>
       {busy && <p role="status">Finding components…</p>}

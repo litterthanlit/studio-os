@@ -32,42 +32,45 @@ export function Owner({ query }: { query: string }) {
   const user: FunctionReturnType<typeof api.users.current> | Error | undefined =
     useQueries(isAuthenticated ? current : skip).user;
   const userId = user instanceof Error ? undefined : user?._id;
-  const [openedBy, setOpenedBy] = useState<string>();
-  const ownerId = openedBy ?? userId;
-  const onOpened = useCallback(() => setOpenedBy(ownerId), [ownerId]);
+  // The key for this tab's draft stays with the opener. A later sign-in
+  // changes only who is looking at it, never which backup we read or write.
+  const [session, setSession] = useState<{ openedBy: string; checked: typeof token; signedInAs?: string }>();
+  const ownerId = session?.openedBy ?? userId;
+  const checking = !!session && session.checked !== token;
   const [failure, setFailure] = useState<{ status: number; message: string }>();
   // Signing in from a second tab can replace the token while the live
   // subscription still reports the previous user. Check the new token itself.
   const { url } = useConvex();
-  const checked = useRef(token);
-  const [signedInAs, setSignedInAs] = useState<string>();
   useEffect(() => {
-    if (!openedBy || !token) { checked.current = token; return; }
-    if (token === checked.current) return;
+    if (!session || !token || !checking) return;
     let active = true;
     const client = new ConvexHttpClient(url, { auth: token });
     void client.query(api.users.current, {}).then(account => {
-      if (!active || !account) return;
-      checked.current = token;
-      setSignedInAs(account._id);
+      if (!active) return;
+      if (!account) throw new Error("No signed-in account");
+      setSession({ openedBy: session.openedBy, checked: token, signedInAs: account._id });
     }).catch(() => {
-      // Sync still enforces ownership. Another refusal retries this lookup.
+      // Sync still enforces ownership. Its next result retries the lookup.
+      if (active) setFailure(previous => previous ?? { status: 503, message: "Couldn’t check your account. Try again." });
     });
     return () => { active = false; };
-  }, [openedBy, token, url, failure]);
-  const accountId = signedInAs ?? userId;
-  const differentAccount = !!openedBy && !!accountId && openedBy !== accountId;
+  }, [session, token, url, failure, checking]);
+  const accountId = session?.signedInAs ?? userId;
+  const differentAccount = !!session && !!accountId && session.openedBy !== accountId;
   // Keep the host and its pending changes alive across token rotation.
-  const auth = useRef({ token, fetchAccessToken, differentAccount });
-  useLayoutEffect(() => { auth.current = { token, fetchAccessToken, differentAccount }; },
-    [token, fetchAccessToken, differentAccount]);
+  const auth = useRef({ token, fetchAccessToken, differentAccount, checking });
+  useLayoutEffect(() => { auth.current = { token, fetchAccessToken, differentAccount, checking }; },
+    [token, fetchAccessToken, differentAccount, checking]);
+  const onOpened = useCallback(() => {
+    if (ownerId) setSession({ openedBy: ownerId, checked: auth.current.token });
+  }, [ownerId]);
   const post = useCallback<Post>(async (body, signal) => {
     const sent = auth.current.token;
     if (!sent || auth.current.differentAccount) {
       const message = "Sign in with the account that opened this design.";
       // If checking a replacement login failed, let the host retry that
       // lookup without sending the pending edits under the wrong account.
-      if (sent && sent !== checked.current) setFailure({ status: 403, message });
+      if (sent && auth.current.checking) setFailure({ status: 403, message });
       throw new Error(message);
     }
     try {
@@ -92,7 +95,7 @@ export function Owner({ query }: { query: string }) {
       throw error;
     }
   }, []);
-  if (!openedBy) {
+  if (!session) {
     if (isLoading || (isAuthenticated && user === undefined)) return <Status>
       <h1>Connecting to Studio…</h1>
       <a href="/home">View my projects</a>
@@ -106,5 +109,5 @@ export function Owner({ query }: { query: string }) {
   }
   const notice = differentAccount ? "account" : !token || failure?.status === 401 ? "signin" :
     failure || user instanceof Error ? "retry" : undefined;
-  return <Workshop key={ownerId} ownerId={ownerId!} {...{ query, post, onOpened, notice }} />;
+  return <Workshop key={ownerId} ownerId={ownerId!} {...{ query, post, onOpened, notice, checking }} />;
 }

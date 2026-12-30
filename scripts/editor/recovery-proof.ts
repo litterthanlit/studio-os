@@ -138,7 +138,27 @@ async function journey(browser: Browser) {
     }
     await title.waitFor({ timeout: 100_000 });
     assert.equal(calls.filter(action => action === "build").length, 3);
-    await page.getByText("Left out of the sandbox (2)").click();
+    const summary = page.getByText("Left out of the sandbox (2)");
+    await summary.waitFor();
+    const backgrounds = new Set<string>();
+    for (const [theme, width, height] of [["dark", 390, 844], ["light", 1440, 900]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      const notice = await summary.evaluate(el => {
+        const panel = el.closest('[role="status"]')!;
+        return {
+          top: panel.getBoundingClientRect().top,
+          toolbar: document.querySelector("[data-component-editor] header")!.getBoundingClientRect().bottom,
+          background: getComputedStyle(panel).backgroundColor,
+          bar: getComputedStyle(document.querySelector("nav")!).backgroundColor,
+        };
+      });
+      assert(notice.top >= notice.toolbar, "The file list must clear the editor toolbar");
+      assert.equal(notice.background, notice.bar);
+      backgrounds.add(notice.background);
+    }
+    assert.equal(backgrounds.size, 2, "The notice follows the light and dark project bar");
+    await summary.click();
     assert.deepEqual(await omitted.getByRole("listitem").allTextContents(), ["config/secrets.json", "public/renamed.json"]);
     await button("Dismiss").click();
     const design = new URL(page.url()).searchParams.get("designId")!;

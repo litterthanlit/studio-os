@@ -6,7 +6,7 @@ import { matter } from "./matter";
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
 import type { EditorSelection } from "./host";
 import type { Kept } from "./source/change";
-import type { Pages, Workshop } from "./workshop";
+import type { PagePiece, Pages, Workshop } from "./workshop";
 
 /**
  * One design, edited by a person in the panel and by their agent in the chat.
@@ -84,6 +84,12 @@ export const designRequest = z.discriminatedUnion("action", [
   }).strict(),
   z.object({ action: z.literal("approve"), projectId: z.string(), designId, change: z.string().max(128), reason: z.string().max(2000).default("") }).strict(),
   z.object({ action: z.literal("write"), projectId: z.string(), designId, change: z.string().max(128) }).strict(),
+  z.object({ action: z.literal("undo"), projectId: z.string(), designId }).strict(),
+  z.object({ action: z.literal("reach"), projectId: z.string(), designId, parts: z.array(z.string().max(MAX_PART)).max(400) }).strict(),
+  z.object({
+    action: z.literal("draw"), projectId: z.string(), designId, change: z.string().max(128).optional().describe("Build them with this kept change."),
+    places: z.array(z.object({ file: z.string().min(1).max(260), name: z.string().max(80) }).strict()).min(1).max(12),
+  }).strict(),
 ]);
 export type DesignRequest = z.infer<typeof designRequest>;
 
@@ -100,6 +106,8 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     if (components.length || (input.words && (await workshop.find("")).length)) return { components };
     return { components, note: "This app has no React components to open. Studio’s editor needs .jsx or .tsx files that export one. An artwork drawn with plain JavaScript or a canvas has none." };
   }
+  if (input.action === "undo") return bench(code).workshop.undo?.() ?? { ok: false, why: "This Studio can’t take a change back." };
+  if (input.action === "reach" || input.action === "draw") return elsewhere(store, input, bench(code));
   if (input.action === "page" || input.action === "keep" || input.action === "approve" || input.action === "write") return onCode(store, input, bench(code));
   if (input.action === "open" && (input.component || code)) return openCode(store, input, id, bench(code));
   if (input.action === "open") {
@@ -264,6 +272,20 @@ async function onCode(store: DesignStore, input: Extract<DesignRequest, { action
   }
   if (input.action === "approve") return workshop.approve(input.change, input.reason);
   return workshop.write(input.change);
+}
+
+/** One built place, on its way to a panel. Its page travels in pieces, as any page does. */
+export type DrawnPlace = ({ ok: true } & PagePiece) | { ok: false; why: string };
+
+async function elsewhere(store: DesignStore, input: Extract<DesignRequest, { action: "reach" | "draw" }>, { workshop, pages }: Bench) {
+  const record = await store.read(input.designId);
+  if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
+  const { entry } = partsOf(record).source;
+  if (!workshop.reach || !workshop.draw) throw new DesignError("This Studio can’t look at the rest of the app.", 422);
+  if (input.action === "reach") return said(workshop.reach(input.parts, entry));
+  const made = await said(workshop.draw(input.places, input.change));
+  // Together they are more than one reply can hold, so each is asked for from its start.
+  return { drawn: await Promise.all(made.map(async (it): Promise<DrawnPlace> => (it.ok ? { ok: true, page: await pages.put(it.html), text: "", next: 0 } : it))) };
 }
 
 const MOST_CODE = 60_000;

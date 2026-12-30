@@ -16,9 +16,12 @@ export function changedFiles(files: Files, change: Change, rootPath: string): Ma
   return new Map(paths.map((path) => [path, Buffer.from(after[path]).toString("utf8")]));
 }
 
-export async function openChanged(opening: Opening, files: Files, change: Change): Promise<Opened> {
-  const folder = realpathSync(opening.folder);
-  const root = opening.root ?? "";
+export const openChanged = (opening: Opening, files: Files, change: Change): Promise<Opened> =>
+  inCopy(opening.folder, opening.root ?? "", files, change, (folder) => openComponent({ ...opening, folder }));
+
+/** Runs with the app's folder as it would be with the change made. The copy is gone once this is done. */
+export async function inCopy<T>(at: string, root: string, files: Files, change: Change, run: (folder: string) => Promise<T>): Promise<T> {
+  const folder = realpathSync(at);
   // The app may reach for a package or a config above its own folder, so the copy has the same neighbours.
   const depth = root ? root.split("/").length : 0;
   const top = depth ? join(folder, ...Array<string>(depth).fill("..")) : folder;
@@ -30,7 +33,7 @@ export async function openChanged(opening: Opening, files: Files, change: Change
     cpSync(folder, copy, { recursive: true, filter: (path) => path === folder || !HEAVY.has(basename(path)) || !/^(?:node_modules|\.git)$/.test(basename(path)) && relative(folder, path).includes(sep) });
     neighbours(folder, copy, "node_modules");
     for (const [path, text] of changedFiles(files, change, root)) writeFileSync(join(copy, relative(pathIn(root, "") || ".", path)), text);
-    return await openComponent({ ...opening, folder: copy });
+    return await run(copy);
   } finally {
     rmSync(space, { recursive: true, force: true });
   }

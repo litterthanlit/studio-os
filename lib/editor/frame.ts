@@ -10,13 +10,18 @@ export type Live = {
   /** What is at a point of the page, in its own pixels. */
   at(x: number, y: number): Promise<Path>;
   read(ask: Record<PartId, string[]>): Promise<Values>;
+  /** The whole page as it would be with these edits. What is on screen stays as it is. */
+  scan(shown: Shown[]): Promise<Scan>;
   close(): void;
 };
 export type Values = Extract<FromPage, { type: "read" }>["values"];
+export type Scan = Pick<Extract<FromPage, { type: "scan" }>, "marks" | "more">;
 type Path = Extract<FromPage, { type: "at" }>["path"];
 
+const isUse = (id: PartId) => /#[^.]+\.[A-Z]/.test(id);
 export const shownIn = (doc: EditorDoc): Shown[] =>
-  Object.entries(activeOf(doc).edits).map(([part, { style, text }]) => ({ part, css: cssOf(style), states: stateCss(style), ...(text !== undefined ? { text } : {}) }));
+  // Where a component is used says more than how it is made, so those come last.
+  Object.entries(activeOf(doc).edits).sort(([a], [b]) => Number(isUse(a)) - Number(isUse(b))).map(([part, { style, text }]) => ({ part, css: cssOf(style), states: stateCss(style), ...(text !== undefined ? { text } : {}) }));
 
 export const SILENT = "Your component didn’t start here. This app may block it, or its code may be waiting for something.";
 
@@ -44,6 +49,7 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   const waiting: ToPage[] = [];
   const asked = new Map<number, (path: Path) => void>();
   const reading = new Map<number, (values: Values) => void>();
+  const scanning = new Map<number, (scan: Scan) => void>();
   const send = (message: ToPage) => void (ready ? port.postMessage(message) : waiting.push(message));
   const flush = () => {
     if (drawing || !next || !ready) return;
@@ -68,6 +74,10 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
     } else if (data.type === "read") {
       reading.get(data.seq)?.(data.values);
       reading.delete(data.seq);
+      return;
+    } else if (data.type === "scan") {
+      scanning.get(data.seq)?.(data);
+      scanning.delete(data.seq);
       return;
     }
     hear(data);
@@ -102,12 +112,18 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
         reading.set(++seq, resolve);
         send({ type: "read", seq, ask });
       }),
+    scan: (shown) =>
+      new Promise((resolve) => {
+        scanning.set(++seq, resolve);
+        send({ type: "scan", seq, shown });
+      }),
     close() {
       clearTimeout(late);
       window.removeEventListener("message", greet);
       port.close();
       for (const resolve of asked.values()) resolve([]);
       for (const resolve of reading.values()) resolve({});
+      for (const resolve of scanning.values()) resolve({ marks: [], more: false });
     },
   };
 }

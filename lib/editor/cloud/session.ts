@@ -1,19 +1,21 @@
 import { z } from "zod";
-import { applyEdits, digest, editable } from "@/lib/cloud/edits";
+import { applyEdits, CloudError, digest, editable } from "@/lib/cloud/edits";
 import { prepareEditor } from "@/lib/cloud/runner/editor-plan";
 import { validPath } from "@/lib/cloud/runner/plan";
+import { getConvexErrorCode } from "@/lib/convex/convex-error";
 import type { CloudLink } from "@/lib/cloud/store";
 import type { RenderInput } from "@/lib/cloud/types";
 import { component } from "../component";
 import type { EditorDoc } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
-import { DesignError, designRequest, designSession, propValues, refreshed, type DesignRequest } from "../session";
+import { DesignError, designRequest, designSession, propValues, refreshed, type DesignRequest, type DrawnPlace } from "../session";
 import { componentsIn } from "../source/exports";
 import { inspectComponents, type Prop } from "../source/props";
 import { issues } from "../source/issues";
+import { placesIn, readable, type Sources } from "../source/places";
 import { changeFor, pathIn } from "../source/write";
 import type { Built } from "../workshop";
-import { drawnKey, type CloudDesignStore } from "./store";
+import { drawnKey, packedPage, type CloudDesignStore } from "./store";
 
 const validFile = (file: string) => validPath(file) && editable(file, "") && /\.[jt]sx$/.test(file);
 const entry = z.object({
@@ -128,6 +130,54 @@ async function reopen(services: WorkshopServices, designId: string, link: CloudL
   throw new DesignError("The design is changing quickly. Try again.", 409);
 }
 
+/** The app's own code at the pin, read and never run. A file this long is generated. */
+function appIn(files: Files, root: string) {
+  const prefix = root ? root + "/" : "";
+  const sources: Sources = {};
+  for (const [path, bytes] of Object.entries(files)) {
+    const file = path.slice(prefix.length);
+    if (path.startsWith(prefix) && readable(file) && bytes.length <= 200_000 && !/(?:^|\/)(?:node_modules|dist|coverage|public|out|build)\//.test(file))
+      sources[file] = Buffer.from(bytes).toString();
+  }
+  return placesIn(sources);
+}
+
+/** At a time. Each is a build in a sandbox of its own, and counts as one start. */
+const MOST_DRAWN = 4, LARGEST_REPLY = 4_000_000;
+async function elsewhere(services: WorkshopServices, input: Extract<DesignRequest, { action: "reach" | "draw" }>) {
+  const { store } = services;
+  const record = await store.read(input.designId);
+  if (!record || record.kind !== "component") throw new DesignError("That design no longer exists. Open a new one.", 404);
+  const { source } = component.parse(record.doc);
+  const link = await store.link();
+  if (source.commit !== link.baseSha || source.root !== link.rootPath || source.repo !== link.repoKey)
+    throw new DesignError("The project moved to newer code since you opened this. Open it again first.", 409);
+  const files = await services.source(link);
+  if (input.action === "reach") return appIn(files, link.rootPath).reachOf(input.parts, source.entry);
+  let code = files;
+  if (input.change !== undefined) {
+    // The exact edits Studio saved at Keep. The panel only names them.
+    const draft = await store.draft(input.designId);
+    if (draft?.change.id !== input.change) throw new DesignError("Keep this version again first.", 409);
+    code = applyEdits(files, { rootPath: link.rootPath, paths: Object.keys(source.files).map(file => pathIn(link.rootPath, file)) }, draft.change.edits);
+  }
+  let room = LARGEST_REPLY;
+  const drawn = await Promise.all(input.places.slice(0, MOST_DRAWN).map(async (place): Promise<DrawnPlace> => {
+    const wanted = entry.safeParse(place);
+    if (!wanted.success) return { ok: false, why: "Studio can’t build this one here." };
+    try {
+      const text = await packedPage((await build(services, link, code, wanted.data)).html);
+      return (room -= text.length) < 0 ? { ok: false, why: "These screens are too large to show together." } : { ok: true, page: "", text };
+    } catch (error) {
+      if (error instanceof DesignError || error instanceof CloudError) return { ok: false, why: error.message };
+      // The ones that did start are still worth showing.
+      if (getConvexErrorCode(error) === "START_LIMIT") return { ok: false, why: "Hourly preview limit reached. Try again next hour." };
+      throw error;
+    }
+  }));
+  return { drawn };
+}
+
 async function keep(services: WorkshopServices, input: Extract<DesignRequest, {action: "keep"}>) {
   const { store } = services;
   const { designId, revision, lost } = input;
@@ -140,7 +190,7 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
     return { kept: { ok: false, why: "The project moved to newer code since you opened this. Your edits are saved. Open it again to put them on the new code." } };
   // Start with untouched GitHub bytes, never a diff or file supplied by the panel.
   const files = await services.source(link);
-  const change = changeFor(doc, files, lost);
+  const change = changeFor(doc, files, lost, appIn(files, link.rootPath));
   if (!change.ok) return { kept: change };
   if (!change.edits.length) return { kept: { ok: false, why: "No editable source changes to keep yet." } };
   const draft = await store.draft(designId);
@@ -159,11 +209,12 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
 export async function hostedSession(services: WorkshopServices, input: Input) {
   const { role, store, origin } = services;
   const { projectId } = input;
-  if (input.action === "approve" || input.action === "write")
+  if (input.action === "approve" || input.action === "write" || input.action === "undo")
     throw new DesignError("Hosted component changes are drafts only.", 403);
-  if (input.action === "build" || input.action === "catalog" || input.action === "keep") {
+  if (input.action === "build" || input.action === "catalog" || input.action === "keep" || input.action === "reach" || input.action === "draw") {
     if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
     if (input.action === "keep") return keep(services, input);
+    if (input.action === "reach" || input.action === "draw") return elsewhere(services, input);
     const link = await store.link();
     const files = await services.source(link);
     if (input.action === "catalog") return catalog(files, link, input.words);

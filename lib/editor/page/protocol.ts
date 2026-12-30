@@ -9,6 +9,8 @@ export const PROTOCOL = 1;
 export type Box = { x: number; y: number; w: number; h: number };
 /** One copy of a part on screen, counted from the top of the page. */
 export type Spot = { part: PartId; copy: number };
+/** One copy of a part as the browser draws it: where it is, what it looks like and the words it holds itself. */
+export type Mark = Spot & { box: Box; css: Declarations; text: string };
 export type Shown = { part: PartId; css: Declarations; states: [InteractionState, Declarations][]; text?: string };
 
 export type ToPage =
@@ -19,6 +21,8 @@ export type ToPage =
   /** How the browser draws these properties on the first copy of each part. */
   | { type: "read"; seq: number; ask: Record<PartId, string[]> }
   | { type: "select"; spot: Spot | null; state: InteractionState | null }
+  /** Everything on the page as it would be with these edits. What is on screen stays as it is. */
+  | { type: "scan"; seq: number; shown: Shown[] }
   /** Light or dark, without starting the component again. */
   | { type: "theme"; theme: "light" | "dark" };
 
@@ -27,14 +31,17 @@ export type FromPage =
   /** A frame with these edits has been drawn. */
   | { type: "drawn"; seq: number }
   | { type: "size"; width: number; height: number }
-  /** From the innermost part outwards. A component's use comes right after the element it draws. */
-  | { type: "at"; seq: number; path: (Spot & { box: Box })[] }
+  /** From the innermost part outwards. A component's use comes right after the element it draws. One is `lent` when the
+   *  component drops what it is given where it is used, so only Studio knows the two belong together. */
+  | { type: "at"; seq: number; path: (Spot & { box: Box; lent?: true })[] }
   /** A part that isn't on screen is left out. */
   | { type: "read"; seq: number; values: Record<PartId, Record<string, string>> }
   /** Where the selected part's copies are, and how the browser draws the selected one. Comes again whenever
    *  it changes. `drives` is whether any words inside take their size and color from it. */
   | { type: "selected"; part: PartId; copy: number; boxes: Box[]; look: Style; text: string; drives: { size: boolean; ink: boolean } }
   | { type: "gone"; part: PartId }
+  /** `more` when the page holds more than Studio looks at. */
+  | { type: "scan"; seq: number; marks: Mark[]; more: boolean }
   | { type: "problem"; message: string };
 
 /* The component is someone's running code, and everything it loads runs with it. What comes back is read as strictly as
@@ -48,6 +55,7 @@ const list = <T>(it: unknown, is: (one: unknown) => one is T): it is T[] => Arra
 const table = (it: unknown, is: (one: unknown) => boolean): it is Plain => plain(it) && Object.keys(it).length <= MANY && Object.entries(it).every(([k, v]) => k.length <= LONG && is(v));
 const isBox = (it: unknown): it is Box => plain(it) && [it.x, it.y, it.w, it.h].every(Number.isFinite);
 const isSpot = (it: unknown): it is Spot & { box: Box } => plain(it) && short(it.part) && Number.isInteger(it.copy) && isBox(it.box);
+const isMark = (it: unknown): it is Mark => isSpot(it) && short((it as Plain).text) && table((it as Plain).css, (v) => short(v));
 const isLook = (it: unknown): boolean => table(it, (v) => short(v) || Number.isFinite(v) || table(v, (inner) => Number.isFinite(inner)));
 
 export function fromPage(it: unknown): FromPage | undefined {
@@ -61,6 +69,7 @@ export function fromPage(it: unknown): FromPage | undefined {
     selected: () => short(it.part) && list(it.boxes, isBox) && count(it.copy) && it.copy < it.boxes.length && isLook(it.look) && plain((it.look as Plain).padding)
       && short(it.text, 100_000) && plain(it.drives) && typeof it.drives.size === "boolean" && typeof it.drives.ink === "boolean",
     gone: () => short(it.part),
+    scan: () => count(it.seq) && list(it.marks, isMark) && typeof it.more === "boolean",
     problem: () => short(it.message, 10_000),
   } satisfies Record<FromPage["type"], () => boolean>;
   if (typeof it.type !== "string" || !Object.hasOwn(fine, it.type) || !fine[it.type as FromPage["type"]]()) return;

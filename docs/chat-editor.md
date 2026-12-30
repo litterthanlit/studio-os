@@ -48,6 +48,28 @@ There is no sign-in, website or database. Designs are kept in `~/.studio-os`. Th
 4. The agent calls `edit_open_design`. The open panel picks the edit up, eases into it and shows the agent’s note. One undo takes it back.
 5. In the local editor, the person presses **Keep**. Studio works out the exact change, builds a copy of the app with it and compares the two. **Approve** and **Write to my files** are separate presses, and the agent hears about each. Nothing in the project changes before the last one, and only if the files still say what they said at Keep.
 
+## What else changes?
+
+Select a part that belongs to a shared component and Studio lists every other place that uses it. The list comes from reading the app's imports. Nothing runs for that. Each place it can draw is then shown before and after, and follows the edit.
+
+- **Only here** or **Everywhere** decides where the edit goes. An edit you already made moves with the choice, as one step to undo. For **Only here**, a component that takes no `style` is taught to, so two files can change.
+- Each picture says which version it is: your saved code, your edit that isn't saved yet, or a build of the changed code.
+- **Keep** builds every place again from the changed code and compares it with what you saw. The review groups them: doesn't match your edit, changes too, stays the same, not checked. A place that doesn't match turns the button into **Approve anyway**.
+- **Write to my files** writes one approved change, reads the places again from disk and says whether they match. **Undo this change** puts every file back in one step. It refuses when someone has edited one of those files since.
+
+| Studio says so when | What you see |
+| --- | --- |
+| A screen loads its data on a server | The piece of that screen that holds the shared component, if it can run on its own. Otherwise the screen is named under **Not checked**. |
+| A layout or a loading screen uses the component | Its name and the reason, under **Not checked** |
+| There are more than 12 places (4 on the hosted page) | The rest by name, under **Not checked** |
+| A name can only be known while the app runs, such as `components[kind]` | Nothing. This is a gap. |
+
+It compares size, position, words and styles at one width, just after each screen opens. It doesn't compare other widths, other themes, hover, or anything behind a click or a sign-in. The places are components drawn on their own. They aren't your signed-in screens with real data.
+
+On the hosted page every picture is a private build and counts toward the owner's 20 an hour, so Studio lists the places and draws them when the owner asks. It stays a draft there. Approve, Write and Undo need the local editor.
+
+The parts: [who uses what](../lib/editor/source/places.ts), [what a component accepts](../lib/editor/source/accept.ts), [what is different](../lib/editor/differences.ts) and [the panel](../prototypes/matter-editor/WhatElse.jsx). `npm run proof:editor-places` checks the reading. `npm run test:editor:reach` goes through the whole journey, including a shared edit that misses one screen and has to be caught.
+
 ## Tools
 
 | Tool | Who calls it | What it does |
@@ -58,7 +80,7 @@ There is no sign-in, website or database. Designs are kept in `~/.studio-os`. Th
 | `app_sync_design` | Panel only | Saves hand edits and picks up the agent’s. |
 | `find_component` | Agent | Searches the local app. Hosted search checks the most recent shared component and links to the owner’s private search. |
 | `app_load_design` | Panel only | Sends the running component in pieces, because Claude [drops a reply of more than about 150,000 characters](https://claude.com/docs/connectors/building/mcp-apps/troubleshooting.md). |
-| `app_keep_design` | Panel only, local only | Keep, Approve and Write. It needs a key that only the panel is given, so an agent can’t approve even in a chat app that shows it this tool. |
+| `app_keep_design` | Panel only, local only | Keep, Approve, Write and Undo, and the other places a change reaches. It needs a key that only the panel is given, so an agent can’t approve even in a chat app that shows it this tool. |
 
 ## Rules
 

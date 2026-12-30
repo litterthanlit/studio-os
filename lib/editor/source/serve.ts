@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { parseDoc } from "../document";
+import type { Entry } from "../reach";
 import type { Built } from "../workshop";
 import { folderWorkshop } from "./folder";
 import type { Opening } from "./open";
@@ -28,6 +29,9 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
     },
     approve: ({ id, reason }) => workshop.approve(String(id), String(reason ?? "").slice(0, 2000)),
     write: ({ id }) => workshop.write(String(id)),
+    reach: async ({ parts }) => (open ? workshop.reach!(Array.isArray(parts) ? parts.filter((p): p is string => typeof p === "string") : [], open.doc.source.entry) : { of: [], parts: [], places: [], clear: [] }),
+    draw: ({ places, change }) => workshop.draw!(entriesIn(places), typeof change === "string" ? change : undefined),
+    undo: () => workshop.undo!(),
   };
 
   const server = createServer((request, response) => {
@@ -53,6 +57,8 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
     close: () => new Promise((done) => (server.close(() => done()), server.closeAllConnections())),
   };
 }
+
+const entriesIn = (raw: unknown): Entry[] => (Array.isArray(raw) ? raw : []).filter((it) => typeof it?.file === "string" && typeof it.name === "string").map(({ file, name }) => ({ file, name }));
 
 async function bodyOf(request: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];

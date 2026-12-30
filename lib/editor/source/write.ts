@@ -6,7 +6,9 @@ import { activeOf, linesOf, type EditorDoc, type Look, type PartId } from "../do
 import { longhands } from "../properties";
 import { cssOf, stateCss, type Declarations } from "../style";
 import type { Change, Files, Lost, NoChange, Unresolved } from "./change";
+import { takesLook, type Takes } from "./accept";
 import { hasRule, putInRule, type Put } from "./css";
+import type { Places } from "./places";
 import { readFile, type ReadFile, type ReadPart, type Words } from "./read";
 import { classFor, gathered } from "./words";
 
@@ -16,8 +18,11 @@ export const pathIn = (root: string, file: string) => [root, file].filter(Boolea
 export const hashOf = (file: string | Uint8Array) => createHash("sha256").update(file).digest("hex");
 const utf8 = (file: string | Uint8Array) => (typeof file === "string" ? file : Buffer.from(file).toString("utf8"));
 
-/** `lost` is what a check of the built page found losing to another class. It is written as important. */
-export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = []): Change | NoChange {
+/**
+ * `lost` is what a check of the built page found losing to another class. It is written as important.
+ * `app` knows the files that aren't open: which component a use draws, and who else takes their look from a rule.
+ */
+export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?: Pick<Places, "usedBy" | "sharesRule">): Change | NoChange {
   const { source } = doc;
   const puts = new Map<string, Put[]>();
   const unresolved: Unresolved[] = [];
@@ -34,6 +39,7 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = []): Chan
     return texts.get(file)!;
   };
   const add = (file: string, ...more: Put[]) => puts.set(file, [...(puts.get(file) ?? []), ...more]);
+  const doors = new Map<string, { file: string; door: NonNullable<Takes["door"]> }>();
 
   try {
     for (const [id, edit] of Object.entries(activeOf(doc).edits)) {
@@ -57,15 +63,39 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = []): Chan
         else if (edit.text !== it.text) add(part.file, { start: it.start, end: it.end, text: it.quoted ? JSON.stringify(edit.text) : /[{}<>&]|^\s|\s$|^$/.test(edit.text) ? `{${JSON.stringify(edit.text)}}` : edit.text });
       }
       const css = cssOf(edit.style);
+      // Only here. A component can ignore the look it is given where it is used, and then the code would say it for nothing.
+      const drawn = part.use ? app?.usedBy(id) : undefined;
+      const inner = drawn && source.files[drawn.file] ? open(drawn.file) : undefined;
+      if (drawn && inner !== undefined) {
+        const takes = takesLook(inner, drawn.file, drawn.name);
+        if (!(source.look.tailwind ? takes.className : takes.style)) {
+          const states = stateCss(edit.style);
+          for (const [state, values] of states) for (const property of Object.keys(values)) no(`${property} on ${state}`, `${part.tag} can’t take this for one place yet. Change it everywhere, or ask your agent.`);
+          if (!Object.keys(css).length) continue;
+          if (!takes.style && !takes.door) {
+            for (const property of Object.keys(css)) no(property, `${part.tag} can’t look different in one place yet. ${takes.why} Change it everywhere, or ask your agent.`);
+            continue;
+          }
+          const own = putInline(part, css, no);
+          const writes = [...own.puts, ...addInline(part, own.rest, no)];
+          add(part.file, ...writes);
+          if (takes.door && writes.length) {
+            doors.set(`${drawn.file}#${drawn.name}`, { file: drawn.file, door: takes.door });
+            notes.add(`${part.tag} now takes a style where it is used. Every other place it is used stays as it was.`);
+          }
+          continue;
+        }
+      }
       const inline = putInline(part, css, no);
       add(part.file, ...inline.puts);
       if (source.look.tailwind) add(part.file, ...putClasses(part, text, inline.rest, stateCss(edit.style), source.look, lost.filter((l) => l.part === id).map((l) => l.property), no, (n) => notes.add(n)));
       else {
-        const { rest } = putRules(part, parts, inline.rest, source.files, open, add);
+        const { rest } = putRules(part, parts, inline.rest, source.files, open, add, app);
         add(part.file, ...addInline(part, rest, no));
         for (const [state, values] of stateCss(edit.style)) for (const property of Object.keys(values)) no(`${property} on ${state}`, "This needs a style rule of its own. Ask your agent to add one.");
       }
     }
+    for (const { file, door } of doors.values()) add(file, ...door.puts, ...wear(door, puts.get(file) ?? []));
   } catch (error) {
     if (error instanceof Moved) return { ok: false, why: error.message };
     throw error;
@@ -124,8 +154,20 @@ function addInline(part: ReadPart, css: Declarations, no: Refuse): Put[] {
   return [{ start: part.inline.at, end: part.inline.at, text: part.inline.empty ? ` ${text} ` : `, ${text}` }];
 }
 
+/** Puts the style a component is given on its root, last, so it wins over the component's own. */
+function wear({ root, as }: NonNullable<Takes["door"]>, own: Put[]): Put[] {
+  if (root.inline.how === "object") {
+    const [first] = own.filter((p) => p.start === (root.inline as { at: number }).at && p.end === p.start);
+    return [{ start: root.inline.at, end: root.inline.at, text: root.inline.empty && !first ? ` ...${as} ` : `, ...${as}` }];
+  }
+  // The same change can also give the component a style of its own. An element only has one.
+  const mine = own.find((p) => p.start === root.at && p.text.startsWith(" style={{ "));
+  if (mine) mine.text = mine.text.replace(/ \}\}$/, `, ...${as} }}`);
+  return mine ? [] : [{ start: root.at, end: root.at, text: ` style={${as}}` }];
+}
+
 /** Plain CSS. A rule is only changed when this element is the only one that uses it, because that is what was on screen. */
-function putRules(part: ReadPart, parts: ReadPart[], css: Declarations, known: Record<string, string>, open: (file: string) => string | undefined, add: (file: string, ...puts: Put[]) => void) {
+function putRules(part: ReadPart, parts: ReadPart[], css: Declarations, known: Record<string, string>, open: (file: string) => string | undefined, add: (file: string, ...puts: Put[]) => void, app?: Pick<Places, "sharesRule">) {
   const rest = { ...css };
   if (part.classes.how !== "written") return { rest };
   const sheets = Object.keys(known).filter((f) => f.endsWith(".css"));
@@ -135,7 +177,7 @@ function putRules(part: ReadPart, parts: ReadPart[], css: Declarations, known: R
   ].filter(({ uses, name }) => /^[\w-]+$/.test(name) && parts.filter(uses).length === 1);
   for (const { files, name } of names.reverse()) {
     const file = files.findLast((f) => known[f] && hasRule(open(f) ?? "", name));
-    if (!file) continue;
+    if (!file || app?.sharesRule(part, file, name)) continue;
     for (const [property, value] of gathered(rest)) {
       const put = putInRule(open(file)!, name, property, value);
       if (!put) continue;

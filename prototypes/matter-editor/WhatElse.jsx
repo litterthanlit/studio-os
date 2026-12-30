@@ -1,0 +1,317 @@
+// “What else changes?” Every other place a shared part shows, before and after, while the hand is still on the slider.
+import React, { useEffect as effect, useRef as ref, useState as state } from "react";
+import { Check, Eye, TriangleAlert } from "lucide-react";
+import { differences, sentence } from "../../lib/editor/differences";
+import { checkPlace, written } from "../../lib/editor/check";
+import { keyOf } from "../../lib/editor/reach";
+import { B, ic } from "./controls";
+
+/** Pages held live at a time. Each place is two running copies of a screen. */
+const LIVE = 4;
+const NONE = [];
+const plural = (n, one) => n + " " + one + (n === 1 ? "" : "s");
+const list = (all) => (all.length < 2 ? (all[0] ?? "") : all.slice(0, -1).join(", ") + " and " + all.at(-1));
+const isUseId = (id) => /#[^.]+\.[A-Z]/.test(id);
+
+/**
+ * Where these parts also show, and the pages to show it with. The code is read when the parts or the code change, and
+ * a page is built once for as long as the code stays the same, so nothing is built during a drag.
+ */
+export function useReach(host, html, parts) {
+  const [reach, setReach] = state(null);
+  const [pages, setPages] = state({});
+  const [drawing, setDrawing] = state(false);
+  const [asked, ask] = state(false);
+  const held = ref({ html, pages: {}, reach: new Map() });
+  if (held.current.html !== html) held.current = { html, pages: {}, reach: new Map() };
+  const key = [...parts].sort().join("\n");
+  const drawn = React.useCallback(async (places) => {
+    const mine = held.current;
+    const need = [...new Map(places.filter((p) => p.draw && !mine.pages[keyOf(p.draw)]).map((p) => [keyOf(p.draw), p.draw])).values()];
+    if (need.length) {
+      const made = await host.draw(need.map(({ file, name }) => ({ file, name })));
+      need.forEach((entry, i) => (mine.pages[keyOf(entry)] = made[i] ?? { ok: false, why: "Studio only draws the first " + made.length + " places here." }));
+    }
+    if (held.current === mine) setPages({ ...mine.pages });
+    return mine.pages;
+  }, [host]);
+  const reachOf = React.useCallback(async (ids) => {
+    const mine = held.current;
+    const key = [...ids].sort().join("\n");
+    if (!mine.reach.has(key)) mine.reach.set(key, host.reach(ids));
+    try {
+      return await mine.reach.get(key);
+    } catch (error) {
+      mine.reach.delete(key);
+      throw error;
+    }
+  }, [host]);
+  effect(() => {
+    if (!host.reach || !key) return setReach(null);
+    let here = true;
+    const failed = (error) => here && setReach({ failed: error.message, places: NONE, clear: NONE, of: NONE, parts: NONE });
+    reachOf(key.split("\n")).then(async (it) => {
+      if (!here) return;
+      setReach(it);
+      if (!host.draw || (host.drawAsked && !asked) || !it.places.length) return;
+      setDrawing(true);
+      await drawn(it.places.slice(0, 12)).finally(() => here && setDrawing(false));
+    }).catch(failed);
+    return () => {
+      here = false;
+      setDrawing(false);
+    };
+  }, [host, html, key, asked, drawn, reachOf]);
+  return { reach, pages, drawing, draw: drawn, reachOf, show: () => ask(true), waits: !asked && host.drawAsked };
+}
+
+/** One part of another screen, close up. The whole screen runs behind it, so it is that screen and not a copy of the part. */
+function Crop({ Live, html, shown, width, theme, title, part, line, empty }) {
+  const holder = ref(null);
+  const own = ref(null);
+  const at = line ?? own;
+  const [room, setRoom] = state(280);
+  const [box, setBox] = state(null);
+  const [gone, setGone] = state(false);
+  effect(() => {
+    const watch = new ResizeObserver(([it]) => setRoom(it.contentRect.width));
+    watch.observe(holder.current);
+    return () => watch.disconnect();
+  }, []);
+  effect(() => at.current?.send({ type: "select", spot: { part, copy: 0 }, state: null }), [part, html, at]);
+  const pad = 18;
+  const scale = box ? Math.min(1, room / (box.w + pad * 2)) : 1;
+  const tall = box ? Math.min(168, (box.h + pad * 2) * scale) : 84;
+  return (
+    <div ref={holder} className="else-crop" style={{ height: gone ? undefined : tall }}>
+      {gone && <p>{empty}</p>}
+      <div
+        style={{
+          visibility: box && !gone ? undefined : "hidden",
+          transformOrigin: "0 0",
+          transform: box && `translate(${(room - box.w * scale) / 2 - box.x * scale}px, ${pad * scale - box.y * scale}px) scale(${scale})`,
+        }}
+      >
+        <Live
+          html={html}
+          shown={shown}
+          width={width}
+          theme={theme}
+          title={title}
+          line={at}
+          inert
+          hear={(m) => {
+            if (m.type === "selected") {
+              const found = m.boxes.find((b) => b.w && b.h);
+              setGone(!found);
+              if (found) setBox(found);
+            } else if (m.type === "gone") setGone(true);
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function PlaceCard({ Live, place, page, shown, width, theme, part, dragging, tell }) {
+  const line = ref(null);
+  const [says, say] = state(null);
+  effect(() => {
+    if (dragging || !page?.ok) return;
+    let here = true;
+    const look = setTimeout(async () => {
+      const [was, now] = [await line.current?.scan(NONE), await line.current?.scan(shown)];
+      if (here && was?.marks.length) say(differences(was.marks, now.marks));
+    }, 60);
+    return () => {
+      here = false;
+      clearTimeout(look);
+    };
+  }, [shown, dragging, page]);
+  const changes = !!says?.length;
+  effect(() => tell(place.id, says && changes), [changes, !says, place.id, tell]);
+  const target = place.uses.find((u) => u.part === part)?.part ?? place.uses[0]?.part ?? part;
+  const crop = { Live, width, theme, part: target };
+  return (
+    <article className="else-place">
+      <div className="else-name">
+        <h4>{place.title}</h4>
+        {place.route && place.route !== "/" && <code>{place.route}</code>}
+      </div>
+      {!page ? (
+        <p>Building it from your code…</p>
+      ) : !page.ok ? (
+        <p>{page.why}</p>
+      ) : (
+        <>
+          {place.draw.because && <p>This is {place.draw.title}, the piece that changes. {place.draw.because}</p>}
+          <figure>
+            <figcaption>Before. Your saved code</figcaption>
+            <Crop {...crop} html={page.html} shown={NONE} title={place.title + ", before"} empty="It isn’t on screen when this opens." />
+          </figure>
+          <figure hidden={!shown.length}>
+            <figcaption>After. Your edit, not saved yet</figcaption>
+            <Crop {...crop} html={page.html} shown={shown} line={line} title={place.title + ", after"} empty="It isn’t on screen when this opens." />
+          </figure>
+          {!!shown.length && says && <p className={changes ? "else-says on" : "else-says"}>{sentence(says)}</p>}
+        </>
+      )}
+    </article>
+  );
+}
+
+/** Under the sliders, for the part that is selected. */
+export function WhatElse({ Live, reach: { reach, pages, waits, show, drawing }, part, title, shown, width, theme, dragging, canDraw, style }) {
+  // The list closes again when it is about something else.
+  const [opened, open] = state(null);
+  const more = opened === reach;
+  const [changing, setChanging] = state({});
+  const tell = React.useCallback((id, on) => setChanging((now) => (now[id] === on ? now : { ...now, [id]: on })), []);
+  const { places, clear, of } = reach;
+  const drawable = places.filter((p) => p.draw && (!pages[keyOf(p.draw)] || pages[keyOf(p.draw)].ok));
+  const not = places.filter((p) => !drawable.includes(p));
+  const visible = more ? drawable.slice(0, 12) : drawable.slice(0, LIVE);
+  const here = isUseId(part);
+  const name = list(of.filter((n) => n !== title)) || title;
+  const moving = drawable.filter((p) => changing[p.id]).length;
+  const settled = !dragging && visible.length > 0 && visible.every((p) => changing[p.id] !== undefined && changing[p.id] !== null);
+  return (
+    <section className={style ? "else beside" : "else"} style={style} aria-labelledby="what-else">
+      <h3 id="what-else">What else changes?</h3>
+      {reach.failed ? (
+        <p>Studio couldn’t read the rest of your code. {reach.failed}</p>
+      ) : !places.length ? (
+        <p>Nothing. Only {title} uses this{clear.length ? ", so " + (clear.length > 3 ? "the other " + clear.length + " screens stay" : list(clear.map((c) => c.title)) + (clear.length > 1 ? " stay" : " stays")) + " as " + (clear.length > 1 ? "they are" : "it is") : ""}.</p>
+      ) : (
+        <p role="status">
+          {name} is also in {plural(places.length, "other place")}.{" "}
+          {!shown.length ? "" : !settled ? "" : moving ? (moving === places.length ? (moving === 1 ? "It changes too." : "All of them change too.") : plural(moving, "place") + (moving === 1 ? " changes" : " change") + " too.") : here ? "None of them change." : "None of them change so far."}
+        </p>
+      )}
+      {waits && !!drawable.length && (
+        <>
+          <B className="soft full" i={Eye} onClick={show}>Show before and after</B>
+          <p>{waits}</p>
+        </>
+      )}
+      {!waits && canDraw && visible.map((p) => (
+        <PlaceCard key={p.id} {...{ Live, shown, width, theme, part, dragging, tell }} place={p} page={pages[keyOf(p.draw)]} />
+      ))}
+      {!waits && canDraw && !more && drawable.length > visible.length && (
+        <B className="soft full" onClick={() => open(reach)}>Show {drawable.length - visible.length} more</B>
+      )}
+      {(waits || !canDraw) && !!drawable.length && (
+        <ul>{drawable.map((p) => <li key={p.id}>{p.title} {p.route && <code>{p.route}</code>}</li>)}</ul>
+      )}
+      {drawing && <span className="else-hidden" role="status">Building other places</span>}
+      {!!not.length && (
+        <div className="else-not">
+          <h4>{ic(TriangleAlert, 15)} Not checked</h4>
+          {not.map((p) => <p key={p.id}><b>{p.title}.</b> {p.why ?? pages[keyOf(p.draw)]?.why}</p>)}
+        </div>
+      )}
+      {!!places.length && !!clear.length && (
+        <p className="else-clear">{clear.length > 4 ? plural(clear.length, "other screen") + " never" : list(clear.map((c) => c.title)) + (clear.length > 1 ? " never" : " never")} use{clear.length > 1 ? "" : "s"} it. That comes from your code, not from a picture.</p>
+      )}
+    </section>
+  );
+}
+
+/** Builds every place with the kept change in it, and compares each with what was on screen. One at a time, so a screen shows up as soon as it is checked. */
+export async function checkPlaces({ host, doc, title, change, unresolved, before, reach, pages, width, tell }) {
+  const parts = reach.parts;
+  const shown = written(doc, unresolved);
+  const rows = [
+    { id: "here", title, here: true, before, after: change.html },
+    ...reach.places.map((place) => {
+      const was = place.draw && pages[keyOf(place.draw)];
+      const why = place.why ?? (was?.ok ? undefined : (was?.why ?? "Studio only draws the first 12 places."));
+      return { id: place.id, title: place.title, route: place.route, place, before: was?.html, ...(why ? { state: "unchecked", words: why } : {}) };
+    }),
+  ];
+  tell([...rows]);
+  const open = rows.filter((r) => !r.here && !r.state);
+  if (open.length) {
+    const entries = [...new Map(open.map((r) => [keyOf(r.place.draw), r.place.draw])).values()];
+    const made = await host.draw(entries.map(({ file, name }) => ({ file, name })), change.id);
+    for (const row of open) {
+      const it = made[entries.findIndex((e) => keyOf(e) === keyOf(row.place.draw))];
+      if (it?.ok) row.after = it.html;
+      else Object.assign(row, { state: "differs", words: "It worked before this change. " + (it?.why ?? "") });
+    }
+  }
+  for (const row of rows) {
+    if (!row.state) Object.assign(row, row.before && row.after ? await checkPlace({ before: row.before, after: row.after, shown, parts, width }) : { state: "unchecked", words: "Studio couldn’t build it." });
+    tell(rows.map((r) => ({ ...r })));
+  }
+  return rows;
+}
+
+/** The files again, after they were written or put back. Every place has to look like the version it is meant to be. */
+export async function recheck({ host, rows, html, width, want }) {
+  const open = rows.filter((r) => r[want] && r.state !== "unchecked");
+  const others = open.filter((r) => !r.here);
+  const made = others.length ? await host.draw(others.map((r) => ({ file: r.place.draw.file, name: r.place.draw.name }))) : NONE;
+  const wrong = [];
+  for (const row of open) {
+    const now = row.here ? { ok: true, html } : made[others.indexOf(row)];
+    const said = now?.ok ? await checkPlace({ before: row[want], after: now.html, width }) : { state: "differs" };
+    if (said.state !== "same") wrong.push(row.title);
+  }
+  return { count: open.length, wrong };
+}
+
+const MARK = { changes: Check, same: Check, differs: TriangleAlert, unchecked: TriangleAlert };
+
+/** In the review: every place, what happens there and how sure Studio is. */
+export function PlacesReview({ Live, rows, width, theme, check, cost }) {
+  if (!rows) return null;
+  const others = rows.filter((r) => !r.here);
+  const here = rows.find((r) => r.here);
+  const group = (states) => others.filter((r) => states.includes(r.state));
+  const row = (r) => (
+    <li key={r.id} data-state={r.state ?? "waiting"}>
+      <div className="else-name">
+        <span aria-hidden="true">{r.state && ic(MARK[r.state], 16)}</span>
+        <h4>{r.title}</h4>
+        {r.route && r.route !== "/" && <code>{r.route}</code>}
+      </div>
+      <p>{r.words ?? "Checking…"}</p>
+      {r.after && r.before && r.state !== "same" && r.state !== "unchecked" && (
+        <div className="else-two">
+          {[["Before. Your saved code", r.before], ["After. Built from the changed code", r.after]].map(([label, html]) => (
+            <figure key={label}>
+              <figcaption>{label}</figcaption>
+              <Crop Live={Live} html={html} shown={NONE} width={width} theme={theme} part={r.place.uses[0]?.part} title={r.title + ". " + label} empty="It isn’t on screen when this opens." />
+            </figure>
+          ))}
+        </div>
+      )}
+    </li>
+  );
+  const part = (title, found) => !!found.length && (
+    <>
+      <h4 className="else-group">{title}</h4>
+      <ul>{found.map(row)}</ul>
+    </>
+  );
+  return (
+    <section className="else else-review" aria-labelledby="what-else-review" aria-busy={rows.some((r) => !r.state)}>
+      <h3 id="what-else-review">What else changes?</h3>
+      {here.state === "differs" && <p className="else-wrong">{ic(TriangleAlert, 16)} On this screen: {here.words}</p>}
+      {!others.length && <p>Nothing else in your app uses this.</p>}
+      {part("Checking", others.filter((r) => !r.state))}
+      {part("Doesn’t match your edit", group(["differs"]))}
+      {part("Changes too", group(["changes"]))}
+      {part("Stays as it is", group(["same"]))}
+      {part("Not checked", group(["unchecked"]))}
+      {check && (
+        <>
+          <B className="soft full" i={Eye} onClick={check}>Check these places</B>
+          <p className="minor">{cost}</p>
+        </>
+      )}
+      <p className="minor">Compared at {width} px wide, just after each screen opens.</p>
+    </section>
+  );
+}

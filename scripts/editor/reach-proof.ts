@@ -1,0 +1,281 @@
+/** “What else changes?” in the editor on this computer, on a small Next app with three screens that share a button.
+ * From the first drag to the written files, and back again in one step. */
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import type { Browser, Page } from "playwright";
+import { serveEditor } from "../../lib/editor/source/serve";
+import { editorPage } from "../../prototypes/matter-editor/page.mjs";
+import { evidence, launchBrowser } from "./browser";
+
+const screen = (title: string, body: string, more = "") => `import Button from "../../components/Button";
+${more}
+export default function ${title.replace(/\W/g, "")}() {
+  return (
+    <main className="mx-auto max-w-sm p-6">
+      <h1 className="text-2xl">${title}</h1>
+      ${body}
+    </main>
+  );
+}
+`;
+const app: Record<string, string> = {
+  "package.json": `{ "name": "print-club", "private": true, "dependencies": { "next": "*", "react": "*" } }`,
+  "postcss.config.mjs": `export default { plugins: { "@tailwindcss/postcss": {} } };\n`,
+  "app/globals.css": `@import "tailwindcss";\n.primary { background: #2545b4; color: white; min-height: 48px; }\n.old button { border-radius: 8px !important; }\n`,
+  "app/layout.jsx": `import "./globals.css";\nexport default function Layout({ children }) { return <html lang="en"><body>{children}</body></html>; }\n`,
+  "app/page.jsx": `export default function Home() { return <h1>Print club</h1>; }\n`,
+  "app/checkout/page.jsx": screen("Checkout", `<div id="actions" className="flex flex-col gap-1"><p>Your card was declined.</p><Button done="Paid">Pay $28.00</Button></div>`),
+  "app/sign-up/page.jsx": screen("Sign up", `<Button done="Made">Create account</Button>`),
+  "app/settings/page.jsx": screen("Settings", `<Button done="Saved">Save changes</Button>`),
+  "app/account/page.jsx": `import { cookies } from "next/headers";\nimport Button from "../../components/Button";\nexport default async function Account() { await cookies(); return <Button done="Out">Sign out</Button>; }\n`,
+  "components/Button.jsx": `"use client";
+import { useState } from "react";
+
+export default function Button({ children, done }) {
+  const [on, set] = useState(false);
+  return (
+    <button type="button" className="primary w-full rounded-lg" onClick={() => set(!on)}>
+      {on ? done : children}
+    </button>
+  );
+}
+`,
+};
+
+const temporary: string[] = [];
+function project(more: Record<string, string> = {}) {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "studio-reach-")));
+  temporary.push(folder);
+  mkdirSync(join(folder, "node_modules"));
+  for (const it of readdirSync("node_modules")) if (!it.startsWith(".")) symlinkSync(resolve("node_modules", it), join(folder, "node_modules", it));
+  const write = (file: string, text: string) => (mkdirSync(dirname(join(folder, file)), { recursive: true }), writeFileSync(join(folder, file), text));
+  for (const [file, text] of Object.entries({ ...app, ...more })) write(file, text);
+  const read = (file: string) => readFileSync(join(folder, file), "utf8");
+  const all = Object.keys({ ...app, ...more });
+  const was = all.map(read);
+  return { folder, read, write, changed: () => all.filter((f, i) => read(f) !== was[i]) };
+}
+
+async function open(browser: Browser, html: string, it: ReturnType<typeof project>, file: string, size = { width: 1440, height: 1000 }) {
+  const server = await serveEditor({ folder: it.folder, file }, () => html);
+  const page = await browser.newPage({ viewport: size, deviceScaleFactor: evidence ? 2 : 1 });
+  page.setDefaultTimeout(15_000);
+  const problems: string[] = [], asked: string[] = [];
+  page.on("pageerror", (e) => problems.push(e.message));
+  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+  page.on("request", (r) => r.method() === "POST" && asked.push(new URL(r.url()).pathname));
+  await page.goto(server.url);
+  const main = page.frameLocator(".object iframe");
+  const pick = async (words: string) => {
+    await main.getByText(words, { exact: true }).waitFor();
+    await page.waitForTimeout(400);
+    const box = (await main.getByText(words, { exact: true }).boundingBox())!;
+    await page.mouse.click(box.x + 8, box.y + box.height / 2);
+  };
+  const button = (name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" });
+  const place = (title: string) => page.locator(".else-place").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+  const corner = (title: string, which: "before" | "after") => page.frameLocator(`iframe[title="${title}, ${which}"]`).locator("button").evaluate((e) => getComputedStyle(e).borderTopLeftRadius);
+  const review = async () => {
+    await button("Keep").click();
+    await page.locator('.else-review[aria-busy="false"]').waitFor({ timeout: 40_000 });
+    return page.getByRole("dialog");
+  };
+  const row = (title: string) => page.locator(".else-review li").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+  const shot = async (name: string) => { if (evidence) await page.screenshot({ path: join(evidence, name + ".png") }); };
+  return { page, main, pick, button, place, corner, review, row, shot, problems, asked, close: async () => { assert.deepEqual(problems, []); await page.close(); await server.close(); } };
+}
+/** Names, roles and contrast, as an automatic check sees them. */
+async function readable(page: Page, where: string) {
+  // Whatever just opened has finished fading in.
+  await page.waitForTimeout(500);
+  await page.addScriptTag({ path: "node_modules/axe-core/axe.min.js" });
+  const found = await page.evaluate(async (where) => {
+    const { violations } = await (window as unknown as { axe: { run(at: object, options: object): Promise<{ violations: { id: string; nodes: { html: string; failureSummary: string }[] }[] }> } }).axe
+      .run({ include: [where], exclude: [["iframe"]] }, { runOnly: ["wcag2a", "wcag2aa", "wcag21aa"], iframes: false });
+    return violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html.slice(0, 140) + " " + n.failureSummary).join(" | ")}`);
+  }, where);
+  assert.deepEqual(found, []);
+}
+const ready = (page: Page) => page.waitForFunction(() => document.querySelectorAll(".else-place figure iframe").length === 4);
+
+async function everywhere(browser: Browser, html: string) {
+  const it = project();
+  const at = await open(browser, html, it, "app/checkout/page.jsx");
+  const { page, button } = at;
+  await at.pick("Pay $28.00");
+  const panel = page.getByRole("region", { name: "What else changes?" });
+  await panel.getByText("Button is also in 3 other places.").waitFor();
+  await ready(page);
+  assert.match(await panel.innerText(), /Not checked\s+Account\. It loads its data on a server/);
+  assert.match(await panel.innerText(), /Home never uses it/);
+
+  // Other screens follow the hand, and nothing is asked of the server while it moves.
+  const track = (await page.locator("#s-radius").boundingBox())!;
+  const y = track.y + track.height / 2;
+  const before = at.asked.length;
+  await page.mouse.move(track.x + track.width * 0.17, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i += 1) await page.mouse.move(track.x + track.width * (0.17 + i * 0.03), y);
+  const moving = `${await page.locator("#s-radius").inputValue()}px`;
+  assert.notEqual(moving, "8px");
+  for (const title of ["Sign up", "Settings"]) {
+    for (let i = 0; i < 40 && (await at.corner(title, "after")) !== moving; i += 1) await page.waitForTimeout(25);
+    assert.equal(await at.corner(title, "after"), moving, `${title} follows the drag`);
+    assert.equal(await at.corner(title, "before"), "8px");
+  }
+  assert.equal(at.asked.length, before, "A drag builds and sends nothing");
+  await page.mouse.up();
+  await page.getByLabel("Radius value", { exact: true }).fill("16");
+  await page.keyboard.press("Enter");
+  await at.place("Settings").getByText("Corners 8 to 16 px. Nothing else moves.").waitFor();
+  await panel.getByText("2 places change too.").waitFor();
+  await readable(page, ".else");
+  await at.shot("everywhere");
+  assert.deepEqual(it.changed(), []);
+
+  const dialog = await at.review();
+  assert.equal(await dialog.getByRole("button", { name: "Approve for 3 places" }).count(), 1);
+  for (const title of ["Sign up", "Settings"]) assert.match(await at.row(title).innerText(), /Corners 8 to 16 px\. Nothing else moves\.[\s\S]*Your saved code[\s\S]*Built from the changed code/);
+  assert.match(await dialog.innerText(), /Not checked\s+Account/);
+  await readable(page, ".dialog");
+  await at.shot("review");
+  // In the dark, by keyboard: closing the review goes back to the edit, and it is still there.
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await button("Toggle theme (T)").click();
+  await page.waitForTimeout(400);
+  await readable(page, ".else");
+  await at.shot("dark");
+  await button(/^(?:Keep|Review)$/).click();
+  await page.locator('.else-review[aria-busy="false"]').waitFor({ timeout: 40_000 });
+  await readable(page, ".dialog");
+  await at.shot("dark-review");
+  assert.deepEqual(it.changed(), []);
+  await button("Approve for 3 places").click();
+  assert.deepEqual(it.changed(), [], "Approving writes nothing");
+  await button("Write to my files").click();
+  const wrote = page.locator(".else-wrote");
+  await wrote.getByText("All 3 places look like the version you approved.", { exact: false }).waitFor({ timeout: 40_000 });
+  assert.deepEqual(it.changed(), ["components/Button.jsx"], "One shared change is one edit in one file");
+  assert.match(it.read("components/Button.jsx"), /className="primary w-full rounded-(?:2xl|\[16px\])"/);
+  await at.shot("written");
+  await button("Undo this change").click();
+  await wrote.getByText("All 3 places look as before.", { exact: false }).waitFor({ timeout: 40_000 });
+  assert.deepEqual(it.changed(), [], "One step puts every byte back");
+  await at.close();
+}
+
+async function onlyHere(browser: Browser, html: string) {
+  const it = project();
+  const at = await open(browser, html, it, "app/checkout/page.jsx");
+  const { page, button } = at;
+  await at.pick("Pay $28.00");
+  await ready(page);
+  await page.getByLabel("Radius value", { exact: true }).fill("16");
+  await page.keyboard.press("Enter");
+  await at.place("Settings").getByText("Corners 8 to 16 px.", { exact: false }).waitFor();
+  // The look already chosen goes along, and it is one step to undo.
+  await button("Only here").click();
+  await at.place("Settings").getByText("Stays as it is.").waitFor();
+  await page.getByText("None of them change.").waitFor();
+  assert.equal(await at.main.locator("button").evaluate((e) => getComputedStyle(e).borderTopLeftRadius), "16px");
+  assert.equal(await at.corner("Sign up", "after"), "8px");
+  await at.shot("only-here");
+  await button("Undo (⌘Z)").click();
+  await at.place("Settings").getByText("Corners 8 to 16 px.", { exact: false }).waitFor();
+  await button("Redo (⇧⌘Z)").click();
+
+  const dialog = await at.review();
+  for (const title of ["Sign up", "Settings"]) assert.equal(await at.row(title).getAttribute("data-state"), "same");
+  assert.match(await dialog.innerText(), /Every other place it is used stayed as it was|Every other place it is used stays as it was/);
+  assert.equal(await dialog.getByRole("button", { name: "Approve", exact: true }).count(), 1);
+  await at.shot("only-here-review");
+  await button("Approve").click();
+  await button("Write to my files").click();
+  await page.locator(".else-wrote").getByText("All 3 places", { exact: false }).waitFor({ timeout: 40_000 });
+  assert.deepEqual(it.changed().sort(), ["app/checkout/page.jsx", "components/Button.jsx"]);
+  assert.match(it.read("app/checkout/page.jsx"), /<Button style=\{\{ borderRadius: 16 \}\} done="Paid">/);
+  assert.match(it.read("components/Button.jsx"), /\{ children, done, style \}/);
+  // Someone else's work since then is worth more than an undo.
+  it.write("components/Button.jsx", it.read("components/Button.jsx") + "// mine\n");
+  await button("Undo this change").click();
+  await page.getByText("so nothing was taken back", { exact: false }).waitFor();
+  assert.match(it.read("app/checkout/page.jsx"), /borderRadius: 16/);
+  assert.match(it.read("components/Button.jsx"), /\/\/ mine/);
+  await at.close();
+}
+
+/** A shared edit that doesn't arrive everywhere has to fail the check, however good it looked on screen. */
+async function oneLeftBehind(browser: Browser, html: string) {
+  const it = project({ "app/settings/page.jsx": app["app/settings/page.jsx"].replace("<main className=\"", "<main className=\"old ") });
+  const at = await open(browser, html, it, "app/checkout/page.jsx");
+  await at.pick("Pay $28.00");
+  await ready(at.page);
+  await at.page.getByLabel("Radius value", { exact: true }).fill("16");
+  await at.page.keyboard.press("Enter");
+  const dialog = await at.review();
+  assert.equal(await at.row("Settings").getAttribute("data-state"), "differs");
+  assert.match(await at.row("Settings").innerText(), /isn’t what you saw\. Corners 16 to 8 px/);
+  assert.equal(await at.row("Sign up").getAttribute("data-state"), "changes");
+  assert.equal(await dialog.getByRole("button", { name: /^Approve for/ }).count(), 0);
+  assert.equal(await dialog.getByRole("button", { name: "Approve anyway" }).count(), 1);
+  await at.shot("left-behind");
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
+/** A change that belongs to one screen says so, and a component on its own shows every screen that has it. */
+async function oneScreen(browser: Browser, html: string) {
+  const it = project();
+  const at = await open(browser, html, it, "app/checkout/page.jsx");
+  // The space between the two belongs to the box around them.
+  const button = at.main.locator("button");
+  await button.waitFor();
+  await at.page.waitForTimeout(400);
+  const box = (await button.boundingBox())!;
+  await at.page.mouse.click(box.x + 60, box.y - 2);
+  await at.page.getByLabel("Gap value", { exact: true }).fill("8");
+  await at.page.keyboard.press("Enter");
+  await at.page.getByText("Nothing. Only Checkout uses this", { exact: false }).waitFor();
+  const dialog = await at.review();
+  assert.match(await dialog.innerText(), /Nothing else in your app uses this\.[\s\S]*Compared at 816 px wide/);
+  await at.button("Approve").click();
+  await at.button("Write to my files").click();
+  await at.page.locator(".else-wrote").getByText("Checked again from your files. It looks", { exact: false }).waitFor({ timeout: 40_000 });
+  assert.deepEqual(it.changed(), ["app/checkout/page.jsx"]);
+  assert.match(it.read("app/checkout/page.jsx"), /flex flex-col gap-2/);
+  await at.close();
+
+  const phone = await open(browser, html, project(), "components/Button.jsx", { width: 390, height: 844 });
+  await phone.page.waitForTimeout(600);
+  await phone.page.locator(".code-hit").click();
+  const panel = phone.page.getByRole("region", { name: "What else changes?" });
+  await panel.getByText("Button is also in 4 other places.").waitFor();
+  await phone.page.waitForFunction(() => document.querySelectorAll(".else-place figure iframe").length === 6);
+  await panel.scrollIntoViewIfNeeded();
+  await phone.shot("phone");
+  const edge = (await phone.page.locator(".else-crop").first().boundingBox())!;
+  assert.ok(edge.x >= 16 && edge.x + edge.width <= 390 - 16, "On a phone the whole picture fits");
+  assert.equal(await phone.page.evaluate(() => document.documentElement.scrollWidth), 390);
+  assert.equal(await phone.button("Only here").count(), 0, "On its own there is no here");
+  await phone.close();
+}
+
+async function main() {
+  const browser = await launchBrowser();
+  try {
+    const html = await editorPage({ entry: "code.jsx", title: "Reach", connect: "'self'" });
+    const only = process.argv[2];
+    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen })) {
+      if (only && only !== name) continue;
+      await run(browser, html);
+      console.log("ok", name);
+    }
+  } finally {
+    await browser.close();
+    for (const at of temporary) rmSync(at, { recursive: true, force: true });
+  }
+}
+main().catch((error) => { console.error(error); process.exit(1); });

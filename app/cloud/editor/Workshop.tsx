@@ -37,7 +37,7 @@ function Design({ projectId, designId, post, note }: Props & { designId: string;
         ask: async () => false,
         tell() {},
       },
-    }), (tool, args) => call(tool === "app_load_design" ? "page" : "keep", args), { reviewOnly: true });
+    }), (tool, args) => call(tool === "app_load_design" ? "page" : "keep", args), { reviewOnly: true, around: call });
 
     void host.load().then(opened => {
       if (!closed) setView({ host, opened: note ? { ...opened, note } : opened });

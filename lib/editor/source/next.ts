@@ -224,6 +224,10 @@ export function nextApp(folder: string, packages: string[] = []) {
         const data = publicAsset(folder, url);
         return data ? before + quote + data + quote : all;
       });
+      // Next accepts JSX in JavaScript. Tell the pinned Vite/Rolldown build
+      // how to parse this module without renaming it or changing resolution.
+      if (id.endsWith(".js") && folders.some(dir => id.startsWith(dir + sep)))
+        return { code: result, map: null, moduleType: "jsx" as const };
       if (result !== code) return { code: result, map: null };
     },
   };

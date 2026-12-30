@@ -1,1 +1,1 @@
-export const title = "Spring harvest";
+export const title = <span>Spring harvest</span>;

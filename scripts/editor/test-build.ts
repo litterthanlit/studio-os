@@ -13,7 +13,9 @@ import { installArgs } from "../../lib/cloud/runner/plan";
 const home = "/vercel/sandbox";
 const project = home + "/project";
 const execute = promisify(execFile);
-export async function testBuild(input: EditorBuildInput, folders: string[], forbidden: RegExp) {
+export type BuildTimes = { lockEntries: number; appMs: number; toolsMs: number; viteMs: number; installWallMs: number };
+export async function testBuild(input: EditorBuildInput, folders: string[], forbidden: RegExp,
+  options?: { framework: "vite" | "next"; measure(times: BuildTimes): void }) {
   const prefix = input.rootPath ? input.rootPath + "/" : "";
   const temp = mkdtempSync(join(tmpdir(), "studio-next-"));
   const local = (path: string) => {
@@ -23,13 +25,17 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
   };
   let stops = 0;
   const installs: string[] = [];
+  let finished = 0;
+  const times = { lockEntries: 0, appMs: 0, toolsMs: 0, viteMs: 0, installWallMs: 0 };
+  let firstInstall = 0;
   const sources: string[] = [];
   const session = {
     networkPolicy: { allow: ["registry.npmjs.org"] } as unknown,
     routes: [],
     async update({ networkPolicy }: { networkPolicy: string }) {
       assert.equal(networkPolicy, "deny-all");
-      assert.deepEqual(installs, [home + "/studio", project]);
+      assert.deepEqual(installs, options?.framework === "vite" ? [project] : [home + "/studio", project]);
+      assert.equal(finished, installs.length, "Every install must finish before isolation and upload");
       this.networkPolicy = networkPolicy;
     },
     async writeFiles(files: { path: string; content: Buffer }[]) {
@@ -40,6 +46,8 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
           assert.doesNotMatch(content.toString(), forbidden);
           assert.doesNotMatch(content.toString(), /"(scripts|postinstall)":/);
           if (path.startsWith(project + "/")) assert.doesNotMatch(content.toString(), /"hasInstallScript":/);
+          if (path.startsWith(project + "/") && path.endsWith("/package-lock.json"))
+            times.lockEntries = Object.keys(JSON.parse(content.toString()).packages).length;
         } else if (path.startsWith(home + "/incoming/")) {
           const file = relative(home + "/incoming", path);
           assert(Object.hasOwn(input.files, file), file);
@@ -60,7 +68,12 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
         assert.notEqual(this.networkPolicy, "deny-all");
         assert.deepEqual(run.slice(1), installArgs);
         installs.push(cwd);
+        const start = performance.now();
+        firstInstall ||= start;
         await execute("npm", installArgs, { cwd: local(cwd), timeout: 90_000 });
+        finished++;
+        times[cwd === project ? "appMs" : "toolsMs"] = performance.now() - start;
+        times.installWallMs = performance.now() - firstInstall;
       } else if (run[0] === "cp") {
         assert.equal(this.networkPolicy, "deny-all");
         cpSync(join(temp, "incoming"), local(cwd), { recursive: true });
@@ -71,10 +84,12 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
         const argv = run.slice(1).map(s => s.startsWith(home + "/") ? local(s) : s);
         // Optionally enforce OS-level network isolation in addition to the SDK assertions.
         const wrapper = process.env.STUDIO_EDITOR_BUILD_WRAPPER;
+        const start = performance.now();
         await execute(wrapper || process.execPath, wrapper ? [process.execPath, ...argv] : argv, {
           cwd: local(cwd), env: { PATH: process.env.PATH, CI: "1", NODE_ENV: "production", HOME: temp, NEXT_TELEMETRY_DISABLED: "1" },
           timeout: 65_000,
         });
+        times.viteMs = performance.now() - start;
       } else assert(["chmod", "chown", "useradd"].includes(cmd), cmd);
       return { wait: async () => ({ exitCode: 0 }) };
     },
@@ -93,5 +108,6 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
   } finally {
     rmSync(temp, { recursive: true, force: true });
     assert.equal(stops, 1);
+    options?.measure(times);
   }
 }

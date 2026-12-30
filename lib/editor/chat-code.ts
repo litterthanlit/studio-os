@@ -28,8 +28,9 @@ export function chatCodeHost(
   };
   const codeOf = ({ source }: EditorDoc) => JSON.stringify([source.commit, source.files]);
   let drawn = "";
-  const open = async (again: boolean) => {
-    const first = await call("app_load_design", again ? { again } : {}) as First;
+  const open = async (again: boolean, without?: string) => {
+    const choice = without && "reviewOnly" in destination ? { without } : {};
+    const first = await call("app_load_design", again ? { again, ...choice } : {}) as First;
     const html = await whole(first);
     // A newer page is not a newer document. What the person did while it loaded stays, and saves as usual.
     if (again || !drawn) host.restart(first.doc, first.revision);
@@ -40,11 +41,11 @@ export function chatCodeHost(
   const shared = {
     ...host,
     stale: () => drawn !== "" && codeOf(host.current()!) !== drawn,
-    async load(again: boolean | "page" = false): Promise<EditorLoad<EditorDoc>> {
+    async load(again: boolean | "page" = false, without?: string): Promise<EditorLoad<EditorDoc>> {
       // Edits that are still on their way belong on the code as it is now.
       if (again === true) await host.settle(host.current()!);
       if (again || !opened) {
-        opened = open(again === true);
+        opened = open(again === true, without);
         opened.catch(() => { opened = undefined; });
       }
       const opening = opened;
@@ -65,9 +66,11 @@ export function chatCodeHost(
   const review: ChatCodeHost = {
     ...shared,
     async keep(doc, lost = []): Promise<Kept> {
+      const revision = await host.settle(doc);
+      if (host.current() !== doc) throw new Error("The design changed while saving. Review your edits and try Keep again.");
       const { kept, ...page } = await call("app_keep_design", {
         ...("key" in destination ? { key: destination.key, step: "keep" } : {}),
-        revision: await host.settle(doc), lost,
+        revision, lost,
       }) as { kept: Kept } & Partial<PagePiece>;
       return kept.ok && page.page ? { ...kept, html: await whole(page as PagePiece) } : kept;
     },

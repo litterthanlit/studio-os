@@ -5,11 +5,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ownerPage } from "./owner-page";
+import { expectSize } from "./owner-browser";
 import { hostedRequest, hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { openComponent } from "../../lib/editor/source/open";
 import { testStore } from "../cloud/test-store";
-import { evidence, launchBrowser } from "./browser";
+import { evidence, launchBrowser, selectInArtboard } from "./browser";
 import { callsOut, listen } from "./outside";
 
 async function main() {
@@ -53,7 +54,8 @@ async function main() {
     tip = commit;
     assert.equal(builds, 0);
     const { html, js } = ownerPage();
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    // Keep the artboard from gliding between measuring a part and clicking it.
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     page.setDefaultTimeout(12_000);
     const errors: string[] = [];
     page.on("pageerror", e => errors.push(e.message));
@@ -76,13 +78,29 @@ async function main() {
     const designId = new URL(page.url()).searchParams.get("designId")!;
     assert.equal(designId, await agent.latest(entry));
     assert.equal(builds, 1);
-    const box = (await title.boundingBox())!;
-    await page.mouse.click(box.x + 12, box.y + box.height / 2);
+    await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    await selectInArtboard(page, title);
     await page.getByLabel("Type size value", { exact: true }).fill("30");
     await page.keyboard.press("Enter");
+    await expectSize(title, 30);
     if (evidence) await page.screenshot({ path: join(evidence, "workshop-editor.png") });
+    // Drop one greeting in the review dialog only. Its retry must redraw
+    // the same sealed result without consuming another sandbox or draft.
+    await page.evaluate(() => {
+      const drop = new AbortController();
+      window.addEventListener("message", event => {
+        const preview = document.querySelector<HTMLIFrameElement>('iframe[title="Built with the change"]');
+        if (event.data?.studio !== "editable" || event.source !== preview?.contentWindow) return;
+        event.stopImmediatePropagation();
+        drop.abort();
+      }, { capture: true, signal: drop.signal });
+    });
     await button("Keep").click();
     await button("Copy the patch").waitFor();
+    await button("Retry preview").click({ timeout: 20_000 });
+    const rebuilt = page.frameLocator('iframe[title="Built with the change"]').locator("h1");
+    await rebuilt.waitFor();
+    assert.equal(await rebuilt.evaluate(el => getComputedStyle(el).fontSize), "30px");
     assert.equal(await button("Approve").count(), 0);
     const draft = (await owner.draft(designId))!;
     assert.match(draft.change.diff, /fontSize.*30/);
@@ -150,6 +168,24 @@ async function main() {
     assert.match((await owner.draft(designId))!.change.diff, /fontSize.*30/);
     assert.equal((await send({ action: "read", designId }, "agent") as { designId: string }).designId, designId);
 
+    // A disconnected tab can still be editing a variant the other tab deleted.
+    // A dropped list-item patch is not a successful save, even after a reload.
+    const revision = (await owner.read(designId))!.revision;
+    const part = (await title.getAttribute("data-studio-part"))!;
+    const steps = [{ path: ["variants", "deleted", "edits", part, "style", "fontSize"], value: 52 }];
+    await assert.rejects(send({ action: "sync", designId, revision, steps }), /version changed/);
+    assert.equal((await owner.read(designId))!.revision, revision);
+    const pending = "studio:pending:" + JSON.stringify(["fixture-owner", projectId, designId]);
+    const values = JSON.stringify([{ commit: newer, steps }]);
+    await page.evaluate(({ pending, values }) => sessionStorage.setItem(pending, values), { pending, values });
+    await page.reload();
+    await page.addScriptTag({ content: js });
+    await page.getByText("Unsaved values").click();
+    assert.match(await page.getByRole("alert").innerText(), /deleted[\s\S]*fontSize[\s\S]*52/);
+    assert.equal(await page.evaluate(k => sessionStorage.getItem(k), pending), values);
+    await title.waitFor();
+    console.log("PASS missing variant keeps the pending value available after reload");
+
     // A component that needs a value, with the one an agent suggested. The owner sees it and can change it.
     const badge = { file: "src/ConfidenceBadge.tsx", name: "ConfidenceBadge" };
     source[root + "/" + badge.file] = Buffer.from(`export function ConfidenceBadge({ confidence, tone = "calm" }: { confidence: number; tone?: "calm" | "loud"; notes?: string[] }) {
@@ -185,9 +221,7 @@ async function main() {
     const badgeId = new URL(page.url()).searchParams.get("designId")!;
     // The badge moves when the component reports its height.
     await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
-    await page.waitForTimeout(400);
-    const at = (await pill.boundingBox())!;
-    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    await selectInArtboard(page, pill);
     const size = page.getByLabel("Type size value", { exact: true });
     await size.fill("40");
     const shown = async (px: string) => { for (let i = 0; i < 100 && await pill.evaluate(el => getComputedStyle(el).fontSize) !== px; i++) await page.waitForTimeout(20); return pill.evaluate(el => getComputedStyle(el).fontSize); };
@@ -225,7 +259,15 @@ async function main() {
     source[root + "/prepare.mjs"] = Buffer.from("");
     const manifest = source[root + "/package.json"];
     source[root + "/package.json"] = Buffer.from(JSON.stringify({ ...JSON.parse(manifest.toString()), scripts: { dev: "vite", predev: "node prepare.mjs" } }));
-    await visit(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file: badge.file, props: '{"confidence":0.85}' }));
+    // Choose from the project, without a component link or a suggested value.
+    const chooseBadge = async () => {
+      await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId }));
+      await page.addScriptTag({ content: js });
+      const all = page.getByRole("region", { name: "All components" });
+      await all.getByRole("button", { name: /ConfidenceBadge/ }).click();
+      await value.fill("0.85");
+    };
+    await chooseBadge();
     await page.getByText("What runs").click();
     await page.getByText("node prepare.mjs").waitFor();
     // The untouched copy made with `fresh` is the latest, so go back to the edited one.
@@ -233,6 +275,43 @@ async function main() {
     await button("Run & share in Studio").click();
     await page.getByText("no longer have a place in it", { exact: false }).waitFor();
     assert.equal(new URL(page.url()).searchParams.get("designId"), badgeId);
+    const savedBadge = (await owner.read(badgeId))!.doc;
+    assert.match(JSON.stringify(savedBadge), /"fontSize":40/, "Unmatched hand edits survive a failed rebase");
+    const lostValues = page.getByLabel("Edits that no longer fit");
+    assert.equal(await lostValues.count(), 1, "The conflict must show the values before asking for a decision");
+    const drop = button("Open without these edits");
+    assert(await drop.isVisible(), "A picker build must carry the conflict and its confirmation into the editor");
+    const lost = await lostValues.inputValue();
+    assert.match(lost, /Version A/);
+    assert.match(lost, /ConfidenceBadge\.tsx/);
+    assert.match(lost, /font-size.*40px/);
+    if (evidence) {
+      await page.screenshot({ path: join(evidence, "workshop-unmatched.png") });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.screenshot({ path: join(evidence, "workshop-unmatched-phone.png") });
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      async writeText(text: string) { document.body.dataset.copied = text; },
+    } }); });
+    await button("Copy values").click();
+    assert.equal(await page.locator("body").getAttribute("data-copied"), lost);
+    await button("Open it again").click();
+    await button("Retry opening").waitFor();
+    assert.equal(await lostValues.inputValue(), lost);
+    assert.deepEqual((await owner.read(badgeId))!.doc, savedBadge);
+    await button("Keep editing").click();
+    assert.equal(await shown("40px"), "40px", "An incompatible reopen retains the working preview");
+    await chooseBadge();
+    await button("Run & share in Studio").click();
+    await drop.waitFor();
+    assert.equal(await lostValues.inputValue(), lost, "The picker offers the same choice when opening the design again");
+    assert.deepEqual((await owner.read(badgeId))!.doc, savedBadge);
+    await drop.click();
+    await page.frameLocator(".object iframe").locator("strong.confidence-badge").waitFor();
+    assert.equal(await shown("11px"), "11px");
+    assert.doesNotMatch(JSON.stringify((await owner.read(badgeId))!.doc), /"fontSize":40/);
+    console.log("PASS owner copies unmatched values, keeps editing or explicitly opens without them");
     source[root + "/package.json"] = manifest;
 
     // A component can't leave its frame with what it knows.

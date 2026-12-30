@@ -6,7 +6,7 @@ import { applyEdits } from "../../lib/cloud/edits";
 import { hostedRequest, hostedSession, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { testStore } from "../cloud/test-store";
-import { evidence } from "./browser";
+import { evidence, selectInArtboard } from "./browser";
 import { ownerPage } from "./owner-page";
 import { testBuild } from "./test-build";
 
@@ -126,16 +126,7 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
     await example.inspect?.(frame);
     await page.waitForTimeout(600); // let the artboard settle before picking the element
     await shot("opened");
-    // Map the first line into the scaled artboard. The heading can wrap
-    // around a separately editable child, and Chromium may isolate the frame.
-    const box = (await page.locator(".object iframe").boundingBox())!;
-    const point = await title.evaluate(el => {
-      const rect = el.getBoundingClientRect();
-      const line = parseFloat(getComputedStyle(el).lineHeight) || rect.height;
-      return { x: (rect.left + Math.min(rect.width / 2, 24)) / innerWidth,
-        y: (rect.top + Math.min(line, rect.height) / 2) / innerHeight };
-    });
-    await page.mouse.click(box.x + point.x * box.width, box.y + point.y * box.height);
+    await selectInArtboard(page, title);
     const field = page.getByLabel("Type size value", { exact: true });
     await field.fill(String(edit));
     await sizeOf(title, edit); // live while typing, before Enter or Keep

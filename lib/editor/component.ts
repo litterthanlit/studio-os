@@ -1,5 +1,19 @@
 import { activeOf, applyOps, linesOf, parseDoc, type EditorDoc } from "./document";
 import type { DocumentKind, Refusal } from "./kind";
+import type { Step } from "./patch";
+
+/** patch() deliberately ignores edits inside deleted list items. Never
+ * acknowledge those hand edits as saved, or clear their tab backup. */
+export function hasEditTargets(doc: EditorDoc, steps: Step[]) {
+  for (const { path: [group, id], value } of steps) {
+    if (value === undefined) continue;
+    if (group === "active" && value !== doc.active) return false;
+    if ((group === "variants" || group === "captures") && id && id !== "@" &&
+        !doc[group].some(item => item.id === id)) return false;
+  }
+  return [...doc.variants, ...doc.captures].every(item =>
+    Object.keys(item.edits).every(id => Object.prototype.hasOwnProperty.call(doc.parts, id)));
+}
 
 /** One real component from a repo, as something a person and their agent edit together. */
 export const component: DocumentKind<EditorDoc> = {

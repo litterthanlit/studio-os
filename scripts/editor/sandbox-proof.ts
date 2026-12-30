@@ -40,7 +40,7 @@ export function ConfidenceBadge({ confidence }: { confidence: number }) {
   return <span className="confidence-badge" style={{ fontSize: 11 }}>{step}{Math.round(confidence * 100)}%</span>;
 }
 `);
-type Fault = "port" | "network" | "cancel" | "install" | "timeout" | "failure" | "large" | "wrong-source" | "wrong-part" | "shutdown";
+type Fault = "port" | "network" | "cancel" | "install" | "permissions" | "timeout" | "failure" | "large" | "wrong-source" | "wrong-part" | "shutdown";
 
 // Only locally checked-in fixture code runs. Use the actual Next build helper
 // and app dependencies, with the Vercel SDK and npm install simulated.
@@ -55,6 +55,7 @@ async function proof() {
     const run = async (fault?: Fault, files = input.files, wanted = input.wanted) => {
       const controller = new AbortController();
       let stops = 0, installs = 0, builds = 0;
+      let protectedInstall = false;
       const session = {
         networkPolicy: { allow: ["registry.npmjs.org"] } as unknown,
         routes: fault === "port" ? [443] : [],
@@ -75,6 +76,7 @@ async function proof() {
               continue;
             }
             if (path.includes("/incoming/")) {
+              assert(protectedInstall, "Before source transfer the app must lose write access to its install");
               const relative = path.split("/incoming/")[1];
               assert(relative.startsWith(rootPath + "/"));
               const put = join(temp, "project", relative);
@@ -86,8 +88,14 @@ async function proof() {
             }
           }
         },
-        async runCommand({ cmd, args, detached }: { cmd: string; args: string[]; detached: boolean }) {
+        async runCommand({ cmd, args, detached, sudo }: { cmd: string; args: string[]; detached: boolean; sudo: boolean }) {
           assert(detached);
+          if (cmd === "env" && args.at(-2) === "protect") {
+            assert(sudo && installs === 1 && this.networkPolicy === "deny-all");
+            if (fault === "permissions") return { wait: async () => ({ exitCode: 1 }) };
+            protectedInstall = true;
+            return { wait: async () => ({ exitCode: 0 }) };
+          }
           if (args.includes("ci")) {
             assert(args.includes("--ignore-scripts"));
             installs++;
@@ -105,7 +113,7 @@ async function proof() {
             builds++;
             if (fault === "timeout") throw new DOMException("PRIVATE PROVIDER LOGS", "TimeoutError");
             if (fault === "failure") throw Error("PRIVATE PROVIDER LOGS");
-            if (!fault) {
+            if (!fault || fault === "shutdown") {
               execFileSync(process.execPath, args.slice(-3).map(path => join(temp, path.split("/").pop()!)),
                 { cwd: app, env: { PATH: process.env.PATH, HOME: temp, NODE_ENV: "production" } });
               raw = readFileSync(join(temp, "result.json"));
@@ -133,17 +141,19 @@ async function proof() {
         return { persistent: false, currentSession: () => session, stop: async () => {
           stops++;
           if (fault === "shutdown") throw Error("PRIVATE PROVIDER LOGS");
+          return { status: "stopped" };
         } } as unknown as Sandbox;
       });
-      if (fault) await assert.rejects(built, (e: Error) => {
+      const expectedFailure = fault && fault !== "shutdown";
+      if (expectedFailure) await assert.rejects(built, (e: Error) => {
         assert.doesNotMatch(e.message, /PRIVATE PROVIDER LOGS/);
         if (fault === "timeout") assert.match(e.message, /sandbox timed out/);
         if (fault === "install") assert.match(e.message, /Install failed/);
         return true;
       });
-      const answer = fault ? undefined : await built;
+      const answer = expectedFailure ? undefined : await built;
       assert.equal(stops, 1);
-      assert.equal(builds, fault && ["port", "network", "cancel", "install"].includes(fault) ? 0 : 1);
+      assert.equal(builds, fault && ["port", "network", "cancel", "install", "permissions"].includes(fault) ? 0 : 1);
       assert.equal(installs, fault === "port" ? 0 : 1);
       return answer;
     };
@@ -185,7 +195,8 @@ async function proof() {
       [rootPath + "/package.json"]: Buffer.from(JSON.stringify({ ...next, scripts: { ...next.scripts, predev: "node prepare.mjs" } })) };
     const filled = await run(undefined, prepared, { file: badge, name: "ConfidenceBadge", props: { confidence: 0.85 } });
     assert.deepEqual(filled?.doc.source.drawn, { props: { confidence: 0.85 } });
-    for (const fault of ["port", "network", "cancel", "install", "timeout", "failure", "large", "wrong-source", "wrong-part", "shutdown"] as const)
+    assert((await run("shutdown"))?.html, "A shutdown error must not discard an accepted component");
+    for (const fault of ["port", "network", "cancel", "install", "permissions", "timeout", "failure", "large", "wrong-source", "wrong-part"] as const)
       await run(fault);
     const browser = await launchBrowser();
     try {

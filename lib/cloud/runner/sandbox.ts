@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
-import type { Sandbox, Session } from "@vercel/sandbox";
+import type { Sandbox, SandboxMounts, Session } from "@vercel/sandbox";
 import { z } from "zod";
 import { issues } from "../../editor/source/issues";
+import type { InstallStore } from "../../editor/cloud/install";
 import { CloudError, editable } from "../edits";
 import { likelySecretPath, privateCloudPath } from "@/lib/repo/repo-file-filter";
 import { likelySecretContent } from "../secret-files";
@@ -15,6 +16,7 @@ import { playbackTooLarge, prepareAdaptive, type AdaptiveRequest } from "./adapt
 export type { AdaptiveBuild, AdaptiveRequest } from "./adaptive-plan";
 import { installArgs, port, previewRuntime, validPath } from "./plan";
 import { prepareEditor } from "./editor-plan";
+import { appEnvironment, builderFiles, builderInstall, driveParent, editorInstall, MissingInstallDrive, sandboxImage, type EditorInstall } from "./editor-install";
 
 const home = "/vercel/sandbox";
 const project = home + "/project";
@@ -23,7 +25,7 @@ const incoming = home + "/incoming";
 const registry = "registry.npmjs.org";
 const wallTime = 180_000;
 const vmOptions = (signal: AbortSignal) => ({
-  image: "vercel/sandbox/node:24" as const,
+  image: sandboxImage,
   persistent: false,
   resources: { vcpus: 2 },
   ports: [],
@@ -32,8 +34,32 @@ const vmOptions = (signal: AbortSignal) => ({
   networkPolicy: { allow: [registry] },
 });
 export type Create = (
-  options: ReturnType<typeof vmOptions>,
-) => Promise<Pick<Sandbox, "persistent" | "currentSession" | "stop"> & { name?: string }>;
+  options: ReturnType<typeof vmOptions> & { mounts?: SandboxMounts },
+) => Promise<Pick<Sandbox, "persistent" | "currentSession" | "stop"> & { name?: string; mounts?: SandboxMounts }>;
+
+type VM = Awaited<ReturnType<Create>>;
+class CommandFailure extends Error {}
+const unconfirmed = () => new CloudError("Sandbox shutdown unconfirmed. Wait for automatic expiry before retrying.", 503);
+
+// Bound our wait even when the SDK ignores cancellation. The VM's original
+// 180-second deadline is independent of the shutdown request.
+async function stopSandbox(vm: VM, sessionOnly = false) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<false>(resolve => {
+    timer = setTimeout(() => {
+      resolve(false);
+      controller.abort();
+    }, sandboxStopMs);
+  });
+  try {
+    const options = { signal: controller.signal };
+    const stop = sessionOnly ? vm.currentSession().stop(options).then(reply => reply.session) : vm.stop(options);
+    return await Promise.race([stop.then(reply => reply.status === "stopped"), deadline]);
+  } catch {
+    return false;
+  } finally { clearTimeout(timer); }
+}
 
 // Frames contain only validated geometry and pixels. A live bundle travels
 // separately to the owner’s opaque iframe on an explicit Play request.
@@ -144,7 +170,11 @@ function sourceFiles(input: RenderInput, prefix: string, styles: string[], edito
  * Only dependency metadata goes to npm. The app code runs as a separate user.
  */
 type Editing = { pool: PrivatePool; edit: EditRun };
-type ComponentRequest = { component: { file: string; name?: string; props?: Record<string, unknown> }; accept: (result: unknown, files: RenderInput["files"]) => void };
+type ComponentRequest = {
+  component: { file: string; name?: string; props?: Record<string, unknown> };
+  installs?: InstallStore;
+  accept: (result: unknown, files: RenderInput["files"]) => void;
+};
 export function runIsolated(input: RenderInput, create: Create, editing?: Editing, layout?: LayoutRequest): Promise<CloudFrame>;
 export function runIsolated(input: RenderInput, create: Create, editing: undefined, layout: undefined, request: AdaptiveRequest | ComponentRequest): Promise<void>;
 export async function runIsolated(
@@ -188,7 +218,10 @@ export async function runIsolated(
     throw new CloudError("Invalid scroll position.");
   const timeout = AbortSignal.timeout(wallTime);
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
-  let vm: Awaited<ReturnType<Create>> | undefined;
+  let vm: VM | undefined;
+  let packages: EditorInstall | undefined;
+  let componentAccepted = false;
+  let mounted = false;
   const previous = editing?.edit.ticket && editing.pool.valid(editing.edit.ticket, editing.edit.scope);
   // A warm miss must not spin up a new VM without a new usage reservation.
   if (editing?.edit.ticket && !previous) throw new CloudError("Preview expired. Retry to restart.", 409);
@@ -200,15 +233,38 @@ export async function runIsolated(
   let reason = "Private preview is unavailable.";
   try {
     signal.throwIfAborted();
+    const builder = nextComponent ? await builderFiles(tools) : [];
+    if (runtime.kind === "component") packages = await editorInstall(input.files, runtime, builder, editor?.installs);
+    signal.throwIfAborted();
     if (previous && editing) {
       reason = "The warm preview expired. Retry to start a new one.";
       vm = await editing.pool.lookup(previous, signal);
     } else {
-      vm = await create(vmOptions(signal));
+      if (packages?.mounts) {
+        try {
+          vm = await create({ ...vmOptions(signal), mounts: packages.mounts });
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error instanceof MissingInstallDrive) packages.invalidate();
+        }
+        // Never send a command or file to a VM whose mount we cannot identify.
+        // Confirm shutdown before spending a second start on an ordinary install.
+        if (vm && !packages.mounted(vm.mounts)) {
+          const rejected = vm;
+          vm = undefined;
+          if (!await stopSandbox(rejected)) throw unconfirmed();
+        }
+        mounted = !!vm;
+      }
+      if (!vm) {
+        signal.throwIfAborted();
+        vm = await create(vmOptions(signal));
+      }
     }
     const session = vm.currentSession();
     reason = "Could not confirm private sandbox isolation.";
-    if (vm.persistent !== false || session.routes.length) throw new Error();
+    if (vm.persistent !== false || session.routes.length || Object.keys(vm.mounts ?? {}).length !== Number(mounted))
+      throw new Error();
 
     // Detached commands do not buffer untrusted logs in a serverless function.
     async function run(cmd: string, args: string[], cwd = home, sudo = false, detach = false) {
@@ -234,7 +290,7 @@ export async function runIsolated(
       if (!done) return;
       const { exitCode } = done;
       if (exitCode === 65 && adaptive && args.includes(home + "/adaptive-build.mjs")) throw playbackTooLarge();
-      if (exitCode !== 0) throw new Error();
+      if (exitCode !== 0) throw new CommandFailure();
     }
     const asApp = (command: string[], launch = false, cwd = app) =>
       run(
@@ -245,10 +301,7 @@ export async function runIsolated(
           "--",
           "env",
           "-i",
-          "HOME=/home/studioapp",
-          "PATH=/usr/local/bin:/usr/bin:/bin",
-          "NEXT_TELEMETRY_DISABLED=1",
-          "CI=1",
+          ...appEnvironment,
           ...command,
         ],
         cwd,
@@ -281,14 +334,15 @@ export async function runIsolated(
       if (!policy || typeof policy === "string" || policy.subnets?.allow?.length ||
           !Array.isArray(policy.allow) || policy.allow.length !== 1 || policy.allow[0] !== registry)
         throw new Error();
+      // The image starts in /vercel. A command whose working folder is missing is refused.
+      await run("mkdir", ["-p", home], "/");
+      // Protect the confirmed mount's parent before any unprivileged work.
+      if (mounted) await run("install", ["-d", "-m", "0700", "-o", "root", "-g", "root", driveParent], home, true);
       if (nextComponent) {
         // A Next project may have no Vite, or a different copy used only by tests.
         // Keep the editor tools under a separate lock outside the app's resolution tree.
         reason = "Unable to install the offline component builder.";
-        const base = join(process.cwd(), "lib/cloud/runner/tools/editor");
-        await session.writeFiles(await Promise.all(["package.json", "package-lock.json"].map(async name => ({
-          path: tools + "/" + name, content: await readFile(join(base, name)),
-        }))), { signal });
+        await session.writeFiles(builder, { signal });
       } else if (!editor) {
         const trusted: { path: string; content: Buffer; mode?: number }[] = await toolchain();
         if (editing) trusted.push({
@@ -303,7 +357,7 @@ export async function runIsolated(
       // The app account needs traversal on the VM workspace, never on the browser profile.
       await run("chmod", ["go-w,a+x", home], home, true);
       if (!editor) await run("npm", installArgs, tools);
-      await run("useradd", ["--create-home", "studioapp"], home, true);
+      await run("useradd", ["--create-home", ...(editor ? ["--user-group"] : []), "studioapp"], home, true);
       reason = "Install failed. Check the app’s npm lockfile and target platform.";
       if (runtime.kind === "static") {
         await run("mkdir", ["-p", app]);
@@ -320,23 +374,46 @@ export async function runIsolated(
           { signal },
         );
       }
-      await run("chown", ["-R", "studioapp", project], home, true);
-      if (runtime.kind !== "static") {
+      await run("chown", ["-R", editor ? "studioapp:studioapp" : "studioapp", project], home, true);
+      let restored = false;
+      if (mounted && packages?.reader) {
+        try {
+          await run("env", packages.args("restore"), home, true);
+          restored = true;
+        } catch (error) {
+          signal.throwIfAborted();
+          // A refused command or interrupted wait does not prove corruption.
+          if (error instanceof CommandFailure) packages.invalidate();
+        }
+      }
+      if (runtime.kind !== "static" && !restored) {
         const install = () => asApp(["npm", ...installArgs], false, runtime.kind === "component" && runtime.workspaces.length ? project : app);
         if (nextComponent) {
           // Separate accounts, directories and lockfiles. Both jobs must finish
           // before we revoke registry access, upload any source or stop the VM.
-          const [builder, client] = await Promise.allSettled([run("npm", installArgs, tools), install()]);
+          const [builder, client] = await Promise.allSettled([run("env", builderInstall(tools), tools), install()]);
           if (client.status === "rejected") throw client.reason;
           reason = "Unable to install the offline component builder.";
           if (builder.status === "rejected") throw builder.reason;
-          await run("chmod", ["-R", "go-w,a+rX", tools]);
         } else await install();
       }
+      if (nextComponent) await run("chmod", ["go-w,a+rX", tools], home, true);
       reason = "Could not confirm private sandbox isolation.";
       await session.update({ networkPolicy: "deny-all" }, { signal });
       if (session.networkPolicy !== "deny-all" || session.routes.length) throw new Error();
       signal.throwIfAborted();
+      if (packages) {
+        if (mounted && packages.writer) {
+          try {
+            await run("env", packages.args("save"), home, true);
+            packages.sealed(await readResult(session, signal, home + "/receipt.json", 512));
+          } catch { signal.throwIfAborted(); }
+        }
+        // Mandatory even on an uncached install. Failure stops before source
+        // upload, app preparation or a component build can run.
+        await run("env", packages.args("protect"), home, true);
+        signal.throwIfAborted();
+      }
       reason = "Could not transfer the pinned app.";
       for (let i = 0; i < files.length; i += 100) {
         await session.writeFiles(files.slice(i, i + 100), { signal });
@@ -368,7 +445,9 @@ export async function runIsolated(
         await asApp(["node", bundle, target, result]);
         const built = await readResult(session, signal, result, 6_100_000);
         signal.throwIfAborted();
-        return editor.accept(built, runtime.sources);
+        await editor.accept(built, runtime.sources);
+        componentAccepted = true;
+        return;
       }
       if (adaptive) {
         // Only now, after verified deny-all. The app user can read the
@@ -459,14 +538,10 @@ export async function runIsolated(
       throw new CloudError("The sandbox timed out. Try building the component again.", 504);
     throw new CloudError(signal.aborted ? "Private preview expired or was cancelled." : reason, 503);
   } finally {
-    if (vm && !retain) {
-      try {
-        const stop = { signal: AbortSignal.timeout(sandboxStopMs) };
-        if (previous) await vm.currentSession().stop(stop);
-        else await vm.stop(stop);
-      } catch {
-        throw new CloudError("Sandbox shutdown unconfirmed. Wait for automatic expiry before retrying.", 503);
-      }
-    }
+    const stopped = vm && !retain ? await stopSandbox(vm, !!previous) : false;
+    // The checked component is independent of shutdown. A Drive write is
+    // durable only after a confirmed stop, even if the page was accepted.
+    await packages?.finish(stopped);
+    if (vm && !retain && !stopped && !componentAccepted) throw unconfirmed();
   }
 }

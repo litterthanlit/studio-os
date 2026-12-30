@@ -31,6 +31,8 @@ Studio reads the pinned GitHub archive on the server. It checks the root workspa
 
 The install uses stripped manifests and a reduced lock with the original package versions, hashes, nested dependencies and workspace links. Both app and tool installs use `npm ci --ignore-scripts`. Private registries, Git dependencies, arbitrary file links, install-time code generation and other package managers are unsupported. During a workspace build, Studio sends only files in the selected folders to the offline sandbox. Only the chosen app is editable.
 
+For up to 24 hours, a new build can reuse a [private copy of the installed packages](editor-installs.md) for the same owner and project. A different lockfile, selected dependency tree, runtime or install settings requires another install. Packages stay read-only during preparation and build. Preparation scripts get a fresh, writable `node_modules/.cache` on every build, including when storage is disabled. Opening a saved design at its original commit still skips the build entirely.
+
 ### What a Next.js component sees
 
 Studio runs the isolated React build with a separately pinned copy of Vite. It reads the root App Router layout or Pages Router `_app` for direct global CSS imports. It handles tsconfig aliases, the app's PostCSS and Tailwind configuration, CSS modules and static layout classes. For the standard Turbopack `*.css` rule, Studio runs the app’s locked `@tailwindcss/turbopack` loader offline. It does not evaluate Next config or run arbitrary loader chains. Layout code, providers, middleware, API routes and the Next.js server stay off. An isolated component can look different if its styles depend on a surrounding page or a signed-in theme.

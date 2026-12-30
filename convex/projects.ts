@@ -4,6 +4,7 @@ import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
+import { retireInstall } from "./editorInstalls";
 import {
   assertServiceSecret,
   canReadProject,
@@ -137,6 +138,7 @@ const PROJECT_PURGE_HEAVY_READ_LIMIT = 6;
 const OAUTH_SPENT_TOKEN_DELETE_BUDGET = 200;
 
 const PROJECT_CHILD_TABLES = [
+  { table: "editorInstalls", index: "by_project", heavy: false, maxBatch: 1 },
   // Heavy tables first (up to ~512 KiB – 1 MiB JSON/state per row)
   { table: "cloudSessions", index: "by_project_and_task", heavy: true, maxBatch: 3 },
   { table: "cloudSessionHeads", index: "by_project_and_session", heavy: false, maxBatch: 25 },
@@ -228,7 +230,8 @@ async function purgeProjectChildrenBatch(
     }
 
     for (const row of toDelete) {
-      await ctx.db.delete(row._id);
+      if (table === "editorInstalls") await retireInstall(ctx, row);
+      else await ctx.db.delete(row._id);
       // Each private capture owns one blob. Let storage failures roll back its deletion.
       if (table === "captures" && await ctx.db.system.get(row.storageId)) {
         await ctx.storage.delete(row.storageId);

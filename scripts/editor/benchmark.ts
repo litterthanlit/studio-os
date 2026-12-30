@@ -3,20 +3,20 @@
  * Identity, GitHub, provider, firewall and per-request latency are local test doubles.
  */
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { cpus } from "node:os";
-import { join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
-import type { Browser, Locator, Page } from "playwright";
+import type { Browser, Page } from "playwright";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { hostedRequest, hostedSession, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { STUDIO_EDITOR_APP_HTML } from "../../lib/mcp-apps/studio-editor-app-html";
 import { testStore } from "../cloud/test-store";
 import { launchBrowser } from "./browser";
-import common from "./next-common.json";
+import { fixture } from "./benchmark-fixtures";
+import { painted, probe, type Probe } from "./measure-frame";
 import { origin, serveOwner, expectSize } from "./owner-browser";
 import { ownerPage } from "./owner-page";
 import { testBuild, type BuildTimes } from "./test-build";
@@ -31,94 +31,6 @@ const round = (n: number) => Math.round(n * 10) / 10;
 const percentile = (ns: number[], p: number) => [...ns].sort((a, b) => a - b)[Math.ceil(ns.length * p) - 1];
 const fixtures = ["vite", "fresh-next", "next-common", "large"] as const;
 type Fixture = typeof fixtures[number];
-
-function fixture(name: Fixture) {
-  const next = name === "fresh-next" || name === "next-common";
-  const dir = next ? "scripts/editor/fresh-next" : "scripts/cloud/runner/vite";
-  const file = next ? "app/page.tsx" : "src/Checkout.jsx";
-  const files: Record<string, Buffer> = {};
-  for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
-    const path = join(entry.parentPath, entry.name);
-    const key = relative(dir, path).replaceAll("\\", "/").replace(/\.fixture$/, "");
-    if (entry.isFile() && !/(^|\/)(node_modules|\.)/.test(key)) files[key] = readFileSync(path);
-  }
-  if (next) assert(files["eslint.config.mjs"], "Use the generated Next.js lint config");
-  if (name === "next-common") {
-    // The exact npm --save-exact additions to the starter lock. Keep one
-    // copy of the other 442 entries and actually render both dependencies.
-    const pkg = JSON.parse(files["package.json"].toString());
-    const lock = JSON.parse(files["package-lock.json"].toString());
-    for (const [id, entry] of Object.entries(common)) {
-      pkg.dependencies[id] = lock.packages[""].dependencies[id] = entry.version;
-      lock.packages["node_modules/" + id] = entry;
-    }
-    files["package.json"] = Buffer.from(JSON.stringify(pkg, null, 2));
-    files["package-lock.json"] = Buffer.from(JSON.stringify(lock, null, 2));
-    files[file] = Buffer.from('import { BookOpen } from "lucide-react";\nimport clsx from "clsx";\n' +
-      files[file].toString().replace("Documentation", '<BookOpen className={clsx("book", "size-4")} /> Documentation'));
-  }
-  // Distinct editable source parts plus a repeated list, both in the live frame.
-  if (name === "large") files[file] = Buffer.from(`import React from "react";
-export default function Report() {
-  return <main style={{ padding: 24 }}>
-    <h1 style={{ fontSize: 32 }}>Quarterly results</h1>
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(6,1fr)" }}>
-      ${Array.from({ length: 800 }, (_, n) => `<span>Line ${n + 1}</span>`).join("\n")}
-      {Array.from({length: 1500}, (_, i) => <div key={i}><b>{i}</b><span> units</span></div>)}
-    </div>
-  </main>;
-}`);
-  return { next, files, file, size: next ? 30 : name === "large" ? 32 : 52 };
-}
-
-// One clock across the owner and its opaque frame. Count distinct *computed*
-// sizes at animation frames, not pointer events or the slider's label.
-type Sample = { at: number; px: number };
-type Probe = Window & { samples: Sample[]; inputs: Sample[]; clickAt: number; downAt: number; upAt: number; writes: number };
-function probe() {
-  const w = window as unknown as Probe;
-  w.samples = [];
-  w.inputs = [];
-  if (window === window.top) {
-    addEventListener("click", () => { w.clickAt = performance.timeOrigin + performance.now(); }, true);
-    addEventListener("pointerdown", () => { w.writes = 0; w.downAt = performance.timeOrigin + performance.now(); }, true);
-    addEventListener("pointerup", () => { w.upAt = performance.timeOrigin + performance.now(); }, true);
-    for (const method of ["setItem", "removeItem", "clear"] as const) {
-      Reflect.set(Storage.prototype, method, new Proxy(Storage.prototype[method], {
-        apply(original, self, args) {
-          if (w.downAt > (w.upAt ?? 0)) w.writes++;
-          return Reflect.apply(original, self, args);
-        },
-      }));
-    }
-    addEventListener("input", e => {
-      const field = e.target as HTMLInputElement;
-      if (field.getAttribute("aria-label") === "Type size value")
-        w.inputs.push({ at: performance.timeOrigin + performance.now(), px: Number(field.value) });
-    }, true);
-  } else {
-    void (async () => {
-      for (;;) {
-        await new Promise(resolve => requestAnimationFrame(resolve));
-        const el = document.querySelector("h1");
-        if (el && el.offsetHeight && document.fonts.status === "loaded") {
-          const px = parseFloat(getComputedStyle(el).fontSize);
-          if (w.samples.at(-1)?.px !== px) w.samples.push({ at: performance.timeOrigin + performance.now(), px });
-        }
-      }
-    })();
-  }
-}
-async function painted(title: Locator, px: number) {
-  return title.evaluate(async (_, px) => {
-    for (let i = 0; i < 180; i++) {
-      const last = (window as unknown as Probe).samples.at(-1);
-      if (last?.px === px) return last.at;
-      await new Promise(resolve => requestAnimationFrame(resolve));
-    }
-    throw new Error("Missing frame at " + px + "px. Saw " + JSON.stringify((window as unknown as Probe).samples.slice(-5)));
-  }, px);
-}
 
 async function heapMiB(page: Page) {
   // A cross-process frame has a different JS heap. Count each isolate once.

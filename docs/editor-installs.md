@@ -64,7 +64,19 @@ The Drive holds one compressed file. Reading a single file avoids issuing filesy
 3. Convex reserves a random drive for one writer. Another opener during installation uses an independent normal install. A published entry supports concurrent read-only snapshot mounts. Late writers and failed readers can retire only their own generation.
 4. On a miss, the two Next.js installs still use separate accounts and `npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org`. Only stripped install metadata is present while the public registry is accessible. The runner confirms deny-all networking before archiving or uploading source. It archives only selected `node_modules` directories, skips hidden npm locks and never follows workspace links. Project files, npm download caches, credentials, generators and build output stay out.
 5. The writer streams tar through Zstandard into a partial file, then renames it. SHA-256 covers the archive bytes and the generation-specific key. The server reads a small receipt before any component code runs and publishes it only after the SDK confirms a stopped VM. A reader checks size and verifies a local copy against the receipt before decompression. It stages the tree privately and removes partial results on failure. Bad data, missing storage, expiry and failed saves all allow ordinary installation or completion.
-6. On both paths, the runner shields the mount behind a root-only directory. It changes package ownership to root and removes write and set-ID bits. Root-owned sticky ancestors prevent the app from replacing the installed directories while leaving room for source and generated assets. Failure to establish these permissions stops the build before any app files arrive. The build still runs offline as `studioapp`.
+6. The runner shields any confirmed mount behind a root-only directory. It changes package ownership to root and removes write and set-ID bits. Root-owned sticky ancestors prevent the app from replacing the installed directories while leaving room for source and generated assets. Once the tree is protected, `studioapp` gets its own empty `node_modules/.cache` (0700) in each selected app or workspace, including on an ordinary install with storage disabled. The archive excludes those directories. Failure to establish permissions stops the build before any app files arrive. The build still runs offline as `studioapp`.
+
+### Interrupted opens
+
+- Cancelling an open or refusing a VM or command leaves a ready install intact. A reader retires its generation only if the restore helper exits unsuccessfully or a separate Drive lookup confirms a missing drive after a refused start. Successful starts need no extra lookup.
+- The SDK must report exactly the requested mount path, drive name and mode. An omitted or unexpected report triggers a stop before any command or upload. Only after a confirmed stop can the runner try one fresh VM without storage, with all the usual isolation checks. This case can cost one additional sandbox start and its minimum memory charge.
+- The runner waits up to 15 seconds for a confirmed stop. If the server already accepted the component, an unconfirmed stop preserves the checked page and discards the pending receipt. The VM retains its original 180-second deadline. Other work still fails closed on unconfirmed shutdown.
+
+### Proposal only — return the checked page before saving
+
+Keep the current synchronous save and stop for this PR. A later change could capture the runtime fingerprint and seal an immutable package tree **before** source arrives, then return the page once the server checks it and commits the owner-authorized result. A bounded Next.js `after()` callback could archive the packages and stop the VM within the remaining 180-second VM and 240-second route deadlines.
+
+Today tar runs as the app user before app code exists. Once app code is running, use a separate unprivileged archive account with a read-only view of the sealed packages. Exclude every writable cache, never follow links, and keep source, build output and the Drive outside that view. A trusted writer alone would write the archive. Recheck ownership and the reservation before publication, require a confirmed stop, and let abandoned writes expire if time runs out. Keep the current synchronous failure path for rejected builds.
 
 ### Expiry and deletion
 
@@ -100,7 +112,9 @@ One Linux x86-64 machine, AMD EPYC 9V74, four-CPU quota, 16 GiB memory, temporar
 
 An independent disposable Convex backend also processed concurrent HTTP reservations with test identities and a simulated receipt. Twenty requests produced a single writer. After publication all 20 readers saw the same generation. Project deletion detached it and enqueued cleanup. The focused tests advance the scheduler clock and simulate the signed web callback and provider deletion.
 
-There was no deployed test. Sandbox boot, actual UID separation, firewall enforcement, Drive latency, persistence after stop, real expiry and physical deletion, end-to-end production timings and billing remain unverified.
+The timing samples predate the shutdown, cache and mount recovery fixes. A separate Linux CI test runs the trusted helper as root and the Vite app as the unprivileged runner with storage off, on save and on restore. It checks cache writes and denies package writes, permission changes and replacement of the installed directory.
+
+There was no deployed test. Vercel Sandbox boot, account and firewall enforcement, Drive latency, persistence after stop, real expiry and physical deletion, end-to-end production timings and billing remain unverified.
 
 ## Reproduce locally
 

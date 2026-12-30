@@ -25,7 +25,7 @@ Studio reads the pinned GitHub archive on the server. It checks the root workspa
 
 The install uses stripped manifests and a reduced lock with the original package versions, hashes, nested dependencies and workspace links. Both app and tool installs use `npm ci --ignore-scripts`. Private registries, Git dependencies, arbitrary file links, install-time code generation and other package managers are unsupported. During a workspace build, Studio sends only files in the selected folders to the offline sandbox. Only the chosen app is editable.
 
-For up to 24 hours, a new build can reuse a [private copy of the installed packages](editor-installs.md) for the same owner and project. A different lockfile, selected dependency tree, runtime or install settings requires another install. Packages stay read-only during preparation and build. Opening a saved design at its original commit still skips the build entirely.
+For up to 24 hours, a new build can reuse a [private copy of the installed packages](editor-installs.md) for the same owner and project. A different lockfile, selected dependency tree, runtime or install settings requires another install. Packages stay read-only during preparation and build. Preparation scripts get a fresh, writable `node_modules/.cache` on every build, including when storage is disabled. Opening a saved design at its original commit still skips the build entirely.
 
 ### What a Next.js component sees
 

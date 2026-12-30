@@ -34,7 +34,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
     routes: [],
     async update({ networkPolicy }: { networkPolicy: string }) {
       assert.equal(networkPolicy, "deny-all");
-      assert.deepEqual(installs, options?.framework === "vite" ? [project] : [home + "/studio", project]);
+      assert.deepEqual(installs, options?.framework === "vite" ? [!Object.hasOwn(input.files, "package-lock.json") ? project + "/" + input.rootPath : project] : [home + "/studio", project]);
       assert.equal(finished, installs.length, "Every install must finish before isolation and upload");
       this.networkPolicy = networkPolicy;
     },

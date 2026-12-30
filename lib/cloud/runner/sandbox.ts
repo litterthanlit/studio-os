@@ -221,7 +221,7 @@ export async function runIsolated(
   let vm: VM | undefined;
   let packages: EditorInstall | undefined;
   let componentAccepted = false;
-  let requestedMount = false, mounted = false;
+  let mounted = false;
   const previous = editing?.edit.ticket && editing.pool.valid(editing.edit.ticket, editing.edit.scope);
   // A warm miss must not spin up a new VM without a new usage reservation.
   if (editing?.edit.ticket && !previous) throw new CloudError("Preview expired. Retry to restart.", 409);
@@ -239,19 +239,27 @@ export async function runIsolated(
     if (previous && editing) {
       reason = "The warm preview expired. Retry to start a new one.";
       vm = await editing.pool.lookup(previous, signal);
-    } else if (packages?.mounts) {
-      try {
-        vm = await create({ ...vmOptions(signal), mounts: packages.mounts });
-        requestedMount = true;
-      } catch (error) {
-        // A missing drive, unsupported region or storage quota is a miss.
+    } else {
+      if (packages?.mounts) {
+        try {
+          vm = await create({ ...vmOptions(signal), mounts: packages.mounts });
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error instanceof MissingInstallDrive) packages.invalidate();
+        }
+        // Never send a command or file to a VM whose mount we cannot identify.
+        // Confirm shutdown before spending a second start on an ordinary install.
+        if (vm && !packages.mounted(vm.mounts)) {
+          const rejected = vm;
+          vm = undefined;
+          if (!await stopSandbox(rejected)) throw unconfirmed();
+        }
+        mounted = !!vm;
+      }
+      if (!vm) {
         signal.throwIfAborted();
-        if (error instanceof MissingInstallDrive) packages.invalidate();
         vm = await create(vmOptions(signal));
       }
-      mounted = requestedMount && packages.mounted(vm.mounts);
-    } else {
-      vm = await create(vmOptions(signal));
     }
     const session = vm.currentSession();
     reason = "Could not confirm private sandbox isolation.";
@@ -326,9 +334,8 @@ export async function runIsolated(
       if (!policy || typeof policy === "string" || policy.subnets?.allow?.length ||
           !Array.isArray(policy.allow) || policy.allow.length !== 1 || policy.allow[0] !== registry)
         throw new Error();
-      // Protect the parent on the VM's ephemeral filesystem even if the SDK
-      // omitted the mount metadata. Only a confirmed mount is used below.
-      if (requestedMount) await run("install", ["-d", "-m", "0700", "-o", "root", "-g", "root", driveParent], home, true);
+      // Protect the confirmed mount's parent before any unprivileged work.
+      if (mounted) await run("install", ["-d", "-m", "0700", "-o", "root", "-g", "root", driveParent], home, true);
       if (nextComponent) {
         // A Next project may have no Vite, or a different copy used only by tests.
         // Keep the editor tools under a separate lock outside the app's resolution tree.

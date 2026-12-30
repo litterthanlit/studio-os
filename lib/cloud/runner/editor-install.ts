@@ -73,7 +73,8 @@ export async function editorInstall(files: RenderInput["files"], plan: Plan, bui
     mounts,
     mounted(actual: SandboxMounts | undefined) {
       const mount = actual?.[drive];
-      return !!(slot && mount && "mode" in mount && mount.drive === slot.drive && mount.mode === mode);
+      return !!(slot && mount && typeof mount === "object" && "mode" in mount &&
+        mount.drive === slot.drive && mount.mode === mode && Object.keys(actual ?? {}).length === 1);
     },
     get reader() { return !!slot?.ready; },
     get writer() { return !!slot && !slot.ready; },

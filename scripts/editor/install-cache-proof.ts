@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import zlib from "node:zlib";
+import type { Sandbox } from "@vercel/sandbox";
 import { buildHostedComponent } from "../../lib/cloud/runner/editor";
 import { appEnvironment, builderFiles, editorInstall, installKey } from "../../lib/cloud/runner/editor-install";
 import { prepareEditor } from "../../lib/cloud/runner/editor-plan";
@@ -100,6 +101,38 @@ test("a cancelled or refused start preserves a reader unless the Drive itself is
     assert.deepEqual(starts.splice(0), [true, false]);
     assert.deepEqual(lookups.splice(0), [drive]);
     assert.deepEqual(retired, fault === "missing" ? [drive] : []);
+  }
+});
+
+test("an unexpected mount requires a confirmed stop and allows only one clean retry", async () => {
+  const { files, file } = fixture("vite");
+  for (const fault of ["still stopping", "cancel", "unexpected second mount"]) {
+    const controller = new AbortController();
+    const starts: boolean[] = [], stops: number[] = [], sessions: number[] = [];
+    const finishes: (InstallReceipt | undefined)[] = [];
+    const installs: InstallStore = {
+      async reserve() { return { drive }; },
+      async finish(_, ready) { finishes.push(ready); },
+    };
+    const retry = fault === "unexpected second mount";
+    await assert.rejects(buildHostedComponent({ files, rootPath: "", repo: "test/shop", commit,
+      wanted: { file }, installs, signal: controller.signal }, async options => {
+      const attempt = starts.push(!!options.mounts);
+      return {
+        persistent: false,
+        mounts: { ...options.mounts, "/extra": { drive, mode: "snapshot" } },
+        currentSession() { sessions.push(attempt); return { routes: [] }; },
+        async stop() {
+          stops.push(attempt);
+          if (fault === "cancel") controller.abort();
+          return { status: fault === "still stopping" ? "stopping" : "stopped" };
+        },
+      } as unknown as Sandbox;
+    }), retry ? /sandbox isolation/ : fault === "cancel" ? /cancelled/ : /shutdown unconfirmed/);
+    assert.deepEqual(starts, retry ? [true, false] : [true]);
+    assert.deepEqual(stops, retry ? [1, 2] : [1]);
+    assert.deepEqual(sessions, retry ? [2] : []);
+    assert.deepEqual(finishes, [undefined]);
   }
 });
 
@@ -208,11 +241,11 @@ test("fresh VMs reuse only verified packages, including simultaneous reads and d
       retired++;
     },
   });
-  const build = async (installs: InstallStore, hit: boolean, omitMount = false) => {
+  const build = async (installs: InstallStore, hit: boolean, mountReport?: "omitted" | "renamed") => {
     let stats!: BuildTimes;
     const result = await testBuild({ files, rootPath: "", repo: "test/shop", commit, wanted: { file }, installs },
       [], /only-in-dot-env|\.env\.local/, {
-        framework: "next", drives, omitMount, measure: times => { stats = times; },
+        framework: "next", drives, mountReport, measure: times => { stats = times; },
         inspect(temp) {
           assert.equal(statSync(join(temp, "project")).mode & 0o7777, 0o1775);
           for (const dir of ["project/node_modules/react", "studio/node_modules/vite"]) {
@@ -246,8 +279,12 @@ test("fresh VMs reuse only verified packages, including simultaneous reads and d
     assert.deepEqual(readFileSync(path), data);
     assert.equal(retired, 0);
 
-    await build(reader(receipt), false, true); // no mount confirmation
+    for (const report of ["omitted", "renamed"] as const) {
+      const fallback = await build(reader(receipt), false, report);
+      assert.match(fallback.html, /DifferentSourceForTheSecondOpen/);
+    }
     assert.equal(retired, 0, "An open without a restore attempt cannot retire a reader");
+    await build(reader(receipt), true);
     await build(reader({ ...receipt, runtime: "0".repeat(64) }), false);
     data[Math.floor(data.length / 2)] ^= 1;
     writeFileSync(path, data);

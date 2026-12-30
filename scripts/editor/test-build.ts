@@ -22,7 +22,7 @@ export type BuildTimes = {
 };
 export async function testBuild(input: EditorBuildInput, folders: string[], forbidden: RegExp,
   options?: { framework: "vite" | "next"; measure(times: BuildTimes): void; drives?: string; cold?: boolean;
-    rootHelper?: boolean; omitMount?: boolean; stop?(signal: AbortSignal): Promise<void>;
+    rootHelper?: boolean; mountReport?: "omitted" | "renamed"; stop?(signal: AbortSignal): Promise<void>;
     cleanup?: (remove: () => Promise<void>) => void; inspect?(dir: string): void }) {
   const prefix = input.rootPath ? input.rootPath + "/" : "";
   const temp = mkdtempSync(join(tmpdir(), "studio-next-"));
@@ -60,7 +60,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
             times.lockEntries = Object.keys(JSON.parse(content.toString()).packages).length;
         } else if (path.startsWith(home + "/incoming/")) {
           assert(locked);
-          if (drive) assert(guarded, "Even a mount missing from SDK metadata must be inaccessible");
+          if (drive) assert(guarded, "The mounted drive must be inaccessible");
           const file = relative(home + "/incoming", path);
           assert(Object.hasOwn(input.files, file), file);
           if (prefix) assert(folders.some(folder => file.startsWith(folder + "/")), file);
@@ -170,16 +170,30 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
       assert.equal(config.timeout, 180_000);
       assert.deepEqual(config.ports, []);
       assert.deepEqual(config.networkPolicy, session.networkPolicy);
-      const mount = config.mounts?.[driveParent + "/data"];
+      const path = driveParent + "/data";
+      const mount = config.mounts?.[path];
+      let report = config.mounts;
       if (mount) {
         assert(options?.drives && "mode" in mount);
-        const path = join(options.drives, mount.drive);
-        writer = mount.mode === "read-write";
-        if (writer) mkdirSync(path);
-        else if (!existsSync(path)) throw new MissingInstallDrive();
-        drive = path;
+        if (options.mountReport) {
+          assert.equal(stops, 0, "Never retry a mounted start");
+          report = options.mountReport === "omitted" ? undefined : { [path]: { ...mount, drive: "provider-id" } };
+        } else {
+          const saved = join(options.drives, mount.drive);
+          writer = mount.mode === "read-write";
+          if (writer) mkdirSync(saved);
+          else if (!existsSync(saved)) throw new MissingInstallDrive();
+          drive = saved;
+        }
+      } else if (options?.mountReport) {
+        assert.equal(stops, 1, "The unrecognized VM must stop before retrying without storage");
+        assert.equal(config.mounts, undefined);
       }
-      return { persistent: false, mounts: options?.omitMount ? undefined : config.mounts, currentSession: () => session,
+      return { persistent: false, mounts: report,
+        currentSession() {
+          assert(!mount || !options?.mountReport, "Never use a session with an unrecognized mount");
+          return session;
+        },
         stop: async ({ signal }: { signal: AbortSignal }) => {
           stops++;
           await options?.stop?.(signal);
@@ -195,7 +209,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
     };
     if (options?.cleanup) options.cleanup(cleanup);
     else await cleanup();
-    assert.equal(stops, 1);
+    assert.equal(stops, options?.mountReport ? 2 : 1);
     options?.measure(times);
   }
 }

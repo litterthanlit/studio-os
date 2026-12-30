@@ -16,7 +16,7 @@ import { playbackTooLarge, prepareAdaptive, type AdaptiveRequest } from "./adapt
 export type { AdaptiveBuild, AdaptiveRequest } from "./adaptive-plan";
 import { installArgs, port, previewRuntime, validPath } from "./plan";
 import { prepareEditor } from "./editor-plan";
-import { appEnvironment, builderFiles, commandEnvironment, driveParent, editorInstall, sandboxImage, type EditorInstall } from "./editor-install";
+import { appEnvironment, builderFiles, builderInstall, driveParent, editorInstall, sandboxImage, type EditorInstall } from "./editor-install";
 
 const home = "/vercel/sandbox";
 const project = home + "/project";
@@ -241,7 +241,7 @@ export async function runIsolated(
         detached: true,
         signal,
         timeoutMs: detach ? wallTime : 65_000,
-        env: commandEnvironment(cwd === tools),
+        env: { NEXT_TELEMETRY_DISABLED: "1", ...(cwd === tools ? { TMPDIR: tools } : {}) },
       });
       if (detach) return;
       const wait = clipDeadline ? AbortSignal.any([signal, clipDeadline]) : signal;
@@ -342,7 +342,7 @@ export async function runIsolated(
       let restored = false;
       if (mounted && packages?.reader) {
         try {
-          await run("node", packages.args("restore"), home, true);
+          await run("env", packages.args("restore"), home, true);
           packages.restored();
           restored = true;
         } catch { signal.throwIfAborted(); }
@@ -352,7 +352,7 @@ export async function runIsolated(
         if (nextComponent) {
           // Separate accounts, directories and lockfiles. Both jobs must finish
           // before we revoke registry access, upload any source or stop the VM.
-          const [builder, client] = await Promise.allSettled([run("npm", installArgs, tools), install()]);
+          const [builder, client] = await Promise.allSettled([run("env", builderInstall(tools), tools), install()]);
           if (client.status === "rejected") throw client.reason;
           reason = "Unable to install the offline component builder.";
           if (builder.status === "rejected") throw builder.reason;
@@ -366,13 +366,13 @@ export async function runIsolated(
       if (packages) {
         if (mounted && packages.writer) {
           try {
-            await run("node", packages.args("save"), home, true);
+            await run("env", packages.args("save"), home, true);
             packages.sealed(await readResult(session, signal, home + "/receipt.json", 512));
           } catch { signal.throwIfAborted(); }
         }
         // Mandatory even on an uncached install. Failure stops before source
         // upload, app preparation or a component build can run.
-        await run("node", packages.args("protect"), home, true);
+        await run("env", packages.args("protect"), home, true);
         signal.throwIfAborted();
       }
       reason = "Could not transfer the pinned app.";

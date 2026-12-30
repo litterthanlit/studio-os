@@ -1,7 +1,8 @@
 /** Measure the owner clicking Run through the painted component. Each run
  * gets an empty npm cache, fresh project and empty simulated drive. */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -24,18 +25,32 @@ const { values } = parseArgs({ options: {
 const runs = Number(values.runs), rtt = Number(values.rtt);
 assert(Number.isInteger(runs) && runs >= 1 && Number.isInteger(rtt) && rtt >= 0);
 
+// Linux fields 16 and 17 count CPU for finished children, including the
+// parallel npm jobs and tar. Browser and server stay alive outside this span.
+const tickMs = process.platform === "linux" ? 1000 / Number(execFileSync("getconf", ["CLK_TCK"])) : 0;
+function childCpuMs() {
+  if (!tickMs) return 0;
+  const stat = readFileSync("/proc/self/stat", "utf8");
+  const fields = stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/);
+  return (Number(fields[13]) + Number(fields[14])) * tickMs;
+}
+
 async function measure(browser: Browser, bundle: ReturnType<typeof ownerPage>, name: NextFixture, cache: boolean) {
   const { files, file, size, root } = fixture(name);
   const commit = "a".repeat(40);
   const { auth, project, projectId, ownerId } = await testStore(commit, "test/" + name, root);
-  const builds: BuildTimes[] = [], cleanup: (() => Promise<void>)[] = [];
+  const builds: (BuildTimes & { cpuMs?: number })[] = [], cleanup: (() => Promise<void>)[] = [];
   const drives = mkdtempSync(join(tmpdir(), "studio-drives-"));
   const services: WorkshopServices = {
     store: cloudStore(auth as never, project), origin, role: "owner", source: async () => files, head: async () => commit,
     installs: cache ? pin => installStore(auth as never, project, ownerId, pin) : undefined,
-    build: input => testBuild(input, [root, "packages/content", "packages/labels"], /private-value|apps\/other/, {
-      framework: "next", drives, cold: true, measure: times => builds.push(times), cleanup: fn => cleanup.push(fn),
-    }),
+    build(input) {
+      const start = childCpuMs();
+      return testBuild(input, [root, "packages/content", "packages/labels"], /private-value|apps\/other/, {
+        framework: "next", drives, cold: true, cleanup: fn => cleanup.push(fn),
+        measure: times => builds.push({ ...times, cpuMs: tickMs ? childCpuMs() - start : undefined }),
+      });
+    },
   };
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {

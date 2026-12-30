@@ -8,7 +8,7 @@ import { dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import type { Sandbox } from "@vercel/sandbox";
 import { buildHostedComponent, type EditorBuildInput } from "../../lib/cloud/runner/editor";
-import { driveParent } from "../../lib/cloud/runner/editor-install";
+import { appEnvironment, builderInstall, driveParent } from "../../lib/cloud/runner/editor-install";
 import { installArgs } from "../../lib/cloud/runner/plan";
 
 const home = "/vercel/sandbox";
@@ -71,15 +71,19 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
     async runCommand(job: { cmd: string; args: string[]; cwd: string; detached: boolean; sudo: boolean }) {
       assert(job.detached);
       const { cmd, args, cwd } = job;
-      const run = cmd === "runuser" ? args.slice(9) : [cmd, ...args];
+      const builder = cmd === "env" && !job.sudo;
+      if (builder) assert.deepEqual(args, builderInstall(cwd));
+      const run = cmd === "runuser" ? args.slice(9) : builder ? ["npm", ...installArgs] : [cmd, ...args];
       if (cmd === "runuser") assert.deepEqual(args.slice(0, 5), ["-u", "studioapp", "--", "env", "-i"]);
       if (cmd === "install") {
         assert(job.sudo && drive);
         assert.deepEqual(args, ["-d", "-m", "0700", "-o", "root", "-g", "root", driveParent]);
         guarded = true;
-      } else if (cmd === "node") {
+      } else if (cmd === "env" && job.sudo) {
         assert(job.sudo && !sources.length && !locked);
-        const [type, evaluate, script, action, settings] = args;
+        const prefix = ["-i", ...appEnvironment, "node"];
+        assert.deepEqual(args.slice(0, prefix.length), prefix);
+        const [type, evaluate, script, action, settings] = args.slice(prefix.length);
         const config = JSON.parse(settings);
         assert.equal(cwd, home);
         assert.equal(config.drive, driveParent + "/data");
@@ -92,11 +96,11 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
         // Same trusted helper and file modes. Simulate the mount point and the
         // SDK's isolated user accounts with ordinary local scratch directories.
         config.drive = drive ?? temp;
-        config.env.PATH = process.env.PATH;
         const start = performance.now();
         try {
           await execute(node, [type, evaluate, script, action, JSON.stringify(config)], {
-            cwd: temp, timeout: 65_000, env: { PATH: process.env.PATH, HOME: temp, NODE_ENV: "production" },
+            cwd: temp, timeout: 65_000, env: { ...Object.fromEntries(appEnvironment.map(pair => pair.split("="))),
+              PATH: process.env.PATH, NODE_ENV: "test" },
           });
         } catch (error) {
           if (process.env.STUDIO_INSTALL_DEBUG) console.error(action, (error as { stderr: string }).stderr);

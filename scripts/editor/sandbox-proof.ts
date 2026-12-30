@@ -90,10 +90,11 @@ async function proof() {
         },
         async runCommand({ cmd, args, detached, sudo }: { cmd: string; args: string[]; detached: boolean; sudo: boolean }) {
           assert(detached);
-          if (cmd === "node" && args[3] === "protect") {
+          if (cmd === "env" && args.at(-2) === "protect") {
             assert(sudo && installs === 1 && this.networkPolicy === "deny-all");
             if (fault === "permissions") return { wait: async () => ({ exitCode: 1 }) };
             protectedInstall = true;
+            return { wait: async () => ({ exitCode: 0 }) };
           }
           if (args.includes("ci")) {
             assert(args.includes("--ignore-scripts"));

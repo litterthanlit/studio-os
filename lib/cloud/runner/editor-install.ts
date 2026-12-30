@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import type { SandboxMounts } from "@vercel/sandbox";
 import { z } from "zod";
 import { driveName, maxArchiveBytes, type InstallReceipt, type InstallSlot, type InstallStore } from "../../editor/cloud/install";
@@ -12,12 +12,11 @@ import { installArgs } from "./plan";
 type Plan = ReturnType<typeof prepareEditor>;
 type BuilderFile = { path: string; content: Buffer };
 export const sandboxImage = "vercel/sandbox/node:24";
-export const appEnvironment = [
-  "HOME=/home/studioapp", "PATH=/usr/local/bin:/usr/bin:/bin", "NEXT_TELEMETRY_DISABLED=1", "CI=1",
-];
-export const commandEnvironment = (inTools: boolean) => ({
-  NEXT_TELEMETRY_DISABLED: "1", ...(inTools ? { TMPDIR: "/vercel/sandbox/studio" } : {}),
-});
+// Pin the command search path and clear inherited npm settings for both
+// accounts. The verifier then observes the very same Node and npm as the app.
+const env = ["PATH=/usr/local/bin:/usr/bin:/bin", "NEXT_TELEMETRY_DISABLED=1", "CI=1"];
+export const appEnvironment = ["HOME=/home/studioapp", ...env];
+export const builderInstall = (dir: string) => ["-i", "HOME=" + dir, "TMPDIR=" + dir, ...env, "npm", ...installArgs];
 export const driveParent = "/studio-install";
 const drive = driveParent + "/data";
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -49,7 +48,7 @@ export async function builderFiles(tools: string) {
 export function installKey(files: RenderInput["files"], plan: Plan, builder: BuilderFile[]) {
   const lock = (plan.workspaces.length ? "" : plan.prefix) + "package-lock.json";
   return digest(["editor-npm-v1", sandboxImage, plan.prefix, plan.framework, plan.workspaces, sha(files[lock]),
-    plan.metadata, installArgs, appEnvironment, commandEnvironment(!!builder.length),
+    plan.metadata, installArgs, appEnvironment, builder.length && builderInstall(posix.dirname(builder[0].path)),
     builder.map(file => [file.path, sha(file.content)])]);
 }
 
@@ -65,9 +64,9 @@ export async function editorInstall(files: RenderInput["files"], plan: Plan, bui
   if (slot && (!driveName.test(slot.drive) || (slot.ready && !receipt.safeParse(slot.ready).success))) slot = null;
   const mode = slot?.ready ? "snapshot" : "read-write";
   const mounts: SandboxMounts | undefined = slot ? { [drive]: { drive: slot.drive, mode } } : undefined;
-  const args = (action: string) => ["--input-type=module", "-e", script, action,
-    JSON.stringify({ roots, drive, key: digest([key, slot?.drive]), ready: slot?.ready, limit: maxArchiveBytes,
-      env: Object.fromEntries(appEnvironment.map(pair => pair.split("="))) })];
+  const args = (action: "restore" | "save" | "protect") =>
+    ["-i", ...appEnvironment, "node", "--input-type=module", "-e", script, action,
+      JSON.stringify({ roots, drive, key: digest([key, slot?.drive]), ready: slot?.ready, limit: maxArchiveBytes })];
 
   return {
     mounts,

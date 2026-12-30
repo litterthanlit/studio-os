@@ -50,7 +50,7 @@ The harness bundles the owner Workshop in production mode with esbuild and exerc
 
 - **First open** runs from the consent click to the first animation frame with a visible heading of the expected size and loaded fonts. It excludes the static catalog search.
 - **Repeat open** runs from the saved URL's reload navigation start to the same point. It includes the editor bundle. The browser must do this without a build.
-- **Drag** moves the type-size slider 120 steps in three passes. FPS counts distinct computed heading sizes observed in the component at animation frames during the gesture. Frame p95 measures the gaps between those changes. The test rejects editor calls or Web Storage writes while dragging.
+- **Drag** moves the type-size slider 120 steps in three passes across the middle of its track. FPS counts distinct computed heading sizes observed in the component at animation frames during the gesture. Frame p95 measures the gaps between those changes. The test rejects editor calls or Web Storage writes while dragging.
 - **Typing** measures the final digit's input event to the animation frame with that computed size, before Enter. Each of the 50 edits must save. Browser timestamps share a time origin across frames. The endpoint is a rendering opportunity. Physical display latency is outside the measurement.
 - **Memory** is the retained JavaScript heap after forced garbage collection just before and after the 50 edits. Chromium's separate frame heap is included when present. This excludes native, GPU and server memory.
 - **Keep** runs from the click through saving, a new build, the editor's visual check and both visible review headings.
@@ -201,6 +201,21 @@ The local Studio builds at `d33a261e` and after the changes used the same depend
 | After | 9 | 502991 | 160742 |
 
 The initial owner JavaScript is 56% smaller gzipped. Opening **All properties** loads the deferred inspector. Reproduce the measurement with `npm run build` and then run the following command at the repository root.
+
+The [new look](editor-look.md) was measured the same way on 30 December 2026, against `2c5d7120`. The initial owner JavaScript grew from 179,766 to 189,442 bytes gzipped. The slider and the Layout block, with the motion code they share, load after that, while the component opens. Once a component is open, everything the page has loaded grew from 153,336 to 269,995 bytes gzipped in the benchmark. That figure counts HTML, CSS and JavaScript. About 22 KB of it is site CSS that the benchmark page left out before and now includes, so the real growth is about 95 KB. One run of `npm run benchmark:editor -- --runs 1` for each build gave these drags:
+
+| Fixture | Before fps | After fps | Before p95 ms | After p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Vite | 60.1 | 59.7 | 17.4 | 17.3 |
+| Fresh Next.js | 59.5 | 59.4 | 17.2 | 17.1 |
+| Common Next.js | 59.5 | 59.6 | 17.1 | 17.2 |
+| Large (806 parts) | 59.7 | 59.9 | 19.1 | 18.4 |
+
+A second set of single runs, on a machine about three times slower, stayed at 59 fps for the three small fixtures. The large one fell to between 41 and 46 fps with the new look and between 37 and 54 before it, so a component of that size has little room to spare.
+
+The new handle stops short of each end of the track, so the benchmark now drags across the middle of it. At the ends the value rests, which would count as lost frames.
+
+To measure the owner JavaScript:
 
 ```sh
 node <<'NODE'

@@ -64,7 +64,7 @@ async function chat(browser: Browser) {
     const panel = view.getByRole("region", { name: "What else changes?" });
     await panel.getByText("Button is also in 2 other places.").waitFor();
     await until("both places are drawn", async () => await corner(view, "Billing", "after") === "6px" && await corner(view, "Team", "after") === "6px");
-    await view.getByLabel("Radius value", { exact: true }).fill("16");
+    await view.getByLabel("Corners value", { exact: true }).fill("16");
     await page.keyboard.press("Enter");
     // A browser doesn't draw a frame that is scrolled away. It is right as soon as it can be seen.
     await panel.getByText("All of them change too.", { exact: false }).waitFor();
@@ -129,8 +129,8 @@ async function hosted(browser: Browser) {
     },
   };
   const send = (body: object, role: "owner" | "agent" = "owner") => hostedSession({ ...services, role, store: role === "owner" ? owner : agent }, hostedRequest.parse({ projectId, ...body }));
-  const { html, js } = ownerPage();
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: evidence ? 2 : 1, reducedMotion: "reduce" });
+  const { html, js } = await ownerPage();
+  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: evidence ? 2 : 1, reducedMotion: "reduce" });
   page.setDefaultTimeout(20_000);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -159,7 +159,7 @@ async function hosted(browser: Browser) {
   await until("four are drawn", async () => await corner(page, "Gifts", "after") === "8px");
   assert.deepEqual([builds, most], [5, 4]);
   await panel.getByText("Studio only draws the first 4 places here.", { exact: false }).first().waitFor();
-  await page.getByLabel("Radius value", { exact: true }).fill("16");
+  await page.getByLabel("Corners value", { exact: true }).fill("16");
   await page.keyboard.press("Enter");
   await until("a drawn place follows the hand", async () => await corner(page, "Gifts", "after") === "16px");
   const first = page.frameLocator('iframe[title="Gifts, after"]');

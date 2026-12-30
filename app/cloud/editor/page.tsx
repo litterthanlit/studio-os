@@ -28,6 +28,7 @@ export default async function EditorPage({ searchParams }: {
     readFileSync(join(folder, "studio.css"), "utf8").replace(/@font-face\s*{[^}]*}/, ""),
     readFileSync(join(folder, "rail.css"), "utf8"),
     readFileSync(join(folder, "code.css"), "utf8"),
+    readFileSync(join(folder, "look.css"), "utf8"),
   ].join("\n");
   return <>
     <style>{"@scope ([data-component-editor]) {\n" + css + "\n}"}</style>

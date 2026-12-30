@@ -12,6 +12,8 @@ export type Live = {
   read(ask: Record<PartId, string[]>): Promise<Values>;
   /** The whole page as it would be with these edits. What is on screen stays as it is. */
   scan(shown: Shown[]): Promise<Scan>;
+  /** Hear where these parts are, until the next call. A page saved before it could say stays quiet. */
+  watch(parts: PartId[]): void;
   close(): void;
 };
 export type Values = Extract<FromPage, { type: "read" }>["values"];
@@ -43,6 +45,8 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   const channel = new MessageChannel();
   const port = channel.port1;
   let ready = false;
+  let watches = false;
+  let watching: PartId[] = [];
   let seq = 0;
   let drawing = false;
   let next: { shown: Shown[]; live: boolean } | undefined;
@@ -62,7 +66,9 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
     if (!data) return;
     if (data.type === "ready") {
       ready = true;
+      watches = !!data.watches;
       flush();
+      if (watches && watching.length) port.postMessage({ type: "watch", parts: watching } satisfies ToPage);
       for (const message of waiting.splice(0)) port.postMessage(message);
     } else if (data.type === "drawn") {
       drawing = false;
@@ -117,6 +123,10 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
         scanning.set(++seq, resolve);
         send({ type: "scan", seq, shown });
       }),
+    watch(parts) {
+      watching = parts;
+      if (watches) port.postMessage({ type: "watch", parts } satisfies ToPage);
+    },
     close() {
       clearTimeout(late);
       window.removeEventListener("message", greet);

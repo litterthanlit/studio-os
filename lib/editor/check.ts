@@ -2,7 +2,7 @@
 // as it is with the edits drawn over it, and the code with the change built in. Every edited property has to agree.
 import { type EditorDoc, type PartId } from "./document";
 import { differences, sentence, type Difference } from "./differences";
-import { openFrame, shownIn, type Live, type Scan, type Values } from "./frame";
+import { openFrame, shownIn, type Live, type Scan } from "./frame";
 import type { Shown } from "./page/protocol";
 import { longhands } from "./properties";
 import type { Change, Lost, Unresolved } from "./source/change";
@@ -12,6 +12,8 @@ export type Checked = {
   lost: Lost[];
   /** Parts that only show after someone uses the component, so this couldn't look at them. */
   unseen: PartId[];
+  /** What the code gave each edited property before, and the words it had. */
+  before: Record<PartId, { css: Record<string, string>; text?: string }>;
 };
 
 /** Leaves out what the change already says it can't write. */
@@ -28,22 +30,41 @@ export function written(doc: EditorDoc, unresolved: Unresolved[]): Shown[] {
 export async function checkChange(doc: EditorDoc, change: Change, before: string, after: string, width: number): Promise<Checked> {
   const shown = written(doc, change.unresolved).filter((s) => Object.keys(s.css).length);
   const ask = Object.fromEntries(shown.map((s) => [s.part, Object.keys(s.css).flatMap(longhands)]));
-  const [was, now] = await Promise.all([look(before, shown, ask, width), look(after, [], ask, width)]);
+  const worded = shownIn(doc).filter((s) => s.text !== undefined).map((s) => s.part);
+  const [[old, was], now] = await Promise.all([
+    onPage(before, width, async (live) => {
+      // Nothing is drawn over a page that just opened. A second `show` would wait for the first, and the read would overtake it.
+      const css = await live.read(ask);
+      const marks = worded.length ? (await live.scan([])).marks : [];
+      live.show(shown, false);
+      return [{ css, marks }, await live.read(ask)] as const;
+    }),
+    onPage(after, width, (live) => live.read(ask)),
+  ]);
   const lost: Checked["lost"] = [];
   const unseen: PartId[] = [];
   for (const [part, properties] of Object.entries(ask)) {
     if (!was[part] || !now[part]) unseen.push(part);
     else for (const property of properties) if (was[part][property] !== now[part][property]) lost.push({ part, property });
   }
-  return { lost, unseen };
+  const start = Object.fromEntries([...new Set([...Object.keys(ask), ...worded])].map((part) => {
+    const text = worded.includes(part) ? old.marks.find((m) => m.part === part)?.text : undefined;
+    return [part, { css: old.css[part] ?? {}, ...(text ? { text } : {}) }];
+  }));
+  return { lost, unseen, before: start };
+}
+
+/** What one edited line was before, as a person reads it. Undefined when nobody could look. */
+export function before(checked: Checked | null | undefined, part: PartId, property: string): string | undefined {
+  const was = checked?.before[part];
+  if (property === "words") return was?.text;
+  const values = longhands(property).map((p) => was?.css[p]).filter((v) => v !== undefined);
+  if (!values.length) return;
+  return (new Set(values).size === 1 ? values[0] : values.join(" ")).replace(/rgba?\((\d+), (\d+), (\d+)\)/g, (_, ...n) =>
+    `#${n.slice(0, 3).map((x) => Number(x).toString(16).padStart(2, "0")).join("").toUpperCase()}`);
 }
 
 const LONG = 15_000;
-const look = (html: string, shown: Shown[], ask: Record<PartId, string[]>, width: number): Promise<Values> =>
-  onPage(html, width, (live) => {
-    live.show(shown, false);
-    return live.read(ask);
-  });
 
 /** Runs the page out of sight for as long as it takes to ask it something. */
 async function onPage<T>(html: string, width: number, run: (live: Live) => Promise<T>): Promise<T> {

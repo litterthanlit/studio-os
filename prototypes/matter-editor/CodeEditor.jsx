@@ -5,6 +5,7 @@ import React, {
 } from "react";
 import {
   ArrowLeft,
+  Bookmark,
   Camera,
   Check,
   ChevronDown,
@@ -12,19 +13,17 @@ import {
   CircleHelp,
   Code2,
   Columns2,
-  Component,
   Copy,
   FileCode2,
-  Focus,
   Layers,
   Link2,
+  ListTree,
   Minus,
   Monitor,
   Moon,
   MousePointer2,
-  PanelRightClose,
-  PanelRightOpen,
-  Play,
+  PanelLeft,
+  PanelRight,
   Plus,
   Redo2,
   RotateCcw,
@@ -38,20 +37,32 @@ import {
   X,
 } from "lucide-react";
 import { useRailResize } from "../../app/canvas-v1/hooks/useRailResize";
-import { checkChange, unresolvedFrom } from "../../lib/editor/check";
+import { before as was, checkChange, unresolvedFrom } from "../../lib/editor/check";
+import { unreadable } from "../../lib/editor/contrast";
 import {
   activeOf,
   applyOps,
   linesOf,
   same,
 } from "../../lib/editor/document";
+import { formatGap, parseGap } from "../../lib/canvas/alignment-grid";
+import { nameOf } from "../../lib/editor/differences";
+import * as grouping from "../../lib/editor/groups";
 import { openFrame, shownIn, SILENT } from "../../lib/editor/frame";
-import { B, Slider, clamp, ic } from "./controls";
+import { B, clamp, ic } from "./controls";
+import { Layers as LayersPanel } from "./Layers.jsx";
 import { Segmented } from "./Segmented";
 import { changed, isUse, nodeOf, pick, scopesOf } from "./parts.mjs";
 import { useGlide, useSelectionGlide, useStable } from "./smooth.mjs";
 import { checkPlaces, PlacesReview, recheck, useReach, WhatElse } from "./WhatElse.jsx";
 
+/** Each corner of the frame, and which way is inward from it. */
+const CORNERS = [
+  ["nw", "top left", 1],
+  ["ne", "top right", -1],
+  ["se", "bottom right", -1],
+  ["sw", "bottom left", 1],
+];
 const STATES = {
   Default: null,
   Hover: "hover",
@@ -189,11 +200,32 @@ function LostValues({ values }) {
   );
 }
 
-export function CodeEditor({ host, opened, root, loadInspector }) {
+/** Where a group is on screen. When every layer is drawn as often as the others, such as in a list, there is one frame for each time. */
+function framesOf(parts, places) {
+  const found = parts.map((id) => places[id]).filter(Boolean);
+  if (!found.length) return NONE;
+  const around = (boxes) => {
+    const x = Math.min(...boxes.map((b) => b.x));
+    const y = Math.min(...boxes.map((b) => b.y));
+    return {
+      x,
+      y,
+      w: Math.max(...boxes.map((b) => b.x + b.w)) - x,
+      h: Math.max(...boxes.map((b) => b.y + b.h)) - y,
+    };
+  };
+  return found.every((boxes) => boxes.length === found[0].length)
+    ? found[0].map((_, i) => around(found.map((boxes) => boxes[i])))
+    : [around(found.flat())];
+}
+
+/** `nav` is where this page came from. Only a page on Studio's own site has one.
+ *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, nav?: React.ReactNode }} props */
+export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }) {
   const rail = useRailResize({
     side: "right",
-    storageKey: "matter-inspector-width",
-    defaultWidth: 320,
+    storageKey: "studio-panel-width",
+    defaultWidth: 296,
     minWidth: 272,
     maxWidth: 392,
   });
@@ -230,8 +262,11 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   const [FullInspector, setInspector] = state(null);
   const [loading, setLoading] = state(false);
   const [inspectorFailed, setInspectorFailed] = state(false);
+  const [panel, setPanel] = state(null);
+  const [panelFailed, setPanelFailed] = state(false);
+  const [each, setEach] = state(null);
   const scrubbing = ref(false);
-  const [rounding, setRounding] = state(false);
+  const [rounding, setRounding] = state("");
   const [device, setDevice] = state(null);
   const [text, write] = state("");
   const [why, reason] = state("");
@@ -251,6 +286,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   const frameRef = ref(null);
   const timer = ref(null);
   const drag = ref(null);
+  const spaces = ref(null);
   const asking = ref(false);
   // While other code is opening, the page on screen names parts the document may not have.
   const opening = ref(false);
@@ -261,6 +297,15 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     return [r.width || innerWidth, r.height || innerHeight, r.left, r.top];
   };
   const [[W, H, L, T], resize] = state(area);
+  const [listed, list] = state(W >= 1100 || !!doc.suggested);
+  const [several, pickSeveral] = state(NONE);
+  const [group, holdGroup] = state(null);
+  const [naming, nameGroup] = state(null);
+  const [pointed, point] = state(NONE);
+  const [places, setPlaces] = state({});
+  const [request, ask] = state(null);
+  const [asked, setAsked] = state(false);
+  const fromList = ref(false);
 
   const mobile = W < 560;
   const snug = !mobile && W < 820;
@@ -268,7 +313,13 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   const pageWidth = device ?? (W < 820 ? 390 : 816);
   const edit = mode === "edit";
   const compare = mode === "compare";
-  const panelOn = edit && !folded && !!spot;
+  const listOn = edit && listed;
+  const short = H <= 750;
+  const top = mobile ? undefined : short ? 68 : 80;
+  const docked = listOn && !mobile;
+  // Below this width the page would be hidden between the list and the inspector, so one shows at a time.
+  const single = W < 980;
+  const panelOn = edit && !folded && !!spot && !(single && listOn);
   const variant = activeOf(doc);
   const entry = doc.source.entry.name;
   const title = entry !== "default" ? entry
@@ -286,7 +337,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   const [later, setLater] = state(null);
   const [wrote, setWrote] = state(null);
   // With room for it, it stands next to the controls, so other places are in view while a hand is on a slider.
-  const apart = panelOn && W >= 1280 && !!others.reach?.places.length && !others.waits;
+  const apart = panelOn && W >= (docked ? 1520 : 1280) && !!others.reach?.places.length && !others.waits;
   const taken = railWidth + (apart ? 312 : 0);
 
   const note = (words) => {
@@ -322,7 +373,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     if (how !== "drag") host.commit(next);
   };
   const finish = () => {
-    setRounding(false);
+    setRounding("");
     if (!first.current) return;
     const before = first.current;
     first.current = null;
@@ -342,6 +393,21 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     setGesture(null);
     host.preview?.();
     save(current.current);
+  };
+  /** All properties saves as it goes. This is what the part and the history were before a field was typed in. */
+  const typedOver = ref(null);
+  const beforeTyping = () => {
+    typedOver.current = { doc: current.current, part: spot.part, past: [...past.current], future: [...future.current] };
+  };
+  const untype = () => {
+    const was = typedOver.current;
+    if (!was || was.doc === current.current || was.part !== spot?.part) return;
+    const { [was.part]: _, ...others } = activeOf(current.current).edits;
+    const mine = activeOf(was.doc).edits[was.part];
+    const next = withActive(current.current, mine ? { ...others, [was.part]: mine } : others);
+    // Someone else's change in the meantime stays, and so does its step.
+    if (same(activeOf(next).edits, activeOf(was.doc).edits)) [past.current, future.current] = [was.past, was.future];
+    put(next, "quiet");
   };
   const change = (ops, how = "add") => {
     const { doc: next, refused } = applyOps(current.current, ops);
@@ -364,6 +430,13 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     if (!edits[spot.part]) return note("This part is as the code has it");
     delete edits[spot.part];
     put(withActive(current.current, edits), "add");
+  };
+  /** Back to what the code says, as one step. Captures, groups and other versions stay. */
+  const undoAll = () => {
+    finish();
+    if (!Object.keys(activeOf(current.current).edits).length) return note("Nothing is changed yet");
+    put(withActive(current.current, {}), "add");
+    note("Everything is as the code has it. Undo brings your edits back");
   };
   /** Only here, or everywhere. The look someone already gave it goes along, as one step. */
   const rescope = (use) => {
@@ -416,8 +489,12 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     setSeen(null);
     setSpot(next && { part: next.part, copy: next.copy });
     setPath(along);
+    pickSeveral(NONE);
+    holdGroup(null);
+    fromList.current = false;
     force("Default");
     pop(null);
+    setEach(null);
     if (next) fold(false);
     host.select(next && { id: next.part, label: doc.parts[next.part].name });
   };
@@ -426,7 +503,11 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   }, [spot, forced, html, frameRun]);
   const hear = (message) => {
     if (message.type === "size") setSize(message);
-    else if (message.type === "selected") setSeen(message.part === spot?.part ? message : null);
+    else if (message.type === "watched") setPlaces(message.boxes);
+    else if (message.type === "selected") {
+      setSeen(message.part === spot?.part ? message : null);
+      if (fromList.current && message.part === spot?.part) find(message);
+    }
     else if (message.type === "gone") setSeen(null);
     else if (message.type === "problem") setFrameProblem(message.message);
     else if (message.type === "ready") setFrameProblem("");
@@ -454,20 +535,119 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     const next = pick(found, doc.parts, spot, deeper);
     setHover(null);
     select(next, found);
+    if (single) list(false);
   };
+
+  /* The layers list. Groups live in the document, so undo and saving work as they do for any edit. */
+
+  const chooseLayers = (ids) => {
+    if (ids.length > 1) {
+      select(null, NONE);
+      return pickSeveral(ids);
+    }
+    if (!ids.length) return select(null, NONE);
+    const along = [];
+    for (let id = ids[0]; id; id = doc.parts[id].parent) along.push({ part: id, copy: 0 });
+    select(along[0], along);
+    fromList.current = true;
+    if (mobile) list(false);
+  };
+  /** A layer chosen in the list is brought into view, and gets the same choices as one picked on the page. */
+  const find = async ({ part: id, boxes, copy }) => {
+    fromList.current = false;
+    const box = boxes[copy];
+    const at = place(box);
+    if (at.top + at.height < 110 || at.top > H - 150) {
+      step();
+      panTo(offset[0], offset[1] + H / 2 - at.top - Math.min(at.height, room) / 2);
+    }
+    const found = await line.current?.at(box.x + box.w / 2, box.y + box.h / 2);
+    if (!opening.current && found?.some((s) => s.part === id) && found.every((s) => Object.hasOwn(current.current.parts, s.part)))
+      setPath((now) => (now[0]?.part === id && !now[0].box ? found : now));
+  };
+  const regroup = (next) => next !== current.current && put(next, "add");
+  const makeGroup = () => {
+    const why = several.length > 1 ? grouping.whyNotTogether(current.current, several) : "Choose two or more layers first";
+    if (why) return note(why);
+    const id = "g" + uid();
+    finish();
+    regroup(grouping.group(current.current, several, "New group", id));
+    pickSeveral(NONE);
+    holdGroup(id);
+    nameGroup(id);
+  };
+  const breakGroup = (id) => {
+    if (!id) return;
+    finish();
+    regroup(grouping.ungroup(current.current, [id]));
+    holdGroup(null);
+  };
+  const inspect = () => {
+    fold(false);
+    if (single) list(false);
+  };
+  const childless = spot && !Object.values(doc.parts).some((p) => p.parent === spot.part);
+  const inside = spot && (childless ? part.parent : spot.part);
+  const askForGroups = async () => {
+    const words = grouping.groupingRequest(current.current, title, host.designId, inside ?? undefined);
+    setAsked(true);
+    if (!(await host.ask(words))) {
+      setAsked(false);
+      ask(words);
+    }
+  };
+  // An agent may answer in words alone, so the button comes back by itself.
+  effect(() => {
+    if (!asked) return;
+    const late = setTimeout(() => setAsked(false), 90_000);
+    return () => clearTimeout(late);
+  }, [asked]);
+  const layerActs = {
+    choose: chooseLayers,
+    hold: (id) => (select(null, NONE), holdGroup(id)),
+    close: () => list(false),
+    group: makeGroup,
+    ungroup: breakGroup,
+    ask: askForGroups,
+    forget: () => ask(null),
+    name: nameGroup,
+    rename: (id, name) => (nameGroup(null), regroup(grouping.rename(current.current, id, name))),
+    leaveOut: (id, layer) => regroup(grouping.leaveOut(current.current, id, layer)),
+    dismiss: (ids) => (point(NONE), regroup(grouping.ungroup(current.current, ids))),
+    accept: (ids) => {
+      point(NONE);
+      regroup(grouping.accept(current.current, ids));
+      note("Grouped in your layers list. Your code stays the same");
+    },
+  };
+  const layerHand = useStable(layerActs);
+  const marked = !edit || orig ? NONE : [
+    ...(listOn ? Object.entries(doc.suggested ?? {}).map(([id, it]) => ({ id, ...it, idea: true })) : NONE),
+    ...(group && doc.groups?.[group] ? [{ id: group, ...doc.groups[group] }] : NONE),
+    ...several.map((id) => ({ id, parts: [id] })),
+    ...(listOn && pointed.length && !same(pointed, [spot?.part]) ? [{ id: "pointed", parts: pointed, light: true }] : NONE),
+  ];
+  // The spaces between the parts of a stack can be dragged, so the page has to say where those parts are.
+  const stack = edit && !mobile && seen?.look.display === "flex" && !/^space/.test({ ...seen.look, ...variant.edits[seen.part]?.style }.justifyContent)
+    ? Object.keys(doc.parts).filter((id) => doc.parts[id].parent === seen.part) : NONE;
+  const watching = [...new Set([...marked.flatMap((it) => it.parts), ...stack])].sort();
+  effect(() => {
+    line.current?.watch(watching);
+    if (!watching.length) setPlaces({});
+  }, [watching.join("\n"), html, frameRun]);
 
   /* Where it is on screen */
 
   const height = size?.height ?? 500;
   // The view holds still under a drag, and makes room once the hand lets go.
   const fit = gesture?.height ?? height;
-  const sheet = panelOn && mobile ? Math.min(324, H * 0.405) : 0;
+  const sheet = !mobile ? 0 : listOn ? Math.min(420, H * 0.52) : panelOn ? Math.min(324, H * 0.405) : 0;
   const beside = panelOn && !mobile;
   const factor =
     clamp(
       Math.min(
-        (mobile ? H - 154 - sheet : H - 252) / fit,
-        (W - (mobile ? 34 : beside ? taken + (snug ? 56 : 112) : 160)) /
+        (mobile ? H - 154 - sheet : H - (short ? 146 : 172)) / fit,
+        (W - (mobile ? 34 : (beside ? taken + (snug ? 56 : 112) : 160) + (docked ? 236 : 0))) /
           pageWidth,
       ),
       // A long page stays readable and is scrolled instead.
@@ -475,15 +655,15 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       1,
     ) * zoom;
   const tall = fit * factor;
-  const room = mobile ? H - 154 - sheet : H - 252;
-  const middle = mobile ? (H - sheet) / 2 + 60 : H / 2 + 2;
+  const room = mobile ? H - 154 - sheet : H - (short ? 146 : 172);
+  const middle = mobile ? (H - sheet) / 2 + 60 : top + room / 2;
   const G = useGlide(
     {
       factor,
-      X: (W - (beside ? taken + (snug ? 10 : -16) : 0)) / 2 + offset[0],
+      X: (W - (beside ? taken + (snug ? 10 : -16) : 0) + (docked ? 236 : 0)) / 2 + offset[0],
       top: middle + offset[1] - Math.min(tall, room) / 2,
     },
-    [panelOn, apart, steps, fit].join(),
+    [panelOn, listOn, apart, steps, fit].join(),
   );
   const panTo = (x, y, z = zoom) => {
     const spareX = Math.max(0, pageWidth * factor - W * 0.6) / 2;
@@ -773,6 +953,12 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       finish();
       const next = onto(current.current);
       const moved = !same(next.source, current.current.source);
+      const known = current.current.suggested ?? {};
+      if (Object.keys(next.suggested ?? {}).some((id) => !known[id])) {
+        list(true);
+        setAsked(false);
+        ask(null);
+      }
       put(next, "add");
       note(words);
       if (moved) {
@@ -809,6 +995,10 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     down: (e) => {
       const k = e.key.toLowerCase();
       if (k === "escape") {
+        // A picker opened from Studio's own inspector closes itself.
+        if (document.querySelector(".editor-shell .editor-dialog")) return;
+        // In Studio's own fields it only takes back what was typed.
+        if (e.target.closest?.(".editor-inspector") && e.target.matches("input,textarea,select")) return;
         if (modal) return show("");
         if (popup) return pop(null);
         if (!edit) return choose("edit");
@@ -820,6 +1010,11 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       if (e.metaKey || e.ctrlKey) {
         if (k === "z") (e.preventDefault(), restore(!e.shiftKey));
         if (k === "d") (e.preventDefault(), duplicate());
+        if (k === "g" && edit) {
+          e.preventDefault();
+          if (e.shiftKey) breakGroup(group);
+          else makeGroup();
+        }
         return;
       }
       if (e.repeat) return;
@@ -830,7 +1025,8 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       if (k === "c") open("capture");
       if (k === "k") keep();
       if (k === "0") fitView();
-      if (k === "[") fold(!folded);
+      if (k === "[") panelOn ? fold(true) : inspect();
+      if (k === "l" && edit) list(!listed);
       if (k === "?") open("help");
     },
     up: (e) => e.key.toLowerCase() === "o" && hold(false),
@@ -875,33 +1071,59 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     } finally { setLoading(false); }
   }
 
+  // The sliders and the Layout block arrive while the component opens, so they are there at the first click.
+  const fetchPanel = async () => {
+    setPanelFailed(false);
+    try {
+      const parts = await loadParts();
+      if (!gone.current) setPanel(parts);
+    } catch {
+      if (!gone.current) setPanelFailed(true);
+    }
+  };
+  effect(() => void fetchPanel(), []);
+
   const look = seen && { ...seen.look, ...mine?.style, padding: { ...seen.look.padding, ...mine?.style.padding } };
-  const sides = look ? Object.values(look.padding) : [];
+  // The space between parts side by side is the column gap, and between parts in a column the row gap.
+  const sideways = look?.flexDirection === "row";
+  const between = sideways ? "column" : "row";
   const words = part?.words && (seen?.text || mine?.text !== undefined);
-  const slide = (id, label, value, max, set, more) => (
-    <Slider
-      key={spot.part + id}
-      id={id}
-      label={label}
-      min={id === "font" ? 8 : 0}
-      max={max}
-      value={value}
-      change={(v) => adjust(set(v))}
-      finish={finish}
-      cancel={cancel}
-      {...more}
-    />
+  const holds = !words && !!spot && (!!look?.display || !childless);
+  const uneven = !!look && (look.padding.left !== look.padding.right || look.padding.top !== look.padding.bottom);
+  const eachSide = each ?? uneven;
+  const pad = (...names) => (v) => ({ padding: Object.fromEntries(names.map((side) => [side, v])) });
+  const sets = {
+    sides: pad("left", "right"),
+    ends: pad("top", "bottom"),
+    top: pad("top"),
+    right: pad("right"),
+    bottom: pad("bottom"),
+    left: pad("left"),
+    radius: (v) => ({ borderRadius: v }),
+    font: (v) => ({ fontSize: v }),
+    opacity: (v) => ({ opacity: v / 100 }),
+  };
+  const hand = useStable({ set: (id, v) => adjust(sets[id](v)), finish, cancel });
+  const slide = (id, label, value, max, more) => (
+    <panel.Tune key={spot.part + id} id={id} label={label} max={max} value={Math.round(value)} on={hand} {...more} />
   );
+  const side = (id, label, names) => slide(id, label, look.padding[names[0]], 64, {
+    name: label + " padding",
+    mixed: look.padding[names[0]] !== look.padding[names.at(-1)],
+  });
+  const faint = look && words && seen.drives.ink && !gesture && unreadable({ ...seen.reads, size: look.fontSize, weight: look.fontWeight });
+  // A solid color written another way, such as oklch, is shown as the hex a designer knows.
+  const named = (field) => (field === "foreground" && /^[a-z]+\([^/]*\)$/.test(look[field]) && seen.reads?.ink) || (look[field] ?? "None");
   const paint = (label, field) => (
     <div className="fillrow">
       <span>{label}</span>
       <span className="code-paint">
-        <code>{look[field] ?? "None"}</code>
-        <label className="code-swatch" style={{ "--swatch": look[field] ?? "transparent" }}>
+        <code>{named(field)}</code>
+        <label className={look[field] ? "code-swatch" : "code-swatch none"} style={{ "--swatch": look[field] ?? "transparent" }}>
           <input
             type="color"
             aria-label={label}
-            value={(look[field] ?? "#FFFFFF").slice(0, 7)}
+            value={/^#/.test(look[field]) ? look[field].slice(0, 7) : (field === "foreground" && seen.reads?.ink) || "#FFFFFF"}
             onChange={(e) => adjust({ [field]: e.target.value.toUpperCase() })}
             onBlur={finish}
           />
@@ -920,14 +1142,16 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     onContextMenu: (e) => e.preventDefault(),
   };
   const modes = (
-    <div className="pod modes">
-      <B i={MousePointer2} className={edit ? "on" : ""} onClick={() => choose("edit")} label="Edit (E)">
-        Edit
-      </B>
-      <B i={Play} className={mode === "play" ? "on" : ""} onClick={() => choose("play")} label="Interact (I)">
-        Interact
-      </B>
-    </div>
+    <Segmented
+      label="Mode"
+      className="modes"
+      value={mode}
+      onChange={choose}
+      options={[
+        { value: "edit", text: "Edit", title: "Edit (E)" },
+        { value: "play", text: "Use the app", title: "Use the app (I)" },
+      ]}
+    />
   );
   const undo = (
     <>
@@ -941,8 +1165,12 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       {k === forced && ic(Check, 15)}
     </B>
   ));
+  const original = (
+    <B className={"key hold" + (orig ? " on" : "")} aria-pressed={orig} label="Hold for the original (O)" i={mobile ? SquareSplitHorizontal : undefined} {...originalProps}>
+      {!mobile && "Original"}
+    </B>
+  );
 
-  const top = mobile ? undefined : H <= 750 ? 70 : 84;
   const whatElse = look && others.reach && (
     <WhatElse
       Live={Live}
@@ -954,7 +1182,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       theme={scheme}
       dragging={!!first.current}
       canDraw={!!host.draw}
-      style={apart ? { top, right: 20 + railWidth + 12 } : undefined}
+      style={apart ? { top, right: 20 + railWidth + 16 } : undefined}
     />
   );
 
@@ -962,45 +1190,63 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
     <main
       className={
         (mobile ? "mobile" : snug ? "wide snug" : "wide") +
-        (dark ? " dark" : "") +
+        (dark ? " dark" : " light") +
         (compare ? " comparing" : "") +
         (panelOn ? " opened" : "")
       }
       data-mode={mode}
       data-code=""
+      data-material="matte"
     >
       <div className="grid" style={{ backgroundPosition: offset[0] + "px " + offset[1] + "px" }} />
       <header>
-        <div data-menu="" className="pod project">
-          <B className="brand" label="Studio OS · Project menu" onClick={() => menu("project")}>
-            <img alt="" src={typeof LOGO === "string" ? LOGO : "/studio-os-mark.svg"} />
-            <span>{title}</span>
-            {ic(ChevronDown, 14)}
-          </B>
-          {popup === "project" && (
-            <div className="menu left">
-              <small>{doc.source.entry.file}</small>
-              <B i={Camera} onClick={() => open("saved")}>
-                Captures ({doc.captures.length})
-              </B>
-              {!host.continueInStudio && <B i={RotateCcw} disabled={!!busy} onClick={() => reopen()}>
-                Open the code again
-              </B>}
-              <B i={CircleHelp} onClick={() => open("help")}>
-                How it works
-              </B>
-            </div>
+        <div className="project">
+          {nav}
+          <div data-menu="" className="selector">
+            <B className="brand" label="Studio OS · Project menu" aria-expanded={popup === "project"} onClick={() => menu("project")}>
+              <span>{title}{doc.variants.length > 1 ? " · " + variant.name : ""}</span>
+              {ic(ChevronDown, 14)}
+            </B>
+            {popup === "project" && (
+              <div className="menu left">
+                <small>{doc.source.entry.file}</small>
+                <B i={Camera} onClick={() => open("capture")}>Capture this moment</B>
+                <B i={Bookmark} onClick={() => open("saved")}>Captures ({doc.captures.length})</B>
+                <hr />
+                <B i={Copy} onClick={() => (pop(null), duplicate())}>Duplicate this version</B>
+                <B i={Columns2} onClick={() => choose("compare")}>
+                  Compare versions{doc.variants.length > 1 ? " (" + doc.variants.length + ")" : ""}
+                </B>
+                <hr />
+                {(mobile || snug) && <B i={RotateCcw} disabled={!count} onClick={() => (pop(null), undoAll())}>Undo all</B>}
+                {mobile && <B i={dark ? Sun : Moon} onClick={() => (pop(null), flip())}>{dark ? "Light" : "Dark"}</B>}
+                {!host.continueInStudio && <B i={RotateCcw} disabled={!!busy} onClick={() => reopen()}>
+                  Open the code again
+                </B>}
+                <B i={CircleHelp} onClick={() => open("help")}>How it works</B>
+              </div>
+            )}
+          </div>
+          {!mobile && !compare && (
+            <>
+              <B i={PanelLeft} className="key" aria-pressed={listOn} disabled={!edit} label="Layers (L)" onClick={() => list(!listed)} />
+              <B i={PanelRight} className="key" aria-pressed={panelOn} disabled={!edit || !spot} label={panelOn ? "Close the panel ([)" : "Open the panel ([)"}
+                onClick={() => (panelOn ? fold(true) : inspect())} />
+              <B i={dark ? Moon : Sun} label="Toggle theme (T)" onClick={flip} />
+            </>
           )}
         </div>
-        {!mobile && modes}
-        <div className="pod actions">
-          {undo}
-          <i />
-          <B i={Camera} label="Capture (C)" onClick={() => open("capture")}>
-            {!mobile ? "Capture" : null}
-          </B>
-          <B className="ink" i={host.continueInStudio ? Link2 : hasdraft ? Code2 : Check}
-            label={host.continueInStudio && !busy ? "Open in Studio" : undefined} disabled={!!busy} onClick={keep}>
+        <div className="actions">
+          {compare ? (
+            <B className="key" i={ArrowLeft} onClick={() => choose("edit")}>Back to editing</B>
+          ) : (
+            <>
+              {undo}
+              {!mobile && !snug && <B className="all" disabled={!count} onClick={undoAll}>Undo all</B>}
+              {!mobile && original}
+            </>
+          )}
+          <B className="ink" label={host.continueInStudio && !busy ? "Open in Studio" : undefined} disabled={!!busy} onClick={keep}>
             {host.continueInStudio ? (busy ? "Saving" : mobile ? "Studio" : "Open in Studio") : busy ? "Checking" : hasdraft ? "Review" : "Keep"}
           </B>
         </div>
@@ -1041,7 +1287,7 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
           </div>
         </section>
       ) : (
-        <div className="space" ref={stage}>
+        <div className="space" ref={stage} onClick={(e) => edit && e.target === e.currentTarget && spot && select(null, NONE)}>
           <div
             className="object"
             style={{
@@ -1054,37 +1300,6 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
             <Live key={frameRun} html={html} shown={shown} line={line} hear={hear} width={pageWidth}
               dragging={!!gesture} height={gesture?.height} title={title} inert={edit} theme={scheme} />
           </div>
-          {!mobile && (
-            <div
-              className="canvaslabel"
-              style={{ left: G.X - (pageWidth * G.factor) / 2, top: G.top - 39, width: pageWidth * G.factor }}
-            >
-              <B i={Component} size={16} onClick={() => select(null, NONE)}>
-                {title}
-                {doc.variants.length > 1 ? " · " + variant.name : ""}
-              </B>
-              <div className="width-switch" aria-label="Screen width">
-                {[
-                  [816, Monitor, "Desktop"],
-                  [390, Smartphone, "Phone"],
-                ].map(([width, icon, label]) => (
-                  <B
-                    key={width}
-                    i={icon}
-                    aria-pressed={pageWidth === width}
-                    label={label + " · " + width + " px"}
-                    onClick={() => (step(), setDevice(width))}
-                  >
-                    {label}
-                  </B>
-                ))}
-              </div>
-              <span className="live">
-                <em />
-                {orig ? "Original" : "Live"}
-              </span>
-            </div>
-          )}
           {edit && (
             <div
               className="code-hit"
@@ -1095,6 +1310,11 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
               onDoubleClick={(e) => click(e, true)}
             />
           )}
+          {marked.map((it) => framesOf(it.parts, places).map((box, i) => (
+            <div key={it.id + i} className={"group-mark" + (it.idea ? " idea-mark" : "") + (it.light ? " light" : "")} style={place(box, it.name ? 5 : 2)}>
+              {it.name && !i && <span>{it.name}</span>}
+            </div>
+          )))}
           {edit && hover && <div className="code-hover" style={place(hover.box, 3)} />}
           {edit && !orig && seen && (
             <>
@@ -1102,22 +1322,53 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
                 (box, i) => i !== seen.copy && <div key={i} className="code-copy" style={place(box, 2)} />,
               )}
               <div ref={frameRef} aria-hidden="true" className="selection-frame" style={place(seen.boxes[seen.copy], 4)} />
+              {/* This holds the pointer, because a handle goes away when its space closes or its part wraps. */}
+              <div
+                ref={spaces}
+                className={"gap-handles " + look.flexDirection}
+                onPointerMove={(e) => {
+                  if (!drag.current) return;
+                  const { at, from, pull } = drag.current;
+                  const moved = ((sideways ? e.clientX : e.clientY) - at) / G.factor;
+                  const next = clamp(Math.round(from[between] + moved * pull), 0, 400);
+                  adjust({ gap: formatGap({ ...from, [between]: next }) });
+                }}
+                onLostPointerCapture={() => {
+                  drag.current = null;
+                  finish();
+                }}
+              >
+                {spacesOf(stack.flatMap((id) => places[id] ?? NONE), seen.boxes[seen.copy], look, rounding === "gap").map(({ box, pull }, i) => (
+                  <div
+                    key={i}
+                    className={"gap-handle " + look.flexDirection}
+                    title="Drag to change the gap"
+                    style={place(box)}
+                    onPointerDown={(e) => {
+                      spaces.current.setPointerCapture(e.pointerId);
+                      drag.current = { at: sideways ? e.clientX : e.clientY, from: parseGap(look.gap), pull };
+                      setRounding("gap");
+                    }}
+                  />
+                ))}
+              </div>
               <div className="selection" style={place(seen.boxes[seen.copy], 4)}>
-                {seen.boxes[seen.copy].w * G.factor > 56 && (
+                {CORNERS.map(([corner, words, way]) => (
                   <button
+                    key={corner}
                     tabIndex={-1}
-                    className="handle west"
-                    aria-label="Drag to change radius"
+                    className={"handle " + corner}
+                    aria-label={"Drag the " + words + " corner to round it"}
                     title="Drag inward to round the corners"
                     onPointerDown={(e) => {
                       e.currentTarget.setPointerCapture(e.pointerId);
                       drag.current = { x: e.clientX, from: look.borderRadius ?? 0 };
-                      setRounding(true);
+                      setRounding("corner");
                     }}
                     onPointerMove={(e) => {
                       if (!drag.current) return;
                       const most = Math.round(Math.min(seen.boxes[seen.copy].w, seen.boxes[seen.copy].h) / 2);
-                      const next = drag.current.from + (e.clientX - drag.current.x) / G.factor;
+                      const next = drag.current.from + (way * (e.clientX - drag.current.x)) / G.factor;
                       adjust({ borderRadius: clamp(Math.round(next), 0, most) });
                     }}
                     onLostPointerCapture={() => {
@@ -1125,8 +1376,8 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
                       finish();
                     }}
                   />
-                )}
-                {rounding && <span className="measurement">Corner {look.borderRadius}</span>}
+                ))}
+                {rounding && <span className="measurement">{rounding === "gap" ? "Gap " + parseGap(look.gap)[between] : "Corner " + look.borderRadius}</span>}
               </div>
             </>
           )}
@@ -1134,18 +1385,35 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
       )}
 
       {apart && whatElse}
+      {listOn && (
+        <LayersPanel
+          doc={doc}
+          chosen={spot ? [spot.part] : several}
+          held={doc.groups?.[group] ? group : null}
+          naming={naming}
+          request={request}
+          waiting={asked}
+          canAsk={!!host.designId}
+          inside={inside ? "“" + doc.parts[inside].name.replace(/[“”]/g, "") + "”" : title}
+          act={layerHand}
+          point={point}
+          top={top}
+        />
+      )}
       {panelOn && !compare && (
         <aside
           className="inspector full-rail"
-          style={{ "--rail-width": railWidth + "px", top: mobile ? undefined : H <= 750 ? 70 : 84 }}
+          aria-label={part.name}
+          style={{ "--rail-width": railWidth + "px", top }}
         >
           {!mobile && !snug && <div {...rail.handleProps} aria-label="Resize inspector panel" className="rail-resize" />}
           <div className="inshead">
             <div className="selector" data-menu="">
-              <B i={isUse(spot.part) ? Component : Layers} onClick={() => menu("part")} label="Select part">
-                {part.name}
+              <B onClick={() => menu("part")} label="Select part" aria-expanded={popup === "part"}>
+                <span>{part.name}</span>
                 {ic(ChevronDown, 14)}
               </B>
+              <p>{about(part, look, words)}{seen?.boxes.length > 1 ? ", " + seen.boxes.length + " on screen" : ""}</p>
               {popup === "part" && (
                 <div className="menu left code-path">
                   <small>From the outside in</small>
@@ -1158,9 +1426,15 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
                 </div>
               )}
             </div>
-            <div className="short">
-              <B i={RotateCcw} label="Reset selected part" onClick={reset} />
-              <B i={mobile ? ChevronDown : PanelRightClose} label="Collapse inspector ([)" onClick={() => fold(true)} />
+            <div className="short selector" data-menu="">
+              {!mobile && (
+                <B className="state" label="Preview state" aria-expanded={popup === "state"} onClick={() => menu("state")}>
+                  {forced}
+                  {ic(ChevronDown, 14)}
+                </B>
+              )}
+              {popup === "state" && <div className="menu right">{states}</div>}
+              {mobile && <B i={ChevronDown} label="Collapse inspector ([)" onClick={() => fold(true)} />}
             </div>
           </div>
           <div className={"inspectscroll" + (full ? " full-scroll" : "")}>
@@ -1195,6 +1469,8 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
                     scrubbing.current = on;
                     if (!on) finish();
                   }}
+                  onTyping={beforeTyping}
+                  onCancel={untype}
                   dark={dark}
                   forced={forced}
                   force={force}
@@ -1215,6 +1491,11 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
                     {scopes && !isUse(spot.part) ? " Change only this one, or ask your agent." : " Your agent can."}
                   </p>
                 )}
+                {panel && holds && (
+                  <panel.LayoutBlock key={spot.part} part={spot.part} look={look} dark={dark} finish={finish} cancel={cancel}
+                    write={(set, typing) => change({ op: "style", part: spot.part, set }, typing ? "drag" : "add")} />
+                )}
+                {panelFailed && <B className="full soft" i={RotateCcw} onClick={fetchPanel}>Load the controls again</B>}
                 {words && (
                   <input
                     className="field code-words"
@@ -1226,15 +1507,46 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
                     onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
                   />
                 )}
-                {paint("Fill", "background")}
-                {seen.drives.ink && paint("Ink", "foreground")}
-                <div className="sliders">
-                  {slide("radius", "Radius", look.borderRadius ?? 0, Math.max(48, look.borderRadius ?? 0), (v) => ({ borderRadius: v }))}
-                  {slide("pad", "Padding", Math.round(Math.max(...sides)), Math.max(64, ...sides), (v) => ({ padding: { top: v, right: v, bottom: v, left: v } }), { mixed: new Set(sides).size > 1 })}
-                  {look.display && slide("gap", "Gap", parseFloat(look.gap) || 0, Math.max(64, parseFloat(look.gap) || 0), (v) => ({ gap: v }))}
-                  {seen.drives.size && slide("font", "Type size", Math.round(look.fontSize), Math.max(72, look.fontSize), (v) => ({ fontSize: v }))}
-                  {slide("opacity", "Opacity", Math.round((look.opacity ?? 1) * 100), 100, (v) => ({ opacity: v / 100 }))}
+                {panel && (
+                  <>
+                    <section className="tunes" aria-label="Padding">
+                      <h3>Padding</h3>
+                      <B className="each" aria-pressed={eachSide} onClick={() => setEach(!eachSide)}>Each side</B>
+                      {eachSide ? (
+                        <>
+                          {side("top", "Top", ["top"])}
+                          {side("right", "Right", ["right"])}
+                          {side("bottom", "Bottom", ["bottom"])}
+                          {side("left", "Left", ["left"])}
+                        </>
+                      ) : (
+                        <>
+                          {side("sides", "Sides", ["left", "right"])}
+                          {side("ends", "Top, bottom", ["top", "bottom"])}
+                        </>
+                      )}
+                    </section>
+                    <section className="tunes" aria-label="Look">
+                      {seen.drives.size && slide("font", "Type size", look.fontSize, 72, { min: 8 })}
+                      {slide("radius", "Corners", look.borderRadius ?? 0, 48)}
+                      {slide("opacity", "Opacity", (look.opacity ?? 1) * 100, 100, { suffix: "%" })}
+                    </section>
+                  </>
+                )}
+                <div className="paints">
+                  {paint("Fill", "background")}
+                  {seen.drives.ink && paint("Ink", "foreground")}
                 </div>
+                {faint && (
+                  <div className="faint-words" role="status">
+                    <p>
+                      <b>Hard to read.</b> Contrast is {faint.ratio} to 1. Words this size need {faint.need}.
+                    </p>
+                    <B className="key" onClick={() => change({ op: "style", part: spot.part, set: { foreground: faint.fix } })}>
+                      <i className="dot" style={{ "--swatch": faint.fix }} /> Use {faint.fix}
+                    </B>
+                  </div>
+                )}
                 <div className="drill">
                   <B i={SlidersHorizontal} size={16} disabled={loading} onClick={allProperties}>
                     {loading ? "Loading properties…" : inspectorFailed ? "Retry all properties" : "All properties"}
@@ -1246,79 +1558,48 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
             {!apart && whatElse}
           </div>
           <div className="under">
-            <div className="rail-fit code-where" title={part.file + ":" + part.line}>
-              {ic(FileCode2, 16)}
-              <span>
-                {part.file.split("/").pop()}:{part.line}
-                {seen?.boxes.length > 1 ? " · changes all " + seen.boxes.length : ""}
-              </span>
-            </div>
-            <B label="Hold original (O)" i={SquareSplitHorizontal} className={"full soft hold" + (orig ? " on" : "")} {...originalProps}>
-              {orig ? "Showing original" : "Hold original"} <kbd>O</kbd>
-            </B>
+            <span className="code-where" title={part.file + ":" + part.line}>{part.file.split("/").pop()}:{part.line}</span>
+            {mine && <B label="Reset selected part" onClick={reset}>Reset</B>}
           </div>
         </aside>
       )}
 
-      {!mobile && !compare && (
-        <div className="pod zoom">
-          <B i={Minus} label="Zoom out" disabled={zoom <= 0.5} onClick={() => zoomBy(1 / 1.15)} />
-          <B className="percentage" label="Reset zoom and position (0)" onClick={fitView}>
-            {Math.round(G.factor * 100)}%
-          </B>
-          <B i={Plus} label="Zoom in" disabled={zoom >= 3} onClick={() => zoomBy(1.15)} />
-          <i />
-          <B i={Focus} label="Fit to view" onClick={fitView} />
-        </div>
-      )}
-      {mobile && !compare && (
-        <div className="mobiletools">
+      {!compare && (
+        <div className={mobile ? "mobiletools" : "stand"}>
           {modes}
-          <div className="pod">
-            <B i={Layers} label="Preview state" onClick={() => open("state")} />
-            <B i={Copy} label="Duplicate" onClick={duplicate} />
-            <B i={Columns2} label="Compare" onClick={() => choose("compare")} />
-          </div>
-        </div>
-      )}
-      {(!mobile || compare) && (
-        <div className="pod tools" data-menu="">
-          {compare ? (
-            <B i={ArrowLeft} onClick={() => choose("edit")}>
-              Back to editing
-            </B>
-          ) : (
-            <>
-              <div className="selector">
-                <B i={Layers} disabled={!spot} onClick={() => menu("state")}>
-                  {forced}
-                  {ic(ChevronDown, 14)}
-                </B>
-                {popup === "state" && (
-                  <div className="menu up left">
-                    <small>Preview state</small>
-                    {states}
-                  </div>
-                )}
-              </div>
-              <i />
-              <B i={dark ? Moon : Sun} label="Toggle theme (T)" onClick={flip} />
-              <i />
-              <B i={Copy} onClick={duplicate} label="Duplicate (⌘D)">
-                Duplicate
-              </B>
-              <B i={Columns2} label="Compare versions" onClick={() => choose("compare")}>
-                Compare{doc.variants.length > 1 ? " · " + doc.variants.length : ""}
-              </B>
-              {edit && folded && spot && (
-                <>
-                  <i />
-                  <B i={PanelRightOpen} label="Open inspector" onClick={() => fold(false)} />
-                </>
-              )}
-            </>
+          {mobile && (
+            <div className="pod">
+              {edit && <B i={ListTree} className={listed ? "on" : ""} aria-pressed={listed} label="Layers" onClick={() => list(!listed)} />}
+              <B i={Layers} label="Preview state" disabled={!spot} onClick={() => open("state")} />
+              {original}
+            </div>
           )}
         </div>
+      )}
+      {!mobile && !compare && (
+        <>
+          <div className="quiet zoom">
+            <B i={Minus} label="Zoom out" disabled={zoom <= 0.5} onClick={() => zoomBy(1 / 1.15)} />
+            <B className="percentage" label="Fit to view (0)" onClick={fitView}>
+              {Math.round(G.factor * 100)}%
+            </B>
+            <B i={Plus} label="Zoom in" disabled={zoom >= 3} onClick={() => zoomBy(1.15)} />
+          </div>
+          <div className="quiet widths" role="group" aria-label="Screen width">
+            {[
+              [816, Monitor, "Desktop"],
+              [390, Smartphone, "Phone"],
+            ].map(([width, icon, label]) => (
+              <B
+                key={width}
+                i={icon}
+                aria-pressed={pageWidth === width}
+                label={label + " · " + width + " px"}
+                onClick={() => (step(), setDevice(width))}
+              />
+            ))}
+          </div>
+        </>
       )}
       {wrote && (
         <div className="pod else-wrote" role="status">
@@ -1404,9 +1685,12 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
                     "Keep works out the change to your code and builds a copy to check it. Approving it is a separate step."}
                 </p>
                 {[
-                  ["Edit / Interact", "E / I"],
+                  ["Edit / Use the app", "E / I"],
                   ["Select what is around it", "Esc"],
-                  ["Hold original", "O"],
+                  ["Layers", "L"],
+                  ["Group layers", "⌘ G"],
+                  ["Hold for the original", "O"],
+                  ["Open or close the panel", "["],
                   ["Capture moment", "C"],
                   ["Duplicate", "⌘ D"],
                   [host.continueInStudio ? "Open in Studio" : "Keep", "K"],
@@ -1479,6 +1763,46 @@ export function CodeEditor({ host, opened, root, loadInspector }) {
   );
 }
 
+/** The empty space between each part of a stack and the next one, and how much its gap changes for each
+ *  pixel it is pulled, so that an edge of the space stays under the pointer. */
+function spacesOf(boxes, around, { flexDirection, justifyContent }, pulling) {
+  const [at, size, across, tall] = flexDirection === "row" ? ["x", "w", "y", "h"] : ["y", "h", "x", "w"];
+  const inside = boxes
+    .filter((b) => b.x >= around.x - 1 && b.y >= around.y - 1 && b.x + b.w <= around.x + around.w + 1 && b.y + b.h <= around.y + around.h + 1);
+  // Parts that wrap start a new line, and each line is pushed from its own end.
+  const lines = [];
+  let end = -Infinity;
+  for (const b of [...inside].sort((a, b) => a[across] - b[across])) {
+    if (b[across] >= end) lines.push([]);
+    lines.at(-1).push(b);
+    end = Math.max(end, b[across] + b[tall]);
+  }
+  return lines.flatMap((line) => {
+    line.sort((a, b) => a[at] - b[at]);
+    const count = line.length - 1;
+    // A reversed or right-to-left stack grows the other way.
+    const backwards = inside.indexOf(line[0]) > inside.indexOf(line[count]);
+    const still = justifyContent === "center" ? count / 2 : (justifyContent === "flex-end") !== backwards ? count : 0;
+    return line.slice(1).flatMap((b, i) => {
+      const a = line[i];
+      const [from, to] = [Math.max(a[across], b[across]), Math.min(a[across] + a[tall], b[across] + b[tall])];
+      const room = Math.max(0, b[at] - a[at] - a[size]);
+      if (to <= from || (room < 4 && !pulling)) return [];
+      const [near, far] = [i - still, i + 1 - still];
+      return [{ box: { [at]: a[at] + a[size], [size]: room, [across]: from, [tall]: to - from }, pull: 1 / (far >= -near ? far : near) }];
+    });
+  }).slice(0, 12);
+}
+
+/** What kind of thing the selected part is, in a few words. */
+function about(part, look, words) {
+  if (["img", "picture", "svg", "video", "canvas"].includes(part.tag)) return "Picture";
+  if (words) return "Words";
+  if (!look?.display) return /^[A-Z]|\./.test(part.tag) ? "Component" : "Box";
+  if (look.display === "grid") return "Parts in a grid";
+  return look.flexDirection === "column" ? "Parts stacked" : "Parts side by side";
+}
+
 /** One yes covers every place, so the button says how many. */
 function approval(rows) {
   if (rows?.some((r) => !r.state)) return "Checking " + plural(rows.filter((r) => !r.state).length, "place");
@@ -1503,7 +1827,11 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
   const rows = Object.entries(kept.edits).flatMap(([id, edit]) =>
     linesOf(edit)
       .filter((l) => !no.has(id + " everything") && !no.has(id + " " + l.split(":")[0]))
-      .map((l) => [id, l]),
+      .map((l) => {
+        const [name, ...value] = l.split(": ");
+        const now = value.join(": ");
+        return { id, name, old: was(checked, id, name), now: name === "words" ? JSON.parse(now) : now };
+      }),
   );
   return (
     <>
@@ -1544,10 +1872,14 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
         </pre>
       ) : (
         <div className="diff">
-          {rows.map(([id, l]) => (
-            <div className="diffrow" key={id + l}>
+          {rows.map(({ id, name, old, now }) => (
+            <div className="diffrow" key={id + name}>
               <span>{parts[id]?.name}</span>
-              <b>{l}</b>
+              <div>
+                {nameOf(name)}
+                {old !== undefined && <><s>{old}</s> to</>}
+                <b>{now}</b>
+              </div>
             </div>
           ))}
         </div>

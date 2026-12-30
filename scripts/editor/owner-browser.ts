@@ -5,7 +5,7 @@ import type { ownerPage } from "./owner-page";
 
 export const origin = "https://studio.invalid";
 
-export async function serveOwner(page: Page, { html, scripts }: ReturnType<typeof ownerPage>, post: (body: object) => Promise<unknown>) {
+export async function serveOwner(page: Page, { html, scripts }: Awaited<ReturnType<typeof ownerPage>>, post: (body: object) => Promise<unknown>) {
   page.setDefaultTimeout(12_000);
   const errors: string[] = [];
   const loaded = new Set<string>();

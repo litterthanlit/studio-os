@@ -6,7 +6,7 @@ import {
   createInitialReducerState,
 } from "../../lib/canvas/canvas-reducer";
 import { createEmptyCanvas } from "../../lib/canvas/unified-canvas-state";
-import { useStable, useTrailing } from "./smooth.mjs";
+import { useEscape, useStable, useTrailing } from "./smooth.mjs";
 import { INTERACTION_STATE_LABELS } from "../../lib/canvas/interaction-states";
 
 const interactionStates = Object.fromEntries(
@@ -23,9 +23,11 @@ export function FullInspector({
   onEdit,
   force,
   onScrub,
+  onTyping,
+  onCancel,
   ...rest
 }) {
-  const on = useStable({ onEdit, force, onScrub });
+  const on = useStable({ onEdit, force, onScrub, onTyping, onCancel });
   // The host derives a new node on every render. Keep the old one while it
   // says the same thing, and let the numbers follow a canvas drag between
   // frames. Edits made in the panel itself always see the current node.
@@ -46,6 +48,8 @@ const InspectorSession = React.memo(function InspectorSession({
   force,
   onEdit,
   onScrub,
+  onTyping,
+  onCancel,
   dark,
 }) {
   // The host owns the live DOM and undo stack. Project the selected part into
@@ -87,6 +91,7 @@ const InspectorSession = React.memo(function InspectorSession({
     },
   };
 
+  const [leaving, escape] = useEscape(onCancel);
   const boundary = React.useRef(true);
   // A slow scrub can outlast the inspector’s 400 ms keyboard history burst.
   // Keep the entire pointer gesture together even when the pointer leaves the rail.
@@ -118,7 +123,7 @@ const InspectorSession = React.memo(function InspectorSession({
 
   const dispatch = React.useCallback((action) => {
     const session = live.current;
-    if (!session) return;
+    if (!session || leaving.current) return;
     if (action.type === "PUSH_HISTORY") {
       // A history marker can precede a no-op, or several writes in one drag.
       // Consume it only when the reducer actually changes the selected part.
@@ -140,12 +145,14 @@ const InspectorSession = React.memo(function InspectorSession({
     const start = boundary.current;
     boundary.current = false;
     session.onEdit(from, to, after.variables, start);
-  }, []);
+  }, [leaving]);
 
   return (
     <div className="editor-shell" data-editor-theme={dark ? "dark" : "light"}>
       <div
         className="editor-inspector"
+        onFocusCapture={(e) => e.currentTarget.contains(e.target) && e.target.matches("input,textarea") && onTyping()}
+        onKeyDownCapture={escape}
         onPointerDownCapture={(e) => {
           if (!e.isPrimary || e.button !== 0) return;
           gesture.current = e.pointerId;

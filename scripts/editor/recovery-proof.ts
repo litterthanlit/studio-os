@@ -67,7 +67,7 @@ async function journey(browser: Browser) {
       return built;
     },
   };
-  const bundle = ownerPage(true, true);
+  const bundle = await ownerPage(true, true);
   const { button, field, title, select, loaded, check } = await serveOwner(page, bundle, async () => assert.fail("Expected HTTP"));
   const calls: string[] = [];
   await page.route(origin + "/api/cloud/editor", async route => {
@@ -147,12 +147,16 @@ async function journey(browser: Browser) {
       await page.locator(".mobiletools").waitFor({ state: width < 560 ? "visible" : "hidden" });
       const notice = await summary.evaluate(el => {
         const panel = el.closest('[role="status"]')!;
+        const probe = panel.parentElement!.appendChild(document.createElement("i"));
+        probe.style.background = "var(--panel)";
+        const bar = getComputedStyle(probe).backgroundColor;
+        probe.remove();
         const toolbar = document.querySelector(".mobiletools") ?? document.querySelector("[data-component-editor] header")!;
         return {
           top: panel.getBoundingClientRect().top,
           toolbar: toolbar.getBoundingClientRect().bottom,
           background: getComputedStyle(panel).backgroundColor,
-          bar: getComputedStyle(document.querySelector("nav")!).backgroundColor,
+          bar,
         };
       });
       assert(notice.top >= notice.toolbar, "The file list must clear the editor toolbar");
@@ -220,6 +224,14 @@ async function journey(browser: Browser) {
     assert.equal(new URL(page.url()).searchParams.get("designId"), design);
     assert.equal(await page.getByRole("alert").count(), 1, "Sign-in replaces the offline failure");
     await expectSize(title, 35);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator(".mobiletools").waitFor();
+    const [notice, tools] = [(await page.getByRole("alert").boundingBox())!, (await page.locator(".mobiletools").boundingBox())!];
+    assert(notice.y >= tools.y + tools.height, "On a phone the notice clears the tools");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator(".mobiletools").waitFor({ state: "detached" });
+    const [back, list] = [(await page.locator("nav a").first().boundingBox())!, (await page.locator("nav a").nth(1).boundingBox())!];
+    assert.equal(list.x, back.x + back.width, "The two ways out sit together");
 
     // No Enter, no blur, no successful save. The latest visible value wins.
     await field.fill("41");

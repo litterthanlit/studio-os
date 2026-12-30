@@ -35,7 +35,7 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
-.stage, .editor > .nav, .warning { font-family: GeistSans, system-ui, sans-serif; }
+.stage, .editor { font-family: GeistSans, system-ui, sans-serif; }
 .frame { grid-area: 2 / 1; min-width: 0; min-height: 0; position: relative; }
 .stage {
   display: flex;
@@ -212,8 +212,30 @@
 .warning summary { cursor: pointer; color: var(--ink); font-weight: 500; padding: 12px 0; }
 .warning pre { white-space: pre-wrap; color: var(--ink); font-size: 13px; }
 /* The editor's own error dialog or preview retry takes precedence. */
-.editor:has(.frame:not([hidden]) [role=alert]) .nav .notice,
+.editor:has(.frame [role=dialog] [role=alert], .frame :global(.code-retry)) .frame .notice,
 .editor:has(.nav [role=alert], .frame [role=dialog], .frame [role=alert]) .warning { display: none; }
+/* In the editor the way back is two quiet icons before the title. A notice hangs under the top row, where it can wrap. */
+.frame .nav { flex: none; flex-wrap: nowrap; gap: 0; padding: 0; margin-left: -8px; background: none; border: 0; }
+.frame .nav a { justify-content: center; width: 36px; min-height: 36px; border-radius: 10px; color: var(--secondary); }
+.frame .nav a:hover { background: var(--subtle); color: var(--ink); }
+.frame .nav > a > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.frame .nav > [role] {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(100%, 510px);
+  padding: 2px 14px;
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line), 0 8px 24px -8px rgb(0 0 0 / 10%);
+}
+.frame .nav > [role=status] { padding-block: 8px; }
+/* On a phone the tools have a row of their own under the top row, so a notice hangs under both. */
+.editor:has(.frame :global(.mobiletools)) .frame .nav > [role] { top: 116px; }
+.frame .nav .notice a { width: auto; color: var(--accent); }
 .values { border: 0; margin: 24px 0 0; padding: 0; min-width: 0; }
 .values legend { padding: 0; font-weight: 550; }
 .values p { margin: 4px 0 16px; }
@@ -238,7 +260,7 @@
 @media (min-width: 600px) {
   .stage { padding: 36px 32px; }
   .box, .status { padding: 28px; }
-  .editor .nav { padding: 0 20px; justify-content: start; gap: 20px; }
+  .editor > .nav { padding: 0 20px; justify-content: start; gap: 20px; }
   .box input, .box select, .box textarea { font-size: 14px; }
   .box .row { padding-inline: 12px; }
   .list { margin-inline: -16px; }

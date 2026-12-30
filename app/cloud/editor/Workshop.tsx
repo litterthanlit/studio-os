@@ -6,6 +6,7 @@ import { chatHost, type SyncReply } from "@/lib/editor/chat";
 import { chatCodeHost, type ChatCodeHost } from "@/lib/editor/chat-code";
 import { component } from "@/lib/editor/component";
 import type { EditorDoc } from "@/lib/editor/document";
+import { tidied } from "@/lib/editor/groups";
 import type { EditorLoad } from "@/lib/editor/host";
 import { ownerDraft, type DraftWarning } from "@/lib/editor/cloud/draft";
 import { editorPath, projectAnchor } from "@/lib/editor/cloud/link";
@@ -20,6 +21,7 @@ type DesignInfo = { designId: string; conflict?: ReopenConflict; omitted?: strin
 export type Built = DesignInfo & { initial?: object };
 type Props = { ownerId: string; projectId: string; post: Post };
 type Session = { onOpened?(): void; notice?: "signin" | "account" | "retry"; checking?: boolean };
+const loadParts = () => import("@/prototypes/matter-editor/parts");
 const loadInspector = async () => (await import("@/prototypes/matter-editor/FullInspector")).FullInspector;
 const reason = (error: unknown) => error instanceof Error ? error.message : "Couldn’t open this component.";
 
@@ -57,8 +59,8 @@ function ProjectNav({ projectId, host, notice, problem }: {
     void save(event.currentTarget.href);
   }
   return <nav className={styles.nav} aria-label="Studio">
-    <a href={"/home#" + projectAnchor(projectId)} onClick={leave}><ArrowLeft size={16} aria-hidden />Back to project</a>
-    {host && <a href={editorPath(projectId)} onClick={leave}><Component size={16} aria-hidden />Components</a>}
+    <a href={"/home#" + projectAnchor(projectId)} title="Back to project" onClick={leave}><ArrowLeft size={16} aria-hidden /><span>Back to project</span></a>
+    {host && <a href={editorPath(projectId)} title="Components" onClick={leave}><Component size={16} aria-hidden /><span>Components</span></a>}
     {saving && <span role="status">Saving…</span>}
     {notice === "signin" || notice === "account" || problem === signIn ? <span role="alert" className={styles.notice}>
       {notice === "account" ? "Use the account that opened this design." : "Keep this tab open while you sign in."}
@@ -98,7 +100,7 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
       }
     };
     const host = chatCodeHost(chatHost<EditorDoc>({
-      document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: d => d },
+      document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: tidied },
       draft: ownerDraft(ownerId, projectId, designId, issue => { if (!closed) warn(issue); }),
       dark: () => document.documentElement.dataset.theme === "dark",
       link: {
@@ -135,10 +137,12 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
   </Status>;
   if (!view) return <Status>Opening your saved design…<ProjectNav projectId={projectId} /></Status>;
   return <div className={styles.editor}>
-    <ProjectNav projectId={projectId} host={view.host} notice={notice} problem={problem} />
+    {/* The editor holds the way back in its own top row. It is hidden while another account is signed in. */}
+    {notice === "account" && <ProjectNav projectId={projectId} host={view.host} notice={notice} problem={problem} />}
     <div className={styles.frame} data-component-editor="" hidden={notice === "account"}>
       <div id="app" ref={setRoot}>
-        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} />}
+        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts}
+          nav={notice === "account" ? undefined : <ProjectNav projectId={projectId} host={view.host} notice={notice} problem={problem} />} />}
       </div>
     </div>
     {!checking && !notice && !problem && (warning ? <div role="alert" className={styles.warning}>

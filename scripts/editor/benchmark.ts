@@ -54,7 +54,7 @@ async function heapMiB(page: Page) {
   } finally { await owner.detach(); }
 }
 
-async function measure(browser: Browser, bundle: ReturnType<typeof ownerPage>, name: Fixture) {
+async function measure(browser: Browser, bundle: Awaited<ReturnType<typeof ownerPage>>, name: Fixture) {
   const { next, files, file, size } = fixture(name);
   const commit = "a".repeat(40);
   const { auth, project, projectId } = await testStore(commit, "test/" + name);
@@ -104,12 +104,13 @@ async function measure(browser: Browser, bundle: ReturnType<typeof ownerPage>, n
     assert.equal(builds.length, 1, "Reload must reuse the saved page");
     await select();
     await page.waitForTimeout(600);
-    const box = (await page.locator("#s-font").boundingBox())!;
+    const box = (await page.locator(".tune:has(#s-font) .matter-tray").boundingBox())!;
     const move = (fraction: number, steps: number) => page.mouse.move(box.x + box.width * fraction, box.y + box.height / 2, { steps });
-    await move(0.1, 1);
+    await move(0.2, 1);
     calls.length = 0;
     await page.mouse.down();
-    for (const end of [0.9, 0.1, 0.9]) await move(end, 40);
+    // Stay clear of the ends. The handle stops before the track does, and a value that rests there isn't a dropped frame.
+    for (const end of [0.8, 0.2, 0.8]) await move(end, 40);
     assert.deepEqual(calls, [], "A request left during the drag");
     await page.mouse.up();
     await saved(1);
@@ -164,7 +165,7 @@ async function measure(browser: Browser, bundle: ReturnType<typeof ownerPage>, n
 async function main() {
   process.env.STUDIO_CLOUD_RUNNER = "vercel";
   await buildEditorRunner(process.cwd());
-  const bundle = ownerPage(true);
+  const bundle = await ownerPage(true);
   const browser = await launchBrowser();
   try {
     const environment = { cpu: cpus()[0].model, node: process.version, browser: browser.version(),

@@ -23,11 +23,14 @@ export type ToPage =
   | { type: "select"; spot: Spot | null; state: InteractionState | null }
   /** Everything on the page as it would be with these edits. What is on screen stays as it is. */
   | { type: "scan"; seq: number; shown: Shown[] }
+  /** Say where these parts are, now and whenever they move. Only for a page that said it can. */
+  | { type: "watch"; parts: PartId[] }
   /** Light or dark, without starting the component again. */
   | { type: "theme"; theme: "light" | "dark" };
 
 export type FromPage =
-  | { type: "ready"; protocol: number }
+  /** `watches` is missing on a page saved before it could. */
+  | { type: "ready"; protocol: number; watches?: true }
   /** A frame with these edits has been drawn. */
   | { type: "drawn"; seq: number }
   | { type: "size"; width: number; height: number }
@@ -37,11 +40,14 @@ export type FromPage =
   /** A part that isn't on screen is left out. */
   | { type: "read"; seq: number; values: Record<PartId, Record<string, string>> }
   /** Where the selected part's copies are, and how the browser draws the selected one. Comes again whenever
-   *  it changes. `drives` is whether any words inside take their size and color from it. */
-  | { type: "selected"; part: PartId; copy: number; boxes: Box[]; look: Style; text: string; drives: { size: boolean; ink: boolean } }
+   *  it changes. `drives` is whether any words inside take their size and color from it. `reads` is the
+   *  color of its words and the one behind them, when that is one color. */
+  | { type: "selected"; part: PartId; copy: number; boxes: Box[]; look: Style; text: string; drives: { size: boolean; ink: boolean }; reads?: { ink: string; on: string } }
   | { type: "gone"; part: PartId }
   /** `more` when the page holds more than Studio looks at. */
   | { type: "scan"; seq: number; marks: Mark[]; more: boolean }
+  /** Every copy of each watched part. One that isn't on screen is left out. */
+  | { type: "watched"; boxes: Record<PartId, Box[]> }
   | { type: "problem"; message: string };
 
 /* The component is someone's running code, and everything it loads runs with it. What comes back is read as strictly as
@@ -53,6 +59,7 @@ const short = (it: unknown, most = LONG): it is string => typeof it === "string"
 const count = (it: unknown): it is number => Number.isInteger(it) && (it as number) >= 0;
 const list = <T>(it: unknown, is: (one: unknown) => one is T): it is T[] => Array.isArray(it) && it.length <= MANY && it.every(is);
 const table = (it: unknown, is: (one: unknown) => boolean): it is Plain => plain(it) && Object.keys(it).length <= MANY && Object.entries(it).every(([k, v]) => k.length <= LONG && is(v));
+const isHex = (it: unknown): it is string => typeof it === "string" && /^#[\dA-F]{6}$/.test(it);
 const isBox = (it: unknown): it is Box => plain(it) && [it.x, it.y, it.w, it.h].every(Number.isFinite);
 const isSpot = (it: unknown): it is Spot & { box: Box } => plain(it) && short(it.part) && Number.isInteger(it.copy) && isBox(it.box);
 const isMark = (it: unknown): it is Mark => isSpot(it) && short((it as Plain).text) && table((it as Plain).css, (v) => short(v));
@@ -61,15 +68,17 @@ const isLook = (it: unknown): boolean => table(it, (v) => short(v) || Number.isF
 export function fromPage(it: unknown): FromPage | undefined {
   if (!plain(it)) return;
   const fine = {
-    ready: () => count(it.protocol),
+    ready: () => count(it.protocol) && (it.watches === undefined || it.watches === true),
     drawn: () => count(it.seq),
     size: () => Number.isFinite(it.width) && Number.isFinite(it.height),
     at: () => count(it.seq) && list(it.path, isSpot),
     read: () => count(it.seq) && table(it.values, (v) => table(v, (value) => short(value))),
     selected: () => short(it.part) && list(it.boxes, isBox) && count(it.copy) && it.copy < it.boxes.length && isLook(it.look) && plain((it.look as Plain).padding)
-      && short(it.text, 100_000) && plain(it.drives) && typeof it.drives.size === "boolean" && typeof it.drives.ink === "boolean",
+      && short(it.text, 100_000) && plain(it.drives) && typeof it.drives.size === "boolean" && typeof it.drives.ink === "boolean"
+      && (it.reads === undefined || (plain(it.reads) && isHex(it.reads.ink) && isHex(it.reads.on))),
     gone: () => short(it.part),
     scan: () => count(it.seq) && list(it.marks, isMark) && typeof it.more === "boolean",
+    watched: () => table(it.boxes, (v) => list(v, isBox)),
     problem: () => short(it.message, 10_000),
   } satisfies Record<FromPage["type"], () => boolean>;
   if (typeof it.type !== "string" || !Object.hasOwn(fine, it.type) || !fine[it.type as FromPage["type"]]()) return;

@@ -71,6 +71,8 @@ Shell type is Geist only. Titles are 20 to 24px at weight 500, body is 14px and 
 
 ## Editor (split)
 
+This section is the canvas. The editor on a real component has its own look, built from Matter UI’s Matte parts. See [Editor look for UI work](docs/editor-look.md).
+
 The editor look is soft white floating containers with crisp 4px controls. Tokens live in `designTokens.editor` and the `--ed-*` CSS variables. They are declared on `:root`, `[data-theme="dark"]` and both `.editor-shell` themes, because the editor follows its own theme preference. Inside `.editor-shell`, the older variables (`--topbar-bg`, `--inspector-*`, `--surface-float-*`, `--text-*`) point at them, so panels that have no per-file edit still follow. Components use tokens, never per-component hex values. Shell pages never read them.
 
 | Token (TS) | CSS var | Light | Dark | Use |

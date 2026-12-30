@@ -401,3 +401,292 @@
 .else-wrote .b {
   flex: none;
 }
+/* The layers list. Sizes come from docs/editor-look.md. */
+.layers-panel {
+  position: absolute;
+  left: 20px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  width: 232px;
+  max-height: calc(100% - 168px);
+  overflow: hidden;
+  border-radius: 18px;
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: var(--elev);
+}
+.layers-panel :is(h2, h3, p) {
+  margin: 0;
+  color: inherit;
+}
+.layers-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px 6px 18px;
+}
+.layers-head h2 {
+  font-size: 15px;
+  font-weight: 590;
+}
+.layers-head .b {
+  min-width: 32px;
+  color: var(--secondary);
+}
+.layers-tree {
+  flex: 1;
+  min-height: 96px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--darkline) transparent;
+}
+.layer-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 8px 0 calc(var(--level) * 14px);
+  border-radius: 8px;
+  color: var(--secondary);
+  cursor: default;
+}
+.layer-row:hover {
+  background: var(--faint);
+}
+.layer-row[aria-selected="true"] {
+  background: var(--hover);
+  color: var(--ink);
+  font-weight: 510;
+}
+.layer-row:focus-visible {
+  outline-offset: -2px;
+}
+.layer-row.group {
+  color: var(--ink);
+}
+.layer-row.group > svg,
+.layer-row[aria-selected="true"] > svg {
+  color: var(--accent);
+}
+.layer-row.component {
+  margin-top: 6px;
+}
+.layer-row > svg {
+  flex: none;
+}
+.layer-fold {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 28px;
+  margin-right: -5px;
+}
+.layer-fold svg {
+  transition: transform 0.15s;
+}
+.layer-row[aria-expanded="true"] .layer-fold svg {
+  transform: rotate(90deg);
+}
+.layer-label,
+.idea li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#app .layer-name {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-weight: 560;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#app .layer-name:hover {
+  background: var(--hover);
+}
+#app .layer-name:focus {
+  background: var(--paper);
+  outline: 1.5px solid var(--accent);
+  outline-offset: 0;
+}
+.layers-foot {
+  flex: none;
+  padding: 10px 12px 14px;
+  border-top: 1px solid var(--line);
+}
+.layers-foot p,
+.layer-ask p {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.layers-foot p {
+  padding: 0 4px;
+}
+.layers-foot .b + p {
+  margin-top: 9px;
+}
+.layers-foot .lucide-loader-circle {
+  animation: turn 1s linear infinite;
+}
+@keyframes turn {
+  to {
+    rotate: 1turn;
+  }
+}
+.ideas {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: 58%;
+  margin: 0 8px 10px;
+  padding: 10px 4px 6px;
+  border-radius: 12px;
+  background: var(--faint);
+}
+.ideas h3 {
+  flex: none;
+  padding: 0 8px 6px;
+  font-size: 13px;
+  font-weight: 560;
+}
+.ideas-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.idea {
+  margin-bottom: 4px;
+  padding: 3px 3px 6px;
+  border-radius: 9px;
+  background: var(--paper);
+}
+.idea-head,
+.idea li {
+  display: flex;
+  align-items: center;
+}
+.idea-head {
+  gap: 2px;
+}
+.idea-head .b {
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: 7px;
+}
+.idea ul {
+  margin: 0;
+  padding: 0 0 0 6px;
+  list-style: none;
+}
+.idea li {
+  justify-content: space-between;
+  min-height: 24px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.idea li .b {
+  min-width: 24px;
+  min-height: 24px;
+  margin-right: 2px;
+  color: var(--muted);
+}
+.ideas-foot {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 4px 2px 2px;
+}
+.ideas-foot .b {
+  flex: 1;
+  min-height: 34px;
+  padding: 0 6px;
+  font-size: 13px;
+}
+.layer-ask p {
+  padding: 0 8px 8px;
+}
+.layer-ask textarea {
+  margin: 0 4px 6px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--secondary);
+  font: inherit;
+  font-size: 13px;
+  resize: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.group-mark {
+  position: absolute;
+  z-index: 1;
+  border: 1.5px solid var(--accent);
+  border-radius: 6px;
+  pointer-events: none;
+}
+.group-mark.idea-mark {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.group-mark.light {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.group-mark span {
+  position: absolute;
+  bottom: 100%;
+  left: -1.5px;
+  max-width: 180px;
+  overflow: hidden;
+  padding: 1px 6px 2px;
+  border-radius: 5px 5px 5px 0;
+  background: var(--accent);
+  color: var(--contrast);
+  font-size: 12px;
+  font-weight: 540;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.snug .layers-panel {
+  left: 10px;
+}
+.mobile .layers-panel {
+  inset: auto 0 0;
+  width: 100%;
+  height: min(52cqh, 420px);
+  max-height: none;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-radius: 20px 20px 0 0;
+}
+.mobile .layer-row {
+  min-height: 44px;
+}
+.mobile .layer-fold {
+  width: 32px;
+  height: 44px;
+}
+.mobile :is(.idea-head, .idea li, .ideas-foot) .b {
+  min-width: 44px;
+  min-height: 44px;
+}
+.mobile #app .layer-name,
+.mobile .layer-name {
+  font-size: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .layer-fold svg {
+    transition: none;
+  }
+  .layers-foot .lucide-loader-circle {
+    animation-duration: 3s;
+  }
+}

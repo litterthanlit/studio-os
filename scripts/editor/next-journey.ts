@@ -86,7 +86,7 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
   };
   try {
     page.on("pageerror", e => errors.push(e.message));
-    const { html, js } = ownerPage();
+    const { html, js } = await ownerPage();
     const geist = readFileSync("prototypes/matter-editor/geist.woff2").toString("base64");
     await page.route("**/*", route => {
       const url = route.request().url();

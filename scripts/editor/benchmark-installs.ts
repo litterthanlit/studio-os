@@ -11,7 +11,7 @@ import type { Browser } from "playwright";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { hostedRequest, hostedSession, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore, installStore } from "../../lib/editor/cloud/store";
-import { testStore } from "../cloud/test-store";
+import { testDatabase, testStore } from "../cloud/test-store";
 import { fixture, nextFixtures, type NextFixture } from "./benchmark-fixtures";
 import { launchBrowser } from "./browser";
 import { painted, probe, type Probe } from "./measure-frame";
@@ -24,6 +24,11 @@ const { values } = parseArgs({ options: {
 } });
 const runs = Number(values.runs), rtt = Number(values.rtt);
 assert(Number.isInteger(runs) && runs >= 1 && Number.isInteger(rtt) && rtt >= 0);
+
+// Keep one scheduler for the whole run. Each fixture still gets a fresh
+// owner, project and install. Replacing convex-test while its timers are
+// pending would run an earlier project's expiry against the wrong database.
+const db = testDatabase();
 
 // Linux fields 16 and 17 count CPU for finished children, including the
 // parallel npm jobs and tar. Browser and server stay alive outside this span.
@@ -38,7 +43,7 @@ function childCpuMs() {
 async function measure(browser: Browser, bundle: ReturnType<typeof ownerPage>, name: NextFixture, cache: boolean) {
   const { files, file, size, root } = fixture(name);
   const commit = "a".repeat(40);
-  const { auth, project, projectId, ownerId } = await testStore(commit, "test/" + name, root);
+  const { auth, project, projectId, ownerId } = await testStore(commit, "test/" + name, root, db);
   const builds: (BuildTimes & { cpuMs?: number })[] = [], cleanup: (() => Promise<void>)[] = [];
   const drives = mkdtempSync(join(tmpdir(), "studio-drives-"));
   const services: WorkshopServices = {

@@ -59,6 +59,17 @@ test("private installs serialize publication, reject stale writes, expire and fo
   await db.run(ctx => ctx.db.patch(installId, { suspendedAt: Date.now() }));
   await assert.rejects(store().reserve(first), /RECONNECT_REQUIRED/);
   await db.run(ctx => ctx.db.patch(installId, { suspendedAt: undefined }));
+  const resync = (baseSha: string) => db.run(async ctx => {
+    const { linkedRepo } = (await ctx.db.get(projectId))!;
+    await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: baseSha } });
+  });
+  await resync("f".repeat(40));
+  await assert.rejects(store().reserve(first), /LINK_CHANGED/);
+  const now = await cloudStore(auth as never, project).link();
+  assert.deepEqual(await installStore(auth as never, project, ownerId, now).reserve(first), saved,
+    "A reauthorized source-only change can reuse the same install");
+  await resync(pin.baseSha);
+
   const secondId = await db.run(async ctx => {
     const { ownerId, linkedRepo } = (await ctx.db.get(projectId))!;
     return ctx.db.insert("projects", { ownerId, linkedRepo, name: "Other", slug: "other", color: "#123",
@@ -70,6 +81,26 @@ test("private installs serialize publication, reject stale writes, expire and fo
   await tick(5 * 60_000);
   assert(cleanup.has(unfinished.drive), "Crashed writer is reaped");
   assert.deepEqual(await store().reserve(first), saved);
+
+  // Even a new authorized owner of the same project and GitHub installation
+  // must start from a different drive.
+  const before = (await second.reserve(first))!;
+  await second.finish(before.drive, receipt);
+  await db.run(async ctx => {
+    const installation = (await ctx.db.get(installId))!;
+    await ctx.db.insert("githubInstallations", { userId: otherId, installationId: installation.installationId,
+      accountLogin: installation.accountLogin, accountType: "User", ownAccount: true, repositorySelection: "selected",
+      permissionsSnapshot: { contents: "read", metadata: "read" }, createdAt: 1, updatedAt: 1 });
+    await ctx.db.patch(secondId, { ownerId: otherId });
+  });
+  await assert.rejects(second.reserve(first), /FORBIDDEN/);
+  const newOwner = installStore(other as never, { ...project, projectId: secondId }, otherId, pin);
+  const after = (await newOwner.reserve(first))!;
+  assert(!after.ready && after.drive !== before.drive && after.drive !== writer.drive);
+  await other.mutation(api.projects.deleteProject, { projectId: secondId });
+  await assert.rejects(newOwner.finish(after.drive, receipt), /FORBIDDEN/);
+  await tick(5 * 60_000);
+  assert(cleanup.has(before.drive) && cleanup.has(after.drive), "Deletion also covers in-flight writers");
 
   const replacement = (await store().reserve(changed))!;
   assert(!replacement.ready && replacement.drive !== writer.drive);

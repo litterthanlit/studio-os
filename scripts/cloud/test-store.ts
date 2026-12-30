@@ -19,8 +19,8 @@ async function saveTestCapture<T>(save: () => Promise<T>) {
   finally { globalThis.setTimeout = nativeTimeout; }
 }
 
-export async function testStore(baseSha: string, repo = "test/flora", rootPath = "") {
-  const db = convexTest(schema, {
+export function testDatabase() {
+  return convexTest(schema, {
     "/convex/_generated/api.ts": () => import("../../convex/_generated/api"),
     "/convex/captures.ts": () => import("../../convex/captures"),
     "/convex/approvals.ts": () => import("../../convex/approvals"),
@@ -29,6 +29,9 @@ export async function testStore(baseSha: string, repo = "test/flora", rootPath =
     "/convex/projects.ts": () => import("../../convex/projects"),
     "/convex/cloudSessions.ts": () => import("../../convex/cloudSessions"),
   });
+}
+
+export async function testStore(baseSha: string, repo = "test/flora", rootPath = "", db = testDatabase()) {
   const serviceSecret = (process.env.CONVEX_INTERNAL_API_SECRET = crypto.randomUUID());
 
   const { ownerId, otherId, projectId, installId } = await db.run(async (ctx) => {

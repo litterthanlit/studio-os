@@ -32,9 +32,11 @@
 
 - Stage 7 follow-up. Unavailable shared previews can be retried on request. After a lost usage reply, Write now compares the current screen against the approved change. It no longer reports success for zero comparisons.
 - Stage 5 follow-up. A stalled save gets a status and retry after 30 seconds. Once the project write is queued, a retry checks that save. A late reply waits for the person to open the canvas. Viewport resize now places Edit on the first frame.
+- Stage 1 follow-up. Astra found that a late Cancel or dropped response could delete another tab’s work after a successful import. The first canvas save now publishes the project in one transaction. Cleanup can only remove an unpublished import. A delayed response also leaves a newer browser draft intact.
+- Stage 3 follow-up. The picture count reflects what survived storage limits. The editor checks each edited word even when a style change elsewhere on the screen is visible. A hidden word or one beyond the scan limit stays unchecked.
 
 ## Next
-1. Check partial picture uploads, moving between zoom levels and rechecking after Write. Rebuild the editor, push and recheck all CI jobs.
+1. Check opening a delayed import when its original project has been deleted or replaced. Have Astra recheck all seven stages.
 2. Repeat independent desktop and phone trials with the fixes, the six real projects and signed-in timing. Capture the updated pictures.
 3. Full CI on the final SHA. Keep this PR a draft.
 
@@ -44,6 +46,7 @@
 - Keep the existing browser-only starter canvas for first-time exploration. Explain that the personal GitHub route opens real code. The sample never starts a preview service.
 - Feedback uses a closed list of screens, issues and error categories. No free text, URLs, source, uploaded images or credentials. Search server logs for the report number on a studio_feedback event, then its trace on a studio_error event for the recorded response status. Client-only issues have no server trace. The endpoint accepts sign-in reports without a session and limits them to 10 per hour per address.
 - Keep the existing budget rules. Edit and Play together permit 20 starts per account per hour. AI providers have separate hourly budgets, with extra daily limits for generation and Claude.
+- During import, reserve the name for five minutes. A closed tab cannot leave an empty card behind. If the save response goes missing, confirm the original project ID before offering Open. If Studio cannot confirm, direct the owner to Projects before importing another copy.
 
 ## Evidence
 - Node 22 and system Chromium, disposable files. Short journey passed local Write, failed rebuild, reload, exact Undo and two-tab handoff. Hosted fixture passed disconnected tab close, reload, double Keep, changed source, reopen and Undo. Real app sources inside Linux isolation passed the initial journey for simple-portfolio, demo-spa-react-vite, turborepo and React-Weather-App. The stronger run below supersedes this first pass. See [journey scope](../scripts/editor/journey.md).
@@ -88,6 +91,9 @@
 - Local Write reproduced “All 0 places” on a lost response. With f681eb44, Studio checks the visible screen and explains that some screens remain unchecked. Undo restored the exact starting bytes. A delayed click reproduced a separate response-listener timing issue in the smoke test. Moving observation before the click passed the same delay (d50fa28c).
 - Under 390 px, the action bar’s right edge was at 414 on the first frame and snapped back only later. The first frame now passes at 8fbce30d. At 9a6e5a3c, 34 import tests passed including slow replies before and after the first project write. No live storage or provider was used.
 - Rechecked the GitHub heads at 20:49 UTC. The six input branches and main were unchanged. Screenshot-enabled onboarding, implementation review, helper and Ideas checks passed locally.
+- The screenshot-enabled instrument proof also passed, including a pixel match and exact Undo. Production build and anonymous local Convex code generation passed at fdcdaa52. No generated binding changed.
+- At fdcdaa52 Astra rechecked the two-tab deletion and found no remaining P1. The signed-in and local import proof now passes 11/11 using Convex handlers in memory. It deliberately drops the save, cleanup and confirmation responses and advances the clock past reservation expiry. It also deletes and recreates a project with the same name.
+- At 2a347f22 the six focused visibility cases passed, including a change to both a visible panel and a hidden heading, and another heading beyond the 1,500-element limit. Embedded editor rebuilt in cfd5f41e at 2,109,196 bytes, 612,974 compressed.
 
 ## Needs Nick
 - After final review, decide on merge and deployment. No settings, keys or deployments changed here.

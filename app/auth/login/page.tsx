@@ -7,6 +7,7 @@ import { useQuery } from "convex/react";
 import { motion, AnimatePresence } from "framer-motion";
 import { api } from "@/convex/_generated/api";
 import type { ConfiguredAuthProviders } from "@/convex/authPolicy";
+import { describePasswordError, type PasswordFlow, type SignInProblem } from "@/lib/auth/password-sign-in";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn, safeRedirectPath } from "@/lib/utils";
 
@@ -18,7 +19,6 @@ function isPreviewHost(hostname: string): boolean {
 
 type State = "idle" | "loading" | "sent" | "error";
 type OAuthState = "idle" | "loading" | "error";
-type PasswordFlow = "signIn" | "signUp";
 
 export default function LoginPage() {
   return (
@@ -152,12 +152,6 @@ function GoogleButton({
 function describeAuthError(error: unknown, fallback: string) {
   const message = error instanceof Error ? error.message : String(error ?? "");
   const lower = message.toLowerCase();
-  if (lower.includes("invalidsecret") || lower.includes("invalidaccountid") || lower.includes("invalid password")) {
-    return "Incorrect email or password.";
-  }
-  if (lower.includes("already exists") || lower.includes("already used")) {
-    return "An account with this email already exists. Sign in instead.";
-  }
   if (lower.includes("resend") || lower.includes("auth_resend") || lower.includes("email provider")) {
     return "Magic link email isn’t configured. Use a password or set AUTH_RESEND_KEY.";
   }
@@ -246,8 +240,9 @@ function LoginContent() {
   // or provider discovery failed (e.g. frontend deployed ahead of Convex).
   const showPassword = !resendEnabled || providerDiscoveryFailed || showPasswordOverride;
   const [state, setState] = React.useState<State>("idle");
-  const [errorMsg, setErrorMsg] = React.useState("");
+  const [problem, setProblem] = React.useState<SignInProblem | null>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const passwordRef = React.useRef<HTMLInputElement>(null);
   // Local dev and Vercel branch previews (test copies) get one-click guest sign-in.
   // Decided from the hostname at runtime: this Vercel project exposes no VERCEL_ENV
   // at build time, so a build-time check is always false.
@@ -269,13 +264,13 @@ function LoginContent() {
     e.preventDefault();
     if (!email.trim() || state === "loading") return;
     setState("loading");
-    setErrorMsg("");
+    setProblem(null);
     try {
       await signIn("resend", { email: email.trim(), redirectTo: next });
       setState("sent");
     } catch (error) {
       setState("error");
-      setErrorMsg(describeAuthError(error, "Couldn’t send a magic link."));
+      setProblem({ title: describeAuthError(error, "Couldn’t send a magic link.") });
     }
   }
 
@@ -283,11 +278,11 @@ function LoginContent() {
     if (!email.trim() || state === "loading") return;
     if (password.length < 8) {
       setState("error");
-      setErrorMsg("Password must be at least 8 characters.");
+      setProblem({ title: "Password must be at least 8 characters." });
       return;
     }
     setState("loading");
-    setErrorMsg("");
+    setProblem(null);
     try {
       const formData = new FormData();
       formData.set("email", email.trim());
@@ -301,14 +296,16 @@ function LoginContent() {
       setState("idle");
     } catch (error) {
       setState("error");
-      setErrorMsg(describeAuthError(error, flow === "signUp" ? "Couldn’t create an account." : "Couldn’t sign in."));
+      setProblem(describePasswordError(error, flow));
+      // Selected, so typing replaces a password the browser filled in.
+      passwordRef.current?.select();
     }
   }
 
   async function handleAnonymous() {
     if (state === "loading") return;
     setState("loading");
-    setErrorMsg("");
+    setProblem(null);
     try {
       const result = await signIn("anonymous");
       if (result.signingIn) {
@@ -321,11 +318,11 @@ function LoginContent() {
       // @convex-dev/auth throws "Provider `anonymous` is not configured" when the Convex
       // deployment does not register the Anonymous provider (ENABLE_ANON_DEV_AUTH unset).
       const message = error instanceof Error ? error.message : String(error ?? "");
-      setErrorMsg(
-        /provider `?anonymous`? is not configured/i.test(message)
+      setProblem({
+        title: /provider `?anonymous`? is not configured/i.test(message)
           ? "Guest sign-in is off for this deployment. Set ENABLE_ANON_DEV_AUTH=true on the Convex deployment and NEXT_PUBLIC_ENABLE_ANON_DEV_AUTH=true locally."
           : describeAuthError(error, "Couldn’t start a local session."),
-      );
+      });
     }
   }
 
@@ -399,7 +396,7 @@ function LoginContent() {
 
               <button
                 type="button"
-                onClick={() => { setState("idle"); setErrorMsg(""); }}
+                onClick={() => { setState("idle"); setProblem(null); }}
                 className="text-[12px] text-text-muted transition-colors duration-200 hover:text-text-secondary"
               >
                 Use a different email
@@ -435,7 +432,7 @@ function LoginContent() {
                         next={next}
                         onError={(message) => {
                           setState("error");
-                          setErrorMsg(message);
+                          setProblem({ title: message });
                         }}
                       />
                     ) : null}
@@ -444,7 +441,7 @@ function LoginContent() {
                         next={next}
                         onError={(message) => {
                           setState("error");
-                          setErrorMsg(message);
+                          setProblem({ title: message });
                         }}
                       />
                     ) : null}
@@ -477,6 +474,7 @@ function LoginContent() {
                   placeholder="you@example.com"
                   required
                   autoComplete="email"
+                  aria-label="Email"
                   className={cn(
                     "w-full border-b bg-transparent py-3 text-[17px] text-text-primary outline-none placeholder:text-text-muted",
                     "transition-[border-color] duration-200 ease-out",
@@ -488,11 +486,14 @@ function LoginContent() {
 
                 {showPassword ? (
                   <input
+                    ref={passwordRef}
                     type="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Password (8+ characters)"
                     autoComplete="current-password"
+                    aria-label="Password"
+                    aria-describedby={state === "error" ? "sign-in-problem" : undefined}
                     className="w-full border-b border-border-subtle bg-transparent py-3 text-[17px] text-text-primary outline-none placeholder:text-text-muted focus:border-border-secondary"
                   />
                 ) : (
@@ -506,15 +507,18 @@ function LoginContent() {
                 )}
 
                 <AnimatePresence>
-                  {state === "error" && (
-                    <motion.p
+                  {state === "error" && problem && (
+                    <motion.div
+                      id="sign-in-problem"
+                      role="alert"
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: "auto" }}
                       exit={{ opacity: 0, height: 0 }}
-                      className="text-[12px] text-red-400"
+                      className="space-y-1 text-[13px] leading-normal"
                     >
-                      {errorMsg}
-                    </motion.p>
+                      <p className="font-medium text-error">{problem.title}</p>
+                      {problem.detail ? <p className="text-text-secondary">{problem.detail}</p> : null}
+                    </motion.div>
                   )}
                 </AnimatePresence>
 

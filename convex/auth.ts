@@ -1,10 +1,12 @@
 import Google from "@auth/core/providers/google";
 import Resend from "@auth/core/providers/resend";
 import { Anonymous } from "@convex-dev/auth/providers/Anonymous";
-import { ConvexCredentials } from "@convex-dev/auth/providers/ConvexCredentials";
+import { ConvexCredentials, type ConvexCredentialsUserConfig } from "@convex-dev/auth/providers/ConvexCredentials";
 import { Password } from "@convex-dev/auth/providers/Password";
 import { convexAuth } from "@convex-dev/auth/server";
+import { ConvexError } from "convex/values";
 import { internal } from "./_generated/api";
+import { passwordErrorCode } from "../lib/auth/password-sign-in";
 import { EMBED_TICKET_PREFIX, hashEmbedTicket } from "../lib/embed/embed-ticket";
 import {
   adminEmails,
@@ -57,6 +59,25 @@ function authFromAddress() {
   );
 }
 
+/**
+ * Email and password sign-in whose expected failures reach the browser as codes. A production Convex
+ * deployment replaces a plain Error with "Server Error", so the page could not say what was wrong.
+ */
+function createPasswordProvider() {
+  const provider = Password() as ReturnType<typeof Password> & { options: ConvexCredentialsUserConfig };
+  const { authorize } = provider.options;
+  provider.options.authorize = async (params, ctx) => {
+    try {
+      return await authorize(params, ctx);
+    } catch (error) {
+      const code = passwordErrorCode(error instanceof Error ? error.message : "");
+      if (code) throw new ConvexError({ code });
+      throw error;
+    }
+  };
+  return provider;
+}
+
 const configuredProviders = getConfiguredAuthProviders();
 const googleCredentials = resolveOAuthCredentials(
   process.env.AUTH_GOOGLE_ID,
@@ -70,7 +91,7 @@ const resendApiKey = resolveResendApiKey();
 
 export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
   providers: [
-    Password,
+    createPasswordProvider(),
     Resend({
       from: authFromAddress(),
       ...(resendApiKey ? { apiKey: resendApiKey } : {}),

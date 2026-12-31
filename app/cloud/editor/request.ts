@@ -6,6 +6,32 @@ export class OwnerRequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+export const ACCOUNT_WAIT = 15_000;
+export const accountIssue = "Studio couldn’t check your account. Check your connection and try again.";
+
+/** Some provider operations ignore cancellation. End our wait and discard
+ * their late results even when the underlying operation cannot be stopped. */
+export async function accountCheck<T>(start: (signal: AbortSignal) => Promise<T>, caller?: AbortSignal): Promise<T> {
+  const stop = new AbortController();
+  const signal = caller ? AbortSignal.any([caller, stop.signal]) : stop.signal;
+  const timer = setTimeout(() => stop.abort(), ACCOUNT_WAIT);
+  let abort: (() => void) | undefined;
+  try {
+    signal.throwIfAborted();
+    return await new Promise<T>((resolve, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+      start(signal).then(resolve, reject);
+    });
+  } catch {
+    if (caller?.aborted) throw caller.reason;
+    throw new OwnerRequestError(503, accountIssue);
+  } finally {
+    clearTimeout(timer);
+    if (abort) signal.removeEventListener("abort", abort);
+  }
+}
+
 /** Covers errors before the request, such as an unsuccessful session refresh. */
 export function ownerReason(error: unknown, action?: string) {
   if (error instanceof OwnerRequestError) return error.message;

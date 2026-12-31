@@ -540,7 +540,7 @@ function Picker({
               setActiveIndex(0);
             }}
             onKeyDown={onInputKeyDown}
-            placeholder="Search your repos or paste a GitHub URL"
+            placeholder="Repo or URL"
             className="min-w-0 flex-1 bg-transparent text-base text-shell-text outline-none placeholder:text-shell-secondary sm:text-[14px]"
           />
         </label>
@@ -585,22 +585,28 @@ function Picker({
                   >
                     {fullName.charAt(0).toUpperCase()}
                   </span>
-                  <span className="min-w-0 flex-1 text-[14px] break-all text-shell-text sm:truncate">{fullName}</span>
-                  {alreadyConnected ? (
-                    <span className="shrink-0 rounded-[6px] bg-shell-input px-2 py-0.5 text-[12px] text-shell-secondary">
-                      Connected
-                    </span>
-                  ) : flagged ? (
-                    <span className="shrink-0 rounded-[6px] bg-accent-subtle px-2 py-0.5 text-[12px] text-accent-text">
-                      Suggested
-                    </span>
-                  ) : null}
-                  {row.kind === "installed" && row.repo.private ? (
-                    <span className="shrink-0 rounded-[6px] bg-shell-input px-2 py-0.5 text-[12px] text-shell-secondary">
-                      <span className="sr-only">Private</span>
-                      <span aria-hidden="true">Private</span>
-                    </span>
-                  ) : null}
+                  <span className="flex min-w-0 flex-1 flex-col items-start gap-1 sm:contents">
+                    <span className="w-full min-w-0 text-[14px] wrap-anywhere text-shell-text sm:w-auto sm:flex-1">{fullName}</span>
+                    {alreadyConnected || flagged || (row.kind === "installed" && row.repo.private) ? (
+                      <span className="flex flex-wrap gap-2 sm:contents">
+                        {alreadyConnected ? (
+                          <span className="shrink-0 rounded-[6px] bg-shell-input px-2 py-0.5 text-[12px] text-shell-secondary">
+                            Connected
+                          </span>
+                        ) : flagged ? (
+                          <span className="shrink-0 rounded-[6px] bg-accent-subtle px-2 py-0.5 text-[12px] text-accent-text">
+                            Suggested
+                          </span>
+                        ) : null}
+                        {row.kind === "installed" && row.repo.private ? (
+                          <span className="shrink-0 rounded-[6px] bg-shell-input px-2 py-0.5 text-[12px] text-shell-secondary">
+                            <span className="sr-only">Private</span>
+                            <span aria-hidden="true">Private</span>
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : null}
+                  </span>
                   {pushed ? (
                     <span className="hidden w-14 shrink-0 text-right text-[13px] text-shell-secondary sm:block">{relativeProjectTime(pushed)}</span>
                   ) : null}

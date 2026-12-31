@@ -230,6 +230,27 @@ test("import at 390 px", async suite => {
     assert.doesNotMatch(await page.locator("main").innerText(), /flora/);
   });
 
+  await suite.test("the whole repository name and search hint are legible before Continue on a phone", async t => {
+    const { page, query, request } = await open();
+    t.after(() => page.close());
+    // The full-screen modal uses 16px outer and 24px inner margins on either side.
+    await page.locator("main").evaluate(el => { el.style.padding = "40px"; });
+    await request(0, "status", connected);
+    const longName = "flora-international-studios/spring-tea-catalog-with-personalized-gifts";
+    await request(1, "repos", { repos: [listing.repos[0], { ...listing.repos[0], id: 2, fullName: longName }] });
+    for (const repo of ["flora/tea-shop", longName]) {
+      const row = page.getByText(repo, { exact: true });
+      assert(await row.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight &&
+        el.getBoundingClientRect().width >= 100), repo + " must be readable before choosing Continue");
+    }
+    assert(await query.evaluate(input => {
+      const context = document.createElement("canvas").getContext("2d")!;
+      const style = getComputedStyle(input);
+      context.font = style.fontSize + " " + style.fontFamily;
+      return context.measureText((input as HTMLInputElement).placeholder).width <= input.clientWidth;
+    }), "the search hint must fit beside the account name");
+  });
+
   await suite.test("keyboard account selection, escape, phone width and one local search", async t => {
     const { page, query, request } = await open();
     t.after(() => page.close());

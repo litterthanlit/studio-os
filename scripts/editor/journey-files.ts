@@ -64,9 +64,17 @@ async function filesJourney() {
     await page.reload();
     await expectSize(title, 43);
     assert.equal(await undo.count(), 1, "Reload after a write lost the only way to undo it");
+    // The files go back, then the refresh fails. Keep the receipt consumed.
+    await page.route("**/open", req => req.abort(), { times: 1 });
     await undo.evaluate(el => { (el as HTMLElement).click(); (el as HTMLElement).click(); });
+    await page.getByText(/Lost the connection|preview is out of date/i).first().waitFor();
+    assert.equal(read(), original);
+    assert.equal(await undo.count(), 0, "A failed refresh offered to undo an already restored file");
     await page.getByText(/Taken back in src/).waitFor();
+    await button("Retry preview").click();
     await expectSize(title, 52);
+    await button("Retry preview").waitFor({ state: "hidden" });
+    assert.equal(await undo.count(), 0);
     assert.equal(undos, 1);
     assert.equal(read(), original);
     // Lose the Write response itself, after the bytes have reached disk.

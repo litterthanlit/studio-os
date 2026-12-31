@@ -134,6 +134,10 @@ export async function createProjectFromAnalysis(
     onSubmitting?: () => void;
     /** Report only the pictures retained by the authoritative canvas. */
     onCanvasSaved?: (references: ReferenceItem[]) => void;
+    /** A delayed Open must be checked against this exact project. */
+    onPublished?: (id: Id<"projects">) => void;
+    /** A lost receipt was confirmed. Wait for an explicit Open. */
+    onRecovered?: () => void;
     signal?: AbortSignal;
     treeTruncated?: boolean;
     warnings?: string[];
@@ -165,15 +169,17 @@ export async function createProjectFromAnalysis(
   let createdConvexProject = false;
   let localProjectSaved = false;
   let savedReferences: ReferenceItem[] = [];
+  let submittedCanvas = false;
 
   const cleanupAbortedProject = async () => {
+    let uncertain = false;
     if (convex && convexProjectId && createdConvexProject) {
       try {
-        await convex.mutation(api.projects.deleteProject, { projectId: convexProjectId, onlyIfPreparing: true });
+        const result = await convex.mutation(api.projects.deleteProject, { projectId: convexProjectId, onlyIfPreparing: true });
+        uncertain = result?.deleted === false;
       } catch {
-        // Best-effort cleanup of an aborted ghost project.
+        uncertain = true;
       }
-      convexProjectId = null;
       createdConvexProject = false;
     }
     if (localProjectSaved) {
@@ -184,6 +190,7 @@ export async function createProjectFromAnalysis(
       }
       localProjectSaved = false;
     }
+    return uncertain;
   };
 
   const throwIfAborted = async () => {
@@ -306,6 +313,8 @@ export async function createProjectFromAnalysis(
             mergedItems.push(ab);
           }
         }
+        submittedCanvas = true;
+        savedReferences = references;
         return { ...remote, items: mergedItems, variables };
       });
       createdConvexProject = false;
@@ -367,13 +376,26 @@ export async function createProjectFromAnalysis(
       if (fit) markFitOnOpen(id);
     }
   } catch (err) {
-    await cleanupAbortedProject();
-    if (signal?.aborted) {
-      throw createAbortError();
-    }
+    const uncertain = await cleanupAbortedProject();
+    if (signal?.aborted) throw createAbortError();
     if (getConvexErrorCode(err) === "PROJECT_OWNER_CHANGED") throw new ProjectSetupError(ACCOUNT_CHANGED);
-    throw err;
+    if (!convex || !convexProjectId || !submittedCanvas || !uncertain) throw err;
+
+    // A lost save response can arrive after a complete import. Only a
+    // published project with our reserved ID confirms that it committed.
+    let existing;
+    try {
+      existing = await convex.query(api.projects.getBySlug, { slug: id });
+    } catch {
+      throw Object.assign(new ProjectSetupError(
+        "Studio couldn’t confirm the save. Check Projects before importing another copy.",
+      ), { action: null });
+    }
+    if (signal?.aborted) throw createAbortError();
+    if (existing?._id !== convexProjectId) throw err;
+    opts.onRecovered?.();
   }
+  if (convexProjectId) opts.onPublished?.(convexProjectId);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("projects-updated"));
   }

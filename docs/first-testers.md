@@ -3,20 +3,19 @@
 ## Done
 - Read live GitHub heads and guides. Started release/first-testers at #277 79fd0850. Verified #274 a312868f → #276 5dd3a5ab → #277 with git merge-base --is-ancestor.
 - Merged main 06b0459c, #275 3d4b50ef and #273 f135462c in order. All five PRs open. No attached patch found.
-
 - Found the earlier safety work in #278 (247bacf0) and merged it at aa6ff921. Rebuilt the generated editor from both branches. [Draft PR #279](https://github.com/litterthanlit/studio-os/pull/279) targets main.
 - Late poll race fixed in 2adffe86 and 0d252b15. Preserve conflict history beyond 800 edited fields in 915d6fbe.
-
 - Added input recovery before blur, multiple abandoned tab backups, quota warnings and atomic hosted Keep. Astra found two further Undo races. Fixed local lost Write reply in 39f2bdf8 and delayed cloud save in 12698a77.
 - Edit opens in a same-origin dialog above the mounted canvas. Reload and history carry the editor address. The iframe keeps its own sealed frame policy. Unavailable imports and signed-out pages have setup guidance. Owner errors use safe messages.
-
 - Stage 1 rerun completed on six public projects, five through a mapped screen. The short case also recovered the receipt after a lost Write reply and restored identical bytes on Undo. Astra found stale session copies after Back, missing versions during an in-flight save and an inherited permission. Fixed in 60ef242e, be48aea1, bc91561f and 8024af5a.
 - Stage 2 now checks both project and canvas on reload. Back respects the clicked view and focuses a newly chosen page. The old inspector covered the next page, fixed in 0b48e048. Static screens win over less specific saved pages (9f980fd3).
 - Stage 3 recovery includes failed, stale and empty app lookups, signed-out pages, a way to review conflicting values, private error messages and a retry or way back from the embedded error page.
 - Stage 4 now separates an active visual edit from a saved group or capture. A kept edit is recognized per element even when other code in the same file changes.
+- Stage 4 added bounded picture retries, shared size guidance and sibling-Keep tests. After Astra’s second review, a lost response and later Undo respect equal-value edits by another tab and merge each field independently (bec257ba and 87ce887b).
+- Stage 5 now has an optional signed-in timing run via STUDIO_EDITOR_TIMINGS=1 and a single-read path for large saved pages.
 
 ## Next
-1. Verify the signed-in overlay in CI and locally. Complete the sibling-Keep, stale picture and size checks. Baseline screenshots use the integrated commit aa6ff921.
+1. Address the signed-in browser Back focus failure and retest the overlay in CI. Baseline screenshots use the integrated commit aa6ff921.
 2. Measure first change, reopening and dragging, then address tester basics and accessibility. Independent Astra reviews continue.
 3. Full CI on the final SHA. Keep this PR a draft.
 
@@ -28,12 +27,12 @@
 - Node 22 and system Chromium, disposable files. Short journey passed local Write, failed rebuild, reload, exact Undo and two-tab handoff. Hosted fixture passed disconnected tab close, reload, double Keep, changed source, reopen and Undo. Real app sources inside Linux isolation passed the initial journey for simple-portfolio, demo-spa-react-vite, turborepo and React-Weather-App. The stronger run below supersedes this first pass. See [journey scope](../scripts/editor/journey.md).
 - New late-poll and long-history cases failed before fixes and passed in session and cloud-store proofs. No hosted deployment used.
 - Local backend version lookup blocked here. Pinned the official GitHub Convex local binary precompiled-2026-12-21-26984c6 after verifying its published checksum. Browser CDNs also blocked. Using Debian packages locally.
-
 - Chromium recovery passed three abandoned journals, failed storage, dropped responses, a stalled build and concurrent review. Reopen tests passed 22 cases, then the added lost-response regression passed. The new delayed-save tests pass with a Convex mutation paused until after Undo.
 - Browser Back and focus passed in an isolated canvas harness. Embed headers passed 8/8. GitHub verify passed at ad4c518c. Local baseline built but sign-up timed out in the local backend under heavy concurrent test load. No sign-up pass claimed for that run.
-
 - Public rerun at 18:58 UTC with e5ba1ac0 and 1cbb45e5 passed 6/6 in one isolated Chromium job. Weather forecast (30→43 px), nkitch (16→43), simple-portfolio (60→43), demo-spa (32→43), turborepo (13.6→43) and React-Weather-App (30→43). All ran pinned real source through project creation, edit, offline recovery, reload, Keep, git apply/reverse, changed source, reopen and Undo. Demo SPA used its view component because hash routes are outside the map. Local Convex handlers, synthetic personal installation, sandbox adapter and injected failures. No live GitHub write.
 - Cloud-store proof passed all 11 groups. Hosted Chromium workshop and recovery passed with simulated services. Browser Back, Forward and stale project checks passed in an isolated harness. CI at ad4c518c passed verify, cloud, Chromium, Firefox and WebKit. Its app job caught the inspector overlap. Local sign-up succeeded with reduced concurrent load.
+- Baseline aa6ff921 passed local sign-up and the full signed-in smoke test with 21 pictures after reducing load. At 996bc455 GitHub verify passed. The app job and local Chromium found that Back leaves focus on the document. Firefox and WebKit caught a component search retry opening the wrong list. Fixed the latter in 57ef9585, then the unchanged nine Chromium recovery checks passed. Explicit page retry, early picture and new search passed separately.
+- All 33 saved-source reopening tests passed. Simulated picture read failures now offer a retry. The owner read test went from four sequential reads of a chunked saved page to one, still rejecting a different owner. Production timing comparisons pending.
 
 ## Needs Nick
 - After final review, decide on merge and deployment. No settings, keys or deployments changed here.

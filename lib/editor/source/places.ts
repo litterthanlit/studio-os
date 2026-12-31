@@ -61,10 +61,11 @@ function resolver(files: Sources) {
   }
   // The name most starters give their own folder, for a config that gets it from somewhere else.
   if (!aliases.length) aliases.push(["@/", "", ["*", "src/*"]]);
+  const fileAt = (path: string | undefined) => has(path) ?? has(path?.replace(/\.[cm]?js$/, ""));
   return (from: string, spec: string) => {
     if (spec.startsWith(".")) {
       const at = from.split("/").slice(0, -1).join("/");
-      return has(join(at, spec)) ?? has(join(at, spec)?.replace(/\.[cm]?js$/, ""));
+      return fileAt(join(at, spec));
     }
     for (const [head, tail, to] of aliases) {
       if (!spec.startsWith(head) || !spec.endsWith(tail)) continue;
@@ -74,6 +75,8 @@ function resolver(files: Sources) {
         if (found) return found;
       }
     }
+    // Vite resolves a leading slash from the project root after applying aliases.
+    if (spec.startsWith("/") && !spec.startsWith("//")) return fileAt(join("", spec));
     return base === undefined ? undefined : has(join(base, spec));
   };
 }

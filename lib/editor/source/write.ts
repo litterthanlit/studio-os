@@ -82,7 +82,7 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
           add(part.file, ...writes);
           if (takes.door && writes.length) {
             doors.set(`${drawn.file}#${drawn.name}`, { file: drawn.file, door: takes.door });
-            notes.add(`${part.tag} now takes a style where it is used. Every other place it is used stays as it was.`);
+            notes.add(`${part.tag} now takes a style where it is used. Every other place it is used stays as it was, based on the code Studio could read.`);
           }
           continue;
         }

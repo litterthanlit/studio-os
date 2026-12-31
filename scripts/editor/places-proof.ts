@@ -142,6 +142,21 @@ for (const signup of [
   assert.equal(refused.change.unresolved[0].part, use);
   assert.match(refused.change.unresolved[0].why, /style/);
 }
+// Vite can import the same component by a relative path, from the project root or through a configured alias.
+for (const spec of ["/src/Button", "/src/Button.jsx", "/ui/Button"]) {
+  const project = {
+    "jsconfig.json": JSON.stringify({ compilerOptions: { paths: { "/ui/*": ["./src/*"] } } }),
+    "src/Button.jsx": files["Button.jsx"],
+    "ui/Button.jsx": `export default function Unrelated() { return <span />; }`,
+    "src/pages/checkout.jsx": files["app/checkout/page.jsx"].replace("../../Button", "../Button"),
+    "src/pages/signup.jsx": styledSignup.replace("../../Button", spec),
+  };
+  const checkout = "src/pages/checkout.jsx#Checkout.Button.1";
+  const refused = kept(project, ["src/pages/checkout.jsx", "src/Button.jsx"], { [checkout]: { style: { borderRadius: 16 } } });
+  assert.deepEqual(refused.change.edits, [], `Signup already supplies a style through ${spec}`);
+  assert.equal(refused.change.notes.length, 0);
+  assert.equal(refused.change.unresolved[0].part, checkout);
+}
 // A component that already forwards styles needs no shared change.
 const forwarding = { ...files, "app/signup/page.jsx": styledSignup, "Button.jsx": here.after["Button.jsx"] };
 assert.deepEqual(Object.keys(kept(forwarding, opened, { [use]: { style: { borderRadius: 16 } } }).after), ["app/checkout/page.jsx"]);

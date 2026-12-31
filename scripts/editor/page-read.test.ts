@@ -34,7 +34,7 @@ test("the owner reopens a large page with one consistent read, chat keeps bounde
   let queries = 0;
   const counted = new Proxy(auth, { get(target, key, receiver) {
     if (key !== "query") return Reflect.get(target, key, receiver);
-    return (...args: Parameters<typeof auth.query>) => { queries++; return auth.query(...args); };
+    return (...args: Parameters<typeof auth.query>) => { queries++; return Reflect.apply(target.query, target, args); };
   } });
   const full = await page(cloudStore(counted as never, project));
   assert.equal(full.next, undefined);

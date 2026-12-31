@@ -252,7 +252,7 @@ export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc, k
   const key = (id: PartId, part: Part) => id.slice(0, id.lastIndexOf(".")) + ":" + (part.repeated ?? part.identity);
   const identities = (doc: EditorDoc) => new Set(Object.entries(doc.parts).map(([id, part]) => key(id, part)));
   let before: Set<string> | undefined, after: Set<string> | undefined;
-  const stays = (id: PartId) => {
+  const matches = (id: PartId) => {
     const [was, now] = [has(saved.parts, id) ? saved.parts[id] : undefined, has(fresh.parts, id) ? fresh.parts[id] : undefined];
     if (!was || !now || was.file !== now.file || was.tag !== now.tag || was.parent !== now.parent) return false;
     if (titleOf(was) === titleOf(now)) {
@@ -271,6 +271,21 @@ export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc, k
       const patch = files?.[was.file];
       return !!patch && patch.before === saved.source.files[was.file] && patch.after === fresh.source.files[now.file];
     });
+  };
+  // An unchanged label can be inside an entirely different button, or an
+  // unchanged button inside a different row. Check the enclosing places
+  // too. Cache shared ancestors and reject cycles in old browser drafts.
+  const places = new Map<PartId, boolean>();
+  const stays = (id: PartId): boolean => {
+    const path = new Set<PartId>();
+    let at: PartId | null = id;
+    while (at !== null && !places.has(at) && !path.has(at) && matches(at)) {
+      path.add(at);
+      at = saved.parts[at].parent;
+    }
+    const safe = at === null || places.get(at) === true;
+    for (const part of path) places.set(part, safe);
+    return safe;
   };
   const still = ({ name, edits }: Variant, capture = false) => Object.fromEntries(Object.entries(edits).filter(([id, edit]) => {
     if (stays(id)) return true;

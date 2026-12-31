@@ -364,6 +364,23 @@ test("matching a box still requires a unique address on both sides or matching c
   assert.match(carry(fromCode(original.replace("Plan", "Delete")), title).conflict ?? "", /45px/);
 });
 
+test("unchanged words inside a different action or keyed row require review", () => {
+  const screen = (row: string, handler: string, description = "Summary") =>
+    fromCode(`export function Panel(){return <main><section data-key="${row}">
+      <button onClick={${handler}}><span>Apply</span></button><p>${description}</p>
+    </section></main>}`);
+  const saved = styleAll(screen("shipping", "applyShipping"), partId("span"));
+  for (const newer of [screen("billing", "applyShipping"), screen("shipping", "cancelOrder")]) {
+    const result = carry(newer, saved);
+    assert.match(result.conflict ?? "", /45px/);
+    assert.deepEqual(result.doc.variants.map(item => item.edits), [{}, {}]);
+    assert.deepEqual(result.doc.captures[0].edits, {});
+  }
+  const unrelated = carry(screen("shipping", "applyShipping", "Order summary"), saved);
+  assert.equal(unrelated.conflict, undefined);
+  assert.deepEqual(unrelated.doc.variants, saved.variants);
+});
+
 test("an expired Keep can neither save nor release its replacement", async () => {
   const { db, auth, project } = await testStore(first, source.repo);
   const store = cloudStore(auth as never, project);

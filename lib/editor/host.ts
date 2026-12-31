@@ -9,6 +9,7 @@ import type { Written } from "./workshop";
 export type EditorSelection = { id: string; label: string };
 
 // MCP and the owner endpoint both carry the error message back to the panel.
+export const HAND_CHANGED = "Another tab saved a different value. Reload to review your unsaved edits.";
 export const SOURCE_CHANGED = "The code changed. Copy your unsaved edits before reopening this design.";
 
 export type EditorLoad<Doc> = {
@@ -21,6 +22,8 @@ export type EditorLoad<Doc> = {
   dark?: boolean;
   /** Something the person should know about what was opened. */
   note?: string;
+  /** Only the standalone server can resume the last write after a reload. */
+  written?: { receipt: string; what: string };
 };
 
 /**

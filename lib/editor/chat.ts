@@ -1,5 +1,5 @@
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
-import { SOURCE_CHANGED, type EditorHost, type EditorRemote, type EditorSelection } from "./host";
+import { HAND_CHANGED, SOURCE_CHANGED, type EditorHost, type EditorRemote, type EditorSelection } from "./host";
 
 /**
  * Holds one design for an editor that runs inside a conversation. The screen
@@ -25,7 +25,7 @@ export type ChatDocument<Doc> = {
 export type ChatStatus = "saved" | "saving" | "offline" | "conflict";
 export type ChatDraft<Doc> = {
   restore(doc: Doc, sourceRevision?: number): Doc;
-  save(base: Doc, current: Doc, revision?: number): void;
+  save(base: Doc, current: Doc, revision?: number, sent?: Doc): void;
 };
 export type ChatHost<Doc> = EditorHost<Doc> & {
   /** What is on screen. Cards outside the editor use it. */
@@ -75,6 +75,7 @@ export function chatHost<Doc>(
   let base = start && kind.strip(start.doc);
   let mine = start && kind.fill(start.doc);
   let live: Doc | undefined;
+  let unconfirmed: Doc | undefined;
   let deferredSave = false;
   let selection: EditorSelection | null = null;
   let selectionSent = true;
@@ -93,6 +94,7 @@ export function chatHost<Doc>(
   let resume: (() => void) | undefined;
   let deferredTell = false;
   let status: ChatStatus = "saved";
+  let conflict = SOURCE_CHANGED;
   let seen = new Set(base ? kind.changes(base) : []);
   const remotes = new Set<(update: EditorRemote<Doc>) => void>();
   const statuses = new Set<(status: ChatStatus) => void>();
@@ -107,7 +109,7 @@ export function chatHost<Doc>(
     if (!draft || !base || !mine || closed) return;
     if (!leaving && pointers.size) { deferredSave = true; return; }
     deferredSave = false;
-    draft.save(base, kind.strip(leaving && live ? live : mine), revision);
+    draft.save(base, kind.strip(leaving && live ? live : mine), revision, unconfirmed);
   }
   const leavePage = () => backup(true);
 
@@ -128,9 +130,16 @@ export function chatHost<Doc>(
   async function round() {
     const from = starts;
     const waiting = steps();
-    const change = syncBatch(waiting);
-    // Acknowledge only what went over the wire, leaving later batches pending.
-    const sent = change.length < waiting.length && base ? patch(base, change) : mine && kind.strip(mine);
+    // If Undo overtook a request whose reply was lost, find out which
+    // baseline actually landed before sending the next edit.
+    const batch = syncBatch(waiting);
+    // Compare the batch going over the wire, not the whole design. A
+    // pending second batch does not mean the first one was undone.
+    const candidate = batch.length < waiting.length && base ? patch(base, batch) : mine && kind.strip(mine);
+    const checking = unconfirmed && !same(unconfirmed, candidate);
+    const change = checking ? [] : batch;
+    let sent = checking ? base : candidate;
+    if (change.length && draft) unconfirmed = sent;
     const pick = selectionSent ? undefined : { selection };
     if (change.length) setStatus(failures ? "offline" : "saving");
     selectionSent = true;
@@ -139,7 +148,8 @@ export function chatHost<Doc>(
       reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...pick });
     } catch (error) {
       if (closed || from !== starts) return;
-      if (error instanceof Error && error.message === SOURCE_CHANGED) {
+      if (error instanceof Error && [SOURCE_CHANGED, HAND_CHANGED].includes(error.message)) {
+        conflict = error.message;
         setStatus("conflict");
         return;
       }
@@ -161,10 +171,16 @@ export function chatHost<Doc>(
       setStatus("conflict");
       return;
     }
+    if (checking && unconfirmed && reply.doc && base) {
+      // The response can also include changes to unrelated fields.
+      const sentSteps = diff(base as Json, unconfirmed as Json);
+      if (same(reply.doc, patch(reply.doc, sentSteps))) sent = unconfirmed;
+    }
+    unconfirmed = undefined;
     if (reply.doc === undefined || (sent && same(reply.doc, sent))) {
       revision = reply.revision;
       base = sent;
-      if (change.length) backup();
+      if (change.length || checking) backup();
       if (!steps().length) setStatus("saved");
       if (change.length || pick) tell();
       return;
@@ -317,7 +333,7 @@ export function chatHost<Doc>(
       // A save that is already on its way may not have this in it.
       for (let i = 0; i < 4 && (i === 0 || pending() || held); i++) {
         await sync();
-        if (status === "conflict") throw new Error(SOURCE_CHANGED);
+        if (status === "conflict") throw new Error(conflict);
         if (failures) break;
       }
       if (pending() || held || failures) throw new Error("This isn’t saved yet. Try again in a moment.");
@@ -333,6 +349,7 @@ export function chatHost<Doc>(
         throw new Error(SOURCE_CHANGED);
       }
       starts++;
+      unconfirmed = undefined;
       revision = at;
       base = kind.strip(doc);
       const next = local ? (local.length ? patch(doc, local) : doc) : draft?.restore(doc, sourceRevision) ?? doc;
@@ -346,7 +363,7 @@ export function chatHost<Doc>(
       plan(dirty ? 0 : undefined);
     },
     mention(line) { mentioned = line; tell(); },
-    saved: () => status === "conflict" ? SOURCE_CHANGED : status === "offline" ? "Not saved yet. Studio keeps trying." : "Work is saved to your Studio project.",
+    saved: () => status === "conflict" ? conflict : status === "offline" ? "Not saved yet. Studio keeps trying." : "Work is saved to your Studio project.",
     wake,
     close() {
       leavePage();

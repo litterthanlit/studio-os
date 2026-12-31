@@ -136,9 +136,10 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
         throw e;
       }
     };
+    const draft = ownerDraft(ownerId, projectId, designId, issue => { if (!closed) warn(issue); });
     const host = chatCodeHost(chatHost<EditorDoc>({
       document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: tidied },
-      draft: ownerDraft(ownerId, projectId, designId, issue => { if (!closed) warn(issue); }),
+      draft,
       dark: () => (document.querySelector<HTMLElement>("[data-canvas-theme]")?.dataset.canvasTheme ?? document.documentElement.dataset.theme) === "dark",
       link: {
         sync: args => call("sync", args) as Promise<SyncReply>,
@@ -150,13 +151,14 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       return call(tool === "app_load_design" ? "page" : "keep", args);
     }, { reviewOnly: true, around: call });
 
-    void host.load().then(opened => {
-      if (closed) return;
+    void draft.reserve(controller.signal).then(() => closed ? undefined : host.load()).then(opened => {
+      if (closed || !opened) return;
       initial.current = undefined;
       onOpened?.();
       setView({ host, opened: { ...opened, conflict } });
     }).catch(err => {
       host.close();
+      controller.abort();
       if (!closed) {
         initial.current = undefined;
         setError(reason(err));

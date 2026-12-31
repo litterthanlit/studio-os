@@ -19,14 +19,18 @@ export type CodeHost = EditorHost<EditorDoc, Kept> & {
 
 export function serverHost(key: string): CodeHost {
   const ask = async (name: string, body: object = {}) => {
-    let response: Response;
+    const signal = AbortSignal.timeout(["open", "keep", "draw"].includes(name) ? 240_000 : 20_000);
+    let response: Response, it;
     try {
-      response = await fetch(`/${name}`, { method: "POST", headers: { "content-type": "application/json", "x-studio-key": key }, body: JSON.stringify(body) });
+      response = await fetch(`/${name}`, { method: "POST", signal, headers: { "content-type": "application/json", "x-studio-key": key }, body: JSON.stringify(body) });
+      it = await response.json();
     } catch {
-      throw new Error("Studio stopped running on this computer. Start it again. Your edits are saved in this browser.");
+      const problem = signal.aborted ? "Studio took too long to respond." : "Lost the connection to Studio on this computer.";
+      const next = name === "write" || name === "undo" ? "Check your files and reopen the code before trying again."
+        : "Check that Studio is running and try again.";
+      throw new Error(problem + " " + next);
     }
-    const it = await response.json();
-    if (!response.ok) throw new Error(it.why ?? "Studio couldn't do that.");
+    if (!response.ok) throw new Error(it?.why ?? "Studio couldn't do that. Try again.");
     return it;
   };
   let drafts: EditorHost<EditorDoc | undefined>;
@@ -35,13 +39,13 @@ export function serverHost(key: string): CodeHost {
   return {
     kind: "local",
     async load(_again, without): Promise<EditorLoad<EditorDoc>> {
-      const { doc: fresh, html } = (await ask("open")) as Built;
+      const { doc: fresh, html, written } = await ask("open") as Built & Pick<EditorLoad<EditorDoc>, "written">;
       const { repo, root, entry } = fresh.source;
       const storage = `studio-editor:${[repo, root, entry.file, entry.name].join(":")}`;
       drafts = localHost(storage, parseDoc);
       kept = localHost(storage + ":keep", raw => raw as FileChanges | undefined);
       const { doc: saved } = await drafts.load();
-      if (!saved) return { doc: fresh, revision: 0, html };
+      if (!saved) return { doc: fresh, revision: 0, html, written };
       const { doc: keptFiles } = await kept.load();
       const { doc, left, conflict, message, values } = carry(fresh, saved, keptFiles);
       if (conflict) {
@@ -59,7 +63,7 @@ export function serverHost(key: string): CodeHost {
       if (!left.length && [fresh.approvedFiles, keptFiles].some(files => Object.entries(files ?? {}).some(([file, change]) =>
         change && saved.source.files[file] === change.before && fresh.source.files[file] === change.after)))
         drafts.commit(doc);
-      return { doc, revision: 0, html, ...(left.length ? { note: `The code changed. Edits to ${left.join(", ")} no longer have a place in it.` } : {}) };
+      return { doc, revision: 0, html, written, ...(left.length ? { note: `The code changed. Edits to ${left.join(", ")} no longer have a place in it.` } : {}) };
     },
     commit: (doc) => drafts.commit(doc),
     onRemote: () => () => {},

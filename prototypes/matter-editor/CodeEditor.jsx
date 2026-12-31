@@ -309,6 +309,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const [trouble, setTrouble] = state(opened.conflict ?? "");
   const conflict = typeof trouble === "object" ? trouble : null;
   const keeping = ref(false);
+  const writing = ref(false);
   const [frameProblem, setFrameProblem] = state("");
   const [frameRun, restartFrame] = state(0);
   const [blank, setBlank] = state(false);
@@ -376,7 +377,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const others = useReach(host, html, touched);
   const [rows, setRows] = state(null);
   const [later, setLater] = state(null);
-  const [wrote, setWrote] = state(null);
+  const [wrote, setWrote] = state(opened.written ?? null);
   // With room for it, it stands next to the controls, so other places are in view while a hand is on a slider.
   const roomy = !!host.reach && W >= (whole ? 1700 : docked ? 1520 : 1280);
   const apart = panelOn && roomy && !!others.reach?.places.length && !others.waits;
@@ -1038,7 +1039,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     }
   };
   const goOn = async () => {
-    if (!approved || kept.doc !== current.current) return;
+    if (writing.current || !approved || kept.doc !== current.current) return;
+    writing.current = true;
     setBusy(host.next.label);
     try {
       const it = await host.next.run(kept.change.id, kept.checked?.lost);
@@ -1047,6 +1049,11 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
         return open("moved");
       }
       const was = rows;
+      // The file write has already succeeded. Its undo receipt must not
+      // depend on a second build, which can fail or lose its connection.
+      show("");
+      setKept(null);
+      if (host.undo) setWrote({ what: it.note, rows: was, receipt: it.receipt });
       // The chat server already reconciled its copy. A browser-only draft lives here.
       const fresh = await again(it.saved ? undefined : afterWrite(current.current, kept.doc,
         kept.unresolved.map(({ part, field }) => ({ part, property: field }))));
@@ -1055,6 +1062,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     } catch (error) {
       note(error.message);
     } finally {
+      writing.current = false;
       setBusy("");
     }
   };
@@ -1075,6 +1083,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     setWrote({ what, said, receipt, back: want === "before", rows: was });
   };
   const takeBack = async () => {
+    if (writing.current) return;
+    writing.current = true;
     setBusy("Taking it back");
     try {
       const it = await host.undo(wrote.receipt);
@@ -1086,6 +1096,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     } catch (error) {
       note(error.message);
     } finally {
+      writing.current = false;
       setBusy("");
     }
   };

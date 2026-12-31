@@ -112,6 +112,7 @@ async function lateHandEdit() {
       host.onRemote(update => host.commit(update.onto(host.current()!)));
       const request = host.retry();
       host.commit(local);
+      assert.match(host.saved(), /saving/i, "The editor cannot claim a pending change is saved");
       poll.resolve({ revision: 2, doc: { size: otherSize, gap: 10 }, ...(byHand && { hand: [["size"], ["gap"]] }) });
       await request;
       if (byHand && otherSize !== local.size) {
@@ -120,6 +121,7 @@ async function lateHandEdit() {
         assert.equal(writes, 0, "A late poll must not silently authorize overwriting another tab's edit");
       } else {
         await host.settle(host.current()!);
+        assert.match(host.saved(), /is saved/i);
         assert.deepEqual(host.current(), { size: 36, gap: 10 }, "Merge unrelated edits and keep the hand edit over the agent's");
         assert.equal(writes, byHand ? 0 : 1);
       }

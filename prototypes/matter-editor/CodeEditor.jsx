@@ -180,6 +180,12 @@ function Small({ html, shown, width, title, theme, review }) {
 
 const NONE = [];
 
+function SaveStatus({ host }) {
+  const [message, show] = state(() => host.saved());
+  effect(() => host.onStatus?.(() => show(host.saved())), [host]);
+  return <p role="status">{message}</p>;
+}
+
 function LostValues({ values }) {
   const field = ref(null);
   const [status, report] = state("");
@@ -1907,7 +1913,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                     <kbd>{k}</kbd>
                   </div>
                 ))}
-                <p>{host.saved()}</p>
+                <SaveStatus host={host} />
               </>
             )}
             {["moved", "retry", "reopen"].includes(modal) && (

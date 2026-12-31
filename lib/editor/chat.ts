@@ -386,7 +386,8 @@ export function chatHost<Doc>(
       plan(dirty ? 0 : undefined);
     },
     mention(line) { mentioned = line; tell(); },
-    saved: () => status === "conflict" ? conflict : status === "offline" ? "Not saved yet. Studio keeps trying." : "Work is saved to your Studio project.",
+    saved: () => status === "conflict" ? conflict : status === "offline" ? "Not saved yet. Studio keeps trying." :
+      status === "saving" ? "Saving to your Studio project…" : "Work is saved to your Studio project.",
     wake,
     close() {
       leavePage();

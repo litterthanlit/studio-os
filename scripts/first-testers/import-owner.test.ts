@@ -377,6 +377,67 @@ test("Back while filtering a folder never sends its files for analysis", async t
   assert(await button("Upload a folder").isVisible());
 });
 
+async function blank() {
+  const { page, button } = await open("blank");
+  await button("Start blank").click();
+  await page.getByLabel("Project name").fill("Private plans");
+  await page.getByLabel("Brief").fill("Private brief");
+  await button("Create").click();
+  await page.waitForFunction("!!window.completeStore");
+  return { page, button };
+}
+
+test("Blank project saves have a deadline and late replies need an explicit open", async suite => {
+  await suite.test("retry a delayed sign-in and ignore the cancelled check", async t => {
+    const { page, button } = await blank();
+    t.after(() => page.close());
+    await page.evaluate("window.oldCheck = window.completeStore");
+    await page.clock.fastForward(65_000);
+    assert.match(await page.locator("body").innerText(), /check your connection and try again/i);
+    assert(await page.getByLabel("Brief").isEditable());
+    await button("Create").click();
+    await page.waitForFunction("window.oldCheck !== window.completeStore");
+    await page.evaluate('window.oldCheck("A"); window.completeStore("A")');
+    await page.waitForFunction("!!window.completeBlank");
+    await page.evaluate("window.completeBlank()");
+    await page.waitForFunction("window.opened.length === 1");
+    assert.equal(await page.evaluate("window.blankWrites.length"), 1);
+  });
+
+  for (const result of ["success", "failure", "switch", "Exit"]) await suite.test("slow project write before " + result, async t => {
+    const { page, button } = await blank();
+    t.after(() => page.close());
+    await page.evaluate('window.completeStore("A")');
+    await page.waitForFunction("!!window.completeBlank");
+    await page.clock.fastForward(65_000);
+    assert.match(await page.locator("body").innerText(), /check your connection/i);
+    assert(await button("Check save").isEnabled());
+    assert(await page.getByLabel("Project name").isDisabled());
+    assert(await page.getByLabel("Brief").isDisabled());
+    if (result === "success") {
+      await button("Check save").click();
+      await page.clock.fastForward(65_000);
+      assert(await button("Check save").isEnabled());
+    } else if (result === "switch") await page.evaluate('window.show("B")');
+    else if (result === "Exit") await button("Exit").click();
+    if (result === "failure") await page.evaluate('window.failBlank("PRIVATE_FAILURE")');
+    else await page.evaluate("window.completeBlank()");
+    await page.clock.runFor(250);
+    assert.deepEqual(await page.evaluate("window.opened"), []);
+    assert.equal(await page.evaluate("window.saved"), 0);
+    assert.equal(await page.evaluate("window.blankWrites.length"), 1);
+    if (result === "success") {
+      await button("Open project").click();
+      assert.deepEqual(await page.evaluate("window.opened"), ["/canvas?project=private-plans"]);
+      assert.equal(await page.evaluate("window.blankWrites.length"), 1);
+    } else if (result === "failure") {
+      assert(await button("Create").isEnabled());
+      assert(await page.getByLabel("Brief").isEditable());
+      assert.doesNotMatch(await page.getByRole("alert").innerText(), /PRIVATE_FAILURE/);
+    } else assert.equal(await button("Open project").count(), 0);
+  });
+});
+
 test("the project dialog belongs to the account that opened it", async suite => {
   async function pick(mode: "choose" | "lookup" | "capture") {
     const { page, button } = await open(mode);
@@ -457,16 +518,6 @@ test("the project dialog belongs to the account that opened it", async suite => 
     await page.waitForFunction("window.writes.length === 2");
     assert.deepEqual(await page.evaluate("window.writes[1]"), { name: "projects:upsertBySlug", owner: "A", expected: "A" });
   });
-
-  async function blank() {
-    const { page, button } = await open("blank");
-    await button("Start blank").click();
-    await page.getByLabel("Project name").fill("Private plans");
-    await page.getByLabel("Brief").fill("Private brief");
-    await button("Create").click();
-    await page.waitForFunction("!!window.completeStore");
-    return { page, button };
-  }
 
   for (const leave of ["switch", "Exit", "Back", "unmount"]) await suite.test("late blank sign-in after " + leave, async t => {
     const { page, button } = await blank();

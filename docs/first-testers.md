@@ -21,8 +21,11 @@
 - Stage 6 now has a first-run path to the existing editable starter canvas, a short /project-data page and a feedback dialog. The report shows its contents before submission. The first-run smoke checks the 390 px sample after a reload and asserts no GitHub connection or preview build.
 - File cleanup now retries later batches. The browser can retry local cleanup after site storage fails. Project cards are scoped to the owner and project ID. The added limit proofs exercise existing per-account gates.
 
+- Stage 6 follow-up cleared the deletion and report privacy findings. Added an explanation of automated image analysis. Disabled the shared authorization header for reports. A signed-in regression checks both the report and authenticated project calls.
+- Keyboard users can move from Layers to words and dials and back from the project and Keep panels. Sign-in has persistent labels, visible keyboard focus and reduced motion. Import failures now bound network waits, distinguish expired access and avoid confusing missing private results with public imports.
+
 ## Next
-1. Address Astra’s stage 6 follow-up on subscription-first removal with a cached project card and on the local-only sample. Recheck that deleting partway through browser cleanup can retry.
+1. Address Astra’s f6ed1f8a review. Bind a pending import to its initiating account, cancel any lookup on Exit and report an incomplete GitHub listing beyond 500 repositories.
 2. Finish keyboard, focus, contrast and motion checks in the three browsers. Run independent desktop and phone trials and repeat the six real projects. Astra reviews continue.
 3. Full CI on the final SHA. Keep this PR a draft.
 
@@ -55,6 +58,10 @@
 - Stage 6. The 61st synthetic file failed, retained its reference for a retry, then disappeared with the project. Twelve deletion checks passed before Astra’s review. Later retry coverage includes interrupted removal of responsive, task and conflict backups. The six shell checks passed at f19df924.
 - The budget suite passed three groups with production handlers, synthetic users and no model access. The 21st start was blocked even in the person’s other project. Another account on the same address had a separate limit. Generation, compose, Claude, tag, embed, taste and analysis calls had independent account coverage.
 - Two server report checks and a 390 px Chromium retry proof passed. A failed Keep can be traced by report number. A private token, page address, browser cookie, stack and source placed in the test never appeared in the submitted report. Signed-in sample open, reload and return passed locally at ffe629b1. Additional independent deletion review found two ordering cases and a local-only sample issue. Keyboard checks identified missing password focus and motion in reduced-motion mode.
+
+- At ffe629b1 the full signed-in local app smoke passed, including a rejected save during an overlapping edit, navigation, a 390 px swipe and a fresh canvas picture. GitHub verify stopped at a stale generated bundle. Rebuilt in f6ed1f8a and reproduced identical bytes in a clean checkout at a2a6d6ea.
+- Deletion checks passed 22/22 including 14 browser cases. Astra rechecked deletion and feedback at f6ed1f8a. GitHub picker and endpoint tests passed 13/13 with simulated responses. The previous 36 connection checks passed with the new plain-language 502 alert and a separate assertion against raw provider text.
+- The six editor accessibility cases passed in Chromium with the real Workshop and a sealed fixture at 390, 768 and 1360 px. They cover keyboard text and size edits, visible focus, motion, and axe WCAG A/AA rules on the controls and code review panel.
 
 ## Needs Nick
 - After final review, decide on merge and deployment. No settings, keys or deployments changed here.

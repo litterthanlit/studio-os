@@ -5,7 +5,7 @@ import { build } from "esbuild";
 import { api } from "../../convex/_generated/api";
 import type { MutationCtx } from "../../convex/_generated/server";
 import type { Id } from "../../convex/_generated/dataModel";
-import { deleteProject } from "../../convex/projects";
+import { deleteProject, purgeDeletedProjectBatch } from "../../convex/projects";
 import { testStore } from "../cloud/test-store";
 import { launchBrowser } from "./browser";
 
@@ -27,6 +27,46 @@ test("a failed file deletion cannot leave a public file behind and report succes
   assert(await db.run(ctx => ctx.db.get(asset)), "The storage link survives for retry");
   assert.deepEqual(await auth.mutation(api.projects.deleteProject, { projectId }), { deleted: true });
   assert.equal(await db.run(ctx => ctx.db.get(asset)), null);
+});
+
+test("the 61st file survives a failed cleanup batch and is retried in the background", async () => {
+  const { db, auth, projectId, ownerId } = await testStore("0".repeat(40));
+  await db.run(async ctx => {
+    for (let i = 0; i < 61; i++) {
+      const storageId = await ctx.storage.store(new Blob(["file " + i]));
+      await ctx.db.insert("assets", { ownerId, projectId, storageId, url: "https://studio.invalid/image",
+        hash: storageId, mime: "image/png", byteSize: 12, source: "upload", createdAt: i });
+    }
+  });
+  // Capture scheduled runs so just the second batch can see a storage outage.
+  const queue: number[] = [];
+  const invoke = (action: typeof deleteProject | typeof purgeDeletedProjectBatch, fail = false) => auth.run(ctx => {
+    const handler = (action as unknown as {
+      _handler(ctx: MutationCtx, args: { projectId: Id<"projects"> }): Promise<unknown>;
+    })._handler;
+    return handler({
+      ...ctx,
+      storage: fail ? { ...ctx.storage, delete: async () => { throw new Error("storage unavailable"); } } : ctx.storage,
+      scheduler: { ...ctx.scheduler, runAfter: async (delay, _, ...args) => {
+        assert.deepEqual(args[0], { projectId });
+        queue.push(delay);
+        return "fixture" as Id<"_scheduled_functions">;
+      } },
+    }, { projectId });
+  });
+  await invoke(deleteProject);
+  assert.equal(queue.shift(), 0);
+  const last = await db.run(ctx => ctx.db.query("assets").unique());
+  assert(last);
+  await invoke(purgeDeletedProjectBatch, true);
+  assert(queue.shift()! >= 1000, "Retry without a tight loop");
+  assert(await db.run(ctx => ctx.db.get(last._id)), "Retain the storage ID for retry");
+  assert(await db.run(ctx => ctx.storage.get(last.storageId).then(Boolean)));
+  await assert.rejects(auth.query(api.projects.loadCanvas, { projectId }), /PROJECT_NOT_FOUND/);
+  await invoke(purgeDeletedProjectBatch);
+  assert.equal(queue.length, 0);
+  assert.equal(await db.run(ctx => ctx.storage.get(last.storageId)), null);
+  assert.equal(await db.run(ctx => ctx.db.get(projectId)), null);
 });
 
 test("only the owner can delete a project, its editor pages, frames and exclusive files", async t => {

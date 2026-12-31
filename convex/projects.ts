@@ -135,6 +135,7 @@ export const findByLinkedRepo = query({
 
 const PROJECT_PURGE_BATCH_LIMIT = 120;
 const PROJECT_PURGE_HEAVY_READ_LIMIT = 6;
+const FILE_PURGE_RETRY_MS = 60_000;
 const OAUTH_SPENT_TOKEN_DELETE_BUDGET = 200;
 
 const PROJECT_CHILD_TABLES = [
@@ -172,7 +173,8 @@ async function purgeProjectChildrenBatch(
   ctx: MutationCtx,
   projectId: Id<"projects">,
   batchLimit = PROJECT_PURGE_BATCH_LIMIT,
-): Promise<{ deletedCount: number; hasMore: boolean }> {
+  mode: "initial" | "scheduled" = "initial",
+): Promise<{ deletedCount: number; hasMore: boolean; retryAfter?: number }> {
   let remaining = Math.max(1, batchLimit);
   let heavyReadRemaining = PROJECT_PURGE_HEAVY_READ_LIMIT;
   let deletedCount = 0;
@@ -230,31 +232,27 @@ async function purgeProjectChildrenBatch(
     }
 
     for (const row of toDelete) {
-      if (table === "editorInstalls") await retireInstall(ctx, row);
-      else await ctx.db.delete(row._id);
-      // Each private capture owns one blob. Let storage failures roll back its deletion.
-      if (table === "captures" && await ctx.db.system.get(row.storageId)) {
-        await ctx.storage.delete(row.storageId);
-      }
-      if (table === "assets" && row.storageId) {
-        const stillReferenced = await ctx.db
-          .query("assets")
-          .withIndex("by_storage_id", (q) => q.eq("storageId", row.storageId))
-          .first();
-        if (!stillReferenced) {
-          const systemDb = (ctx.db as { system?: { get?: (id: Id<"_storage">) => Promise<unknown> } }).system;
-          const blobDoc = systemDb?.get ? await systemDb.get(row.storageId) : true;
-          if (blobDoc) {
-            try {
-              await ctx.storage.delete(row.storageId);
-            } catch (error) {
-              // Only a missing file is already deleted. A storage outage must
-              // roll the transaction back so a retry still knows the file ID.
-              if (!(error instanceof Error && error.message === `Storage id ${row.storageId} not found`)) throw error;
+      if ((table === "captures" || table === "assets") && row.storageId) {
+        // Keep the storage ID until deletion succeeds. Captures are private.
+        // An asset may still be needed by another row besides this one.
+        const shared = table === "assets" && (await ctx.db.query("assets")
+          .withIndex("by_storage_id", q => q.eq("storageId", row.storageId)).take(2)).length > 1;
+        if (!shared) {
+          try {
+            if (await ctx.db.system.get(row.storageId)) await ctx.storage.delete(row.storageId);
+          } catch (error) {
+            const missing = error instanceof Error && error.message === `Storage id ${row.storageId} not found`;
+            if (!missing) {
+              // The first request can roll back and let the owner try again.
+              // Later batches have no caller waiting, so retry from this row.
+              if (mode === "initial") throw error;
+              return { deletedCount, hasMore: true, retryAfter: FILE_PURGE_RETRY_MS };
             }
           }
         }
       }
+      if (table === "editorInstalls") await retireInstall(ctx, row);
+      else await ctx.db.delete(row._id);
       deletedCount += 1;
       remaining -= 1;
     }
@@ -560,9 +558,10 @@ export const purgeDeletedProjectBatch = internalMutation({
       ctx,
       args.projectId,
       PROJECT_PURGE_BATCH_LIMIT,
+      "scheduled",
     );
     if (creds.hasMore || children.hasMore) {
-      await ctx.scheduler.runAfter(0, internal.projects.purgeDeletedProjectBatch, {
+      await ctx.scheduler.runAfter(children.retryAfter ?? 0, internal.projects.purgeDeletedProjectBatch, {
         projectId: args.projectId,
       });
     } else {

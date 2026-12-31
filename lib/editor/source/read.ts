@@ -47,10 +47,17 @@ const JOINERS = /^(?:cn|cx|clsx|classNames|classnames|twMerge|twJoin)$/;
 // JSX itself, including expressions, attributes and children. Drop positions,
 // formatting and comments. Never store source text in the design.
 const digest = (text: string) => createHash("sha256").update(text).digest("base64url").slice(0, 22);
+// A layout container can survive a rewrite of its children. Leaves and
+// controls still need their complete JSX, including words and expressions.
+const CONTAINER = /^(?:div|section|article|main|aside|nav|header|footer|form|fieldset|figure|ul|ol|li|table|thead|tbody|tfoot|tr|td|th)$/;
+
 function identify(nodes: Map<ReadPart, Element>, scopes: Map<ReadPart, Node>) {
   const signatures = new Map<Node, string>();
   const peers = new Map<string, number>();
-  const group = (p: ReadPart) => p.id.slice(0, p.id.lastIndexOf(".")) + ":" + p.identity;
+  const openings = new Map<ReadPart, string>();
+  const siblings = new Map<string, number>();
+  const kind = (p: ReadPart) => p.id.slice(0, p.id.lastIndexOf("."));
+  const group = (p: ReadPart) => kind(p) + ":" + p.identity;
   function signature(node: Node) {
     const known = signatures.get(node);
     if (known) return known;
@@ -68,27 +75,50 @@ function identify(nodes: Map<ReadPart, Element>, scopes: Map<ReadPart, Node>) {
   // Children first, so deeply nested JSX is serialized just once.
   for (const [part, element] of [...nodes].reverse()) {
     part.identity = signature(element);
+    if (CONTAINER.test(part.tag)) {
+      // Count *all* siblings, including empty boxes that could become populated.
+      const key = JSON.stringify([part.parent ?? kind(part), signature(element.openingElement)]);
+      siblings.set(key, (siblings.get(key) ?? 0) + 1);
+      if (element.children.some(child => child.type === "JSXElement" || child.type === "JSXFragment"))
+        openings.set(part, key);
+    }
     const key = group(part);
     peers.set(key, (peers.get(key) ?? 0) + 1);
   }
   // Identical elements can trade places inside different rows. For those,
   // require matching enclosing JSX too, including the number of copies.
-  const parents = new Map<PartId, string>();
+  const parents = new Map<PartId, ReadPart>();
   for (const part of nodes.keys()) {
     const count = peers.get(group(part))!;
     if (count > 1) {
       // Root fragments have no editable parent. Their binding distinguishes
       // identical fragments assigned to different fields in the same component.
-      const context = part.parent ? parents.get(part.parent) : signature(scopes.get(part)!);
+      const context = part.parent ? parents.get(part.parent)?.identity : signature(scopes.get(part)!);
+      if (CONTAINER.test(part.tag)) part.repeated = part.identity;
       part.identity = digest(JSON.stringify([part.identity, count, context]));
     }
-    parents.set(part.id, part.identity!);
+    const opening = openings.get(part);
+    if (opening && siblings.get(opening) === 1) {
+      // Include the enclosing place. Swapping two addressed rows must not
+      // exchange their otherwise unique child boxes.
+      const parent = part.parent && parents.get(part.parent);
+      const scope = scopes.get(part);
+      const binding = scope?.type === "VariableDeclarator" ? signature(scope.id as Node) : null;
+      // Direct words and data expressions belong to this part. Only discount
+      // the markup of children that draw their own parts.
+      const element = nodes.get(part)!;
+      const children = element.children.filter(child => child.type !== "JSXElement" && child.type !== "JSXFragment");
+      const own = signature({ ...element, children });
+      part.box = digest(JSON.stringify([opening, parent ? parent.box ?? parent.identity : binding, own]));
+    }
+    parents.set(part.id, part);
   }
 }
 
 /** Local builds and the hosted reread at the pin must save the same evidence. */
 export function designPart(p: ReadPart, tailwind: boolean): Part {
   return { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent, identity: p.identity,
+    ...(p.box ? { box: p.box } : {}), ...(p.repeated ? { repeated: p.repeated } : {}),
     ...(p.copy ? { words: true } : {}), ...(tailwind && p.classes.how === "code" ? { made: true } : {}) };
 }
 

@@ -52,8 +52,15 @@ export function fileStore(app: string, home = join(homedir(), ".studio-os", "des
     async write(record, expected) {
       const current = read(record.designId);
       if ((current?.revision ?? 0) !== expected) return false;
-      const when = current && current.revision === record.revision ? editedAt(current) : Date.now();
-      save(at(record.designId), JSON.stringify({ ...record, editedAt: when }));
+      // Keep runs against the same revision. An edit already in flight
+      // must not erase the file hashes it just recorded.
+      save(at(record.designId), JSON.stringify({ ...record, keptFiles: current?.keptFiles, editedAt: Date.now() }));
+      return true;
+    },
+    async rememberKeep(id, revision, keptFiles) {
+      const record = read(id);
+      if (!record || record.revision !== revision) return false;
+      save(at(id), JSON.stringify({ ...record, keptFiles, editedAt: editedAt(record) }));
       return true;
     },
     async select(id, selection) {

@@ -6,7 +6,7 @@ import { activeOf, linesOf, type EditorDoc, type Look, type PartId } from "../do
 import { longhands } from "../properties";
 import type { Entry } from "../reach";
 import { cssOf, stateCss, type Declarations } from "../style";
-import type { Change, Files, Lost, NoChange, Unresolved } from "./change";
+import type { Change, FileChanges, Files, Lost, NoChange, Unresolved } from "./change";
 import { takesLook, type Takes } from "./accept";
 import { hasRule, putInRule, type Put } from "./css";
 import type { Places } from "./places";
@@ -108,19 +108,21 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
   }
 
   const all: Hunk[] = [];
+  const keptFiles: FileChanges = {};
   for (const [file, list] of puts) {
     if (!list.length) continue;
     const before = texts.get(file)!;
     const after = applied(before, list);
     // The new file has to hold the same parts in the same places, or the edit went somewhere it shouldn't.
-    if (/\.[jt]sx$/.test(file)) {
+    if (/\.[cm]?[jt]sx?$/.test(file)) {
       const now = readFile(after, file).parts.map((p) => p.id).join();
       if (now !== (read.get(file) ?? readFile(before, file)).parts.map((p) => p.id).join()) return { ok: false, why: `Studio couldn't write ${pathIn(source.root, file)} safely. Nothing changed.` };
+      keptFiles[file] = { before: source.files[file], after: hashOf(after) };
     }
     all.push(...hunksOf(pathIn(source.root, file), before, list));
   }
   const diff = diffOf(all);
-  return { ok: true, id: hashOf(diff), edits: editsOf(all, new Map([...texts].map(([f, t]) => [pathIn(source.root, f), t]))), diff, unresolved, notes: [...notes], lines: all.map((h) => ({ path: h.path, line: h.from + 1 })) };
+  return { ok: true, ...(Object.keys(keptFiles).length ? { keptFiles } : {}), id: hashOf(diff), edits: editsOf(all, new Map([...texts].map(([f, t]) => [pathIn(source.root, f), t]))), diff, unresolved, notes: [...notes], lines: all.map((h) => ({ path: h.path, line: h.from + 1 })) };
 }
 
 class Moved extends Error {}

@@ -2,7 +2,7 @@
 // It never holds source text. No DOM and no Node, so the editor, a chat host and a server run the same rules.
 import { organized, suggest, type Organized } from "./groups";
 import { longhands } from "./properties";
-import type { Lost } from "./source/change";
+import type { FileChanges, Lost } from "./source/change";
 import { cssOf, stateCss, whyNot, type Style } from "./style";
 
 /** The JSX element that draws a part: file, component, tag and which one of those. Every copy it draws has this id. */
@@ -15,6 +15,10 @@ export type Part = {
   parent: PartId | null;
   /** Signature of the JSX at this address, absent on older designs. */
   identity?: string;
+  /** A structural container whose opening tag is unique within this parent. */
+  box?: string;
+  /** Unqualified content hash for finding copies even when their count changes. */
+  repeated?: string;
   /** Its words are written out in the code. */
   words?: true;
   /** Its classes are put together while the app runs, so a style can't be written there. */
@@ -205,6 +209,8 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
     if (!plain(p) || typeof p.name !== "string" || typeof p.tag !== "string" || typeof p.file !== "string" || typeof p.line !== "number" || !maybe(p.parent)) return;
     parts[id] = { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent as string | null,
       ...(typeof p.identity === "string" && /^[\w-]{22}$/.test(p.identity) ? { identity: p.identity } : {}),
+      ...(typeof p.box === "string" && /^[\w-]{22}$/.test(p.box) ? { box: p.box } : {}),
+      ...(typeof p.repeated === "string" && /^[\w-]{22}$/.test(p.repeated) ? { repeated: p.repeated } : {}),
       ...(p.words === true ? { words: true } : {}), ...(p.made === true ? { made: true } : {}) };
   }
   const clean = (edits: unknown): Edits => {
@@ -235,12 +241,17 @@ const titleOf = ({ name }: Part) => (name === "Group" ? "Box" : name);
 
 /** The folder can prove exactly which file contents its last patch connected.
  * Only a fresh build supplies this evidence. Never take it from a saved draft. */
-export type BuiltDoc = EditorDoc & { approvedFiles?: Record<string, { before: string; after: string }> };
+export type BuiltDoc = EditorDoc & { approvedFiles?: FileChanges };
 
 /** Puts saved work on the code as it is now. A place in the code that holds something else gets no edits, and is named. */
-export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc) {
+export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc, keptFiles?: FileChanges) {
   const left = new Set<string>();
   const missing: string[] = [];
+  // A new wrapper and the box it wraps can have the same opening tag
+  // and position. Never prefer that address to a full match elsewhere.
+  const key = (id: PartId, part: Part) => id.slice(0, id.lastIndexOf(".")) + ":" + (part.repeated ?? part.identity);
+  const identities = (doc: EditorDoc) => new Set(Object.entries(doc.parts).map(([id, part]) => key(id, part)));
+  let before: Set<string> | undefined, after: Set<string> | undefined;
   const stays = (id: PartId) => {
     const [was, now] = [has(saved.parts, id) ? saved.parts[id] : undefined, has(fresh.parts, id) ? fresh.parts[id] : undefined];
     if (!was || !now || was.file !== now.file || was.tag !== now.tag || was.parent !== now.parent) return false;
@@ -248,11 +259,18 @@ export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc) {
       // A legacy design can establish continuity only for an unchanged file.
       const hash = saved.source.files[was.file];
       if (was.identity && now.identity ? was.identity === now.identity : hash && hash === fresh.source.files[now.file]) return true;
+      if (was.identity && now.identity && was.box && was.box === now.box) {
+        before ??= identities(saved);
+        after ??= identities(fresh);
+        if (!after.has(key(id, was)) && !before.has(key(id, now))) return true;
+      }
     }
-    // changeFor checks that the JSX part IDs and order are identical. A
-    // different name is safe only across the exact write or its inverse.
-    const patch = approvedFiles?.[was.file];
-    return !!patch && patch.before === saved.source.files[was.file] && patch.after === fresh.source.files[now.file];
+    // changeFor checks part IDs and order. The owner can apply its exact
+    // patch outside Studio, even after the process that built it exits.
+    return [approvedFiles, keptFiles].some(files => {
+      const patch = files?.[was.file];
+      return !!patch && patch.before === saved.source.files[was.file] && patch.after === fresh.source.files[now.file];
+    });
   };
   const still = ({ name, edits }: Variant, capture = false) => Object.fromEntries(Object.entries(edits).filter(([id, edit]) => {
     if (stays(id)) return true;

@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { readFile as readParts } from "../../lib/editor/source/read";
+import { changedFiles } from "../../lib/editor/source/rebuild";
+import { changeFor, hashOf, type Change } from "../../lib/editor/source/write";
+import { designPart, readFile as readParts } from "../../lib/editor/source/read";
 import { openParts } from "../../lib/editor/source/open";
 import { serverHost } from "../../lib/editor/local";
 import { test } from "node:test";
@@ -277,4 +279,141 @@ test("reordering identical field fragments bound to different variables needs re
   doc.variants[0].edits = { [file + "#Panel.input.1"]: retained };
   assert.match(carry(form("phone", "email"), doc).conflict ?? "", /45px/);
   assert.equal(carry(form("email", "phone", "const other = 1;"), doc).conflict, undefined);
+});
+
+const partId = (tag: string) => file + "#Panel." + tag + ".1";
+const heading = partId("h1");
+const original = 'export function Panel(){return <section><h1>Plan</h1><p>One word</p></section>}';
+function fromCode(jsx: string, commit = first) {
+  const { parts } = readParts(jsx, file);
+  return newDoc({ ...source, commit, files: { [file]: hashOf(jsx) } },
+    Object.fromEntries(parts.map(part => [part.id, designPart(part, false)])));
+}
+function styleAll(doc: EditorDoc, part: string) {
+  doc.variants[0].edits = { [part]: retained };
+  doc.variants.push({ id: "b", name: "Other", edits: { [part]: { style: { opacity: 0.6 } } } });
+  doc.captures.push({ id: "c", name: "Saved", at: 1, edits: { [part]: { style: { fontSize: 22 } } } });
+  return doc;
+}
+
+test("a unique container keeps all versions and captures when its paragraph changes", () => {
+  const saved = styleAll(fromCode(original), partId("section"));
+  saved.variants[0].edits[partId("section")] = { style: { padding: { top: 16 } } };
+  const moved = carry(fromCode(original.replace("One word", "Another word"), second), saved);
+  assert.equal(moved.conflict, undefined);
+  assert.deepEqual(moved.doc.variants, saved.variants);
+  assert.deepEqual(moved.doc.captures, saved.captures);
+});
+
+test("matching a box still requires a unique address on both sides or matching contents", () => {
+  const panel = (body: string) => fromCode(`export function Panel(){return <main>${body}</main>}`);
+  const first = "<section><p>A</p></section>", last = first.replace(">A", ">B");
+  for (const [before, after] of [[first, last + first], [first + last, last], [first + last, last + first],
+    [first, first.replace("<section>", '<section id="other">')]]) {
+    assert.match(carry(panel(after), styleAll(panel(before), partId("section"))).conflict ?? "", /45px/);
+  }
+  const row = (key: string) => `<article data-key="${key}"><section><p>${key}</p></section></article>`;
+  assert.match(carry(panel(row("b") + row("a")), styleAll(panel(row("a") + row("b")), partId("section"))).conflict ?? "", /45px/);
+  const title = styleAll(fromCode(original), heading);
+  assert.match(carry(fromCode(original.replace("Plan", "Delete")), title).conflict ?? "", /45px/);
+});
+
+for (const scenario of ["after sync", "after a further edit", "after a concurrent reopen"]) test("hosted reopen recognizes the exact Keep patch " + scenario, async () => {
+  const { db, auth, project, projectId } = await testStore(first, source.repo);
+  const store = cloudStore(auth as never, project);
+  const saved = styleAll(fromCode(original), heading);
+  const { designId } = await store.create({ doc: saved, html: "<h1>Plan</h1>" }, await store.link());
+  let jsx = original;
+  const services: WorkshopServices = {
+    store, role: "owner", origin: "https://studio.invalid", head: async link => link.baseSha,
+    source: async () => ({ ...files, [file]: Buffer.from(jsx) }),
+    build: async ({ files, commit }) => ({ doc: fromCode(Buffer.from(files[file]).toString(), commit), html: "<h1>Plan</h1>" }),
+  };
+  const request = (args: object) => hostedSession(services, hostedRequest.parse({ projectId, designId, ...args }));
+  const earlier = await store.read(designId);
+  const { kept } = await request({ action: "keep", revision: 1, lost: [] }) as { kept: Change };
+  assert(kept.ok);
+  if (scenario === "after a concurrent reopen") {
+    assert(await store.reopen(earlier!, { doc: saved, html: "<h1>Plan</h1>" }, await store.link()));
+  }
+  if (scenario === "after a further edit") {
+    await request({ action: "sync", revision: 1, steps: [{ path: ["captures", "c", "edits", heading, "style", "fontSize"], value: 25 }] });
+    saved.captures[0].edits[heading].style.fontSize = 25;
+    assert.equal(await store.draft(designId), undefined, "A stale draft never becomes current again");
+  }
+  const exact = changedFiles({ [file]: original }, kept, "").get(file)!;
+  assert.match(exact, /fontSize: 45/);
+  await db.run(async ctx => {
+    const { linkedRepo } = (await ctx.db.get(projectId))!;
+    await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: second } });
+  });
+  const reopen = async () => {
+    const ask = (shared?: string) => request({ action: "page", again: true, shared }) as
+      Promise<{ consent?: { confirmation: string }; conflict?: Conflict; doc?: EditorDoc }>;
+    return ask((await ask()).consent!.confirmation);
+  };
+  jsx = exact.replace("Plan", "Another heading");
+  assert.match((await reopen()).conflict!.values, /45px/);
+  assert.deepEqual((await store.read(designId))!.doc, saved);
+  jsx = exact;
+  const result = await reopen();
+  assert.equal(result.conflict, undefined, "The kept change itself is safe");
+  assert.deepEqual(result.doc!.variants[1], saved.variants[1]);
+  assert.deepEqual(result.doc!.captures, saved.captures);
+  assert.equal(result.doc!.source.commit, second);
+});
+
+test("a standalone editor restart recognizes a kept patch without a Write receipt", async () => {
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const fetch = globalThis.fetch;
+  try {
+    const values = new Map<string, string>();
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+      getItem: (key: string) => values.get(key), setItem: (key: string, value: string) => values.set(key, value),
+    } });
+    const saved = styleAll(fromCode(original), heading);
+    const change = changeFor(saved, { [file]: original });
+    assert(change.ok);
+    let doc = fromCode(original);
+    globalThis.fetch = async path => Response.json(path === "/keep" ? change : { doc, html: "<h1>Plan</h1>" });
+    const host = serverHost("local");
+    await host.load();
+    host.commit(saved);
+    assert((await host.keep(saved)).ok);
+    const exact = changedFiles({ [file]: original }, change, "").get(file)!;
+    doc = fromCode(exact.replace("Plan", "Delete"));
+    await assert.rejects(serverHost("other").load(), /45px/);
+    doc = fromCode(exact);
+    const restarted = (await serverHost("next").load()).doc;
+    assert.deepEqual(restarted.variants[1], saved.variants[1]);
+    assert.deepEqual(restarted.captures, saved.captures);
+    doc = fromCode("// unrelated change after reopen\n" + exact);
+    assert.deepEqual((await serverHost("again").load()).doc.captures, saved.captures);
+  } finally {
+    globalThis.fetch = fetch;
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
+
+test("an original box moved inside a new wrapper or between parents cannot lend its style to a replacement", () => {
+  const panel = (body: string) => fromCode(`export function Panel(){return <main>${body}</main>}`);
+  const a = "<div><p>A</p></div>", b = "<div><p>B</p></div>";
+  const nested = `<div><h1>B</h1>${a}</div>`;
+  const rows = (left: string, right: string) => `<section>${left}</section><aside>${right}</aside>`;
+  for (const [before, after] of [
+    [a, nested], [nested, a], [rows(a, b), rows(b, a)], [a, `<div>${a}${a}</div>`],
+    [rows(a, a), rows(nested, a)],
+  ]) {
+    const saved = styleAll(panel(before), partId("div"));
+    assert.match(carry(panel(after), saved).conflict ?? "", /45px/, after);
+  }
+});
+
+test("a box’s own editable words are distinct from its children", () => {
+  const panel = (words: string, label: string) => fromCode(`export function Panel(){return <div>${words}<small>${label}</small></div>}`);
+  const saved = panel("Plan", "Version");
+  saved.variants[0].edits = { [partId("div")]: { style: {}, text: "Subscribe" } };
+  assert.match(carry(panel("Cancel", "Version"), saved).conflict ?? "", /Subscribe/);
+  assert.equal(carry(panel("Plan", "Revision"), saved).conflict, undefined);
 });

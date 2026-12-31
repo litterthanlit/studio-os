@@ -20,7 +20,8 @@ import { editorPage } from "../../prototypes/matter-editor/page.mjs";
 import { serveEditor } from "../../lib/editor/source/serve";
 import { folderWorkshop } from "../../lib/editor/source/folder";
 import { pages, type Written } from "../../lib/editor/workshop";
-import { changeFor, type Kept } from "../../lib/editor/source/write";
+import { changedFiles } from "../../lib/editor/source/rebuild";
+import { changeFor, hashOf, type Kept } from "../../lib/editor/source/write";
 import { openParts } from "../../lib/editor/source/open";
 import { launchBrowser, openChat } from "./browser";
 import { launch } from "./local";
@@ -750,9 +751,44 @@ async function fieldConflict(browser: Browser) {
   } finally { await chat.context.close(); await studio.close(); }
 }
 
+/** The owner's agent can apply the Keep diff after the original local server is gone. */
+async function landed() {
+  const app = project(), file = "src/Team.tsx";
+  let studio = await connect(app);
+  try {
+    const opened = await studio.call("open_design_editor", { component: { file, name: "Team" } });
+    const { designId, revision } = opened.structuredContent as DesignSnapshot;
+    const projectId = "this-computer", key = (opened._meta as Record<string, string>)["studio-os/key"];
+    const edits = { [heading]: { style: { fontSize: 41 } } };
+    const sync = await studio.agent("app_sync_design", { projectId, designId, revision, steps: [
+      { path: ["variants", "b"], value: { id: "b", name: "Other", edits } },
+      { path: ["captures", "c"], value: { id: "c", name: "Saved", at: 1, edits } },
+      { path: ["variants", "a", "edits", heading], value: { style: { fontSize: 32 } } },
+    ] });
+    const response = await studio.call("app_keep_design", { projectId, designId, revision: sync.revision, key, step: "keep" });
+    const { kept } = response.structuredContent as { kept: Kept };
+    assert(kept.ok);
+    const path = "apps/web/" + file;
+    const after = changedFiles({ [path]: app.read() }, kept, "apps/web").get(path)!;
+    assert.match(after, /text-\[32px\]/);
+    await studio.close();
+    app.write(after);
+    studio = await connect(app);
+    const resumed = await studio.call("open_design_editor", { designId });
+    assert(!resumed.isError);
+    assert(!(resumed.structuredContent as { needsReview?: boolean }).needsReview, "A fresh local process must recognize the exact kept file");
+    const doc = parseDoc((resumed._meta as Record<string, unknown>)["studio-os/design"])!;
+    assert.deepEqual(doc.variants[1].edits, edits);
+    assert.deepEqual(doc.captures[0].edits, edits);
+    assert.equal(doc.source.files[file], hashOf(after));
+    console.log("PASS · exact Keep patch preserves variants and captures across a local MCP process restart");
+  } finally { await studio.close(); }
+}
+
 async function main() {
   let browser: Browser | undefined;
   try {
+    if (!process.argv[2] || process.argv[2] === "landed") await landed();
     if (!process.argv[2] || process.argv[2] === "handoff") await handoff();
     if (!process.argv[2] || process.argv[2] === "standalone") await standalone();
     if (!process.argv[2] || process.argv[2] === "scope" || process.argv[2] === "writes") await onlyHere();

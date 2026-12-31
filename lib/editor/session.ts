@@ -6,7 +6,7 @@ import { MAX_PART, opSchema, type DocumentKind } from "./kind";
 import { matter } from "./matter";
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
 import { SOURCE_CHANGED, type EditorSelection } from "./host";
-import type { Kept } from "./source/change";
+import type { FileChanges, Kept } from "./source/change";
 import type { PagePiece, Pages, Workshop } from "./workshop";
 
 /**
@@ -24,6 +24,8 @@ function checked(kind: DocumentKind<Json>, doc: Json, current: Json) {
 
 export type DesignHead = { designId: string; kind: KindName; revision: number; selection: EditorSelection | null };
 export type DesignState = {
+  /** Kept separately from the editable document and any approval. */
+  keptFiles?: FileChanges;
   doc: Json;
   /** First revision of this component's current source and part table. */
   sourceRevision?: number;
@@ -43,6 +45,8 @@ export interface DesignStore {
   read(designId: string): Promise<DesignRecord | undefined>;
   /** Resolves false when someone else saved first. `expected` is 0 for a new design. */
   write(record: DesignRecord, expected: number): Promise<boolean>;
+  /** A local Keep records the file identities without advancing the reviewed revision. */
+  rememberKeep?(designId: string, revision: number, files: FileChanges): Promise<boolean>;
   select(designId: string, selection: EditorSelection | null): Promise<void>;
 }
 
@@ -258,7 +262,7 @@ async function openCode(store: DesignStore, input: Extract<DesignRequest, { acti
 const lostNote = (left: string[]) => (left.length ? `The code changed. Edits to ${left.join(", ")} no longer have a place in it.` : undefined);
 /** A saved design on a fresh build of its component. */
 export function refreshed(record: DesignRecord, fresh: EditorDoc) {
-  const { doc, left } = carry(fresh, partsOf(record));
+  const { doc, left } = carry(fresh, partsOf(record), record.keptFiles);
   return { doc, left: lostNote(left) };
 }
 
@@ -266,7 +270,7 @@ export function refreshed(record: DesignRecord, fresh: EditorDoc) {
 async function refresh(store: DesignStore, designId: string, fresh: EditorDoc, without?: string) {
   let left: string[] = [];
   const { record } = await save(store, designId, (current) => {
-    const moved = carry(fresh, partsOf(current));
+    const moved = carry(fresh, partsOf(current), current.keptFiles);
     if (moved.conflict) {
       const confirmation = createHash("sha256").update(JSON.stringify([
         designId, current.revision, fresh.source, fresh.parts, moved.values,
@@ -309,6 +313,8 @@ async function onCode(store: DesignStore, input: Extract<DesignRequest, { action
     // What is built has to be what the person was looking at when they pressed Keep.
     if (record.revision !== input.revision) return { kept: { ok: false, why: "This just changed. Look at it, then keep it again." } };
     const kept: Kept = await said(workshop.keep(doc, input.lost, review));
+    if (kept.ok && kept.keptFiles && store.rememberKeep && !await store.rememberKeep(record.designId, record.revision, kept.keptFiles))
+      return { kept: { ok: false, why: "The design changed. Review it before keeping." } };
     if (!kept.ok || !kept.html) return { kept };
     const { html, ...change } = kept;
     return { kept: change, ...pages.piece(await pages.put(html)) };

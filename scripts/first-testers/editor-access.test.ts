@@ -45,7 +45,14 @@ after(async () => browser?.close());
 
 // Replay a saved page with the original code and the owner's edits separate.
 // The real account-scoped store runs in memory. Keep's built page is local.
-async function savedScreen(page: Page, options: { edited?: boolean; shared?: boolean; reach?: (parts: string[]) => Promise<void> } = {}) {
+type Drawing = { places: { name: string; file: string }[]; change?: string };
+async function savedScreen(page: Page, options: {
+  edited?: boolean;
+  shared?: boolean;
+  reach?: (parts: string[]) => Promise<void>;
+  draw?: (request: Drawing) => Promise<void | string>;
+  newer?: "page" | "source";
+} = {}) {
   const { auth, project, projectId } = await testStore(doc.source.commit!, doc.source.repo!);
   const store = cloudStore(auth as never, project);
   const saved = structuredClone(doc);
@@ -53,16 +60,34 @@ async function savedScreen(page: Page, options: { edited?: boolean; shared?: boo
   if (options.edited) saved.variants[0].edits[headingId] = { style: {}, text: "Tea plans" };
   const { designId } = await store.create({ doc: saved, html }, await store.link());
   const owner = await serveOwner(page, bundle, async body => {
-    const { action, parts } = body as { action: string; parts: string[] };
-    if (action === "page") return store.page(designId);
+    const { action, parts, again } = body as { action: string; parts: string[]; again?: boolean };
+    if (action === "page") {
+      const current = await store.page(designId);
+      if (again && options.newer) {
+        const source = (current.doc as EditorDoc).source;
+        source.commit = "d".repeat(40);
+        source.files[file] = "c".repeat(64);
+        if (options.newer === "page") current.text = gzipSync(screen("Orders", true)).toString("base64");
+      }
+      return current;
+    }
     if (action === "sync") return designSession(store, designRequest.parse(body));
     if (action === "reach") {
       await options.reach?.(parts);
+      const title = parts.includes(card) ? "Billing" : "Pricing";
       const places = options.shared ? [{
-        id: "shared", title: "Pricing", file, uses: [{ part: headingId, name: "Card", file, line: 2 }],
-        draw: { title: "Pricing", file, name: "Pricing" },
+        id: title, title, file, uses: [{ part: headingId, name: "Card", file, line: 2 }],
+        draw: { title, file, name: title },
       }] : [];
       return { of: ["Card"], parts, places, clear: [] };
+    }
+    if (action === "draw" && options.draw) {
+      const request = body as Drawing;
+      const why = await options.draw(request);
+      const built = request.change ? screen("Tea plans") : html;
+      return { drawn: request.places.map(() => why
+        ? { ok: false, why }
+        : { ok: true, page: "", text: gzipSync(built).toString("base64") }) };
     }
     if (action !== "keep") throw new Error("Unexpected request");
     const current = (await store.read(designId))!.doc as EditorDoc;
@@ -78,6 +103,80 @@ async function savedScreen(page: Page, options: { edited?: boolean; shared?: boo
   await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, designId }));
   await owner.title.waitFor();
   return owner;
+}
+
+test("one review draws a shared screen just once before and once after, even with a slow reply", async t => {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  const release = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const { button, check } = await savedScreen(page, { edited: true, shared: true, draw: async ({ places, change }) => {
+    calls.push(...places.map(p => p.name + " " + (change ?? "before")));
+    if (!change) await release.promise;
+  } });
+  await button("Keep").click();
+  await button("Check these places").waitFor();
+  assert.deepEqual(calls, [], "Listing screens must never build one");
+  await button("Check these places").click();
+  await page.locator('.else-review[aria-busy="true"]').waitFor();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  release.resolve();
+  await page.locator('.else-review[aria-busy="false"]').waitFor();
+  assert.deepEqual(calls, ["Pricing before", "Pricing first"]);
+  check();
+});
+
+for (const next of ["selection", "page", "source"] as const) {
+  test("building one shared screen never approves a different " + next, async t => {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    const calls: string[] = [];
+    const { button, check } = await savedScreen(page, {
+      edited: true, shared: true, newer: next === "selection" ? undefined : next,
+      draw: async ({ places }) => { calls.push(...places.map(p => p.name)); },
+    });
+    const layer = page.getByRole("treeitem").last();
+    await layer.click();
+    const ask = button("Show before and after");
+    await ask.click();
+    await page.locator(".else-place iframe").first().waitFor({ state: "attached" });
+    assert.deepEqual(calls, ["Pricing"]);
+    if (next === "selection") {
+      await page.getByRole("treeitem", { name: "Card" }).click();
+    } else {
+      const previous = await page.locator(".object iframe").elementHandle();
+      await button("Studio OS · Project menu").click();
+      await button("Open the code again").click();
+      await page.waitForFunction(frame => !frame.isConnected, previous);
+      await page.frameLocator(".object iframe").locator("h1").waitFor();
+      await layer.click();
+    }
+    const screen = next === "selection" ? "Billing" : "Pricing";
+    await page.locator(".inspector .else").getByText(screen, { exact: false }).first().waitFor();
+    assert.deepEqual({ calls, asked: await ask.isVisible() }, { calls: ["Pricing"], asked: true });
+    await ask.click();
+    await page.locator(".else-place iframe").first().waitFor({ state: "attached" });
+    assert.deepEqual(calls, ["Pricing", screen]);
+    check();
+  });
+}
+
+for (const reason of ["Hourly preview limit reached. Try again next hour.", "Studio took too long to open the preview. Try again."]) {
+  test("a changed screen that could not be built is unchecked: " + reason, async t => {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    const { button, check } = await savedScreen(page, {
+      edited: true, shared: true, draw: async ({ change }) => change ? reason : undefined,
+    });
+    await button("Keep").click();
+    await button("Check these places").click();
+    const review = page.locator('.else-review[aria-busy="false"]');
+    await review.getByText(reason, { exact: false }).waitFor();
+    assert.equal(await review.locator("li").getAttribute("data-state"), "unchecked");
+    assert.match(await review.innerText(), /Not checked\s+Pricing/);
+    assert.doesNotMatch(await review.innerText(), /Doesn’t match your edit/);
+    check();
+  });
 }
 
 test("quoted layer and inspector names follow typing, Undo, Redo and reload", async t => {

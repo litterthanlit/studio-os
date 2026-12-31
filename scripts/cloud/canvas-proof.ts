@@ -122,7 +122,7 @@ async function proof() {
     "@/lib/canvas/canvas-context":
       "export const useCanvas=()=>({savedCanvasLoaded:true,dispatch:event=>window.lastAction=event,state:{viewport:{zoom:0.5},items:[" +
       JSON.stringify(item) +
-      '],selection:{activeItemId:"current"}}});',
+      '],selection:{activeItemId:null,selectedItemIds:["current"]}}});',
   };
   const b = await build({
     stdin: {

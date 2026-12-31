@@ -115,7 +115,8 @@ export function ScreenEditor({ canvas, projectId, routes, children }: {
     const visit = visitIn(new URLSearchParams(returned));
     if (visit.screen && /[[:]/.test(visit.screen) && !routes) return;
     const target = returnScreen(visit, state.items.map(item => ({ id: item.id, path: screenRoute(item) })), routes ?? []);
-    if (target && target !== state.selection.activeItemId) {
+    // A captured screen is a reference. Only frames and text get an activeItemId.
+    if (target && !state.selection.selectedItemIds.includes(target)) {
       // Only a switch to another screen should move the canvas.
       if (visit.screen) dispatchEvent(new CustomEvent("studio:focus-screen", { detail: target }));
       else dispatch({ type: "SELECT_ITEM", itemId: target });
@@ -131,7 +132,7 @@ export function ScreenEditor({ canvas, projectId, routes, children }: {
       setSlow(false);
     });
     return () => cancelAnimationFrame(handle);
-  }, [returned, query, savedCanvasLoaded, routes, state.items, state.selection.activeItemId, dispatch]);
+  }, [returned, query, savedCanvasLoaded, routes, state.items, state.selection.selectedItemIds, dispatch]);
 
   return <>
     <div className="contents" onClickCapture={open}>{children}</div>

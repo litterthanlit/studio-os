@@ -5,10 +5,11 @@ import { useQuery } from "convex/react";
 import { ChevronDown, Loader2, Search } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { rememberResponse } from "@/lib/feedback";
 import { cn } from "@/lib/utils";
 import type { GithubRepoSummary } from "@/lib/repo/github-app";
 import { BlockedInstallationNotes } from "@/components/github/BlockedInstallationNotes";
-import { useGithubConnect } from "@/components/github/useGithubConnect";
+import { GITHUB_WAIT_MS, githubFailure, useGithubConnect } from "@/components/github/useGithubConnect";
 import { relativeProjectTime } from "@/lib/studio-projects";
 import { findInstalledRepo, parseRepoQuery, rankReposForPicker, type PickerRepo } from "@/lib/repo/repo-picker";
 import { normalizeRepoKey } from "@/lib/repo/repo-types";
@@ -66,24 +67,37 @@ type Row =
   | { key: string; kind: "public"; fullName: string }
   | { key: string; kind: "installed"; repo: PickerRepo<InstalledRepo> };
 
-export function RepoPicker({
-  onPick,
-  onStartBlank,
-  onUploadFolder,
-  hintRepoKey = null,
-  connectedRepoKeys,
-}: {
+type PickerProps = {
   onPick: (target: RepoPickTarget) => void;
   onStartBlank: () => void;
   onUploadFolder: () => void;
   hintRepoKey?: string | null;
   connectedRepoKeys?: ReadonlySet<string>;
-}) {
+};
+
+function requestDeadline(controller: AbortController, expired: () => void) {
+  const timer = window.setTimeout(() => {
+    controller.abort();
+    expired();
+  }, GITHUB_WAIT_MS);
+  const clear = () => window.clearTimeout(timer);
+  controller.signal.onabort = clear;
+  return clear;
+}
+
+export function RepoPicker(props: PickerProps) {
   const convexReady = isConvexConfigured();
   const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
-  const signedOutOfStudio = convexReady && currentUser === null;
-  const userPending = convexReady && currentUser === undefined;
+  // Never reuse a previous person's private results, account menu or popup.
+  return <Picker key={currentUser?._id ?? String(currentUser)} {...props}
+    signedOutOfStudio={convexReady && currentUser === null}
+    userPending={convexReady && currentUser === undefined} />;
+}
 
+function Picker({
+  onPick, onStartBlank, onUploadFolder, hintRepoKey = null, connectedRepoKeys, signedOutOfStudio, userPending,
+}: PickerProps & { signedOutOfStudio: boolean; userPending: boolean }) {
+  const [authDelayed, setAuthDelayed] = React.useState(false);
   const [status, setStatus] = React.useState<GitHubStatus | null>(null);
   const [statusFailed, setStatusFailed] = React.useState(false);
   const [statusError, setStatusError] = React.useState<string | null>(null);
@@ -96,6 +110,8 @@ export function RepoPicker({
   const [activeIndex, setActiveIndex] = React.useState(0);
   const [now] = React.useState(() => Date.now());
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const accountButton = React.useRef<HTMLButtonElement>(null);
+  const accountMenu = React.useRef<HTMLDivElement>(null);
   const rowRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const reposReqIdRef = React.useRef(0);
   const reposAbortRef = React.useRef<AbortController | null>(null);
@@ -104,6 +120,12 @@ export function RepoPicker({
 
   const connected = Boolean(status?.configured && status.connected);
 
+  React.useEffect(() => {
+    if (!userPending) return;
+    const timer = window.setTimeout(() => setAuthDelayed(true), GITHUB_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [userPending]);
+
   // One listing per open or access change; search filters it on the client.
   const loadRepos = React.useCallback(async () => {
     const reqId = ++reposReqIdRef.current;
@@ -111,22 +133,34 @@ export function RepoPicker({
     const controller = new AbortController();
     reposAbortRef.current = controller;
 
+    setRepos([]);
     setReposLoading(true);
     setListError(null);
+    const clear = requestDeadline(controller, () => {
+      reposReqIdRef.current++;
+      setListError(githubFailure("load your GitHub repositories"));
+      setReposLoading(false);
+    });
     try {
       const res = await fetch("/api/integrations/github/repos", {
         cache: "no-store",
         signal: controller.signal,
       });
-      const data = await res.json().catch(() => null);
       if (reqId !== reposReqIdRef.current) return;
-      if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "Could not load your repos.");
+      if (!res.ok) {
+        rememberResponse("import", res);
+        setListError(githubFailure("load your GitHub repositories", res));
+        return;
+      }
+      const data = await res.json();
+      if (reqId !== reposReqIdRef.current) return;
+      if (!Array.isArray(data?.repos)) throw new Error();
       setRepos(parseRepoList(data));
-    } catch (err) {
+    } catch {
       if (reqId !== reposReqIdRef.current) return;
-      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) return;
-      setListError(err instanceof Error ? err.message : "Could not load your repos.");
+      setListError(githubFailure("load your GitHub repositories"));
     } finally {
+      clear();
       if (reqId === reposReqIdRef.current) {
         setReposLoading(false);
       }
@@ -139,18 +173,37 @@ export function RepoPicker({
     const controller = new AbortController();
     statusAbortRef.current = controller;
 
+    // Access may have changed. Invalidate the old list before asking again.
+    reposReqIdRef.current++;
+    reposAbortRef.current?.abort();
+    setRepos([]);
+    setListError(null);
+    setReposLoading(false);
+    setAccount(null);
+    setStatus(null);
     setStatusFailed(false);
     setStatusError(null);
+    const fail = (res?: Response) => {
+      setStatusError(githubFailure("check your GitHub connection", res));
+      setStatusFailed(true);
+    };
+    const clear = requestDeadline(controller, () => {
+      statusReqIdRef.current++;
+      fail();
+    });
     try {
       const res = await fetch("/api/integrations/github/status", {
         cache: "no-store",
         signal: controller.signal,
       });
-      const data = (await res.json().catch(() => null)) as (GitHubStatus & { error?: string }) | null;
       if (reqId !== statusReqIdRef.current) return;
-      if (!res.ok || !data) {
-        throw new Error(typeof data?.error === "string" ? data.error : "Could not check your GitHub connection.");
+      if (!res.ok) {
+        rememberResponse("import", res);
+        return fail(res);
       }
+      const data = (await res.json()) as GitHubStatus;
+      if (reqId !== statusReqIdRef.current) return;
+      if (typeof data?.configured !== "boolean" || typeof data.connected !== "boolean") return fail(res);
       const next: GitHubStatus = {
         configured: Boolean(data.configured),
         authMode: data.authMode,
@@ -159,23 +212,12 @@ export function RepoPicker({
         installations: Array.isArray(data.installations) ? data.installations : [],
       };
       setStatus(next);
-      setStatusFailed(false);
-      setStatusError(null);
-      if (next.configured && next.connected) {
-        void loadRepos();
-      } else {
-        reposReqIdRef.current += 1;
-        reposAbortRef.current?.abort();
-        reposAbortRef.current = null;
-        setRepos([]);
-        setListError(null);
-        setReposLoading(false);
-      }
-    } catch (err) {
+      if (next.configured && next.connected) void loadRepos();
+    } catch {
       if (reqId !== statusReqIdRef.current) return;
-      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) return;
-      setStatusError(err instanceof Error ? err.message : "Could not check your GitHub connection.");
-      setStatusFailed(true);
+      fail();
+    } finally {
+      clear();
     }
   }, [loadRepos]);
 
@@ -212,6 +254,9 @@ export function RepoPicker({
   }, [status, repos]);
 
   const rows = React.useMemo((): Row[] => {
+    // Pasting a link and pressing Enter must not downgrade an installed repo
+    // to a public import while the account lookup is still in flight.
+    if (!status || reposLoading || listError) return [];
     if (urlFullName) {
       // A pasted URL of a repo the user already installed goes through the installation, not the public path.
       const installed = findInstalledRepo(repos, urlFullName);
@@ -225,9 +270,30 @@ export function RepoPicker({
       kind: "installed",
       repo,
     }));
-  }, [urlFullName, account, repos, searchTerm, hintRepoKey, now]);
+  }, [status, reposLoading, listError, urlFullName, account, repos, searchTerm, hintRepoKey, now]);
 
   const focusedIndex = Math.min(activeIndex, Math.max(0, rows.length - 1));
+
+  React.useLayoutEffect(() => {
+    if (accountMenuOpen) accountMenu.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
+  }, [accountMenuOpen]);
+
+  function onAccountKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape" && accountMenuOpen) {
+      event.stopPropagation();
+      setAccountMenuOpen(false);
+      accountButton.current?.focus();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    if (!accountMenuOpen) return setAccountMenuOpen(true);
+    const buttons = Array.from(accountMenu.current!.querySelectorAll("button"));
+    const index = buttons.findIndex(button => button === document.activeElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 :
+      (index + (event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length;
+    buttons[next]?.focus();
+  }
 
   function publicTarget(fullName: string): RepoPickTarget {
     return { kind: "public", fullName, githubConnected: connected, githubConfigured: Boolean(status?.configured) };
@@ -273,22 +339,22 @@ export function RepoPicker({
   const footerLink = cn("rounded-panel px-1 text-[13px] transition-colors", FOCUS_RING);
 
   let listBody: React.ReactNode = null;
-  if (urlFullName || (connected && rows.length > 0)) {
+  if (rows.length > 0) {
     listBody = null;
-  } else if (signedOutOfStudio) {
+  } else if (signedOutOfStudio || authDelayed) {
     listBody = (
-      <EmptyArea>
-        <span>Sign in to open your repos.</span>
+      <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-[13px] text-shell-secondary" role={authDelayed ? "alert" : "status"}>
+        <span>{authDelayed ? "Studio couldn’t confirm your account. Check your connection and sign in again." : "Sign in to open your repos."}</span>
         <a href="/auth/login?next=/home" className={cn("font-medium text-accent-text hover:underline", FOCUS_RING)}>
           Sign in
         </a>
-      </EmptyArea>
+      </div>
     );
   } else if (userPending || (!status && !statusFailed) || (connected && reposLoading && repos.length === 0)) {
     listBody = (
       <EmptyArea>
         <Loader2 size={16} strokeWidth={1.5} className="animate-spin text-accent motion-reduce:animate-none" aria-hidden="true" />
-        <span>Loading your repos…</span>
+        <span>{userPending ? "Checking your sign-in…" : !status ? "Checking GitHub…" : "Loading your repos…"}</span>
       </EmptyArea>
     );
   } else if (statusFailed && !status) {
@@ -297,7 +363,7 @@ export function RepoPicker({
         role="alert"
         className="flex flex-col items-center gap-3 px-4 py-10 text-center text-[13px] text-shell-secondary"
       >
-        <span className="text-shell-text">{statusError ?? "Could not check your GitHub connection."}</span>
+        <span className="text-shell-text">{statusError}</span>
         <button
           type="button"
           onClick={() => void refreshStatus()}
@@ -320,14 +386,14 @@ export function RepoPicker({
           className="shell-button-primary inline-flex h-11 items-center gap-2 px-5 text-[14px]"
         >
           {connecting ? (
-            <Loader2 size={16} strokeWidth={1.5} className="animate-spin" aria-hidden="true" />
+            <Loader2 size={16} strokeWidth={1.5} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
           ) : (
             <GitHubMark className="h-4 w-4" />
           )}
           {connecting ? "Connecting to GitHub…" : "Continue with GitHub (read-only)"}
         </button>
         <p className="max-w-[420px] text-[13px] leading-relaxed text-shell-secondary">
-          Read-only: Studio OS never writes to your repository.
+          Studio OS only reads your repository.
         </p>
       </div>
     );
@@ -374,14 +440,13 @@ export function RepoPicker({
         {connected && accounts.length > 0 ? (
           <div
             className="relative flex"
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && accountMenuOpen) {
-                e.stopPropagation();
-                setAccountMenuOpen(false);
-              }
+            onKeyDown={onAccountKeyDown}
+            onBlur={event => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setAccountMenuOpen(false);
             }}
           >
             <button
+              ref={accountButton}
               type="button"
               aria-label={`Switch GitHub account (current: ${accountLabel})`}
               aria-haspopup="menu"
@@ -392,11 +457,12 @@ export function RepoPicker({
                 FOCUS_RING,
               )}
             >
-              <span className="max-w-[120px] truncate">{accountLabel}</span>
+              <span className="max-w-24 truncate sm:max-w-[120px]">{accountLabel}</span>
               <ChevronDown size={14} strokeWidth={1.5} className="text-shell-secondary" aria-hidden="true" />
             </button>
             {accountMenuOpen ? (
               <div
+                ref={accountMenu}
                 role="menu"
                 aria-label="GitHub accounts"
                 className="absolute left-0 top-[calc(100%+6px)] z-10 flex min-w-[220px] flex-col surface-overlay rounded-panel py-1"
@@ -406,7 +472,7 @@ export function RepoPicker({
                     key={login ?? "all"}
                     type="button"
                     role="menuitemradio"
-                    aria-checked={account === login}
+                    aria-checked={accounts.length === 1 || account === login}
                     onClick={() => {
                       setAccount(login);
                       setAccountMenuOpen(false);
@@ -423,8 +489,10 @@ export function RepoPicker({
                   role="menuitem"
                   onClick={() => {
                     setAccountMenuOpen(false);
+                    accountButton.current?.focus();
                     void connectGithub();
                   }}
+                  disabled={connecting}
                   className={cn("px-3 py-2.5 text-left text-[13px] text-accent-text hover:bg-shell-hover", FOCUS_RING)}
                 >
                   Add a GitHub account
@@ -433,7 +501,7 @@ export function RepoPicker({
             ) : null}
           </div>
         ) : null}
-        <label htmlFor="repo-picker-query" className="flex flex-1 cursor-text items-center gap-2.5 px-3.5">
+        <label htmlFor="repo-picker-query" className="flex min-w-0 flex-1 cursor-text items-center gap-2.5 px-3.5">
           <Search size={16} strokeWidth={1.5} className="shrink-0 text-shell-secondary" aria-hidden="true" />
           <span className="sr-only">Search your repos, or paste any GitHub URL</span>
           <input
@@ -442,6 +510,7 @@ export function RepoPicker({
             type="text"
             autoFocus
             autoComplete="off"
+            disabled={signedOutOfStudio || userPending}
             spellCheck={false}
             data-prevent-modal-enter="true"
             value={query}
@@ -451,7 +520,7 @@ export function RepoPicker({
             }}
             onKeyDown={onInputKeyDown}
             placeholder="Search your repos or paste a GitHub URL"
-            className="min-w-0 flex-1 bg-transparent text-[14px] text-shell-text outline-none placeholder:text-shell-secondary"
+            className="min-w-0 flex-1 bg-transparent text-base text-shell-text outline-none placeholder:text-shell-secondary sm:text-[14px]"
           />
         </label>
       </div>
@@ -495,7 +564,7 @@ export function RepoPicker({
                   >
                     {fullName.charAt(0).toUpperCase()}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-[14px] text-shell-text">{fullName}</span>
+                  <span className="min-w-0 flex-1 text-[14px] break-all text-shell-text sm:truncate">{fullName}</span>
                   {alreadyConnected ? (
                     <span className="shrink-0 rounded-[6px] bg-shell-input px-2 py-0.5 text-[12px] text-shell-secondary">
                       Connected
@@ -512,7 +581,7 @@ export function RepoPicker({
                     </span>
                   ) : null}
                   {pushed ? (
-                    <span className="w-14 shrink-0 text-right text-[13px] text-shell-secondary">{relativeProjectTime(pushed)}</span>
+                    <span className="hidden w-14 shrink-0 text-right text-[13px] text-shell-secondary sm:block">{relativeProjectTime(pushed)}</span>
                   ) : null}
                 </button>
               </li>
@@ -520,32 +589,6 @@ export function RepoPicker({
           })}
         </ul>
       )}
-
-      {statusFailed && !signedOutOfStudio && (status !== null || Boolean(urlFullName)) ? (
-        <div role="alert" className="flex items-center justify-between gap-3 rounded-panel bg-shell-input px-3 py-2 text-[13px] text-shell-text">
-          <span>{statusError ?? "Could not check your GitHub connection."}</span>
-          <button
-            type="button"
-            onClick={() => void refreshStatus()}
-            className={cn("shrink-0 rounded-panel px-2 py-1 text-[13px] font-medium text-accent-text hover:underline", FOCUS_RING)}
-          >
-            Retry
-          </button>
-        </div>
-      ) : null}
-
-      {listError && listBody === null && !urlFullName ? (
-        <div role="alert" className="flex items-center justify-between gap-3 rounded-panel bg-shell-input px-3 py-2 text-[13px] text-shell-text">
-          <span>{listError}</span>
-          <button
-            type="button"
-            onClick={() => void loadRepos()}
-            className={cn("shrink-0 rounded-panel px-2 py-1 text-[13px] font-medium text-accent-text hover:underline", FOCUS_RING)}
-          >
-            Retry
-          </button>
-        </div>
-      ) : null}
 
       <BlockedInstallationNotes
         installations={status?.installations ?? []}

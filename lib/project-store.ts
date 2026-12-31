@@ -301,6 +301,29 @@ export function getProjectById(projectId: string): StoredProject | null {
   return getProjects().find((project) => project.id === projectId) ?? null;
 }
 
+/** Match the browser-only card that was opened, even if a new sample uses
+ * the same slug. A direct link can have a draft without ever having a card. */
+export function localProjectRemovalCheck(projectId: string): (() => boolean) | null {
+  const storage = getStorage();
+  if (!storage) return null;
+  const read = () => {
+    try {
+      const projects = safeParse<StoredProject[] | null>(storage.getItem(PROJECTS_KEY), null);
+      return Array.isArray(projects) ? projects : null;
+    } catch {
+      // Losing storage access tells us nothing about whether a card was deleted.
+      return null;
+    }
+  };
+  const original = read()?.find(project => project.id === projectId);
+  if (!original || original.convexProjectId) return null;
+  return () => {
+    const current = read();
+    return current !== null && !current.some(project =>
+      project.id === projectId && !project.convexProjectId && project.createdAt === original.createdAt);
+  };
+}
+
 export function uniqueProjectSlug(name: string, extraTaken?: Iterable<string>): string {
   const base = slugify(name) || "project";
   const existing = new Set(getProjects().map((project) => project.id));

@@ -172,7 +172,7 @@ test("only the owner can delete a project, its editor pages, frames and exclusiv
 async function bundle() {
   const mocks: Record<string, string> = {
     "next/link": "export default 'a'",
-    "next/navigation": "export const useRouter = () => ({}), useSearchParams = () => new URLSearchParams(location.search)",
+    "next/navigation": "export const useRouter = () => ({push() {}}), useSearchParams = () => new URLSearchParams(location.search)",
     "@/components/new-project-modal": "export const useNewProjectModal = () => ({})",
     "./ProjectPlay": "export const ProjectPlay = () => null",
     "@/convex/_generated/api": `export const api = { users: { current: 'user' }, canvasPresence: {},
@@ -191,7 +191,7 @@ async function bundle() {
         return { deleted: true };
       };
       export const useMutation = name => name === "delete" ? remove : noop;`,
-    "@convex-dev/auth/react": "export const useAuthToken = () => 'fixture', useConvexAuth = () => ({})",
+    "@convex-dev/auth/react": "export const useAuthToken = () => window.account ? 'fixture' : null, useConvexAuth = () => ({})",
     "convex/browser": "export class ConvexHttpClient {}",
     "./Workshop": `
       import { useEffect } from "react";
@@ -228,9 +228,14 @@ async function bundle() {
       window.canvasDoc = {state: {...createEmptyCanvas(), items: [createCodeItem({id:"item", x:0, y:0})]},
         revision: 1, updatedAt: 1, lastSavedAt: 1};
       function Canvas() {
-        return useCanvas().savedCanvasLoaded ? <p>{window.projects.length ? "Canvas loaded" : "Lookup empty"}</p> : null;
+        const { savedCanvasLoaded, dispatch } = useCanvas();
+        if (!savedCanvasLoaded) return null;
+        return guest ? <button onClick={() => dispatch({
+          type: "ADD_ITEM", item: createCodeItem({ id: "private-change", x: 0, y: 0 }),
+        })}>Edit sample</button> : <p>{window.projects.length ? "Canvas loaded" : "Lookup empty"}</p>;
       }
-      window.account = "owner";
+      const guest = location.search === "?guest";
+      window.account = guest ? null : "owner";
       window.removed = [];
       window.projects = location.search === "?missing" ? [] : [{_id:"cloud", slug:"studio", ownerId:"owner", name:"Tea", preview:{rects:[]}}];
       const root = createRoot(document.querySelector("#app"));
@@ -238,7 +243,7 @@ async function bundle() {
       window.show = patch => {
         Object.assign(window, patch);
         root.render(location.pathname === "/home" ? <HomeClient /> : location.pathname === "/canvas"
-          ? <CanvasProvider projectId="studio"><Canvas /></CanvasProvider> : <Owner query={location.search.slice(1)} />);
+          ? <CanvasProvider projectId={guest ? "starter-canvas" : "studio"}><Canvas /></CanvasProvider> : <Owner query={location.search.slice(1)} />);
       };
       window.show({});
     `, resolveDir: process.cwd(), loader: "tsx" },
@@ -410,6 +415,37 @@ test("Home deletes the confirmed project and only that project", async suite => 
       await home.goto(origin + "/canvas" + (lookup === "missing" ? "?missing" : ""));
       await home.getByText(lookup === "missing" ? "Lookup empty" : "Canvas loaded").waitFor();
       assert.deepEqual(await home.evaluate(() => JSON.parse(localStorage.getItem("studio-os:projects")!)), card);
+    });
+  }
+  for (const order of ["close first", "reopen first", "direct link without a card"]) {
+    await suite.test(`old local tabs respect deleting and recreating the sample (${order})`, async t => {
+      const { home, confirm, dialog } = await open();
+      t.after(() => home.context().close());
+      await home.goto(origin + "/home?guest");
+      const start = () => home.getByRole("button", { name: "Open starter canvas", exact: true }).click();
+      const direct = order === "direct link without a card";
+      if (!direct) await start();
+      const canvas = await home.context().newPage();
+      await canvas.goto(origin + "/canvas?guest");
+      await canvas.getByRole("button", { name: "Edit sample" }).click();
+      const body = "studio-os:canvas-v3:starter-canvas";
+      await canvas.waitForFunction(body => localStorage.getItem(body)?.includes("private-change"), body);
+      await home.bringToFront();
+      if (!direct) {
+        await home.getByRole("button", { name: "Delete Starter Canvas" }).click();
+        await confirm();
+        await dialog.waitFor({ state: "hidden" });
+        assert.equal(await home.evaluate(key => localStorage.getItem(key), body), null);
+      }
+      if (order === "reopen first") {
+        await start();
+        await canvas.getByRole("heading", { name: "This project was deleted" }).waitFor();
+      }
+      await canvas.evaluate("window.unmount()");
+      if (order !== "reopen first") await start();
+      const reopened = await home.evaluate(key => localStorage.getItem(key), body);
+      assert(reopened);
+      assert.equal(reopened.includes("private-change"), direct, "Only the never-deleted direct link keeps the edit");
     });
   }
   await suite.test("deleting also clears the signed-in owner's open and closed editor backups", async t => {

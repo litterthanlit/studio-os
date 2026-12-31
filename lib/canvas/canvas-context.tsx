@@ -29,6 +29,7 @@ import { useMutation, useQueries, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { projectRemoved, watchProjectRemoval } from "@/lib/project-deletion";
+import { localProjectRemovalCheck, subscribeToProjects } from "@/lib/project-store";
 import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
 import {
   canvasReducer,
@@ -643,10 +644,21 @@ export function CanvasProvider({
     }
     return watchProjectRemoval(binding.ownerId, binding.projectId, () => setRemoved(binding));
   }, [convexProjectId, ownerId, projectId]);
+  const localRemoval = useRef<(() => boolean) | null>(null);
+  const [localRemoved, setLocalRemoved] = useState(false);
+  useEffect(() => {
+    const check = opened.current ? null : localProjectRemovalCheck(projectId);
+    localRemoval.current = check;
+    if (check) return subscribeToProjects(() => {
+      if (check()) setLocalRemoved(true);
+    });
+  }, [convexProjectId, projectId]);
   // pagehide and unmount can run before the storage event is delivered.
   const wasDeleted = useCallback(() => {
     const binding = opened.current;
-    return binding?.slug === projectId && projectRemoved(binding.ownerId, binding.projectId);
+    return binding?.slug === projectId
+      ? projectRemoved(binding.ownerId, binding.projectId)
+      : localRemoval.current?.() ?? false;
   }, [projectId]);
   const localOnly = !convexSyncEnabled || !convexProjectId;
   const [askingAgain, setAskingAgain] = useState(false);
@@ -2140,8 +2152,9 @@ export function CanvasProvider({
     [agentPresence, canvasState, dispatchGuarded, flushLocalDraft, initialReconcileDone, isHydrated, queueEmbedPick, reducerState, savedCanvasLoaded, savedCanvasWait],
   );
 
-  if (removed?.slug === projectId && (!ownerId || ownerId === removed.ownerId) &&
-      (!convexProjectId || convexProjectId === removed.projectId)) {
+  const cloudRemoved = removed?.slug === projectId && (!ownerId || ownerId === removed.ownerId) &&
+    (!convexProjectId || convexProjectId === removed.projectId);
+  if (cloudRemoved || (localRemoved && !convexProjectId)) {
     return <main role="alert">
       <h1>This project was deleted</h1>
       <a href="/home">View my projects</a>

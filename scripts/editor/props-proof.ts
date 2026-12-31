@@ -1,13 +1,16 @@
 /** Which components a file has and which values each one asks for, read without running it. */
 import assert from "node:assert/strict";
 import { tailwindRule } from "../../lib/editor/source/next-tailwind";
-import { componentsIn } from "../../lib/editor/source/exports";
+import { componentsIn, passedOn } from "../../lib/editor/source/exports";
 import { inspectComponents, propsIn } from "../../lib/editor/source/props";
 import { hostedRequest } from "../../lib/editor/cloud/session";
 
 assert.deepEqual(componentsIn("function Card() {}\nconst helper = 1;\nexport { Card };"), ["Card"]);
 assert.deepEqual(componentsIn("const Card = () => null, x = 1;\nexport {\n  Card as Panel,\n  Card as default,\n};"), ["default", "Panel"]);
 assert.deepEqual(componentsIn("export let Card = memo(Inner);\nexport const FAQ = () => null;\nexport const API_URL = '';"), ["Card", "FAQ"]);
+assert.deepEqual(passedOn("export { default } from '../ui/Home';"), { name: "default", from: "../ui/Home" });
+assert.deepEqual(passedOn("export { Home as default, metadata } from '../ui/Home';"), { name: "Home", from: "../ui/Home" });
+assert.equal(passedOn("export { default as Home } from '../ui/Home';"), undefined);
 assert.deepEqual(componentsIn("export { Card } from './Card';\nexport { Missing };\nexport type { Props };"), []);
 
 const brief = (code: string, name: string, file = "Card.tsx") => propsIn(code, file)(name).map(({ name, kind, required, choices }) => [name, kind, required, ...(choices ? [choices] : [])]);

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { newDoc, type Part } from "../../editor/document";
-import { componentsIn } from "../../editor/source/exports";
+import { componentsIn, passedOn } from "../../editor/source/exports";
 import { issues } from "../../editor/source/issues";
 import { readFile as readParts } from "../../editor/source/read";
 import { writePage, type PageParts } from "../../editor/lock";
@@ -134,7 +134,9 @@ export async function buildHostedComponent(
       || !/\.[jt]sx$/.test(file) || !Object.hasOwn(input.files, path) || wanted.example !== undefined)
     throw new CloudError("Choose an exported JSX or TSX component from this app.", 422);
 
-  const names = componentsIn(Buffer.from(input.files[path]).toString("utf8"));
+  const source = Buffer.from(input.files[path]).toString("utf8");
+  const names = componentsIn(source);
+  if (passedOn(source)) names.unshift("default");
   const name = wanted.name ?? (names.includes("default") ? "default" : names.length === 1 ? names[0] : undefined);
   if (!name || !names.includes(name)) throw new CloudError("Choose which component to open in this file.", 422);
   const props = Object.keys(wanted.props ?? {}).length ? wanted.props : undefined;

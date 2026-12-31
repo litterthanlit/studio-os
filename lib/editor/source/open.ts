@@ -12,7 +12,7 @@ import { inspectComponents } from "./props";
 import { readFile, type ReadPart } from "./read";
 import { hashOf } from "./write";
 import { writePage, type PageParts } from "../lock";
-import { componentsIn } from "./exports";
+import { componentsIn, passedOn } from "./exports";
 export { componentsIn } from "./exports";
 
 export type Opening = {
@@ -39,7 +39,7 @@ export type Opened = { doc: EditorDoc; html: string };
 /** What a build gives back before its page is written. Whoever shows the page writes it. */
 export type OpenedParts = { doc: EditorDoc; page: PageParts };
 
-type Plugin = { name: string; enforce?: "pre"; resolveId?(id: string): string | undefined; load?(id: string): string | undefined; transform?(code: string, id: string): { code: string; map: null } | undefined };
+type Plugin = { name: string; enforce?: "pre"; resolveId?(id: string): string | undefined; load?(id: string): string | undefined; transform?(this: { resolve(from: string, by: string): Promise<{ id: string } | null> }, code: string, id: string): Promise<{ code: string; map: null } | undefined> };
 type Config = Record<string, unknown> & { plugins?: unknown[] };
 type Output = { type: "chunk" | "asset"; fileName: string; code?: string; source?: string | Uint8Array; isEntry?: boolean };
 type Vite = { rolldownVersion?: string; build(config: object): Promise<unknown>; loadConfigFromFile(env: object, file: undefined, root: string): Promise<{ config: Config } | null> };
@@ -101,6 +101,8 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   const folder = realpathSync(at);
   if (ownFile(folder, join(folder, file)) !== file || !/\.[jt]sx$/.test(file) || !existsSync(join(folder, file))) throw new Error(`${file} isn't a component in this app.`);
   const entry = name ?? exportOf(readFileSync(join(folder, file), "utf8"), file);
+  const passed = next && entry === "default" ? passedOn(readFileSync(join(folder, file), "utf8")) : undefined;
+  let held: ComponentIssue | undefined;
   if (next) {
     const { issue } = inspectComponents(readFileSync(join(folder, file), "utf8"), file)(entry);
     if (issue) throw new ComponentIssue(issue);
@@ -118,9 +120,14 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   const mark: Plugin = {
     name: "studio-parts",
     enforce: "pre",
-    transform(code, id) {
+    async transform(code, id) {
       const [path, query] = id.split("?");
       const own = query ? undefined : ownFile(folder, path);
+      const to = own === file && passed ? (await this.resolve(passed.from, id))?.id.split("?")[0] : undefined;
+      if (to && existsSync(to)) {
+        const { issue } = inspectComponents(readFileSync(to, "utf8"), to)(passed!.name);
+        if (issue) throw (held = new ComponentIssue(issue));
+      }
       if (!own || !existsSync(path)) return;
       const disk = readFileSync(path);
       // Something changed this file before Studio saw it, so a place in it is not a place in the code.
@@ -173,15 +180,15 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
       write: false, target: "es2022", modulePreload: false, cssCodeSplit: false, cssMinify: false, assetsInlineLimit: 100_000_000, reportCompressedSize: false,
       rollupOptions: { input: { [START]: START }, output: { format: "es", ...(vite.rolldownVersion ? { codeSplitting: false } : { inlineDynamicImports: true }) } },
     },
-  }).catch(error => { throw adapter?.failure() ?? error; });
+  }).catch(error => { throw held ?? adapter?.failure() ?? error; });
   const output = [built].flat().flatMap((b) => (b as { output: Output[] }).output);
   const script = output.filter((o) => o.type === "chunk").map((o) => o.code).join("\n");
   const styles = output.filter((o) => o.type === "asset" && o.fileName.endsWith(".css")).map((o) => (typeof o.source === "string" ? o.source : Buffer.from(o.source!).toString("utf8"))).join("\n");
 
   // What the build left out isn't on screen and can't be taken hold of.
   const used = [...parts.values()].filter((p) => script.includes(p.id));
-  if (next && !used.some(p => p.file === file)) throw new ComponentIssue("empty");
-  const usedFiles = new Set(used.map((p) => p.file));
+  if (next && !used.some(p => passed ? !adapter?.around.layouts.includes(join(folder, p.file)) : p.file === file)) throw new ComponentIssue("empty");
+  const usedFiles = new Set([file, ...used.map((p) => p.file)]);
   // A Next layout can mix prefixed utilities, global rules and modules.
   // Keep the edit local to this component (or its CSS module). Generating
   // a utility outside Tailwind's content globs would silently lose the edit.

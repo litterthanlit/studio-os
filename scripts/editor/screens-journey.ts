@@ -214,7 +214,13 @@ export async function screensJourney(page: Page, base: string, projectId: string
 
     // By finger, a swipe moves the page and a tap chooses, both while editing and while using the app.
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForTimeout(600);
+    await page.locator("main.mobile").waitFor();
+    // A slow machine is still moving the page into place.
+    await page.waitForFunction(() => new Promise(done => {
+      const at = () => document.querySelector(".object")!.getBoundingClientRect().top;
+      const before = at();
+      setTimeout(() => done(at() === before && !document.querySelector(".code-starting")), 500);
+    }));
     const fingers = await page.context().newCDPSession(page);
     const touch = (type: string, touchPoints: { x: number; y: number }[]) => fingers.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints });
     const top = async () => (await page.locator(".object").boundingBox())!.y;

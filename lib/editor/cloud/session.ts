@@ -15,7 +15,7 @@ import { pageFor } from "./pages";
 import { targets } from "./search";
 import { packedPage } from "./store";
 import { DesignError, designRequest, designSession, pageRequest, propValues, refreshed, type DesignRecord, type DesignRequest, type DrawnPlace } from "../session";
-import { componentsIn } from "../source/exports";
+import { componentsIn, passedOn } from "../source/exports";
 import { inspectComponents, type Prop } from "../source/props";
 import { issues } from "../source/issues";
 import { placesIn, readable, type Sources } from "../source/places";
@@ -129,7 +129,9 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
     if ((exact && file !== exact.file) || !validFile(file) ||
         /(?:^|\/)(?:dist|coverage|public|out|build)\/|\.(?:stories|test|spec)\./.test(file)) continue;
     const source = Buffer.from(bytes).toString();
-    for (const name of componentsIn(source)) {
+    const names = componentsIn(source);
+    if (routes.has(file) && passedOn(source)) names.unshift("default");
+    for (const name of names) {
       if ((exact && name !== exact.name) || !entry.safeParse({ file, name }).success) continue;
       const label = name === "default" ? defaultLabel(source) : undefined;
       if (!targets({ file, name, label }, words)) continue;

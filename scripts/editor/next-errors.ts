@@ -49,6 +49,17 @@ export async function refusals(browser: Browser, checkout: Checkout) {
   const build = (file: string) => testBuild({ files, rootPath: root, repo, commit, wanted: { file } }, folders, forbidden);
   await assert.rejects(build("src/Indirect.tsx"), { status: 422, message: issues.server });
 
+  // A page file can only pass on a component from elsewhere. It opens as that page, unless what it passes on needs a server.
+  add("src/screens/Visit.tsx", 'export function Visit() { return <h2 className="visit">Come over</h2> }');
+  add("src/app/visit/page.tsx", 'export { Visit as default } from "@/screens/Visit";');
+  add("src/screens/Late.tsx", "export default async function Late() { return <p>Late</p> }");
+  add("src/app/late/page.tsx", 'export { default } from "@/screens/Late";');
+  const passing = await hostedSession(services, { action: "catalog", projectId, words: "", route: "/visit" }) as Catalog;
+  assert.equal(passing.candidates.find(c => c.route === "/visit")?.file, "src/app/visit/page.tsx");
+  const visit = await build("src/app/visit/page.tsx");
+  assert(Object.values(visit.doc.parts).some(p => p.file === "src/screens/Visit.tsx" && p.tag === "h2"));
+  await assert.rejects(build("src/app/late/page.tsx"), { status: 422, message: issues.async });
+
   files["packages/content/face.woff2"] = readFileSync("prototypes/matter-editor/geist.woff2");
   files["packages/content/index.js"] = Buffer.from([
     'import localFont from "next/font/local";',

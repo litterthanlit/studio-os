@@ -12,3 +12,11 @@ export function componentsIn(source: string): string[] {
   const drawn = [...names].filter((name) => name !== "default" && !/^[A-Z\d]+_[A-Z\d_]*$/.test(name));
   return names.has("default") ? ["default", ...drawn] : drawn;
 }
+
+/** `export { default } from "../ui/Home"`. A page file that only passes on another file's component is still the page. */
+export function passedOn(source: string): { name: string; from: string } | undefined {
+  for (const [, list, from] of source.matchAll(/^export\s*\{([^}]*)\}\s*from\s*["']([^"']+)["']/gm)) {
+    const found = /(?:^|,)\s*(?:(\w+)\s+as\s+)?default\s*(?=,|$)/.exec(list);
+    if (found) return { name: found[1] ?? "default", from };
+  }
+}

@@ -384,5 +384,35 @@ export async function screensJourney(page: Page, base: string, projectId: string
     assert.equal(built.length, before + 1);
     assert.equal(await page.getByRole("button", { name: "Build it again" }).count(), 0);
     console.log("ok  a page that stopped says so and is built again when Studio can show it");
+
+    // The same repair on newer code asks first. Opening saved work never runs code nobody has seen.
+    writeFileSync(home, "export default function Home() { if (Date.now()) throw Error('No key'); return <h1>Never</h1>; }");
+    await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/", fresh: "1" }));
+    await consent.click();
+    await page.getByRole("button", { name: "Build it again" }).waitFor();
+    const saved = page.url(), newer = "c".repeat(40);
+    writeFileSync(home, good);
+    tip = newer;
+    await db.mutation(api.projects.upsertBySlug, { slug: "tea-shop", name: "Flora Tea", linkedRepo: {
+      source: "github", fullName: "flora/tea-shop", githubRepoId: 20, installationId: 17, defaultBranch: "main", lastSyncedRef: newer, rootPath: "",
+    } });
+    await page.evaluate(() => localStorage.removeItem("studio:stopped"));
+    const ran = built.length;
+    await page.goto(saved);
+    const review = page.getByRole("dialog", { name: "Review the newer code" });
+    await review.getByText(newer.slice(0, 8)).waitFor();
+    await page.waitForTimeout(1500);
+    assert.equal(built.length, ran, "Nothing runs until the owner has seen the newer code");
+    await shot("page-stopped-newer");
+    await review.getByRole("button", { name: "Keep editing" }).click();
+    await page.getByRole("button", { name: "Build it again" }).waitFor();
+    assert.equal(await page.getByRole("dialog").count(), 0, "Saying no isn’t followed by another question");
+    await shot("page-stopped-declined");
+    assert.equal(built.length, ran, "Saying no runs nothing");
+    await page.goto(saved);
+    await review.getByRole("button", { name: "Run & share newer code" }).click();
+    await heading.waitFor();
+    assert.equal(built.length, ran + 1);
+    console.log("ok  repairing a stopped page on newer code asks first");
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }

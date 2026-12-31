@@ -568,7 +568,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       if (mend && message.message && message.message !== SILENT && performance.now() - born.current < 15_000)
         blankTimer.current = setTimeout(() => {
           if (gone.current || opening.current || drawnTall.current > NOTICE) return;
-          if (mend()) reopen();
+          if (mend()) reopen(undefined, true);
           else setBlank(true);
         }, 1000);
     }
@@ -978,9 +978,14 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       setBusy("");
     }
   };
-  const reopen = async (without) => {
+  /** Studio's own repair of a stopped page asks nothing more when it doesn't work out. The page then offers another try. */
+  const reopen = async (without, repair) => {
     try { note((await again(undefined, without))?.note ?? "Opened the code as it is now"); }
-    catch (error) { setTrouble(error.conflict ?? error.message); open("reopen"); }
+    catch (error) {
+      if (repair && !error.conflict) return setBlank(true);
+      setTrouble(error.conflict ?? error.message);
+      open("reopen");
+    }
   };
   /** Someone else opened this design on newer code. Only the page is missing, so the document stays as it is here. */
   const follow = async () => {

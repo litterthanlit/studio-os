@@ -15,8 +15,9 @@ function check(projectId: string, key: string, token: string) {
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
       body: JSON.stringify({ projectId, action: "check", taskId: crypto.randomUUID() }),
     });
-    if (!response.ok) throw new Error("Unavailable");
+    // Read every answer. The browser holds the connection open for one that is left unread.
     const result: { playable: boolean; reason?: string } = await response.json();
+    if (!response.ok) throw new Error("Unavailable");
     if (!result.playable) return result.reason;
     sessionStorage.setItem(key, "1");
   });

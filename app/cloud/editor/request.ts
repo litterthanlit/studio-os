@@ -1,4 +1,6 @@
-export const signIn = "Sign in again to continue.";
+import { ownerMessage, ownerResult, signIn } from "@/lib/editor/cloud/owner-errors";
+
+export { signIn };
 
 export class OwnerRequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -23,9 +25,9 @@ export async function ownerRequest(body: object, token: string | null | undefine
     if (response.status === 401) throw new OwnerRequestError(401, signIn);
     const data = await response.json().catch(() => null);
     request.throwIfAborted();
-    if (!response.ok || !data)
-      throw new OwnerRequestError(response.status, data?.error ?? "Studio couldn’t reach the workspace. Try again.");
-    return data;
+    if (!response.ok || !data || typeof data !== "object" || Array.isArray(data))
+      throw new OwnerRequestError(response.status, ownerMessage(data?.error, response.status, action));
+    return ownerResult(action, data);
   } catch (error) {
     if (signal?.aborted) throw signal.reason;
     if (controller.signal.aborted) throw new Error("Studio took too long to respond. Try again.");

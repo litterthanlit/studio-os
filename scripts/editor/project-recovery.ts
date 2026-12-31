@@ -14,7 +14,7 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
   const frame = page.locator(".object iframe");
   const title = page.frameLocator(".object iframe").locator("h1");
   const size = page.getByLabel("Type size value", { exact: true });
-  const reconnect = "Reconnect this repository.";
+  const reconnect = "Studio can’t access this project on GitHub. Reconnect GitHub in Settings, then open the project again.";
   const login = page.getByRole("link", { name: "Sign in", exact: true });
 
   async function oneFailure(message: string) {
@@ -108,7 +108,7 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
       let offline = true, recentFailed = true;
       await intercept(async route => {
         const { action } = route.request().postDataJSON();
-        if (offline && action === "catalog") return refused(route, 403, reconnect);
+        if (offline && action === "catalog") return refused(route, 403, "Reconnect this repository.");
         if (recentFailed && action === "recent") return refused(route, 503, "Connection lost.");
         await route.fallback();
       }, async () => {
@@ -139,7 +139,7 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
       const mounted = await sameFrame();
       await edit(32);
       await intercept(async route => {
-        if (route.request().postDataJSON().action === "keep") return refused(route, 403, reconnect);
+        if (route.request().postDataJSON().action === "keep") return refused(route, 403, "Reconnect this repository.");
         await route.fallback();
       }, async () => {
         await page.getByRole("button", { name: "Keep", exact: true }).click();

@@ -132,8 +132,8 @@ async function journey(browser: Browser) {
       form.requestSubmit();
       form.requestSubmit();
     });
-    for (const failure of ["Install failed", "sandbox timed out"]) {
-      await page.getByText(failure, { exact: false }).waitFor();
+    for (const failure of [/couldn’t prepare this app.*Try again/i, /too long to open the preview.*Try again/i]) {
+      await page.getByText(failure).waitFor();
       assert.equal(await caption.inputValue(), "Private fixture value");
       assert.equal(await store.latest(), undefined, "A failed build wrote a design");
       await button("Try again").click();
@@ -323,7 +323,7 @@ async function journey(browser: Browser) {
     moveDuringBuild = true;
     await button("Keep").click();
     await button("Retry Keep").waitFor({ timeout: 100_000 });
-    await page.getByText(/branch moved/).waitFor();
+    await page.getByText(/GitHub has changed.*Re-sync/i).waitFor();
     await expectSize(title, 39);
     moveDuringBuild = false;
     files[file] = Buffer.from(source.replace("Original copy", "New copy"));

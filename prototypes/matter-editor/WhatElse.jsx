@@ -261,7 +261,7 @@ export async function checkPlaces({ host, doc, title, change, unresolved, before
     for (const row of open) {
       const it = made[entries.findIndex((e) => keyOf(e) === keyOf(row.place.draw))];
       if (it?.ok) row.after = it.html;
-      else Object.assign(row, { state: "differs", words: "It worked before this change. " + (it?.why ?? "") });
+      else Object.assign(row, { state: "unchecked", words: it?.why || "Studio couldn’t compare this screen. Reopen the design and try Keep again." });
     }
   }
   for (const row of rows) {

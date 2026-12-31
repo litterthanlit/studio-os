@@ -6,7 +6,7 @@ import { screenRoute } from "@/lib/cloud/canvas";
 import { pageFor } from "@/lib/editor/cloud/pages";
 
 const editor = "/cloud/editor";
-const selector = "a[data-testid='edit-selected-screen']";
+const selector = "a[data-screen-editor]";
 
 /** Keep the canvas mounted and its shortcuts out of reach. The editor needs
  * a separate document for its stricter frame-src policy. Only its query goes

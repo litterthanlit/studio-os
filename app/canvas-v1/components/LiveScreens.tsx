@@ -41,6 +41,7 @@ type Bridge = {
   start: (launch: Launch) => void;
   focus: () => void;
   /** The address of a screen in the component editor. Unset when this Studio can't build components. */
+  choosePage?: string;
   editPath?: (route: string, itemId: string, designId?: string) => string;
   leave: () => void;
   /** Pages with work saved in the editor, by path. */
@@ -250,6 +251,7 @@ function BridgeProvider({ id, canvas, name, token, version, children }: { id: st
         focus,
         saved,
         page,
+        choosePage: canvas ? editorPath(id, { canvas }) : undefined,
         editPath: canvas ? (route, item, designId) => editorPath(id, { route, canvas, item, ...(designId ? { designId } : {}) }) : undefined,
         leave() { flushLocalDraft?.(); },
         start(request) {
@@ -290,6 +292,9 @@ export function LiveCanvasStart({ children, localHint }: { children: ReactNode; 
       {live.checking ? <p role="status" className="text-[13px] text-text-muted">Checking for a saved preview…</p> : <>
         <div className="w-44"><ProjectWave identity={live.name} /></div>
         <h2 className="max-w-full truncate text-[20px] font-medium text-text-primary">{live.name}</h2>
+        {live.choosePage && <a data-screen-editor href={live.choosePage} onClick={live.leave} className={startButton}>
+          <Pencil size={14} aria-hidden />Choose a page to edit
+        </a>}
         {live.blocked && !resume ? <div className="flex max-w-[320px] flex-col items-center gap-2 text-[13px] leading-relaxed text-text-secondary" data-testid="play-blocked">
           <p className="font-medium text-text-primary">{playBlocked}</p>
           <PlayBlocked projectId={live.projectId} reason={live.blocked} button={startButton} />
@@ -382,7 +387,7 @@ export function EditScreen({ item, className, ref }: { item: CanvasItem; classNa
   // whether /orders/new has a page of its own or is drawn by a saved /orders/[id], so the editor looks for that one.
   const designId = live.saved.find((it) => it.route === route)?.designId;
   // Load the editor as a document so its frame-src policy is in effect.
-  return <a ref={ref} href={live.editPath(route, item.id, designId)} data-testid="edit-selected-screen" aria-label={(edited ? "Continue editing " : "Edit ") + route}
+  return <a ref={ref} data-screen-editor href={live.editPath(route, item.id, designId)} data-testid="edit-selected-screen" aria-label={(edited ? "Continue editing " : "Edit ") + route}
     onClick={event => {
       if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
       live.leave();

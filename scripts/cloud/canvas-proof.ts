@@ -140,7 +140,7 @@ async function proof() {
       CloudPage({searchParams: Promise.resolve(Object.fromEntries(params))}).then(node=>root.render(node),e=>root.render(e.message));
     else if (location.pathname==="/home")
       root.render(["one","two"].map(id=><ProjectPlay key={id} projectId={id} name={id} version="abc"/>));
-    else root.render(<LiveScreens projectId="brand"><div id="canvas">Saved canvas
+    else root.render(<LiveScreens projectId="brand" editorEnabled={params.has("editor")}><div id="canvas">Saved canvas
     <input aria-label="Local edit"/><LiveCanvasStart>Local start</LiveCanvasStart><ScreenMenu/><RedesignScreen route="/work/shop"/><LiveScreenRow/></div></LiveScreens>);`,
     },
     define: { "process.env.NODE_ENV": '"production"', "process.env.STUDIO_CLOUD_ENABLED": "window.cloudEnabled",
@@ -426,6 +426,13 @@ async function proof() {
     const artwork = calls.filter((b) => b.action === "open").at(-1)?.route;
     assert.equal(artwork, "/_studio/static/art/Poster v2.html");
     assert.equal(cloudRouteSchema.safeParse(artwork).success, true);
+    landing = "first";
+    await page.goto(origin + "&editor");
+    await page.getByRole("button", { name: "Open live preview" }).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Choose a page to edit" }).count(), 1,
+      "A connected app without screenshots must still have a way to edit");
+    assert.equal(await page.getByRole("link", { name: "Choose a page to edit" }).getAttribute("href"),
+      "/cloud/editor?projectId=project&canvas=brand");
     for (const mode of ["first", "resume"] as const) {
       landing = mode;
       const before: number = calls.length;

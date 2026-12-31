@@ -179,6 +179,7 @@ test("Home deletes the confirmed project and only that project", async suite => 
     t.after(() => home.context().close());
     await home.evaluate(() => localStorage.setItem("studio-os:canvas-v3:cloud", "keep"));
     await ask();
+    assert.match(await dialog.innerText(), /in the background/i, "Large project files can outlast the first batch");
     await home.evaluate("window.fail = true");
     await confirm();
     const error = dialog.getByRole("alert");

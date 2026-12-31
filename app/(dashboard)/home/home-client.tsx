@@ -963,7 +963,7 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
             <DialogTitle>Delete project?</DialogTitle>
             <DialogDescription>
               {projectPendingDelete?.convexProjectId
-                ? `This permanently deletes “${projectPendingDelete.name}”, its canvas, files, previews, saved designs and unsaved edits in other tabs. Studio revokes project access for connected agents. Your GitHub repository stays unchanged. You can’t undo this.`
+                ? `You and connected agents will lose access to “${projectPendingDelete.name}” immediately, including unsaved edits in other tabs. Studio deletes its canvas, designs, previews and files in the background. Your GitHub repository stays unchanged. You can’t undo this.`
                 : `This permanently deletes “${projectPendingDelete?.name ?? "this project"}” and its data from this browser. You can’t undo this.`}
             </DialogDescription>
           </DialogHeader>

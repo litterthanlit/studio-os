@@ -540,10 +540,9 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
     setDeleteError(null);
     let removed = Boolean(projectPendingDelete.cloudRemoved);
     try {
-      if (projectPendingDelete.convexProjectId) {
+      if (projectPendingDelete.convexProjectId && convexReady && signedIn) {
         const { ownerId, convexProjectId, id } = projectPendingDelete;
-        const ownsProject = convexReady && signedIn &&
-          projects.some(p => p.ownerId === ownerId && p.convexProjectId === convexProjectId);
+        const ownsProject = projects.some(p => p.ownerId === ownerId && p.convexProjectId === convexProjectId);
         if (!ownerId || (!removed && !ownsProject)) {
           setDeleteError("Sign in with the account that owns this project and try again.");
           return;
@@ -562,6 +561,9 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
           cleared = deleteProject(convexProjectId, { cloudSlug: id });
         }
         if (!cleared) throw new Error();
+      } else if (projectPendingDelete.convexProjectId) {
+        setDeleteError("Sign in with the account that owns this project and try again.");
+        return;
       } else if (loading || signedIn || !deleteProject(projectPendingDelete.id, "local")) {
         setDeleteError("Studio couldn’t remove the browser copy. Reload your projects and try again.");
         return;

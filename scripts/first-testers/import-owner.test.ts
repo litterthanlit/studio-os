@@ -107,16 +107,26 @@ async function modal(local = false) {
       import {flushSync} from "react-dom";
       import {NewProjectModalProvider, useNewProjectModal} from "./components/new-project-modal";
       import {decodeStoredCanvasState} from "./lib/canvas/canvas-state-codec";
+      import {getProjects} from "./lib/project-store";
       const root = createRoot(document.querySelector("main"));
       window.writes = []; window.opened = []; window.analyzed = [];
       window.blankWrites = []; window.saved = 0;
       window.deleted = []; window.posts = 0;
+      window.openChecks = 0; window.cards = getProjects;
       window.pause = "";
       window.calls = name => window.writes.filter(write => write.name === name).length;
       window.addEventListener("projects-updated", () => window.saved++);
       window.db = {
         query(name, args) {
           if (name === "projects:loadCanvas") return Promise.resolve(null);
+          if (name === "projects:getBySlug") {
+            window.openChecks++;
+            const row = { slug:args.slug, _id:"project-a", ownerId:window.user._id, name:"Renamed project", brief:"Updated brief" };
+            if (window.check === "deleted") return Promise.resolve(null);
+            if (window.check === "replaced") return Promise.resolve({...row, _id:"project-b"});
+            if (window.check === "wait") return new Promise(resolve => { window.completeOpen = () => resolve(row); });
+            return Promise.resolve(row);
+          }
           if (name !== "projects:findByLinkedRepo") throw Error("Unexpected query");
           window.lookupOwner = args.expectedOwnerId;
           return new Promise(resolve => { window.completeLookup = resolve });
@@ -433,6 +443,68 @@ async function blank() {
   await page.waitForFunction("!!window.completeStore");
   return { page, button };
 }
+
+test("A delayed Open checks the original project ID before changing cards or navigating", async suite => {
+  for (const kind of ["blank", "import"]) {
+    async function ready() {
+      const { page, button } = kind === "blank" ? await blank() : await open("saving");
+      if (kind === "blank") {
+        await page.evaluate('window.completeStore("A")');
+        await page.waitForFunction("!!window.completeBlank");
+      } else {
+        await page.evaluate('window.pause = "projects:upsertBySlug"');
+        await button("Continue").click();
+        await page.waitForFunction("!!window.release");
+      }
+      await page.clock.fastForward(65_000);
+      await page.evaluate(kind === "blank" ? "window.completeBlank()" : "window.release()");
+      const show = button(kind === "blank" ? "Open project" : "Open the canvas");
+      await show.waitFor();
+      return { page, button, show };
+    }
+
+    for (const change of ["deleted", "replaced"]) await suite.test(kind + " project " + change, async t => {
+      const { page, show } = await ready();
+      t.after(() => page.close());
+      const before = await page.evaluate(() => JSON.stringify(localStorage));
+      await page.evaluate(mode => { Object.assign(window, { check: mode }); }, change);
+      await show.click();
+      await page.clock.runFor(250);
+      assert.deepEqual(await page.evaluate("window.opened"), []);
+      assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), before);
+      assert.match(await page.locator("body").innerText(), /project is no longer available.*exit/i);
+      assert.equal(await page.evaluate('window.calls("projects:upsertBySlug")'), 1);
+    });
+
+    for (const leave of ["Exit", "switch", "timeout"]) await suite.test(kind + " open check after " + leave, async t => {
+      const { page, button, show } = await ready();
+      t.after(() => page.close());
+      await page.evaluate('window.check = "wait"');
+      await show.click();
+      assert.deepEqual(await page.evaluate("window.opened"), []);
+      assert(await button("Checking…").isDisabled());
+      if (leave === "Exit") await button("Exit").click();
+      else if (leave === "switch") await page.evaluate('window.show("B")');
+      else {
+        await page.clock.fastForward(21_000);
+        assert.match(await page.locator("body").innerText(), /check your connection/i);
+      }
+      await page.evaluate("window.completeOpen()");
+      await page.clock.runFor(250);
+      assert.deepEqual(await page.evaluate("window.opened"), []);
+      if (leave === "timeout") {
+        await page.evaluate('window.check = "current"');
+        await button(kind === "blank" ? "Open project" : "Try again").click();
+        await page.waitForFunction("window.opened.length === 1");
+        assert.equal(await page.evaluate("window.openChecks"), 2);
+        assert.equal(await page.evaluate('window.calls("projects:upsertBySlug")'), 1);
+        if (kind === "blank") {
+          assert.equal(await page.evaluate('window.cards().find(p => p.convexProjectId === "project-a").name'), "Renamed project");
+        }
+      }
+    });
+  }
+});
 
 test("Blank project saves have a deadline and late replies need an explicit open", async suite => {
   await suite.test("retry a delayed sign-in and ignore the cancelled check", async t => {

@@ -1,15 +1,19 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode, type Ref } from "react";
 import dynamic from "next/dynamic";
 import { useAuthToken } from "@convex-dev/auth/react";
 import { ProjectWave } from "@/components/new-project/ProjectWave";
-import { Play, GripVertical, PanelsTopLeft, Redo2, Undo2 } from "lucide-react";
+import { Play, GripVertical, PanelsTopLeft, Pencil, Redo2, Undo2 } from "lucide-react";
+import { pressEdit } from "@/app/cloud/editor/visit";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { capturablePaths, needsRouteValues } from "@/lib/repo/capture-paths";
 import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
 import { useCanvas } from "@/lib/canvas/canvas-context";
-import { liveRoute, screenLaunch, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
+import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
+import { liveRoute, screenLaunch, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
+import { editorPath } from "@/lib/editor/cloud/link";
+import { cn } from "@/lib/utils";
 import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
 
 const Editor = dynamic(() => import("@/app/cloud/Account").then((m) => m.Account));
@@ -28,11 +32,14 @@ type Bridge = {
   arrange: (action: ArrangeAction) => Promise<void>;
   start: (launch: Launch) => void;
   focus: () => void;
+  /** The address of a screen in the component editor. Unset when this Studio can't build components. */
+  editPath?: (route: string, itemId: string) => string;
+  leave: () => void;
 };
 const Context = createContext<Bridge | undefined>(undefined);
 const Setup = createContext<string | undefined>(undefined);
 
-export function LiveScreens({ projectId, children }: { projectId: string; children: ReactNode }) {
+export function LiveScreens({ projectId, editorEnabled, children }: { projectId: string; editorEnabled?: boolean; children: ReactNode }) {
   const { signedIn, projects } = useStudioProjects();
   const project = projects.find((p) => p.id === projectId || p.convexProjectId === projectId);
   const token = useAuthToken();
@@ -42,13 +49,13 @@ export function LiveScreens({ projectId, children }: { projectId: string; childr
     ? project.convexProjectId : undefined;
   // Resolving eligibility must not remount the canvas underneath a local edit.
   return (
-    <BridgeProvider key={projectId} id={id ?? ""} name={project?.name ?? ""} token={token ?? ""}>
+    <BridgeProvider key={projectId} id={id ?? ""} canvas={editorEnabled ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}>
       <Setup.Provider value={setup}>{children}</Setup.Provider>
     </BridgeProvider>
   );
 }
 
-function BridgeProvider({ id, name, token, children }: { id: string; name: string; token: string; children: ReactNode }) {
+function BridgeProvider({ id, canvas, name, token, children }: { id: string; canvas?: string; name: string; token: string; children: ReactNode }) {
   const { state, dispatch, flushLocalDraft, savedCanvasLoaded } = useCanvas();
   const [launch, setLaunch] = useState<Launch | undefined>(() => {
     if (typeof window === "undefined") return;
@@ -221,6 +228,8 @@ function BridgeProvider({ id, name, token, children }: { id: string; name: strin
         screen,
         recent,
         focus,
+        editPath: canvas ? (route, item) => editorPath(id, { route, canvas, item }) : undefined,
+        leave() { flushLocalDraft?.(); },
         start(request) {
           flushLocalDraft?.();
           setLayoutError("");
@@ -277,7 +286,8 @@ export function LiveCanvasStart({ children, localHint }: { children: ReactNode; 
 
 export function RedesignScreen({ route, legacyCapture }: { route?: string; legacyCapture?: true }) {
   const live = useContext(Context);
-  if (!live || !route) return null;
+  // Where a screen has Edit, a second way in would only ask which one to use. Live still has it.
+  if (!live || !route || live.editPath) return null;
   return (
     <button
       type="button"
@@ -292,6 +302,22 @@ export function RedesignScreen({ route, legacyCapture }: { route?: string; legac
       Redesign screen
     </button>
   );
+}
+
+/** Opens the page that draws this screen in the component editor. Shows nothing for a screen it can't open. */
+export function EditScreen({ item, className, ref }: { item: CanvasItem; className?: string; ref?: Ref<HTMLAnchorElement> }) {
+  const live = useContext(Context);
+  const route = screenRoute(item);
+  if (!live?.editPath || !route) return null;
+  // Load the editor as a document so its frame-src policy is in effect.
+  return <a ref={ref} href={live.editPath(route, item.id)} data-testid="edit-selected-screen" aria-label={"Edit " + route}
+    onClick={() => {
+      live.leave();
+      pressEdit(live.projectId, route);
+    }}
+    className={cn("editor-ink-button inline-flex h-8 items-center justify-center gap-1.5 px-3 text-[13px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent", className)}>
+    <Pencil size={14} aria-hidden /> Edit
+  </a>;
 }
 
 const entries = {

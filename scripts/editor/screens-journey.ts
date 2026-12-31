@@ -1,0 +1,207 @@
+/** Runs only in the local app smoke test. A designer clicks a screen on their
+ * canvas, edits that page and returns to it. Sign-in, the canvas, Convex and
+ * the owner controller are real. GitHub and the sandbox are a fixture. */
+import assert from "node:assert/strict";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative, resolve } from "node:path";
+import { ConvexHttpClient } from "convex/browser";
+import { NextRequest } from "next/server";
+import type { Page } from "playwright";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import { createEmptyCanvas } from "../../lib/canvas/unified-canvas-state";
+import { editorRoute } from "../../lib/editor/http";
+import { openComponent } from "../../lib/editor/source/open";
+import { buildCaptureReferences } from "../../lib/repo/setup-steps";
+import { evidence, selectInArtboard } from "./browser";
+
+const app = "scripts/editor/pages-app";
+const site = "https://flora.invalid";
+
+/** What an import saves: a picture of each page of the running app. */
+async function capture(page: Page) {
+  const pages = { "/": "page", "/pricing": "pricing/page", "/wholesale": "wholesale/page" };
+  const tab = await page.context().newPage();
+  await tab.setViewportSize({ width: 1440, height: 900 });
+  const shots = [];
+  for (const [path, file] of Object.entries(pages)) {
+    const drawn = (await import(resolve(app, "app", file + ".tsx"))).default;
+    await tab.setContent("<body style='margin:0'>" + renderToStaticMarkup(createElement(drawn)));
+    const jpeg = await tab.screenshot({ type: "jpeg", quality: 70 });
+    shots.push({ path, imageUrl: "data:image/jpeg;base64," + jpeg.toString("base64"), width: 1440, height: 900 });
+  }
+  await tab.close();
+  return buildCaptureReferences(shots, site);
+}
+
+export async function screensJourney(page: Page, base: string, projectId: string, convexUrl: string) {
+  const auth = await page.evaluate(() =>
+    Object.entries(localStorage).find(([key]) => key.startsWith("__convexAuthJWT"))?.[1]);
+  const db = new ConvexHttpClient(convexUrl, { auth });
+  const commit = "a".repeat(40);
+  const { _id, slug } = (await db.query(api.projects.listMine, {})).find(project => project._id === projectId)!;
+  const saved = await db.query(api.projects.loadCanvas, { projectId: _id });
+  const items = await capture(page);
+  await db.mutation(api.projects.saveCanvas, {
+    projectId: _id as Id<"projects">, expectedRevision: saved?.revision ?? 0, state: JSON.stringify({ ...createEmptyCanvas(), items }),
+  });
+
+  const folder = mkdtempSync(join(tmpdir(), "studio-pages-"));
+  cpSync("scripts/cloud/runner/vite", folder, { recursive: true });
+  cpSync(app, folder, { recursive: true });
+  symlinkSync(resolve("node_modules"), join(folder, "node_modules"), "dir");
+  const files = Object.fromEntries([
+    ...["package.json", "package-lock.json"].map(name => [name, readFileSync("scripts/editor/fresh-next/" + name)]),
+    ...readdirSync(app, { recursive: true, withFileTypes: true }).filter(it => it.isFile())
+      .map(it => join(it.parentPath, it.name)).map(path => [relative(app, path), readFileSync(path)]),
+  ]);
+  const built: string[] = [];
+  let tip = commit;
+  let hold: Promise<void> | undefined, reading: Promise<void> | undefined;
+  const endpoint = base + "/api/cloud/editor";
+  await page.unrouteAll();
+  await page.route(endpoint, async route => {
+    const req = route.request();
+    const { action } = req.postDataJSON();
+    if (!["catalog", "build", "reach"].includes(action)) return route.continue();
+    await (action === "build" ? hold : action === "catalog" ? reading : undefined);
+    const response = await editorRoute(new NextRequest(req.url(), {
+      method: "POST", headers: await req.allHeaders(), body: req.postData(),
+    }), {
+      head: async () => tip, source: async () => files,
+      build: async ({ wanted, repo, commit }) => {
+        built.push(wanted.file);
+        return openComponent({ folder, ...wanted, repo, commit });
+      },
+    });
+    await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
+  });
+  const shot = async (name: string) => {
+    if (!evidence) return;
+    mkdirSync(evidence, { recursive: true });
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(evidence, name + ".png") });
+  };
+  const consent = page.getByRole("button", { name: "Run & share in Studio" });
+  const heading = page.frameLocator(".object iframe").locator("h1");
+  const editLink = page.getByTestId("edit-selected-screen").first();
+  const screen = (path: string) => page.getByRole("img", { name: path, exact: true }).first();
+  try {
+    await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const canvas = base + "/canvas?project=" + slug;
+    await page.goto(canvas);
+    await screen("/pricing").waitFor();
+    await screen("/pricing").click();
+    await editLink.waitFor();
+    assert.equal(await page.getByRole("button", { name: "Redesign screen" }).count(), 0, "One way to edit a screen");
+    assert.equal(await page.getByRole("group", { name: /Roles for/ }).count(), 0, "A screen is not a reference");
+    await shot("canvas-screen");
+    await page.getByRole("button", { name: "Use as inspiration" }).click();
+    await page.getByRole("group", { name: /Roles for/ }).waitFor();
+    await page.getByRole("button", { name: "Use as inspiration" }).click();
+
+    // The first run in a project is the owner's to allow, with the page in view.
+    await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("studio:agreed:")).forEach(key => localStorage.removeItem(key)));
+    await editLink.click();
+    await page.waitForURL(/\/cloud\/editor\?/);
+    await consent.waitFor();
+    assert.deepEqual(built, [], "Edit cannot start the first run by itself");
+    await page.getByRole("heading", { name: "Pricing" }).waitFor();
+    await shot("confirm-page");
+    const gate = Promise.withResolvers<void>();
+    hold = gate.promise;
+    await consent.click();
+    await page.getByText("Building Pricing…").waitFor();
+    await shot("building-page");
+    gate.resolve();
+    hold = undefined;
+    await heading.waitFor();
+    assert.equal(await heading.innerText(), "Pick your pace");
+    assert.deepEqual(built, ["app/pricing/page.tsx"]);
+    const design = new URL(page.url()).searchParams.get("designId")!;
+    const reopened = (url: URL) => url.searchParams.get("designId") === design;
+    await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    await selectInArtboard(page, heading);
+    const size = page.getByLabel("Type size value", { exact: true });
+    await size.fill("80");
+    await size.press("Enter");
+    await shot("page-editor");
+
+    // The way back leads to the same screen on the canvas, not to a list of projects.
+    await page.getByRole("link", { name: "Back to canvas" }).click();
+    await page.waitForURL(url => url.pathname === "/canvas");
+    await editLink.waitFor();
+    assert.match((await editLink.getAttribute("href"))!, /route=%2Fpricing/, "The screen they left is selected");
+
+    // The same page comes back with its edits, without a build.
+    await editLink.click();
+    await page.waitForURL(reopened);
+    await heading.waitFor();
+    for (let i = 0; i < 100 && await heading.evaluate(el => getComputedStyle(el).fontSize) !== "80px"; i++) await page.waitForTimeout(30);
+    assert.equal(await heading.evaluate(el => getComputedStyle(el).fontSize), "80px");
+    assert.equal(built.length, 1);
+    console.log("ok  canvas screen → Edit → its own page → edit → back to that screen → reopened with the edit");
+
+    // Everything the owner allowed is the same, so another page opens on a double-click with nothing to confirm.
+    await page.getByRole("link", { name: "Back to canvas" }).click();
+    await screen("/wholesale").waitFor();
+    await screen("/wholesale").dblclick();
+    await heading.waitFor();
+    assert.equal(await heading.innerText(), "Tea for your counter");
+    assert.equal(built.length, 2);
+
+    // Choosing from the editor: pages by their picture, parts by name.
+    const read = Promise.withResolvers<void>();
+    reading = read.promise;
+    await page.getByRole("link", { name: "Components", exact: true }).click();
+    const pages = page.getByRole("region", { name: "Pages" });
+    // The pictures are there before the code is read.
+    await pages.locator("img").nth(2).waitFor();
+    await page.getByText("Finding components…").waitFor();
+    read.resolve();
+    reading = undefined;
+    await pages.getByRole("button", { name: /Orders/ }).waitFor();
+    assert.deepEqual(await pages.getByRole("button").evaluateAll(cards => cards.map(card => card.lastElementChild!.firstChild!.textContent)),
+      ["Home", "Pricing", "Wholesale", "Orders"]);
+    assert.equal(await pages.locator("img").count(), 3);
+    await page.getByRole("region", { name: "Recent" }).waitFor();
+    await page.getByText("1 page Studio can’t open yet").waitFor();
+    await page.getByRole("region", { name: "All components" }).getByRole("button", { name: /Shell/ }).waitFor();
+    await shot("pages-picker");
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await shot("pages-picker-phone");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await pages.getByRole("button", { name: /Pricing/ }).click();
+    await page.waitForURL(reopened);
+    await heading.waitFor();
+    assert.equal(built.length, 2, "A page with saved work reopens it");
+    console.log("ok  second page without asking again, pages chosen by picture, saved work reopened");
+
+    // A link alone never runs code, even for something the owner has allowed.
+    const link = base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/" });
+    await page.goto(link);
+    await consent.waitFor();
+    // Neither does a click once the code has moved on.
+    tip = "b".repeat(40);
+    await db.mutation(api.projects.upsertBySlug, { slug: "tea-shop", name: "Flora Tea", linkedRepo: {
+      source: "github", fullName: "flora/tea-shop", githubRepoId: 20, installationId: 17, defaultBranch: "main", lastSyncedRef: tip, rootPath: "",
+    } });
+    await page.goto(canvas);
+    await screen("/").click();
+    await page.getByTestId("edit-selected-screen").last().click();
+    await consent.waitFor();
+    assert.equal(built.length, 2);
+    await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/account" }));
+    await page.getByText(/Account can’t open here yet/).waitFor();
+    await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/gone" }));
+    await page.getByText(/couldn’t find the code that draws \/gone/).waitFor();
+    assert.equal(built.length, 2);
+    console.log("ok  links, newer code and pages that can't open never start a run");
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+}

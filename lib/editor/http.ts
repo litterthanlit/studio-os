@@ -60,7 +60,7 @@ export async function editorRoute(req: NextRequest, runner?: Runner) {
         ...(runner ?? { head: noRun, source: noRun, build: noRun }),
       }, input), { headers });
     }
-    if (input.action === "recent" || input.action === "catalog" || input.action === "build" || (input.action === "open" && input.words))
+    if (input.action === "recent" || input.action === "screens" || input.action === "catalog" || input.action === "build" || (input.action === "open" && input.words))
       return fail("Hosted components are disabled.", 404);
     return NextResponse.json(await designSession(designStore(db, creds), input), { headers });
   } catch (error) {

@@ -20,7 +20,8 @@ export const Tune = memo(function Tune({ id, label, name = label, min = 0, max, 
       <div onPointerDown={() => (held.current = true)} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} onKeyUp={finish} onBlur={finish}>
         <Matte id={"s-" + id} label={label} value={value} onValueChange={change} range={{ min, max: end }} format={(n) => n + suffix} />
       </div>
-      <Typed min={min} max={end} change={change} finish={on.finish} cancel={on.cancel} {...{ name, value, suffix, mixed }} />
+      {/* A size past the end of the track can still be typed, and the track grows to reach it. */}
+      <Typed min={min} max={suffix === "px" ? Math.max(end, 400) : end} change={change} finish={on.finish} cancel={on.cancel} {...{ name, value, suffix, mixed }} />
     </div>
   );
 });

@@ -1266,7 +1266,7 @@ function extractFontsFromCssFontVar(value: string, fontMap: Map<string, RepoFont
 
 // ─── Route Extraction ────────────────────────────────────────────────────────
 
-function extractRoutesFromPaths(
+export function extractRoutesFromPaths(
   paths: string[],
   normRoot: string,
   framework: RepoFramework = "unknown",

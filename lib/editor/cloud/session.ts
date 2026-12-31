@@ -3,6 +3,7 @@ import { applyEdits, CloudError, digest, editable } from "@/lib/cloud/edits";
 import { editorInput } from "@/lib/cloud/runner/editor-plan";
 import { validPath } from "@/lib/cloud/runner/plan";
 import { getConvexErrorCode } from "@/lib/convex/convex-error";
+import { extractRoutesFromPaths } from "@/lib/repo/analyze-repo";
 import type { CloudLink } from "@/lib/cloud/store";
 import type { RenderInput } from "@/lib/cloud/types";
 import { component } from "../component";
@@ -29,6 +30,7 @@ const entry = z.object({
 const projectId = z.string().min(1).max(128);
 const ownerInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("recent"), projectId }).strict(),
+  z.object({ action: z.literal("screens"), projectId }).strict(),
   z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default("") }).strict(),
   z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64),
     props: propValues.default({}), fresh: z.boolean().optional() }).strict(),
@@ -39,7 +41,11 @@ export const hostedRequest = z.union([ownerInput, designRequest]);
 type Input = z.infer<typeof hostedRequest>;
 type Entry = z.infer<typeof entry>;
 /** `props` are the values it asks for, so the owner can fill them in before it runs. */
-export type Candidate = Entry & { label?: string; pin: string; props: Prop[]; problem?: string };
+export type Candidate = Entry & { label?: string; pin: string; props: Prop[]; problem?: string;
+  /** The path this page answers. A part of a page has none. */
+  route?: string };
+/** A picture of a running page, taken when the project was imported or synced. */
+export type Screen = { route: string; image: string };
 export type Recent = Awaited<ReturnType<CloudDesignStore["recent"]>>[number];
 type Drawing = Entry & { props?: Record<string, unknown> };
 export type Catalog = {
@@ -80,12 +86,24 @@ async function ownerSource(services: WorkshopServices, link: CloudLink) {
   return editorInput(files, link.rootPath, omitted);
 }
 
+/** The path each page file answers, by file. Paths are inside the app folder. */
+function pagesIn(files: string[], next: boolean) {
+  // A Next.js app can keep ordinary components in a folder called pages. Only the router's own folder has paths.
+  const paths = next ? files.filter(file => /^(?:src\/)?(?:app|pages)\//.test(file)) : files;
+  return new Map(extractRoutesFromPaths(paths, "", next ? "nextjs-app" : "unknown").map(page => [page.filePath, page.path]));
+}
+
+/** Pages first, "/" before the rest. Then the parts, with the files that only wrap or decorate a page last. */
+const rank = ({ route, file, name }: { route?: string; file: string; name: string }) =>
+  route !== undefined ? 0 : /(?:^|\/)(?:layout|template|loading|error|global-error|not-found|default|_app|_document)\.[jt]sx$/.test(file) || /Icon$/.test(name) ? 2 : 1;
+
 // The owner alone can enumerate a private repo. Search is static. No npm, Vite,
 // sandbox or source transfer to a connected chat happens at this point.
 function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, words: string, exact?: Entry): Catalog {
   const { rootPath: root, repoKey: repo, baseSha: commit } = link;
   const { prefix, sources } = plan;
   const candidates: Omit<Candidate, "props">[] = [];
+  const routes = pagesIn(Object.keys(sources).filter(path => path.startsWith(prefix)).map(path => path.slice(prefix.length)), plan.framework === "next");
   for (const [path, bytes] of Object.entries(sources)) {
     if (!path.startsWith(prefix) || bytes.length > 1_000_000) continue;
     const file = path.slice(prefix.length);
@@ -96,11 +114,12 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
       if ((exact && name !== exact.name) || !entry.safeParse({ file, name }).success) continue;
       const label = name === "default" ? defaultLabel(source) : undefined;
       if (!targets({ file, name, label }, words)) continue;
+      const route = name === "default" ? routes.get(file) : undefined;
       const pin = digest([repo, link.repoId, link.installationId, link.branch, root, commit, plan.pin, file, name]);
-      candidates.push({ file, name, pin, ...(label ? { label } : {}) });
+      candidates.push({ file, name, pin, ...(label ? { label } : {}), ...(route ? { route } : {}) });
     }
   }
-  candidates.sort((a, b) => a.file.length - b.file.length || a.file.localeCompare(b.file));
+  candidates.sort((a, b) => rank(a) - rank(b) || (a.route ?? a.file).length - (b.route ?? b.file).length || a.file.localeCompare(b.file));
   const read = new Map<string, ReturnType<typeof inspectComponents>>();
   const listed = candidates.slice(0, 60).map(it => {
     const bytes = sources[prefix + it.file];
@@ -276,9 +295,10 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
   const { projectId } = input;
   if (input.action === "approve" || input.action === "write" || input.action === "undo")
     throw new DesignError("Hosted component changes are drafts only.", 403);
-  if (input.action === "recent" || input.action === "build" || input.action === "catalog" || input.action === "keep" || input.action === "reach" || input.action === "draw") {
+  if (input.action === "recent" || input.action === "screens" || input.action === "build" || input.action === "catalog" || input.action === "keep" || input.action === "reach" || input.action === "draw") {
     if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
     if (input.action === "recent") return { recent: await store.recent() };
+    if (input.action === "screens") return { screens: await store.screens() };
     if (input.action === "keep") return keep(services, input);
     if (input.action === "reach" || input.action === "draw") return elsewhere(services, input);
     const link = await store.link();

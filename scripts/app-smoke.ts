@@ -22,6 +22,7 @@ import sharp from "sharp";
 import { api } from "../convex/_generated/api";
 import { withDecodedCanvasState } from "../lib/canvas/canvas-state-codec";
 import { connectProject, projectJourney } from "./editor/project-journey";
+import { screensJourney } from "./editor/screens-journey";
 
 const FAILURE_SCREENSHOT = ".next/app-smoke-failure.png";
 const NOTE = "Saved by the app smoke test";
@@ -231,7 +232,8 @@ async function main() {
       await tab.getByRole("button", { name: "Sign in", exact: true }).click();
       await tab.waitForURL(base + "/home");
     };
-    await projectJourney(page, base, projectId, createVisitor, signBackIn).catch(async error => {
+    await projectJourney(page, base, projectId, createVisitor, signBackIn)
+      .then(() => screensJourney(page, base, projectId, convexUrl)).catch(async error => {
       await page.screenshot({ path: FAILURE_SCREENSHOT }).catch(() => {});
       throw error;
     });

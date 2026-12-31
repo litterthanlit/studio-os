@@ -3,6 +3,10 @@ import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/s
 import type { Doc, Id } from "./_generated/dataModel";
 import { assertServiceSecret } from "./authHelpers";
 import { authorizeCloud, chargeStart, cloudLink } from "./cloudSessions";
+import { isCapturedPageReference } from "../lib/canvas/reference-selection";
+import { decodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
+import type { CanvasItem } from "../lib/canvas/unified-canvas-state";
+import { screenRoute } from "../lib/cloud/canvas";
 import { sameLink, type CloudLink } from "../lib/cloud/store";
 import { PIECE } from "../lib/editor/workshop";
 
@@ -67,6 +71,27 @@ export const recent = query({
       recent.push({ file, name, designId: row.designId, updatedAt: row.updatedAt });
     }
     return recent;
+  },
+});
+
+/** Pictures of the app's own pages from the owner's canvas, so they can choose by sight.
+ * Send nothing else from it. The canvas can hold private notes and designs. */
+export const screens = query({
+  args: access,
+  returns: v.array(v.object({ route: v.string(), image: v.string() })),
+  handler: async (ctx, args) => {
+    if (args.actingUserId) fail("FORBIDDEN");
+    await authorizeCloud(ctx, args);
+    const canvas = await ctx.db.query("canvasDocuments").withIndex("by_project", q => q.eq("projectId", args.projectId)).unique();
+    const items = (decodeStoredCanvasState(canvas?.state) as { items?: unknown } | null | undefined)?.items;
+    const found = new Map<string, string>();
+    for (const item of Array.isArray(items) ? items as CanvasItem[] : []) {
+      if (item?.kind !== "reference" || !isCapturedPageReference(item)) continue;
+      const route = screenRoute(item);
+      if (route && !found.has(route) && typeof item.imageUrl === "string" && /^(?:https:\/\/|http:\/\/(?:127\.0\.0\.1|localhost):\d+\/|data:image\/(?:jpeg|png|webp);)/.test(item.imageUrl))
+        found.set(route, item.imageUrl);
+    }
+    return [...found].slice(0, 60).map(([route, image]) => ({ route, image }));
   },
 });
 

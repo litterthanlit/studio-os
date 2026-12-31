@@ -657,6 +657,7 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
         (await requestCapture(result.previewUrl, paths.length ? paths : ["/"], signal, {
           fallbackPaths,
           discoverNavigation: true,
+          installed: !!analysis.linkedRepo.installationId,
         })) ?? [];
       if (signal.aborted) return "aborted";
     }

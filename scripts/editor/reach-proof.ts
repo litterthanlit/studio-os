@@ -230,19 +230,16 @@ async function oneLeftBehind(browser: Browser, html: string) {
 async function oneScreen(browser: Browser, html: string) {
   const it = project();
   const at = await open(browser, html, it, "app/checkout/page.jsx");
-  // The space between the two belongs to the box around them.
-  const button = at.main.locator("button");
-  await button.waitFor();
-  await at.page.waitForTimeout(400);
-  const box = (await button.boundingBox())!;
-  await at.page.mouse.click(box.x + 60, box.y - 2);
+  await at.main.locator("button").waitFor();
+  // The space between the two belongs to the box around them. On a whole page it is too thin to aim at, so use the list.
+  await at.page.getByRole("treeitem", { name: "Box" }).getByText("Box", { exact: true }).first().click();
   // Studio's own Layout block, with a field for each way.
   await at.page.getByLabel("Column gap", { exact: true }).fill("8");
   await at.page.getByLabel("Row gap", { exact: true }).fill("8");
   await at.page.keyboard.press("Enter");
   await at.page.getByText("Nothing. Only Checkout uses this", { exact: false }).waitFor();
   const dialog = await at.review();
-  assert.match(await dialog.innerText(), /Nothing else in your app uses this\.[\s\S]*Compared at 816 px wide/);
+  assert.match(await dialog.innerText(), /Nothing else in your app uses this\.[\s\S]*Compared at 1440 px wide/);
   await at.button("Approve").click();
   await at.button("Write to my files").click();
   await at.page.locator(".else-wrote").getByText("Checked again from your files. It looks", { exact: false }).waitFor({ timeout: 40_000 });

@@ -20,7 +20,7 @@ The first picture is the sketch. The built editor differs in a few places:
 
 - The gap between parts can be pulled on the component itself. The Layout block shows the same number. Only the gap in the direction of the pull changes, and the edge of the space stays under the pointer.
 - The name at the top left opens a menu with captures, versions and help. The hover, pressed and focus looks are in a menu beside the part's name.
-- On the hosted page, **Back to project** and **Components** are two icons before that name.
+- On the hosted page, **Back to project** (or **Back to canvas**) and **Components** are two icons before that name.
 - [What else changes?](chat-editor.md#what-else-changes) stands beside the panel from 1280px, or 1520px with the layers open. Below that it follows the controls.
 - **All properties** still opens Studio's own inspector, with its own fields.
 

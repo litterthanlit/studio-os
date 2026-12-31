@@ -18,7 +18,8 @@
   overflow: hidden;
 }
 
-:global([data-theme="dark"]) :is(.editor, .stage) {
+:global(html[data-theme="dark"]) :is(.editor, .stage):not(:global([data-canvas-theme]) *),
+:global([data-canvas-theme="dark"]) :is(.editor, .stage) {
   --page: #0b0b0b;
   --panel: #1a1a1a;
   --ink: #fafafa;
@@ -29,6 +30,8 @@
   --issue: #ffaaa4;
   color-scheme: dark;
 }
+
+:global([data-canvas-theme="dark"]) :is(.editor, .stage) { --accent: #acb5ff; }
 
 .editor {
   display: grid;
@@ -51,6 +54,8 @@
 }
 /* Keep the search field still while results arrive or the user types. */
 .picker { margin-top: 0; }
+.picker:has(.pages) { width: min(100%, 920px); }
+.picker:has(.opening, .confirm) { width: min(100%, 640px); }
 .box, .status {
   box-sizing: border-box;
   background: var(--panel);
@@ -100,7 +105,7 @@
 }
 .status > a { display: inline-flex; color: var(--accent); margin-right: 16px; }
 .status .nav { padding: 0; }
-.stage h1, .box h2 { font-weight: 550; letter-spacing: -.025em; margin: 0; }
+.stage h1, .box h2 { color: var(--ink); font-weight: 550; letter-spacing: -.025em; margin: 0; }
 .stage h1 { font-size: 18px; line-height: 1.35; }
 .stage h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
 .box h2 { font-size: 13px; margin: 20px 0 6px; color: var(--secondary); }
@@ -140,7 +145,8 @@
 .stage .search input:focus-visible { outline: none; }
 .stage svg, .nav svg { flex: none; }
 .search > div > svg, .row > svg { color: var(--secondary); }
-.box .back { background: none; padding: 0; margin-bottom: 8px; }
+.box .back { background: none; padding: 0 12px 0 0; margin-bottom: 8px; }
+.box .back:disabled { background: none; color: var(--secondary); opacity: .5; }
 .list {
   padding: 4px;
   margin: 0 -12px;
@@ -170,6 +176,53 @@
 .list small, .box code { display: block; font-size: 13px; font-weight: 400; }
 .row .problem { display: flex; gap: 6px; margin-top: 6px; color: var(--issue); }
 .problem svg { margin-top: 3px; }
+/* Choose a page by how it looks. The name is there for the ones that look alike. */
+.pages {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 130px), 1fr));
+  gap: 24px 16px;
+  margin: 12px 0 32px;
+  padding: 0;
+  list-style: none;
+}
+.pages button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  background: none;
+  text-align: left;
+  border-radius: 14px;
+}
+.pages button:focus-visible { outline-offset: 4px; }
+.pages button > span:last-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding: 10px 2px 0; min-width: 0; }
+.pages small { min-width: 0; color: var(--secondary); font-size: 13px; font-weight: 400; }
+.picture {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: var(--subtle);
+  color: var(--secondary);
+  font-size: 13px;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--line);
+  transition: box-shadow 160ms ease-out;
+}
+.picture img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.pages button:hover .picture { box-shadow: 0 0 0 2px var(--ink); }
+.missing { display: flex; gap: 8px; }
+.missing svg { margin-top: 3px; }
+.closed { margin: 0 0 12px; padding: 0; list-style: none; }
+.closed li { padding: 8px 0; color: var(--ink); }
+.closed small { display: block; font-size: 13px; color: var(--secondary); }
+.confirm > .picture { margin-bottom: 20px; }
+.opening { text-align: center; padding-top: 12px; }
+.opening > .picture { box-shadow: 0 0 0 1px var(--line), 0 16px 48px -16px rgb(0 0 0 / 24%); margin-bottom: 24px; }
+.opening p { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 6px 0; }
+.opening i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: breathe 1.4s ease-in-out infinite alternate; }
+.working { animation: breathe 1.4s ease-in-out infinite alternate; }
+@keyframes breathe { to { opacity: .55; } }
+
 .reopen { font-size: 13px; font-weight: 500; text-align: right; }
 .box code { margin-top: 8px; }
 .box summary { padding: 12px 0; font-weight: 500; color: var(--ink); }
@@ -254,7 +307,8 @@
 .stage p button { display: inline-flex; color: var(--ink); margin-top: 4px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .stage button, .stage input { transition: none; }
+  .stage button, .stage input, .picture { transition: none; }
+  .opening i, .working { animation: none; }
 }
 
 @media (min-width: 600px) {
@@ -264,4 +318,5 @@
   .box input, .box select, .box textarea { font-size: 14px; }
   .box .row { padding-inline: 12px; }
   .list { margin-inline: -16px; }
+  .pages { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 }

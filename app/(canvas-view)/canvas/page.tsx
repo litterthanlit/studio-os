@@ -1,5 +1,6 @@
 import { UnifiedCanvasPage } from "@/app/canvas-v1/canvas-client";
 import { parseCanvasDeepLink } from "@/lib/agent/canvas-url";
+import { hostedEditorEnabled } from "@/lib/editor/cloud/enabled";
 import { redirect } from "next/navigation";
 
 export const metadata = {
@@ -52,6 +53,7 @@ export default async function Page({
     <UnifiedCanvasPage
       projectId={params.project}
       cloudEnabled={process.env.STUDIO_CLOUD_ENABLED === "1"}
+      editorEnabled={hostedEditorEnabled()}
       initialFocusItemId={initialFocusItemId}
       initialFocusNodeId={initialFocusNodeId}
       initialFocusDirectionId={initialFocusDirectionId}

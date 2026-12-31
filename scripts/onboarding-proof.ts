@@ -57,6 +57,7 @@ import {
   capturablePaths,
   captureDeadlineMs,
   capturePages,
+  captureMode,
   claimCaptureSlot,
   isLoginWall,
   LOGIN_WALL_CONTENT_THRESHOLD,
@@ -683,6 +684,16 @@ async function proveCapturePages() {
     if (bypass === undefined) delete process.env.STUDIO_OS_DEV_AUTH_BYPASS;
     else process.env.STUDIO_OS_DEV_AUTH_BYPASS = bypass;
   }
+  // Copies are drawn only where the component editor can't open the real page.
+  const flags = ["STUDIO_EDITOR_ENABLED", "STUDIO_CLOUD_ENABLED", "STUDIO_CLOUD_RUNNER"] as const;
+  const before = flags.map((name) => process.env[name]);
+  for (const name of flags) delete process.env[name];
+  assert.equal(captureMode(undefined, true), "image+design", "editor off: copies as before");
+  process.env.STUDIO_EDITOR_ENABLED = process.env.STUDIO_CLOUD_ENABLED = "1";
+  process.env.STUDIO_CLOUD_RUNNER = "vercel";
+  assert.equal(captureMode("image+design", true), "image", "editor on: pictures only for a repo it can open");
+  assert.equal(captureMode("image+design", false), "image+design", "editor on: a public link still gets copies");
+  flags.forEach((name, i) => { if (before[i] === undefined) delete process.env[name]; else process.env[name] = before[i]; });
   const routeSrc = readFileSync(path.join(ROOT, "app/api/projects/capture-pages/route.ts"), "utf8");
   assert.match(routeSrc, /export const runtime = "nodejs";/);
   assert.match(routeSrc, /export const maxDuration = 60;/);

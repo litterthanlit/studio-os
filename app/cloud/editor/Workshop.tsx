@@ -9,17 +9,19 @@ import type { EditorDoc } from "@/lib/editor/document";
 import { tidied } from "@/lib/editor/groups";
 import type { EditorLoad } from "@/lib/editor/host";
 import { ownerDraft, type DraftWarning } from "@/lib/editor/cloud/draft";
-import { editorPath, projectAnchor } from "@/lib/editor/cloud/link";
-import type { ReopenConflict } from "@/lib/editor/cloud/session";
+import { projectAnchor } from "@/lib/editor/cloud/link";
+import type { ReopenConflict, Screen } from "@/lib/editor/cloud/session";
 import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
 import { OmittedFiles, Picker } from "./Picker";
+import type { Pictures } from "./Pages";
 import { signIn } from "./request";
+import { canvasPath, pathFrom, visitIn, type Visit } from "./visit";
 import styles from "./workshop.module.css";
 
 export type Post = (input: { action: string; [key: string]: unknown }, signal?: AbortSignal) => Promise<object>;
 type DesignInfo = { designId: string; conflict?: ReopenConflict; omitted?: string[] };
 export type Built = DesignInfo & { initial?: object };
-type Props = { ownerId: string; projectId: string; post: Post };
+type Props = { ownerId: string; visit: Visit; post: Post };
 type Session = { onOpened?(): void; notice?: "signin" | "account" | "retry"; checking?: boolean };
 const loadParts = () => import("@/prototypes/matter-editor/parts");
 const loadInspector = async () => (await import("@/prototypes/matter-editor/FullInspector")).FullInspector;
@@ -31,8 +33,8 @@ export function Status({ children, alert }: { children: ReactNode; alert?: boole
   </main>;
 }
 
-function ProjectNav({ projectId, host, notice, problem }: {
-  projectId: string; host?: ChatCodeHost; notice?: Session["notice"]; problem?: string;
+function ProjectNav({ visit, host, notice, problem }: {
+  visit: Visit; host?: ChatCodeHost; notice?: Session["notice"]; problem?: string;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -58,9 +60,10 @@ function ProjectNav({ projectId, host, notice, problem }: {
     event.preventDefault();
     void save(event.currentTarget.href);
   }
+  const back = visit.canvas ? "Back to canvas" : "Back to project";
   return <nav className={styles.nav} aria-label="Studio">
-    <a href={"/home#" + projectAnchor(projectId)} title="Back to project" onClick={leave}><ArrowLeft size={16} aria-hidden /><span>Back to project</span></a>
-    {host && <a href={editorPath(projectId)} title="Components" onClick={leave}><Component size={16} aria-hidden /><span>Components</span></a>}
+    <a href={visit.canvas ? canvasPath(visit) : "/home#" + projectAnchor(visit.projectId)} title={back} onClick={leave}><ArrowLeft size={16} aria-hidden /><span>{back}</span></a>
+    {host && <a href={pathFrom(visit)} title="Components" onClick={leave}><Component size={16} aria-hidden /><span>Components</span></a>}
     {saving && <span role="status">Saving…</span>}
     {notice === "signin" || notice === "account" || problem === signIn ? <span role="alert" className={styles.notice}>
       {notice === "account" ? "Use the account that opened this design." : "Keep this tab open while you sign in."}
@@ -72,8 +75,9 @@ function ProjectNav({ projectId, host, notice, problem }: {
   </nav>;
 }
 
-function Design({ ownerId, projectId, designId, post, conflict, initial, omitted = [], onOpened, notice, checking }:
+function Design({ ownerId, visit, designId, post, conflict, initial, omitted = [], onOpened, notice, checking }:
   Props & DesignInfo & Session & { initial: RefObject<object | undefined> }) {
+  const { projectId } = visit;
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> & { conflict?: ReopenConflict } }>();
   const [error, setError] = useState("");
@@ -102,7 +106,7 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
     const host = chatCodeHost(chatHost<EditorDoc>({
       document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: tidied },
       draft: ownerDraft(ownerId, projectId, designId, issue => { if (!closed) warn(issue); }),
-      dark: () => document.documentElement.dataset.theme === "dark",
+      dark: () => (document.querySelector<HTMLElement>("[data-canvas-theme]")?.dataset.canvasTheme ?? document.documentElement.dataset.theme) === "dark",
       link: {
         sync: args => call("sync", args) as Promise<SyncReply>,
         ask: async () => false,
@@ -132,17 +136,17 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
     <h1>Couldn’t open this design</h1>
     <p>{error}</p>
     <button onClick={() => { setError(""); retry(n => n + 1); }}>Retry opening</button>
-    <a href={editorPath(projectId)}>Choose a component</a>
-    <ProjectNav projectId={projectId} />
+    <a href={pathFrom(visit)}>Choose a component</a>
+    <ProjectNav visit={visit} />
   </Status>;
-  if (!view) return <Status>Opening your saved design…<ProjectNav projectId={projectId} /></Status>;
+  if (!view) return <Status>Opening your saved design…<ProjectNav visit={visit} /></Status>;
   return <div className={styles.editor}>
     {/* The editor holds the way back in its own top row. It is hidden while another account is signed in. */}
-    {notice === "account" && <ProjectNav projectId={projectId} host={view.host} notice={notice} problem={problem} />}
+    {notice === "account" && <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem} />}
     <div className={styles.frame} data-component-editor="" hidden={notice === "account"}>
       <div id="app" ref={setRoot}>
         {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts}
-          nav={notice === "account" ? undefined : <ProjectNav projectId={projectId} host={view.host} notice={notice} problem={problem} />} />}
+          nav={notice === "account" ? undefined : <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem} />} />}
       </div>
     </div>
     {!checking && !notice && !problem && (warning ? <div role="alert" className={styles.warning}>
@@ -158,19 +162,40 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
   </div>;
 }
 
+const none: Pictures = new Map();
+
+/** The pages as they look today. Choosing still works without them, so a failure stays quiet. */
+function usePictures(projectId: string, post: Post, wanted: boolean) {
+  const [pictures, show] = useState(none);
+  useEffect(() => {
+    if (!wanted) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    queueMicrotask(async () => {
+      if (signal.aborted) return;
+      const { screens } = await post({ action: "screens", projectId }, signal).catch(() => ({ screens: [] })) as { screens: Screen[] };
+      if (!signal.aborted) show(new Map(screens.map(it => [it.route, it.image])));
+    });
+    return () => controller.abort();
+  }, [projectId, post, wanted]);
+  return pictures;
+}
+
 export function Workshop({ ownerId, query, post, ...session }: { ownerId: string; query: string; post: Post } & Session) {
   const params = new URLSearchParams(query);
-  const projectId = params.get("projectId")!;
+  const visit = visitIn(params);
+  const { projectId } = visit;
   const designId = params.get("designId");
   const [design, open] = useState<DesignInfo | undefined>(designId ? { designId } : undefined);
   const initial = useRef<object | undefined>(undefined);
-  if (design) return <Design {...design} {...session} {...{ ownerId, projectId, post, initial }} />;
+  const pictures = usePictures(projectId, post, !design);
+  if (design) return <Design {...design} {...session} {...{ ownerId, visit, post, initial }} />;
   return <main className={styles.stage}>
     <div className={styles.picker}>
-      <ProjectNav projectId={projectId} />
-      <Picker projectId={projectId} post={post} params={params} onBuilt={({ initial: saved, ...built }) => {
+      <ProjectNav visit={visit} />
+      <Picker {...{ ownerId, projectId, post, params, pictures }} onBuilt={({ initial: saved, ...built }) => {
         // Replace the consent link so reload always returns to the saved design.
-        window.history.replaceState(null, "", editorPath(projectId, { designId: built.designId }));
+        window.history.replaceState(null, "", pathFrom(visit, { designId: built.designId }));
         initial.current = saved;
         open(built);
       }} />

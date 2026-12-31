@@ -1,19 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, CircleAlert, History, Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { StudioButton } from "@/components/ui/studio-button";
-import { editorPath } from "@/lib/editor/cloud/link";
+import { pageFor, pageTitle } from "@/lib/editor/cloud/pages";
 import { targets } from "@/lib/editor/cloud/search";
 import type { Candidate, Catalog, Recent } from "@/lib/editor/cloud/session";
 import { relativeProjectTime } from "@/lib/studio-projects";
+import { Opening, Picture, type Pictures } from "./Pages";
 import { Values, readValues, type Given } from "./Values";
+import { agree, hasAgreed, pathFrom, takeEdit, visitIn } from "./visit";
 import type { Built, Post } from "./Workshop";
 import styles from "./workshop.module.css";
 
-type Props = { projectId: string; post: Post; params: URLSearchParams; onBuilt(built: Built): void };
+type Props = { ownerId: string; projectId: string; post: Post; params: URLSearchParams; pictures: Pictures; onBuilt(built: Built): void };
 
-function title({ file, name, label }: Pick<Candidate, "file" | "name" | "label">) {
-  return label ?? (name === "default" ? file.split("/").pop()!.replace(/\.[jt]sx$/, "") : name);
+function title({ file, name, label, route }: Pick<Candidate, "file" | "name" | "label" | "route">) {
+  return route ? pageTitle(route) : label ?? (name === "default" ? file.split("/").pop()!.replace(/\.[jt]sx$/, "") : name);
 }
 
 function reason(error: unknown) {
@@ -36,35 +38,44 @@ export function OmittedFiles({ paths }: { paths: string[] }) {
   </ul>;
 }
 
-function Confirm({ selected, catalog, back, post, projectId, onBuilt, params }: Props & {
-  selected: Candidate; catalog: Catalog; back(): void;
+function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, params, pictures, pressed }: Props & {
+  selected: Candidate; catalog: Catalog; back(): void; pressed: boolean;
 }) {
-  const { file, name, pin, props } = selected;
+  const { file, name, pin, props, route } = selected;
   const [given] = useState(() => file === params.get("file") && (!params.get("name") || name === params.get("name"))
     ? suggested(params.get("props")) : {});
   const [busy, setBusy] = useState(false);
   const [error, report] = useState("");
   const building = useRef(false);
+  const form = useRef<HTMLFormElement>(null);
 
-  async function run(form: HTMLFormElement) {
-    if (busy || building.current) return;
+  async function run() {
+    if (busy || building.current || !form.current) return;
     building.current = true;
     setBusy(true);
     report("");
     try {
       const result = await post({ action: "build", projectId, pin, entry: { file, name },
-        props: readValues(form, props, given), ...(params.has("fresh") ? { fresh: true } : {}) }) as Built;
+        props: readValues(form.current, props, given), ...(params.has("fresh") ? { fresh: true } : {}) }) as Built;
+      agree(ownerId, projectId, catalog);
       onBuilt({ ...result, omitted: catalog.omitted });
     } catch (e) { report(reason(e)); setBusy(false); }
     finally { building.current = false; }
   }
 
-  return <div className={styles.box}>
+  // They already agreed to run this exact code, and just asked for this page. Nothing is left to ask.
+  const start = useEffectEvent(() => {
+    if (pressed && !Object.keys(given).length && !props.some(prop => prop.required) && hasAgreed(ownerId, projectId, catalog)) void run();
+  });
+  useEffect(() => queueMicrotask(() => start()), []);
+
+  return <div className={styles.box + " " + styles.confirm}>
     <button className={styles.back} onClick={back} disabled={busy}><ChevronLeft size={16} aria-hidden />Components</button>
+    {route && <Picture route={route} pictures={pictures} className={busy ? styles.working : undefined} />}
     <h1 tabIndex={-1} ref={focus}>{title(selected)}</h1>
     <p className={styles.file}>{file}</p>
     <p className={styles.repo}>{catalog.repo}{catalog.root && " / " + catalog.root} · {catalog.commit.slice(0, 8)}</p>
-    <form onSubmit={event => { event.preventDefault(); void run(event.currentTarget); }}>
+    <form ref={form} onSubmit={event => { event.preventDefault(); void run(); }}>
       <Values props={props} given={given} disabled={busy} />
       <p>Studio runs this app in an isolated sandbox. Agents with access to this project can see the running component, its bundled code and your edits.</p>
       {!!catalog.workspaces.length && <p>Included workspaces · {catalog.workspaces.join(", ")}</p>}
@@ -81,16 +92,14 @@ function Confirm({ selected, catalog, back, post, projectId, onBuilt, params }: 
       </details>
       {error && <p role="alert">{error}</p>}
       <StudioButton type="submit" className={styles.run} disabled={busy}>
-        {busy ? <span role="status">Building your component…</span> : error ? "Retry build" : "Run & share in Studio"}
+        {busy ? <span role="status">Building {route ? title(selected) : "your component"}…</span> : error ? "Retry build" : "Run & share in Studio"}
       </StudioButton>
     </form>
   </div>;
 }
 
 /** Load saved designs independently. Reopening one doesn't need GitHub or another build. */
-function RecentList({ projectId, post, words, catalog, catalogFailed }: Pick<Props, "projectId" | "post"> & {
-  words: string; catalog?: Catalog; catalogFailed: boolean;
-}) {
+function useRecent(projectId: string, post: Post) {
   const [items, show] = useState<Recent[]>();
   const [error, report] = useState("");
   const [attempt, retry] = useState(0);
@@ -108,16 +117,21 @@ function RecentList({ projectId, post, words, catalog, catalogFailed }: Pick<Pro
     });
     return () => controller.abort();
   }, [projectId, post, attempt]);
+  return { items, error, again: () => { report(""); retry(attempt + 1); } };
+}
 
+function RecentList({ params, words, catalog, catalogFailed, recent: { items, error, again } }: Pick<Props, "params"> & {
+  words: string; catalog?: Catalog; catalogFailed: boolean; recent: ReturnType<typeof useRecent>;
+}) {
   if (error) return <p role={catalogFailed ? undefined : "alert"}>
     {!catalogFailed && error} <StudioButton variant="secondary" aria-label={catalogFailed ? undefined : "Try again to load recent components"}
-      onClick={() => { report(""); retry(attempt + 1); }}>{catalogFailed ? "Retry recent components" : "Try again"}</StudioButton>
+      onClick={again}>{catalogFailed ? "Retry recent components" : "Try again"}</StudioButton>
   </p>;
   if (!items) return <p role="status">Looking for saved work…</p>;
-  const matches = items.map(item => ({
-    ...item, edited: new Date(item.updatedAt).toLocaleString(),
-    label: catalog?.candidates.find(c => c.file === item.file && c.name === item.name)?.label,
-  })).filter(item => targets(item, words));
+  const matches = items.map(item => {
+    const { label, route } = catalog?.candidates.find(c => c.file === item.file && c.name === item.name) ?? {};
+    return { ...item, edited: new Date(item.updatedAt).toLocaleString(), label, route };
+  }).filter(item => targets(item, words));
   if (!matches.length) return null;
   return <section aria-labelledby="recent-title">
     <h2 id="recent-title">Recent</h2>
@@ -127,7 +141,7 @@ function RecentList({ projectId, post, words, catalog, catalogFailed }: Pick<Pro
         const tied = designs.filter(other => other.edited === item.edited);
         const iso = new Date(item.updatedAt).toISOString();
         return <li key={item.designId}>
-          <a className={styles.row} href={editorPath(projectId, { designId: item.designId })}>
+          <a className={styles.row} href={pathFrom(visitIn(params), { designId: item.designId })}>
             <History size={16} aria-hidden />
             <span>{title(item)}<small>{item.file}</small>
               {designs.length > 1 && <small>Edited <time dateTime={iso}>{item.edited}</time></small>}
@@ -144,7 +158,14 @@ function RecentList({ projectId, post, words, catalog, catalogFailed }: Pick<Pro
 }
 
 export function Picker(props: Props) {
-  const { projectId, post, params } = props;
+  const { projectId, post, params, pictures } = props;
+  const visit = visitIn(params);
+  const fresh = params.has("fresh");
+  // The path of the screen they pressed Edit on. The code decides which page file that is.
+  const [route, wanted] = useState(params.get("route"));
+  const [pressed, press] = useState(() => takeEdit(projectId, params.get("route")));
+  const [missing, miss] = useState("");
+  const recent = useRecent(projectId, post);
   const file = params.get("file");
   const name = params.get("name");
   const initial = params.get("words") ?? file?.slice(0, 200) ?? "";
@@ -190,7 +211,32 @@ export function Picker(props: Props) {
     input.current?.focus();
   }
 
-  if (selected && catalog) return <Confirm {...props} selected={selected} catalog={catalog} back={() => {
+  /** Work already saved on a page comes back as it was. */
+  const savedOn = (page: Candidate) => fresh ? undefined : recent.items?.find(it => it.file === page.file && it.name === page.name);
+  function open(it: Candidate) {
+    const saved = it.route && savedOn(it);
+    if (saved) return location.assign(pathFrom(visit, { designId: saved.designId }));
+    press(true);
+    choose(it);
+  }
+  const pages = catalog?.candidates.filter(c => c.route) ?? [];
+  const arrive = useEffectEvent(() => {
+    if (!route || !catalog || (!recent.items && !recent.error)) return;
+    const page = pageFor(pages, route);
+    if (!page || page.problem) {
+      miss(page?.problem ? pageTitle(route) + " can’t open here yet. " + page.problem
+        : "Studio couldn’t find the code that draws " + route + ". Choose another page or a part of one.");
+      return wanted(null);
+    }
+    const saved = savedOn(page);
+    if (saved) return location.replace(pathFrom(visit, { designId: saved.designId }));
+    choose(page);
+    wanted(null);
+  });
+  useEffect(() => queueMicrotask(() => arrive()), [catalog, recent.items, recent.error]);
+
+  if (route && !error) return <Opening route={route} pictures={pictures}>Finding this page in your code…</Opening>;
+  if (selected && catalog) return <Confirm {...props} selected={selected} catalog={catalog} pressed={pressed} back={() => {
     returnTo.current = selected.pin;
     choose(undefined);
   }} />;
@@ -198,8 +244,20 @@ export function Picker(props: Props) {
   const matches = catalog?.candidates.filter(c => targets(c, words))
     .sort((a, b) => Number(!!a.problem) - Number(!!b.problem)) ?? [];
   const partial = !!catalog && (catalog.more || !!request.words) && words !== request.words;
+  const shown = matches.filter(c => c.route && !c.problem);
+  // The pictures come before the code is read, so there is something to choose from at once.
+  const cards: { route: string; page?: Candidate }[] = catalog ? shown.map(page => ({ route: page.route!, page }))
+    : error ? [] : [...pictures.keys()].filter(path => (pageTitle(path) + path).toLowerCase().includes(words.trim().toLowerCase())).map(route => ({ route }));
+  const closed = matches.filter(c => c.route && c.problem);
+  const parts = matches.filter(c => !c.route);
+  const refocus = (c: Candidate) => (el: HTMLElement | null) => {
+    if (el && returnTo.current === c.pin) {
+      returnTo.current = null;
+      el.focus();
+    }
+  };
   return <section className={styles.box} aria-labelledby="component-title">
-    <h1 id="component-title">Open a component</h1>
+    <h1 id="component-title">What do you want to edit?</h1>
     {catalog && <p className={styles.repo}>{catalog.repo}{catalog.root && " / " + catalog.root} · {catalog.commit.slice(0, 8)}</p>}
     <form className={styles.search} role="search" onSubmit={event => { event.preventDefault(); submit(words); }}>
       <div>
@@ -210,7 +268,24 @@ export function Picker(props: Props) {
       </div>
       <StudioButton type="submit" disabled={busy}>Find</StudioButton>
     </form>
-    {!params.has("fresh") && <RecentList {...{ projectId, post, words, catalog }} catalogFailed={!!error} />}
+    {missing && <p role="alert" className={styles.missing}><CircleAlert size={16} aria-hidden />{missing}</p>}
+    {!!cards.length && <section aria-labelledby="pages-title">
+      <h2 id="pages-title">Pages</h2>
+      <ul className={styles.pages}>
+        {cards.map(({ route, page }) => <li key={route}>
+          <button type="button" ref={page && refocus(page)} onClick={() => {
+            if (page) return open(page);
+            miss("");
+            press(true);
+            wanted(route);
+          }}>
+            <Picture route={route} pictures={pictures} />
+            <span>{pageTitle(route)}<small>{page && savedOn(page) ? "Continue editing" : route}</small></span>
+          </button>
+        </li>)}
+      </ul>
+    </section>}
+    {!fresh && <RecentList {...{ params, words, catalog, recent }} catalogFailed={!!error} />}
     <section aria-labelledby="repo-title">
       <h2 id="repo-title">All components</h2>
       {busy && <p role="status">Finding components…</p>}
@@ -220,14 +295,9 @@ export function Picker(props: Props) {
       </div>}
       {catalog && <>
         <ul className={styles.list}>
-          {matches.map(c => <li key={c.pin}>
-            <button type="button" className={styles.row} ref={el => {
-              if (el && returnTo.current === c.pin) {
-                returnTo.current = null;
-                el.focus();
-              }
-            }}
-              aria-disabled={!!c.problem} onClick={() => { if (!c.problem) choose(c); }}>
+          {parts.map(c => <li key={c.pin}>
+            <button type="button" className={styles.row} ref={refocus(c)}
+              aria-disabled={!!c.problem} onClick={() => { if (!c.problem) open(c); }}>
               <span>{title(c)}<small>{c.file}</small>
                 {c.problem && <small className={styles.problem}><CircleAlert size={14} aria-hidden />{c.problem}</small>}
               </span>
@@ -235,6 +305,10 @@ export function Picker(props: Props) {
             </button>
           </li>)}
         </ul>
+        {!!closed.length && <details>
+          <summary>{closed.length === 1 ? "1 page" : closed.length + " pages"} Studio can’t open yet</summary>
+          <ul className={styles.closed}>{closed.map(page => <li key={page.pin}>{page.route}<small>{page.problem}</small></li>)}</ul>
+        </details>}
         {!busy && !error && <div role="status">
           {partial ? <p>Choose Find to search the whole project.</p> :
             matches.length === 0 ? words.trim()

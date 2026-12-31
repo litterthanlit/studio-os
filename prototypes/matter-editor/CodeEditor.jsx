@@ -55,6 +55,7 @@ import { Segmented } from "./Segmented";
 import { changed, isUse, nodeOf, pick, scopesOf } from "./parts.mjs";
 import { useGlide, useSelectionGlide, useStable } from "./smooth.mjs";
 import { checkPlaces, PlacesReview, recheck, useReach, WhatElse } from "./WhatElse.jsx";
+import { isPage } from "../../lib/editor/cloud/pages";
 
 /** Each corner of the frame, and which way is inward from it. */
 const CORNERS = [
@@ -310,7 +311,9 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   const mobile = W < 560;
   const snug = !mobile && W < 820;
   const railWidth = snug ? 272 : rail.width;
-  const pageWidth = device ?? (W < 820 ? 390 : 816);
+  // A whole page opens as wide as a laptop, where its desktop layout starts. A part of one needs less room.
+  const desktop = isPage(doc.source.entry.file) ? 1440 : 816;
+  const pageWidth = device ?? (W < 820 ? 390 : desktop);
   const edit = mode === "edit";
   const compare = mode === "compare";
   const listOn = edit && listed;
@@ -651,7 +654,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
           pageWidth,
       ),
       // A long page stays readable and is scrolled instead.
-      mobile ? 0.3 : 0.5,
+      mobile ? 0.3 : Math.min(0.5, 600 / pageWidth),
       1,
     ) * zoom;
   const tall = fit * factor;
@@ -1587,7 +1590,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
           </div>
           <div className="quiet widths" role="group" aria-label="Screen width">
             {[
-              [816, Monitor, "Desktop"],
+              [desktop, Monitor, "Desktop"],
               [390, Smartphone, "Phone"],
             ].map(([width, icon, label]) => (
               <B

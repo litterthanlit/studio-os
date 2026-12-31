@@ -172,6 +172,9 @@ async function inTheEditor() {
     assert.equal(seen.regions, 1, "The status region stays mounted");
     assert.equal(routeCalls, 12);
 
+    await visit({ status: 401 }, ["screen-home"]);
+    assert.equal((await settle()).message, null, "A screen of the app itself needs no analysis to work");
+
     await visit({ status: 401 }, ["a"]);
     await settle();
     reply = { status: 200, text: TAGS };

@@ -1,6 +1,6 @@
 "use client";
 
-import { RedesignScreen } from "./LiveScreens";
+import { EditScreen, RedesignScreen } from "./LiveScreens";
 import { screenLaunch } from "@/lib/cloud/canvas";
 import * as React from "react";
 import { cn } from "@/lib/utils";
@@ -60,6 +60,10 @@ export const CanvasReference = React.memo(function CanvasReference({
   const [isHovered, setIsHovered] = React.useState(false);
   const roles = item.roles ?? [];
   const isScreen = isCapturedPageReference(item);
+  const editLink = React.useRef<HTMLAnchorElement>(null);
+  // A screen is the app itself. What to borrow from it is a second thought, unless it was already asked for.
+  const [borrowing, setBorrowing] = React.useState(false);
+  const showRoles = !isScreen || borrowing || xray || roles.length > 0;
   const displayName = item.title || "reference";
   const setRoles = (role: ReferenceRole) =>
     dispatch({ type: "UPDATE_ITEM", itemId: item.id, changes: { roles: toggleReferenceRole(item.roles, role) } });
@@ -117,14 +121,14 @@ export const CanvasReference = React.memo(function CanvasReference({
       top: "100%",
       left: 0,
       marginTop: (hasExtractedColors ? 18 : 6) * invZoom,
-      minWidth: 220,
-      width: Math.max(220, Math.round(item.width / invZoom)),
+      // Two buttons need little room. The full row of roles takes the width of the image.
+      ...(showRoles ? { minWidth: 220, width: Math.max(220, Math.round(item.width / invZoom)) } : { width: "max-content" }),
       zIndex: 20,
       transform: `scale(${invZoom})`,
       transformOrigin: "top left",
       boxShadow: "var(--island-shadow, var(--float-shadow))",
     }),
-    [hasExtractedColors, invZoom, item.width]
+    [hasExtractedColors, invZoom, item.width, showRoles]
   );
 
   return (
@@ -167,6 +171,8 @@ export const CanvasReference = React.memo(function CanvasReference({
             addToSelection: e.shiftKey,
           });
         }}
+        // The first click selects the screen, which brings its Edit link.
+        onDoubleClick={() => editLink.current?.click()}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
@@ -216,13 +222,13 @@ export const CanvasReference = React.memo(function CanvasReference({
           <div className="absolute top-2 left-2 h-2 w-2 rounded-full bg-[#4B57DB] opacity-70 animate-pulse" />
         )}
 
-        <ReferenceWeightMenu
+        {(showRoles || currentWeight !== "default") && <ReferenceWeightMenu
           name={displayName}
           weight={currentWeight}
           invZoom={invZoom}
           compact={item.width / invZoom < 100}
           onChange={handleWeightChange}
-        />
+        />}
       </div>
 
       {/* Resize handles — visible only when selected */}
@@ -245,8 +251,21 @@ export const CanvasReference = React.memo(function CanvasReference({
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="flex flex-wrap items-center gap-1">
-            {isScreen && <RedesignScreen {...screenLaunch(item)} />}
-            <RoleChips roles={roles} onToggle={setRoles} label={`Roles for ${displayName}`} />
+            {isScreen && <><EditScreen ref={editLink} item={item} /><RedesignScreen {...screenLaunch(item)} /></>}
+            {isScreen && !roles.length && !xray && (
+              <button
+                type="button"
+                aria-expanded={borrowing}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setBorrowing((open) => !open);
+                }}
+                className="h-8 cursor-pointer rounded-[8px] px-2.5 text-[13px] text-[var(--ed-text-secondary)] transition-colors hover:bg-[var(--ed-group)] focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                Use as inspiration
+              </button>
+            )}
+            {showRoles && <RoleChips roles={roles} onToggle={setRoles} label={`Roles for ${displayName}`} />}
             {(xray || Boolean(item.perception) || (item.regions ?? []).length > 0) && (
               <button
                 type="button"

@@ -14,7 +14,7 @@ let gap: (() => void) | null = null;
 let order: string[] = [];
 
 function reference(id: string, imageUrl: string, extracted?: ReferenceItem["extracted"]): ReferenceItem {
-  return { kind: "reference", id, imageUrl, contentHash: id, extracted, x: 0, y: 0, width: 100, height: 100, locked: false, zIndex: 1 };
+  return { kind: "reference", id, imageUrl, contentHash: id, extracted, ...(id.startsWith("screen") ? { referenceKind: "current-screen" as const } : {}), x: 0, y: 0, width: 100, height: 100, locked: false, zIndex: 1 };
 }
 
 function Canvas({ initial }: { initial: CanvasItem[] }) {

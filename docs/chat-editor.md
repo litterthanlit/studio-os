@@ -12,7 +12,11 @@ A design opens in the conversation. The person edits it by hand beside the chat,
 
 The flags are off by default. Hosted components need the [cloud setup](cloud-hosts.md), the Convex functions and schema for `editorDesigns` and `editorPages`, and the owner's GitHub App installation. Choose a React app with a standard `vite` or `next dev` script and a public npm v3 lockfile. Studio opens exported components in JSX and TSX files. In an npm workspace, choose the app folder, for example `apps/shop`. The lockfile can stay at the repository root.
 
-Sign in as the project owner and choose **Edit in Studio** on the connected project in **Projects**. Search by component name or file path. **Find** searches the whole app when the list is long. You can also follow **Open in Studio** from a connected agent.
+Sign in as the project owner. On the canvas, select a screen and choose **Edit**, or double-click it. Studio finds the page file that draws that path and opens it 1440 px wide. If you have already worked on that page, your saved design opens. **Back to canvas** returns to the same screen. New imports and re-syncs of repositories connected through GitHub no longer add editable copies beside the screens. Copies you already have stay.
+
+You can also choose **Edit in Studio** on the connected project in **Projects**. **Pages** shows a picture of each captured page. Pages that can’t open are listed with the reason. Search by component name or file path. **Find** searches the whole app when the list is long. You can also follow **Open in Studio** from a connected agent.
+
+The first run in a project asks for your permission. After that, choosing a page or component yourself starts the build without asking again, in the same browser. Studio asks again if the commit, the commands, the included workspaces or the files left out change, or if the component needs a value. A link never starts a build by itself.
 
 **Recent** lists saved designs, most recently edited first. If a component has several designs, use the edit times to tell them apart. **Reopen** restores that design’s values and edits without another build. **Components** returns to the list. **Back to project** waits for edits to save and takes you to the same project card.
 
@@ -126,7 +130,7 @@ The panel asks for changes every 1.5 seconds for two minutes after the person le
 
 ## What has been tested
 
-`npm run smoke:app` opens a connected project in the built app, searches, edits a component, tests a failed save and retries, then reopens the edit at phone width. A second signed-in account is refused for both the project and the saved design. The test uses local Convex accounts and storage, a fixture repository and a local build in place of GitHub and the hosted sandbox.
+`npm run smoke:app` opens a connected project in the built app, searches, edits a component, tests a failed save and retries, then reopens the edit at phone width. It also goes from a screen on the canvas to its page in the editor and back, and checks that links and newer code still ask before anything runs. A second signed-in account is refused for both the project and the saved design. The test uses local Convex accounts and storage, a fixture repository and a local build in place of GitHub and the hosted sandbox.
 
 `npm run test:editor:hosted` exercises the owner link, permissions, sandbox setup, live edits, Keep, a phone-sized reload, conflicting changes, components that need values, reopening on newer code and a component that tries to leave its frame. Chromium and Vite run locally with simulated accounts, chat, GitHub, Convex storage and the sandbox provider. A hosted run with real credentials is still required.
 

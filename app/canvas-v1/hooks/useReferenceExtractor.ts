@@ -18,6 +18,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useAuthToken } from "@convex-dev/auth/react";
 import { MAX_TAG_URL_LENGTH } from "@/lib/ai/reference-batch";
 import type { TagFailureCode } from "@/lib/ai/tagger";
+import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
 import type { ReferenceItem, CanvasItem } from "@/lib/canvas/unified-canvas-state";
 import type { CanvasAction } from "@/lib/canvas/canvas-reducer";
 
@@ -220,7 +221,8 @@ export function useReferenceExtractor(
   };
   const unanalyzed = (ref: ReferenceItem) => enabled && needsAnalysis(ref) && !answers.has(imageKey(ref));
   const failed = items.filter((item): item is ReferenceItem =>
-    item.kind === "reference" && unanalyzed(item) && visit.images.get(imageKey(item))?.code !== null
+    // A screen is the app itself. It works the same without colors and tags read from it.
+    item.kind === "reference" && !isCapturedPageReference(item) && unanalyzed(item) && visit.images.get(imageKey(item))?.code !== null
     && (!!stopped || gaveUp(item))).length;
 
   return {

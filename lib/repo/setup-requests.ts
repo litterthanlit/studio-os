@@ -200,6 +200,8 @@ export async function requestCapture(
   opts?: {
     fallbackPaths?: string[];
     discoverNavigation?: boolean;
+    /** Studio reads this repo through GitHub, so its editor can open the real pages. */
+    installed?: boolean;
   },
 ): Promise<CapturedPage[] | null> {
   const controller = new AbortController();
@@ -215,6 +217,7 @@ export async function requestCapture(
         paths,
         ...(opts?.fallbackPaths?.length ? { fallbackPaths: opts.fallbackPaths } : {}),
         ...(opts?.discoverNavigation ? { discoverNavigation: true } : {}),
+        ...(opts?.installed ? { installed: true } : {}),
         mode: "image+design",
         deadlineMs: CAPTURE_SERVER_DEADLINE_MS,
       }),

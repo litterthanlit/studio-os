@@ -127,7 +127,7 @@ export function useRepoSetup({
           result.previewUrl,
           s.pages.map((p) => p.path),
           signal,
-          { fallbackPaths, discoverNavigation: true },
+          { fallbackPaths, discoverNavigation: true, installed: !!analysis.linkedRepo.installationId },
         );
         if (signal.aborted) return;
         captured = pages ?? [];

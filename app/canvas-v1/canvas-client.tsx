@@ -13,6 +13,7 @@ export function UnifiedCanvasPage({
   initialFocusDirectionId,
   initialOpenClaude,
   cloudEnabled,
+  editorEnabled,
   embedConfig,
 }: {
   projectId: string;
@@ -21,6 +22,7 @@ export function UnifiedCanvasPage({
   initialFocusDirectionId?: string | null;
   initialOpenClaude?: boolean;
   cloudEnabled?: boolean;
+  editorEnabled?: boolean;
   embedConfig?: CanvasEmbedConfig;
 }) {
   const view = (
@@ -37,7 +39,7 @@ export function UnifiedCanvasPage({
     <CanvasProvider key={projectId} projectId={projectId}>
       <PreferenceLearning projectId={projectId} />
       <div className="relative flex h-full w-full min-w-0 flex-col overflow-hidden">
-        {cloudEnabled && !embedConfig ? <LiveScreens projectId={projectId}>{view}</LiveScreens> : view}
+        {cloudEnabled && !embedConfig ? <LiveScreens projectId={projectId} editorEnabled={editorEnabled}>{view}</LiveScreens> : view}
       </div>
     </CanvasProvider>
   );

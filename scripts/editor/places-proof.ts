@@ -197,7 +197,7 @@ const routes = ["/[...all]", "/[slug]/edit", "/posts/[id]", "/posts/new", "/docs
 for (const [path, route] of Object.entries({ "/posts/edit": "/posts/[id]", "/posts/new": "/posts/new", "/about/edit": "/[slug]/edit", "/docs": "/docs/[[...rest]]", "/docs/a": "/docs/[page]", "/docs/a/b": "/docs/[[...rest]]", "/shop/tea/1": "/shop/[kind]/[id]", "/shop/tea": "/shop/[...all]", "/x/y/z": "/[...all]" }))
   for (const all of [routes, routes.toReversed()]) assert.equal(pageFor(all, path)?.route, route, path);
 
-for (const [line, name] of [['import App from "./App"', "default"], ['import { App } from "./App"', "App"], ['import { Main as App, x } from "./App"', "Main"]]) {
+for (const [line, name] of [['import App from "./App"', "default"], ['import { App } from "./App"', "App"], ['import App from "@/App"', "default"], ['import { Main as App, x } from "./App"', "Main"]]) {
   const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.tsx"></script>', "src/main.tsx": `${line};\nrender(<Theme><App /></Theme>);`, "src/App.tsx": "code" };
   assert.deepEqual(rootOf(file => app[file]), { file: "src/App.tsx", name, main: "src/main.tsx", tag: "App", props: {} });
 }

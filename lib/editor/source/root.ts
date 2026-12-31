@@ -23,15 +23,17 @@ export function rootOf(read: (file: string) => string | undefined) {
   if (!source) return;
   let body: Node[];
   try { body = parse(source, { sourceType: "module", plugins: [...(main.endsWith(".ts") || main.endsWith(".tsx") ? ["typescript" as const] : []), "jsx"] }).program.body; } catch { return; }
-  const imports = body.filter((it): it is ImportDeclaration => it.type === "ImportDeclaration" && it.source.value.startsWith("."));
+  const imports = body.filter((it): it is ImportDeclaration => it.type === "ImportDeclaration" && /^(?:\.|[@~]\/)/.test(it.source.value));
   const found = (it: JSXElement) => {
     const { name } = it.openingElement;
     if (name.type !== "JSXIdentifier") return;
     for (const from of imports) {
       const spec = from.specifiers.find(s => s.local.name === name.name);
       if (!spec || spec.type === "ImportNamespaceSpecifier") continue;
-      const base = posix.join(posix.dirname(main), from.source.value);
-      const file = [base, ...["tsx", "jsx", "ts", "js"].flatMap(end => [`${base}.${end}`, `${base}/index.${end}`])].find(at => /\.[jt]sx?$/.test(at) && read(at) !== undefined);
+      // "@/App" is src/App in nearly every app that has such a name, and App in the rest.
+      const alias = /^[@~]\/(.+)/.exec(from.source.value)?.[1];
+      const file = (alias ? ["src/" + alias, alias] : [posix.join(posix.dirname(main), from.source.value)]).flatMap(base =>
+        [base, ...["tsx", "jsx", "ts", "js"].flatMap(end => [`${base}.${end}`, `${base}/index.${end}`])]).find(at => /\.[jt]sx?$/.test(at) && read(at) !== undefined);
       if (file) return { file, main, props: written(it.openingElement).props, tag: name.name, name: spec.type === "ImportDefaultSpecifier" ? "default" : spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value };
     }
   };

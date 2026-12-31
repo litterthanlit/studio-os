@@ -6,13 +6,23 @@ const pattern = (route: string) => new RegExp("^" + route.split("/").filter(Bool
   /^(?:\[.+\]|:.+)$/.test(part) ? "/[^/]+" :
   "/" + part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("") + "/?$");
 
+/** Step by step from the left, as the router does it: written out, then one open step, then the rest of the path. */
+function closer(a: string, b: string) {
+  const open = (route: string) => route.split("/").filter(Boolean).map(step =>
+    step.startsWith("[[") ? 3 : step.startsWith("[...") ? 2 : /^[[:]/.test(step) ? 1 : 0);
+  const [one, other] = [open(a), open(b)];
+  for (let i = 0; i < Math.max(one.length, other.length); i++) {
+    const by = (one[i] ?? 0) - (other[i] ?? 0);
+    if (by) return by;
+  }
+  return 0;
+}
+
 /** The page that draws a path, as /orders/42 is drawn by /orders/[id]. A page written for exactly that path wins. */
 export function pageFor<P extends Page>(pages: P[], path: string): P | undefined {
   const clean = path.length > 1 ? path.replace(/\/+$/, "") : path;
   return pages.find(page => page.route === clean) ??
-    // Fewer open parts is the closer match, so /docs/[page] comes before /docs/[...all].
-    pages.filter(page => page.route && pattern(page.route).test(clean))
-      .sort((a, b) => Number(/\[\.{3}|\[\[/.test(a.route!)) - Number(/\[\.{3}|\[\[/.test(b.route!)))[0];
+    pages.filter(page => page.route && pattern(page.route).test(clean)).sort((a, b) => closer(a.route!, b.route!))[0];
 }
 
 /** "/" is Home, and /beta/request is Beta request. */

@@ -32,8 +32,8 @@ export {
 export type CaptureMode = "image" | "image+design";
 
 /** Where the editor opens the real page, a copy drawn from its HTML is only a worse second one. */
-export const captureMode = (asked: CaptureMode = "image+design", installed: boolean): CaptureMode =>
-  installed && hostedEditorEnabled() ? "image" : asked;
+export const captureMode = (asked: CaptureMode = "image+design", opens: boolean): CaptureMode =>
+  opens && hostedEditorEnabled() ? "image" : asked;
 
 const VIEWPORT = { width: 1440, height: 900 } as const;
 /** One page: the load event and network idle together, at most. */

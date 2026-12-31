@@ -10,6 +10,7 @@ import { component } from "../component";
 import { linesOf, type EditorDoc } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
 import { editorPath } from "./link";
+import { pageFor } from "./pages";
 import { targets } from "./search";
 import { packedPage } from "./store";
 import { DesignError, designRequest, designSession, pageRequest, propValues, refreshed, type DesignRecord, type DesignRequest, type DrawnPlace } from "../session";
@@ -31,7 +32,7 @@ const projectId = z.string().min(1).max(128);
 const ownerInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("recent"), projectId }).strict(),
   z.object({ action: z.literal("screens"), projectId }).strict(),
-  z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default("") }).strict(),
+  z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default(""), route: z.string().max(2000).optional() }).strict(),
   z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64),
     props: propValues.default({}), fresh: z.boolean().optional() }).strict(),
   pageRequest.omit({ page: true }).extend({ projectId, again: z.literal(true), at: z.literal(0).default(0),
@@ -101,7 +102,7 @@ const rank = ({ route, file, name }: { route?: string; file: string; name: strin
 
 // The owner alone can enumerate a private repo. Search is static. No npm, Vite,
 // sandbox or source transfer to a connected chat happens at this point.
-function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, words: string, exact?: Entry): Catalog {
+function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, words: string, exact?: Entry, route?: string): Catalog {
   const { rootPath: root, repoKey: repo, baseSha: commit } = link;
   const { prefix, sources } = plan;
   const candidates: Omit<Candidate, "props">[] = [];
@@ -134,14 +135,17 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
   const near = new Set([...pieces.values()].flat());
   candidates.sort((a, b) => rank(a) - rank(b) || Number(near.has(b.pin)) - Number(near.has(a.pin)) || (a.route ?? a.file).length - (b.route ?? b.file).length || a.file.localeCompare(b.file));
   const read = new Map<string, ReturnType<typeof inspectComponents>>();
-  const listed = candidates.slice(0, 60).map(it => {
+  // The page someone asked for is listed with its parts, however many others there are.
+  const asked = route ? pageFor(candidates, route) : undefined;
+  const wanted = new Set(asked && [asked.pin, ...pieces.get(asked.pin) ?? []]);
+  const listed = candidates.filter((it, i) => i < 60 || wanted.has(it.pin)).map(it => {
     const bytes = sources[prefix + it.file];
     // A file this long is generated. Reading it would hold up the list for everyone else.
     if (!read.has(it.file)) read.set(it.file, bytes.length > 200_000 ? () => ({ props: [] }) : inspectComponents(Buffer.from(bytes).toString(), it.file));
     const { props, issue } = read.get(it.file)!(it.name);
     return { ...it, props, ...(plan.framework === "next" && issue ? { problem: it.route && (issue === "async" || issue === "server") ? "This page gets its content from your server, so Studio can’t open it yet." : issues[issue] } : {}), ...(pieces.get(it.pin)?.length ? { parts: pieces.get(it.pin) } : {}) };
   });
-  return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install,
+  return { repo, root, commit, candidates: listed, more: candidates.length > listed.length, install: plan.install,
     prepare: plan.generators, workspaces: plan.workspaces, omitted: plan.omitted, next: plan.framework === "next" };
 }
 
@@ -318,7 +322,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     if (input.action === "reach" || input.action === "draw") return elsewhere(services, input);
     const link = await store.link();
     const { files, plan } = await ownerSource(services, link);
-    if (input.action === "catalog") return catalog(plan, link, input.words);
+    if (input.action === "catalog") return catalog(plan, link, input.words, undefined, input.route);
     const [selected] = catalog(plan, link, "", input.entry).candidates;
     if (!selected || selected.pin !== input.pin) throw new DesignError("The component changed. Choose it again.", 409);
     if (selected.problem) throw new DesignError(selected.problem, 422);

@@ -540,7 +540,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     const found = await under(e);
     if (!found) return;
     // Two clicks on words mean those words, whatever is chosen now.
-    const words = deeper && found.filter((s) => !s.lent).slice(0, 3).find((s) => doc.parts[s.part].words);
+    const words = deeper && found.slice(0, 3).find((s) => doc.parts[s.part].words);
     // Words that come from data are chosen too, so the panel can say why nobody can type over them.
     const said = deeper && !words && found.find((s) => !s.lent);
     const next = words || (said?.says && said) || pick(found, doc.parts, spot, deeper);
@@ -721,11 +721,19 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     return () => el?.removeEventListener("wheel", wheel);
   }, [compare, wheel]);
   // One finger moves the page and two bring it closer. A tap still chooses, and a handle keeps its own drag.
+  const spare = Math.max(0, tall - room);
   const fingers = ref(new Map());
   const swiped = ref(false);
   const flick = ref(0);
   const touch = useStable({
-    pan: (x, y) => !first.current && panTo(offset[0] + x, offset[1] + y),
+    pan: (x, y) => !first.current && panTo(offset[0] + x, clamp(offset[1] + y, Math.min(-spare, offset[1]), Math.max(0, offset[1]))),
+    // Pulled past its edge, the page comes back when the finger lets go.
+    rest: () => {
+      const to = [pageWidth * factor > W ? offset[0] : 0, clamp(offset[1], -spare, 0)];
+      if (!mobile || gone.current || same(to, offset)) return;
+      step();
+      panTo(...to);
+    },
     down: (e) => {
       cancelAnimationFrame(flick.current);
       if (e.pointerType !== "touch" || first.current) return;
@@ -755,14 +763,14 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     up: (e) => {
       const last = fingers.current.get(e.pointerId);
       if (!last || !fingers.current.delete(e.pointerId) || fingers.current.size) return;
-      if (e.type === "pointercancel" || e.timeStamp - last.at > 60 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      if (e.type === "pointercancel" || e.timeStamp - last.at > 60 || matchMedia("(prefers-reduced-motion: reduce)").matches) return touch.rest();
       // It glides on a little, as a page does.
       let [speed, then] = [last.vy, performance.now()];
       const glide = (now) => {
         const passed = Math.min(32, now - then);
         then = now;
         speed *= Math.exp(-passed / 325);
-        if (Math.abs(speed) < 0.03 || gone.current) return;
+        if (Math.abs(speed) < 0.03 || gone.current) return touch.rest();
         touch.pan(0, speed * passed);
         flick.current = requestAnimationFrame(glide);
       };
@@ -1596,6 +1604,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
                     className="field code-words"
                     aria-label="Words"
                     ref={(el) => {
+                      // Undo changes the words from outside.
+                      if (el && el !== document.activeElement) el.value = mine?.text ?? seen.text;
                       // Two clicks on words are how people start typing over them.
                       if (!el || !typing.current) return;
                       typing.current = false;

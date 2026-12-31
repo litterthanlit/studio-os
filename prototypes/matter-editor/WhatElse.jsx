@@ -115,19 +115,22 @@ function Crop({ Live, html, shown, width, theme, title, part, line, empty }) {
 
 function PlaceCard({ Live, place, page, shown, width, theme, part, dragging, tell }) {
   const line = ref(null);
-  const [says, say] = state(null);
+  const [said, say] = state(null);
   effect(() => {
-    if (dragging || !page?.ok) return;
+    if (!page?.ok) return;
     let here = true;
     const look = setTimeout(async () => {
       const [was, now] = [await line.current?.scan(NONE), await line.current?.scan(shown)];
-      if (here && was?.marks.length) say(differences(was.marks, now.marks));
-    }, 60);
+      if (here && was?.marks.length) say({ shown, found: differences(was.marks, now.marks) });
+      // Someone who is still typing or holding a slider gets the answer once they pause.
+    }, dragging ? 400 : 60);
     return () => {
       here = false;
       clearTimeout(look);
     };
   }, [shown, dragging, page]);
+  // An answer about an earlier edit says nothing about this one.
+  const says = said?.shown === shown ? said.found : null;
   const changes = !!says?.length;
   effect(() => tell(place.id, says && changes), [changes, !says, place.id, tell]);
   const target = place.uses.find((u) => u.part === part)?.part ?? place.uses[0]?.part ?? part;
@@ -174,7 +177,7 @@ export function WhatElse({ Live, reach: { reach, pages, waits, show, drawing }, 
   const here = isUseId(part);
   const names = of.filter((n) => n !== title);
   const moving = drawable.filter((p) => changing[p.id]).length;
-  const settled = !dragging && visible.length > 0 && visible.every((p) => changing[p.id] !== undefined && changing[p.id] !== null);
+  const settled = visible.length > 0 && visible.every((p) => changing[p.id] !== undefined && changing[p.id] !== null);
   return (
     <section className={style ? "else beside" : "else"} style={style} aria-labelledby="what-else">
       <h3 id="what-else">What else changes?</h3>

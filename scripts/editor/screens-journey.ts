@@ -235,6 +235,10 @@ export async function screensJourney(page: Page, base: string, projectId: string
     const modes = page.getByLabel("Mode", { exact: true });
     near(await swipe(380, 260), -120);
     near(await swipe(260, 380), 120);
+    const rested = await top();
+    await swipe(260, 380);
+    await page.waitForTimeout(700);
+    near(await top() - rested, 0);
     assert.equal(await page.getByLabel("Type size value", { exact: true }).count(), 0, "A swipe chooses nothing");
     await modes.getByText("Use the app", { exact: true }).click();
     near(await swipe(380, 260), -120);

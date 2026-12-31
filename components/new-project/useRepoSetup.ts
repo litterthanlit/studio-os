@@ -15,6 +15,7 @@ import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 import {
   analyzeTarget,
+  editorOpens,
   requestCapture,
   setupErrorFrom,
   uploadCapturesAndArtboards,
@@ -127,7 +128,7 @@ export function useRepoSetup({
           result.previewUrl,
           s.pages.map((p) => p.path),
           signal,
-          { fallbackPaths, discoverNavigation: true, installed: !!analysis.linkedRepo.installationId },
+          { fallbackPaths, discoverNavigation: true, opens: editorOpens(analysis) },
         );
         if (signal.aborted) return;
         captured = pages ?? [];

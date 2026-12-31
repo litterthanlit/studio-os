@@ -5,6 +5,7 @@ import { applyEdits } from "../../lib/cloud/edits";
 import { takesLook } from "../../lib/editor/source/accept";
 import { placesIn, readable, type Sources } from "../../lib/editor/source/places";
 import { readFile } from "../../lib/editor/source/read";
+import { pageFor } from "../../lib/editor/cloud/pages";
 import { changeFor, hashOf } from "../../lib/editor/source/write";
 
 const TAILWIND: Look = { tailwind: true, v4: true, step: 4, radii: { lg: 8 }, classes: { "rounded-lg": { base: ["border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius", "border-bottom-right-radius"] } } };
@@ -189,5 +190,10 @@ const padded = { "A.jsx#A.div.1": { style: { padding: { top: 8, right: 8, bottom
 assert.deepEqual(Object.keys(kept(sheets, ["A.jsx", "a.module.css"], padded, NO_LOOK).after), ["A.jsx"], "The other file keeps its look");
 const alone = { "a.module.css": sheets["a.module.css"], "A.jsx": sheets["A.jsx"] };
 assert.deepEqual(Object.keys(kept(alone, ["A.jsx", "a.module.css"], padded, NO_LOOK).after), ["a.module.css"]);
+
+// The page that draws a path is the one the router would choose, in any order.
+const routes = ["/[...all]", "/[slug]/edit", "/posts/[id]", "/posts/new", "/docs/[[...rest]]", "/docs/[page]", "/shop/[...all]", "/shop/[kind]/[id]"].map((route) => ({ route }));
+for (const [path, route] of Object.entries({ "/posts/edit": "/posts/[id]", "/posts/new": "/posts/new", "/about/edit": "/[slug]/edit", "/docs": "/docs/[[...rest]]", "/docs/a": "/docs/[page]", "/docs/a/b": "/docs/[[...rest]]", "/shop/tea/1": "/shop/[kind]/[id]", "/shop/tea": "/shop/[...all]", "/x/y/z": "/[...all]" }))
+  for (const all of [routes, routes.toReversed()]) assert.equal(pageFor(all, path)?.route, route, path);
 
 console.log("Places, only here and shared rules passed");

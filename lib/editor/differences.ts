@@ -32,7 +32,7 @@ const tidy = (value: string) => (value === "normal" ? "0px" : hex(value).replace
 function said(property: string, was: string, now: string) {
   const [a, b] = [tidy(was), tidy(now)];
   const name = NAMES[property] ?? property.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase());
-  if (a.length + b.length > 60) return `${name} changes`;
+  if (a.length + b.length > 60) return `${name} ${property === "text" ? "change" : "changes"}`;
   const px = /^-?[\d.]+px$/;
   return px.test(a) && px.test(b) ? `${name} ${a.slice(0, -2)} to ${b.slice(0, -2)} px` : `${name} ${a} to ${b}`;
 }

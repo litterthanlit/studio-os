@@ -261,12 +261,39 @@ async function oneScreen(browser: Browser, html: string) {
   await phone.close();
 }
 
+/** Words that several screens share change on all of them, whether they are written in the shared part or handed to one inside it. */
+async function sharedWords(browser: Browser, html: string) {
+  const it = project({
+    "components/Link.jsx": `export default function Link({ children }) { return <a href="#">{children}</a>; }\n`,
+    "components/Note.jsx": `import Link from "./Link";\nexport default function Note() { return <footer><p>Free returns</p><Link>Read more</Link></footer>; }\n`,
+    "app/checkout/page.jsx": `import Note from "../../components/Note";\nexport default function Checkout() { return <main><h1>Checkout</h1><Note /></main>; }\n`,
+    "app/sign-up/page.jsx": `import Note from "../../components/Note";\nexport default function SignUp() { return <main><h1>Sign up</h1><Note /></main>; }\n`,
+  });
+  // On a laptop some of the other places are below the fold, where the browser draws no frames.
+  const at = await open(browser, html, it, "app/checkout/page.jsx", { width: 1440, height: 700 });
+  for (const [was, now] of [["Free returns", "Free returns for a year"], ["Read more", "How it works"]]) {
+    await at.main.getByText(was, { exact: true }).waitFor();
+    await at.page.waitForTimeout(400);
+    await selectInArtboard(at.page, at.main.getByText(was, { exact: true }), 2);
+    await at.page.getByRole("textbox", { name: "Words" }).waitFor();
+    // Still typing, so nothing has said that the edit is finished.
+    await at.page.keyboard.type(now);
+    const card = at.place("Sign up");
+    await card.getByText(`Words ${was} to ${now}`, { exact: false }).waitFor();
+  }
+  const dialog = await at.review();
+  assert.match(await at.row("Sign up").innerText(), /Words Free returns to Free returns for a year/);
+  assert.match(await dialog.innerText(), /Read more[\s\S]*How it works/);
+  await at.button("Approve for 2 places").click();
+  await at.close();
+}
+
 async function main() {
   const browser = await launchBrowser();
   try {
     const html = await editorPage({ entry: "code.jsx", title: "Reach", connect: "'self'" });
     const only = process.argv[2];
-    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen })) {
+    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, sharedWords })) {
       if (only && only !== name) continue;
       await run(browser, html);
       console.log("ok", name);

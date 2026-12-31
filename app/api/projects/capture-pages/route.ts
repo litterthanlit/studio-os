@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
     discoverNavigation?: unknown;
     deadlineMs?: unknown;
     mode?: unknown;
-    installed?: unknown;
+    opens?: unknown;
   } | null;
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
   if (discoverNavigation !== undefined && typeof discoverNavigation !== "boolean") {
     return NextResponse.json({ error: "discoverNavigation must be a boolean" }, { status: 400 });
   }
-  const mode = captureMode(rawMode, body.installed === true);
+  const mode = captureMode(rawMode, body.opens === true);
   if (!Array.isArray(paths) || paths.length > MAX_CAPTURE_PATHS) {
     return NextResponse.json({ error: `paths must be an array of at most ${MAX_CAPTURE_PATHS} paths` }, { status: 400 });
   }

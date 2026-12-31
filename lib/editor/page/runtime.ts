@@ -423,15 +423,21 @@ export function start(hosted = false, fontFallback = false) {
     document.head.append(still);
     shown = next;
     draw();
-    const all = [...document.querySelectorAll<HTMLElement>(`[${PART}]`)];
+    // An element someone else's component draws, as a link does, is only known by where it is used.
+    const all = [...document.querySelectorAll<HTMLElement>(`[${PART}],[${USE}]`)];
     const copies = new Map<string, number>();
-    const marks = all.slice(0, MOST).map((e): Mark => {
-      const part = e.getAttribute(PART)!;
-      const copy = copies.get(part) ?? 0;
-      copies.set(part, copy + 1);
+    const marks = all.slice(0, MOST).flatMap((e): Mark[] => {
       const style = getComputedStyle(e);
-      const text = [...e.childNodes].flatMap((n) => (n.nodeType === 3 ? [(n as Text).data] : [])).join(" ").trim().slice(0, 200);
-      return { part, copy, box: boxOf(e), css: Object.fromEntries(LOOKS.map((p) => [p, style.getPropertyValue(p).slice(0, 1000)])), text };
+      const text = [...e.childNodes].flatMap((n) => (n.nodeType === 3 ? [(n as Text).data] : [])).join(" ").trim().slice(0, 2000);
+      const it = { box: boxOf(e), css: Object.fromEntries(LOOKS.map((p) => [p, style.getPropertyValue(p).slice(0, 1000)])), text };
+      return [PART, USE, LENT].flatMap((name) => {
+        const part = e.getAttribute(name);
+        if (!part) return [];
+        const copy = copies.get(part) ?? 0;
+        copies.set(part, copy + 1);
+        // Words can belong to the use as well. Anything else would only be said twice.
+        return name === PART || text || !e.hasAttribute(PART) ? [{ part, copy, ...it }] : [];
+      });
     });
     shown = was;
     draw();
@@ -499,8 +505,15 @@ export function start(hosted = false, fontFallback = false) {
         asked = undefined;
         look();
       }
+      // A page that is out of sight gets no frames, and the next edit waits for this answer.
       const drawn = seq;
-      requestAnimationFrame(() => say({ type: "drawn", seq: drawn }));
+      const answer = () => {
+        cancelAnimationFrame(frame);
+        clearTimeout(late);
+        say({ type: "drawn", seq: drawn });
+      };
+      const frame = requestAnimationFrame(answer);
+      const late = setTimeout(answer, 200);
     } else if (message.type === "at") say({ type: "at", seq: message.seq, path: at(message.x, message.y) });
     else if (message.type === "read") say({ type: "read", seq: message.seq, values: read(message.ask) });
     else if (message.type === "scan") say({ type: "scan", seq: message.seq, ...scan(message.shown) });

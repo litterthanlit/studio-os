@@ -42,7 +42,7 @@ import {
 } from "../lib/repo/repo-picker";
 import { INSTALLATION_BLOCKED_CODE, INSTALLATION_BLOCK_MESSAGE } from "../lib/repo/installation-access";
 import { captureBasePath, capturePageUrl } from "../lib/repo/capture-paths";
-import { analyzeTarget, resolveResyncErrorActions, setupErrorFrom, uploadCaptures } from "../lib/repo/setup-requests";
+import { analyzeTarget, editorOpens, resolveResyncErrorActions, setupErrorFrom, uploadCaptures } from "../lib/repo/setup-requests";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RepoSyncErrorPopover } from "../app/canvas-v1/components/RepoSyncChip";
@@ -693,6 +693,10 @@ async function proveCapturePages() {
   process.env.STUDIO_CLOUD_RUNNER = "vercel";
   assert.equal(captureMode("image+design", true), "image", "editor on: pictures only for a repo it can open");
   assert.equal(captureMode("image+design", false), "image+design", "editor on: a public link still gets copies");
+  const github = { fullName: "a/b", installationId: 1 } as never, link = { fullName: "a/b" } as never;
+  assert.deepEqual((["nextjs-app", "nextjs-pages", "vite-react", "astro", "react", "unknown"] as const).map((framework) => editorOpens({ framework, linkedRepo: github })),
+    [true, true, true, false, false, false], "an app the editor can't run keeps its copies");
+  assert.equal(editorOpens({ framework: "nextjs-app", linkedRepo: link }), false);
   flags.forEach((name, i) => { if (before[i] === undefined) delete process.env[name]; else process.env[name] = before[i]; });
   const routeSrc = readFileSync(path.join(ROOT, "app/api/projects/capture-pages/route.ts"), "utf8");
   assert.match(routeSrc, /export const runtime = "nodejs";/);

@@ -209,11 +209,11 @@ function waysOf({ layouts, providers }: Around): Way[] {
 /** The component inside what the app puts around it. Anything that fails, or still holds the component back after a
  *  second because it waits for a server, is left out. The component is then drawn with less around it. */
 const within = (ways: Way[]) => `
-import { Component, useEffect } from "react";
+import { Component, useLayoutEffect } from "react";
 ${ways.flatMap(way => way.imports).join("\n")}
 const params = Promise.resolve({});
 let reached = false;
-function Reached() { useEffect(() => { reached = true; }, []); return shown; }
+function Reached() { useLayoutEffect(() => { reached = true; }, []); return shown; }
 const ways = [${ways.map(way => `() => ${way.tree}`).join(", ")}, () => shown];
 class Way extends Component {
   state = { failed: false };

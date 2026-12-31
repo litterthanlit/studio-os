@@ -27,7 +27,7 @@ import { findInstalledRepo, repoInputError } from "@/lib/repo/repo-picker";
 import type { GithubRepoSummary } from "@/lib/repo/github-app";
 import { mergeRepoVariables } from "@/lib/repo/repo-variables";
 import type { LinkedRepoInfo, RepoAnalysisResult } from "@/lib/repo/repo-types";
-import { analyzeTarget, requestCapture, uploadCapturesAndArtboards, type AnalyzeTarget } from "@/lib/repo/setup-requests";
+import { analyzeTarget, editorOpens, requestCapture, uploadCapturesAndArtboards, type AnalyzeTarget } from "@/lib/repo/setup-requests";
 import {
   CAPTURE_ARTBOARD_ID_PREFIX,
   hashDesignTree,
@@ -657,7 +657,7 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
         (await requestCapture(result.previewUrl, paths.length ? paths : ["/"], signal, {
           fallbackPaths,
           discoverNavigation: true,
-          installed: !!analysis.linkedRepo.installationId,
+          opens: editorOpens(analysis),
         })) ?? [];
       if (signal.aborted) return "aborted";
     }

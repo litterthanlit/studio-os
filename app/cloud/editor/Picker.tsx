@@ -173,7 +173,7 @@ export function Picker(props: Props) {
   const name = params.get("name");
   const initial = params.get("words") ?? file?.slice(0, 200) ?? "";
   const [words, search] = useState(initial);
-  const [request, find] = useState({ words: initial, fromLink: true });
+  const [request, find] = useState<{ words: string; fromLink: boolean; route?: string }>({ words: initial, fromLink: true, route: route ?? undefined });
   const [catalog, show] = useState<Catalog>();
   const [selected, choose] = useState<Candidate>();
   const returnTo = useRef<string | null>(null);
@@ -187,7 +187,7 @@ export function Picker(props: Props) {
     queueMicrotask(async () => {
       if (signal.aborted) return;
       try {
-        const result = await post({ action: "catalog", projectId, words: request.words }, signal) as Catalog;
+        const result = await post({ action: "catalog", projectId, words: request.words, ...(request.route ? { route: request.route } : {}) }, signal) as Catalog;
         if (signal.aborted) return;
         show(result);
         // Keep agent handoffs intact. Entering from the project always starts with the list.

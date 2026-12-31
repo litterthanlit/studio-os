@@ -187,6 +187,10 @@ export function resolveResyncErrorActions(
   };
 }
 
+/** Studio reads this repo through GitHub and can run its kind of app, so its editor opens the real pages. */
+export const editorOpens = ({ framework, linkedRepo }: Pick<RepoAnalysisResult, "framework" | "linkedRepo">) =>
+  !!linkedRepo.installationId && /^(?:nextjs-app|nextjs-pages|vite-react)$/.test(framework);
+
 /**
  * Screenshots the deployed pages. The server is asked to reply by CAPTURE_SERVER_DEADLINE_MS with
  * the pages it has taken (the rest come back as `timeout`); CAPTURE_WAIT_MS is only a backstop.
@@ -200,8 +204,8 @@ export async function requestCapture(
   opts?: {
     fallbackPaths?: string[];
     discoverNavigation?: boolean;
-    /** Studio reads this repo through GitHub, so its editor can open the real pages. */
-    installed?: boolean;
+    /** Studio's editor can open the real pages of this app. */
+    opens?: boolean;
   },
 ): Promise<CapturedPage[] | null> {
   const controller = new AbortController();
@@ -217,7 +221,7 @@ export async function requestCapture(
         paths,
         ...(opts?.fallbackPaths?.length ? { fallbackPaths: opts.fallbackPaths } : {}),
         ...(opts?.discoverNavigation ? { discoverNavigation: true } : {}),
-        ...(opts?.installed ? { installed: true } : {}),
+        ...(opts?.opens ? { opens: true } : {}),
         mode: "image+design",
         deadlineMs: CAPTURE_SERVER_DEADLINE_MS,
       }),

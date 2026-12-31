@@ -132,6 +132,8 @@ export async function createProjectFromAnalysis(
     expectedOwnerId?: Id<"users">;
     /** After this point, a missing reply does not mean the project wasn't created. */
     onSubmitting?: () => void;
+    /** Report only the pictures retained by the authoritative canvas. */
+    onCanvasSaved?: (references: ReferenceItem[]) => void;
     signal?: AbortSignal;
     treeTruncated?: boolean;
     warnings?: string[];
@@ -162,6 +164,7 @@ export async function createProjectFromAnalysis(
   let convexProjectId: Id<"projects"> | null = null;
   let createdConvexProject = false;
   let localProjectSaved = false;
+  let savedReferences: ReferenceItem[] = [];
 
   const cleanupAbortedProject = async () => {
     if (convex && convexProjectId && createdConvexProject) {
@@ -175,7 +178,7 @@ export async function createProjectFromAnalysis(
     }
     if (localProjectSaved) {
       try {
-        deleteLocalProject(id);
+        deleteLocalProject(id, "local");
       } catch {
         // Best-effort cleanup of local storage entry.
       }
@@ -274,32 +277,8 @@ export async function createProjectFromAnalysis(
         treeTruncated: opts.treeTruncated,
         warnings: opts.warnings,
       });
-      await throwIfAborted();
-      localProjectSaved = saveProject({ ...project, convexProjectId });
-    } else {
-      await throwIfAborted();
-      localProjectSaved = trySaveLocalProject(project);
-      if (!localProjectSaved) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
     }
 
-    await throwIfAborted();
-
-    const { colors } = analysis.designTokens;
-    const savedState = upsertProjectState(id, {
-      repoIndex: convexProjectId ? undefined : { components: analysis.components, routes: analysis.routes },
-      palette: Array.from(
-        new Set([colors.accent, colors.primary, colors.background, colors.surface].filter(Boolean)),
-      ),
-      canvas: {
-        designTokens: analysis.designTokens,
-        tasteProfile: analysis.tasteProfile as unknown as TasteProfile,
-      },
-    });
-    if (!convexProjectId && !savedState) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
-
-    // Always upload captures and initialize the new project's canvas: never let a stale
-    // orphan browser cache under a reused slug skip screenshot uploads or cloud persistence.
-    clearLocalCanvasCache(id);
     await throwIfAborted();
     const resolved = opts.capturedItems
       ? await opts.capturedItems(convexProjectId)
@@ -311,36 +290,13 @@ export async function createProjectFromAnalysis(
     await throwIfAborted();
     const { references, artboards } = resolved;
     const addedItems = [...references, ...artboards];
-    const canvas = createEmptyCanvas();
     // Each token remembers what the repo said, so a later Re-sync can tell the designer's edits apart.
     const variables = withRepoBaseline(analysis.variableStore);
-    canvas.variables = variables;
-    const baseItems = canvas.items;
-    canvas.items = [...baseItems, ...addedItems];
-    saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
-    let kept = addedItems;
-    if (!loadSavedUnifiedCanvas(id) && addedItems.length > 0) {
-      // Over the localStorage quota (local-only captures are data URLs): drop inline capture
-      // images first so editable artboards and variables still land, then drop artboards only if
-      // still over quota. Only here; saveUnifiedCanvas itself never drops content.
-      const withoutInlineData = [...references.filter((ref) => !ref.imageUrl.startsWith("data:")), ...artboards];
-      kept = withoutInlineData;
-      canvas.items = [...baseItems, ...kept];
-      saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
-      if (!loadSavedUnifiedCanvas(id) && artboards.length > 0) {
-        kept = references.filter((ref) => !ref.imageUrl.startsWith("data:"));
-        canvas.items = [...baseItems, ...kept];
-        saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
-      }
-    }
-    const savedCanvas = loadSavedUnifiedCanvas(id) !== null;
-    if (!convexProjectId && !savedCanvas) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
-    let fit = kept.length > 0 && savedCanvas;
     if (convex && convexProjectId) {
-      await throwIfAborted();
       // Signed in, the Convex document is the source of truth: propagate any cloud save failure
       // so the caller cleans up the half-created project instead of opening a blank canvas.
-      await mergeIntoRemoteCanvas(convex, convexProjectId, (remote) => {
+      const merged = await mergeIntoRemoteCanvas(convex, convexProjectId, (remote) => {
+        if (signal?.aborted) throw createAbortError();
         const have = new Set(remote.items.map((item) => item.id));
         const mergedItems = [...remote.items, ...references.filter((item) => !have.has(item.id))];
         for (const ab of artboards) {
@@ -352,13 +308,64 @@ export async function createProjectFromAnalysis(
         }
         return { ...remote, items: mergedItems, variables };
       });
-      fit = addedItems.length > 0;
+      createdConvexProject = false;
       await throwIfAborted();
+      const saved = new Set(merged.items.map(item => item.id));
+      savedReferences = references.filter(item => saved.has(item.id));
     }
-    // First open frames the references and artboards (zoom at most 1) instead of the default viewport.
-    if (fit) markFitOnOpen(id);
 
-    await throwIfAborted();
+    // Nothing goes into browser storage until all remote work is complete.
+    // Another tab can claim the slug or edit the published project while
+    // this tab waits. Keep that tab’s copy, including unsynced work.
+    const available = uniqueProjectSlug(name, takenSlugs);
+    if (!convexProjectId) {
+      id = project.id = available;
+      localProjectSaved = trySaveLocalProject(project);
+      if (!localProjectSaved) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
+    }
+    if (id === available) {
+      if (convexProjectId) saveProject({ ...project, convexProjectId });
+      const { colors } = analysis.designTokens;
+      const savedState = upsertProjectState(id, {
+        repoIndex: convexProjectId ? undefined : { components: analysis.components, routes: analysis.routes },
+        palette: Array.from(
+          new Set([colors.accent, colors.primary, colors.background, colors.surface].filter(Boolean)),
+        ),
+        canvas: {
+          designTokens: analysis.designTokens,
+          tasteProfile: analysis.tasteProfile as unknown as TasteProfile,
+        },
+      });
+      if (!convexProjectId && !savedState) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
+
+      clearLocalCanvasCache(id);
+      const canvas = createEmptyCanvas();
+      canvas.variables = variables;
+      const baseItems = canvas.items;
+      canvas.items = [...baseItems, ...addedItems];
+      saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+      let kept = addedItems;
+      if (!loadSavedUnifiedCanvas(id) && addedItems.length > 0) {
+        // Over the localStorage quota (local-only captures are data URLs): drop inline capture
+        // images first so editable artboards and variables still land, then drop artboards only if
+        // still over quota. Only here; saveUnifiedCanvas itself never drops content.
+        const withoutInlineData = [...references.filter((ref) => !ref.imageUrl.startsWith("data:")), ...artboards];
+        kept = withoutInlineData;
+        canvas.items = [...baseItems, ...kept];
+        saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+        if (!loadSavedUnifiedCanvas(id) && artboards.length > 0) {
+          kept = references.filter((ref) => !ref.imageUrl.startsWith("data:"));
+          canvas.items = [...baseItems, ...kept];
+          saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+        }
+      }
+      const savedCanvas = loadSavedUnifiedCanvas(id) !== null;
+      if (!convexProjectId && !savedCanvas) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
+      if (!convexProjectId) savedReferences = references.filter(ref => kept.includes(ref));
+      // First open frames the pictures and artboards that survived storage limits.
+      const fit = convexProjectId ? addedItems.length > 0 : kept.length > 0 && savedCanvas;
+      if (fit) markFitOnOpen(id);
+    }
   } catch (err) {
     await cleanupAbortedProject();
     if (signal?.aborted) {
@@ -370,6 +377,7 @@ export async function createProjectFromAnalysis(
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("projects-updated"));
   }
+  opts.onCanvasSaved?.(savedReferences);
   return { projectId: id };
 }
 

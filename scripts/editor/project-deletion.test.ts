@@ -228,11 +228,11 @@ async function bundle() {
       window.canvasDoc = {state: {...createEmptyCanvas(), items: [createCodeItem({id:"item", x:0, y:0})]},
         revision: 1, updatedAt: 1, lastSavedAt: 1};
       function Canvas() {
-        return useCanvas().initialReconcileDone ? <p>{window.projects.length ? "Canvas loaded" : "Lookup empty"}</p> : null;
+        return useCanvas().savedCanvasLoaded ? <p>{window.projects.length ? "Canvas loaded" : "Lookup empty"}</p> : null;
       }
       window.account = "owner";
       window.removed = [];
-      window.projects = [{_id:"cloud", slug:"studio", ownerId:"owner", name:"Tea", preview:{rects:[]}}];
+      window.projects = location.search === "?missing" ? [] : [{_id:"cloud", slug:"studio", ownerId:"owner", name:"Tea", preview:{rects:[]}}];
       const root = createRoot(document.querySelector("#app"));
       window.unmount = () => root.unmount();
       window.show = patch => {
@@ -366,10 +366,14 @@ test("Home deletes the confirmed project and only that project", async suite => 
     assert.deepEqual(await home.evaluate("window.removed"), ["cloud"]);
     assert.equal(await home.evaluate(key => localStorage.getItem(key), journal), null);
   });
-  for (const first of ["storage", "subscription"]) {
+  for (const first of ["storage", "subscription", "subscription with a cached card"]) {
     await suite.test(`closing an old canvas cannot put deleted work back (${first} first)`, async t => {
       const { home, ask, confirm, dialog } = await open();
       t.after(() => home.context().close());
+      const card = first === "subscription with a cached card";
+      if (card) await home.evaluate(() => {
+        localStorage.setItem("studio-os:projects", JSON.stringify([{ id: "studio", convexProjectId: "cloud" }]));
+      });
       const canvas = await home.context().newPage();
       await canvas.goto(origin + "/canvas");
       await canvas.getByText("Canvas loaded").waitFor();
@@ -379,21 +383,33 @@ test("Home deletes the confirmed project and only that project", async suite => 
         localStorage.setItem('studio:removed:["another","cloud"]', "1");
         localStorage.setItem('studio:removed:["owner","sibling"]', "1");
       });
-      if (first === "subscription") {
+      if (first !== "storage") {
         // The signed-in lookup can disappear before Home receives its reply.
         await canvas.evaluate("window.show({projects: []})");
       }
-      await canvas.getByText(first === "subscription" ? "Lookup empty" : "Canvas loaded").waitFor();
+      await canvas.getByText(first === "storage" ? "Canvas loaded" : "Lookup empty").waitFor();
       await home.bringToFront();
       await ask();
       await confirm();
       await dialog.waitFor({ state: "hidden" });
-      assert.equal(await cached(), null, "A remotely opened canvas has no local project card");
+      assert.equal(await cached(), null, "The confirmed deletion must remove the corresponding cache");
+      if (card) assert.deepEqual(await home.evaluate(() => JSON.parse(localStorage.getItem("studio-os:projects")!)), []);
       await canvas.bringToFront();
       await canvas.getByRole("heading", { name: "This project was deleted" }).waitFor();
       await canvas.getByRole("link", { name: "View my projects" }).waitFor();
       await canvas.evaluate("window.unmount()");
       assert.equal(await cached(), null, "Unmount must not write a deleted canvas again");
+    });
+  }
+  for (const lookup of ["missing", "another project with the same slug"]) {
+    await suite.test(`a different account cannot relink a cached card when the lookup finds ${lookup}`, async t => {
+      const { home } = await open();
+      t.after(() => home.context().close());
+      const card = [{ id: "studio", convexProjectId: "first" }];
+      await home.evaluate(card => localStorage.setItem("studio-os:projects", JSON.stringify(card)), card);
+      await home.goto(origin + "/canvas" + (lookup === "missing" ? "?missing" : ""));
+      await home.getByText(lookup === "missing" ? "Lookup empty" : "Canvas loaded").waitFor();
+      assert.deepEqual(await home.evaluate(() => JSON.parse(localStorage.getItem("studio-os:projects")!)), card);
     });
   }
   await suite.test("deleting also clears the signed-in owner's open and closed editor backups", async t => {

@@ -36,7 +36,7 @@ export function start(hosted = false, fontFallback = false) {
   let stopped = false;
   let notice: HTMLElement | undefined;
   let emptySince = 0;
-  const failed = "The component stopped while rendering. Check its values and whether it needs a provider, sign-in or a server.";
+  const failed = "Studio couldn’t show this. Its code stopped, probably because it needs something that only runs on your own site. Try one of its parts, or check the values you gave it.";
   const empty = "This component drew nothing. Try different values or open a visible client component.";
 
   /** A first heading's margin falls outside the box that holds it, and pushes the whole page down by as much. Only in a

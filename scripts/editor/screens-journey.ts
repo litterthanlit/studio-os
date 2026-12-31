@@ -2,7 +2,7 @@
  * canvas, edits that page and returns to it. Sign-in, the canvas, Convex and
  * the owner controller are real. GitHub and the sandbox are a fixture. */
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { ConvexHttpClient } from "convex/browser";
@@ -65,9 +65,9 @@ export async function screensJourney(page: Page, base: string, projectId: string
   await page.unrouteAll();
   await page.route(endpoint, async route => {
     const req = route.request();
-    const { action } = req.postDataJSON();
+    const { action, again } = req.postDataJSON();
     if (action === "recent") await recalling;
-    if (!["catalog", "build", "reach"].includes(action)) return route.continue();
+    if (!again && !["catalog", "build", "reach"].includes(action)) return route.continue();
     await (action === "build" ? hold : action === "catalog" ? reading : undefined);
     const response = await editorRoute(new NextRequest(req.url(), {
       method: "POST", headers: await req.allHeaders(), body: req.postData(),
@@ -75,7 +75,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
       head: async () => tip, source: async () => files,
       build: async ({ wanted, repo, commit }) => {
         built.push(wanted.file);
-        return openComponent({ folder, ...wanted, repo, commit });
+        return openComponent({ folder, ...wanted, repo, commit, next: true });
       },
     });
     await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
@@ -207,13 +207,20 @@ export async function screensJourney(page: Page, base: string, projectId: string
     read.resolve();
     reading = undefined;
     await pages.getByRole("button", { name: /Orders/ }).waitFor();
-    assert.deepEqual(await pages.getByRole("button").evaluateAll(cards => cards.map(card => card.lastElementChild!.firstChild!.textContent)),
-      ["Home", "Pricing", "Wholesale", "Orders"]);
+    // One that can't open says so on its card, and its parts are one press away.
+    assert.deepEqual(await pages.getByRole("listitem").evaluateAll(cards => cards.map(card => card.firstElementChild!.lastElementChild!.firstChild!.textContent)),
+      ["Home", "Pricing", "Wholesale", "Orders detail", "Account"]);
+    assert.doesNotMatch(await pages.innerText(), /\[/);
+    const account = pages.getByRole("button", { name: /Account/ });
+    assert.match(await account.innerText(), /content comes from your server/);
+    await account.click();
+    await page.getByRole("list", { name: "Parts of Account" }).getByRole("button", { name: /Address/ }).waitFor();
+    // A page with edits shows them here too.
+    await pages.getByRole("button", { name: /Pricing/ }).locator("[data-testid=saved-screen][data-drawn]").waitFor();
     assert.equal(await pages.locator("img").count(), 3);
     assert.match(await pages.getByRole("button", { name: /Pricing/ }).innerText(), /Continue editing/);
     assert.doesNotMatch(await pages.getByRole("button", { name: /Wholesale/ }).innerText(), /Continue editing/);
     assert.equal(await page.getByRole("region", { name: "Recent" }).getByRole("link", { name: /Pricing/ }).count(), 0, "A page is listed once");
-    await page.getByText("1 page Studio can’t open yet").waitFor();
     await page.getByRole("region", { name: "All components" }).getByRole("button", { name: /Shell/ }).waitFor();
     await shot("pages-picker");
     await page.setViewportSize({ width: 390, height: 844 });
@@ -339,5 +346,24 @@ export async function screensJourney(page: Page, base: string, projectId: string
     assert(press.x >= 0 && press.x + press.width <= 390 && press.y + press.height <= 844 && press.height >= 32, JSON.stringify(press));
     await shot("canvas-phone");
     console.log("ok  links, newer code and pages that can't open never start a run");
+
+    // A page that stops says so, and the list says so next time. Once Studio can show it, opening it is enough.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const home = join(folder, "app/page.tsx"), good = readFileSync(home, "utf8");
+    writeFileSync(home, "export default function Home() { if (Date.now()) throw Error('No key'); return <h1>Never</h1>; }");
+    await page.goto(link);
+    await consent.click();
+    await page.getByRole("button", { name: "Build it again" }).waitFor();
+    await shot("page-stopped");
+    await page.getByRole("link", { name: "Components", exact: true }).click();
+    await pages.getByRole("button", { name: /Home/ }).getByText("Didn’t open last time").waitFor();
+    writeFileSync(home, good);
+    await page.evaluate(() => localStorage.removeItem("studio:stopped"));
+    const before = built.length;
+    await pages.getByRole("button", { name: /Home/ }).click();
+    await heading.waitFor();
+    assert.equal(built.length, before + 1);
+    assert.equal(await page.getByRole("button", { name: "Build it again" }).count(), 0);
+    console.log("ok  a page that stopped says so and is built again when Studio can show it");
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }

@@ -1,8 +1,10 @@
 /** Which components a file has and which values each one asks for, read without running it. */
 import assert from "node:assert/strict";
 import { tailwindRule } from "../../lib/editor/source/next-tailwind";
-import { componentsIn, passedOn } from "../../lib/editor/source/exports";
+import { pagePath, pageTitle } from "../../lib/editor/cloud/pages";
+import { componentsIn, passedOn, sendsOn } from "../../lib/editor/source/exports";
 import { inspectComponents, propsIn } from "../../lib/editor/source/props";
+import { quietNote } from "../../lib/editor/source/services";
 import { hostedRequest } from "../../lib/editor/cloud/session";
 
 assert.deepEqual(componentsIn("function Card() {}\nconst helper = 1;\nexport { Card };"), ["Card"]);
@@ -42,6 +44,17 @@ assert(!tailwindRule(rule.replace("*.css", "*.scss")));
 assert(!tailwindRule(rule.replace("loaders:[", 'loaders:["other",')));
 assert(!tailwindRule(rule.replace("loaders:", "condition: true, loaders:")));
 assert(!tailwindRule(rule.replace("module.exports =", "const unused =")));
+
+// Names and paths people can read, however the router writes them.
+for (const [route, title, path] of [["/", "Home", "/"], ["/beta/request", "Beta request", "/beta/request"], ["/app/settings/api-keys", "Settings API keys", "/app/settings/api-keys"],
+  ["/sign-in/[[...sign-in]]", "Sign in", "/sign-in"], ["/orders/[id]", "Orders detail", "/orders/…"], ["/[[...all]]", "Home", "/"], ["/:id", "Detail", "/…"]])
+  assert.deepEqual([pageTitle(route), pagePath(route)], [title, path]);
+assert(sendsOn("export default async function Page({ params }: { params: Promise<{ id: string }> }) { redirect('/app?' + (await params).id); }"));
+assert(!sendsOn("export default async function Page() { if (!(await user())) redirect('/in'); return <main>Hi</main>; }"));
+assert.equal(quietNote(["import { useState } from 'react';", "import {\n  useAuth,\n} from '@clerk/nextjs';"]), "Opens signed out");
+assert.equal(quietNote(['import { useQuery, useConvexAuth } from "convex/react";']), "Opens signed out");
+assert.equal(quietNote(['import { useMutation, useQuery } from "convex/react";']), "Opens without live data");
+assert.equal(quietNote(['import { useMutation } from "convex/react";', 'import { auth } from "@clerk/nextjs/server";']), undefined);
 
 const build = (props: unknown) => hostedRequest.safeParse({ action: "build", projectId: "p", entry: { file: "src/Card.tsx", name: "Card" }, pin: "a".repeat(64), props }).success;
 assert.ok(build({ confidence: 0.85, "aria-label": "Sure", rows: [{ id: 1 }], none: null }));

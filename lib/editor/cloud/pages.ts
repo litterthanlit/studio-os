@@ -28,11 +28,24 @@ export function pageFor<P extends Page>(pages: P[], path: string): P | undefined
     pages.filter(page => page.route && pattern(page.route).test(clean)).sort((a, b) => closer(a.route!, b.route!))[0];
 }
 
-/** "/" is Home, and /beta/request is Beta request. */
+const steps = (route: string) => route.split("/").filter(Boolean);
+/** A step that stands for many values, as [id] does. An optional one also answers the path without it. */
+const open = (step: string) => /^[[:]/.test(step) && !step.startsWith("[[");
+const known: Record<string, string> = { api: "API", faq: "FAQ", ui: "UI", id: "ID", ai: "AI", sso: "SSO" };
+
+/** "/" is Home, /beta/request is Beta request and /app/settings/api-keys is Settings API keys. The last two steps say
+ *  which page it is. /orders/[id] is one of many, so it can't be called the same as /orders. */
 export function pageTitle(route: string) {
-  const words = route.split("/").filter(part => part && !/^\[|^:/.test(part)).join(" ").replace(/[-_]+/g, " ").trim();
-  return words ? words[0].toUpperCase() + words.slice(1) : route === "/" ? "Home" : route;
+  const fixed = steps(route).filter(step => !/^[[:]/.test(step)).slice(-2).join(" ").split(/[-_\s]+/).filter(Boolean);
+  const words = fixed.map(word => known[word.toLowerCase()] ?? word).join(" ");
+  const one = open(steps(route).at(-1) ?? "");
+  if (!words) return one ? "Detail" : "Home";
+  return words[0].toUpperCase() + words.slice(1) + (one ? " detail" : "");
 }
+
+/** The path as an address people know, without the router's brackets. */
+export const pagePath = (route: string) =>
+  "/" + steps(route).filter(step => !step.startsWith("[[")).map(step => open(step) ? "…" : step).join("/");
 
 /** A file a Next.js router draws as a whole page. */
 export const isPage = (file: string) => /^(?:src\/)?(?:app\/(?:.*\/)?page|pages\/(?!_|api\/).+)\.[jt]sx?$/.test(file);
@@ -41,9 +54,9 @@ export const isPage = (file: string) => /^(?:src\/)?(?:app\/(?:.*\/)?page|pages\
 export function pageRoute(file: string) {
   if (!isPage(file)) return;
   const app = /^(?:src\/)?app\//.test(file);
-  const steps = file.replace(/^(?:src\/)?(?:app|pages)\//, "").replace(/\.[jt]sx?$/, "").split("/")
+  const parts = file.replace(/^(?:src\/)?(?:app|pages)\//, "").replace(/\.[jt]sx?$/, "").split("/")
     .filter((step, i, all) => !(app && /^\(.*\)$/.test(step)) && !(i === all.length - 1 && step === (app ? "page" : "index")));
-  return "/" + steps.join("/");
+  return "/" + parts.join("/");
 }
 
 /** What people call that page. */

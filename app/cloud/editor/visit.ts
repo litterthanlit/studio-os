@@ -36,6 +36,19 @@ export function takeEdit(projectId: string, route: string | null) {
   } catch { return false; }
 }
 
+const stopped = "studio:stopped";
+const stops = (): string[] => {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(stopped) ?? "[]");
+    return Array.isArray(kept) ? kept : [];
+  } catch { return []; }
+};
+/** A saved design whose newest build drew nothing. Building the same code once more would only make them wait again. */
+export const hasStopped = (designId: string) => stops().includes(designId);
+export function noteStopped(designId: string) {
+  try { localStorage.setItem(stopped, JSON.stringify([designId, ...stops().filter(it => it !== designId)].slice(0, 50))); } catch { /* It tries again next time. */ }
+}
+
 const key = (ownerId: string, projectId: string) => "studio:agreed:" + JSON.stringify([ownerId, projectId]);
 /** Everything the owner is shown before the first run. Newer code, or any other change to it, asks again. */
 const scope = ({ repo, root, commit, install, prepare, workspaces, omitted }: Catalog) =>

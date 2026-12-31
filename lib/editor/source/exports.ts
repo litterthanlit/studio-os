@@ -20,3 +20,6 @@ export function passedOn(source: string): { name: string; from: string } | undef
     if (found) return { name: found[1] ?? "default", from };
   }
 }
+
+/** A page that draws nothing and only leads to another one. */
+export const sendsOn = (source: string) => /\b(?:permanentRedirect|redirect)\s*\(/.test(source) && !/\/>|<\/[\w.]*>/.test(source);

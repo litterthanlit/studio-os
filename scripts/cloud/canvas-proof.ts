@@ -130,18 +130,30 @@ async function proof() {
       loader: "tsx",
       contents: `
     import {createRoot} from "react-dom/client";
-    import {LiveScreens,LiveScreenRow,LiveCanvasStart,ScreenMenu,RedesignScreen} from "./app/canvas-v1/components/LiveScreens";
+    import {LiveScreens,LiveScreenRow,LiveCanvasStart,ScreenMenu,RedesignScreen,EditScreen,ScreenEdits} from "./app/canvas-v1/components/LiveScreens";
     import CloudPage from "./app/cloud/page";
     import {ProjectPlay} from "./app/(dashboard)/home/ProjectPlay";
     const params=new URLSearchParams(location.search);
     const root=createRoot(document.getElementById("root"));
+    const screen=${JSON.stringify(item)};
+    if (params.has("editor")) {
+      const fetch=window.fetch;
+      let calls=0;
+      window.fetch=async (url,options)=>{
+        if(url!=="/api/cloud/editor") return fetch(url,options);
+        const turn=++calls;
+        if(turn===1) await new Promise(resolve=>window.releaseOld=resolve);
+        if(turn===3) throw new TypeError("disconnected");
+        return Response.json({recent:[{file:"app/work/shop/page.tsx", name:"default", designId:"saved-"+turn, updatedAt:turn, edited:turn===2}]});
+      };
+    }
     window.cloudEnabled=params.has("off")?"0":"1";
     if (location.pathname==="/cloud")
       CloudPage({searchParams: Promise.resolve(Object.fromEntries(params))}).then(node=>root.render(node),e=>root.render(e.message));
     else if (location.pathname==="/home")
       root.render(["one","two"].map(id=><ProjectPlay key={id} projectId={id} name={id} version="abc"/>));
     else root.render(<LiveScreens projectId="brand" editorEnabled={params.has("editor")}><div id="canvas">Saved canvas
-    <input aria-label="Local edit"/><LiveCanvasStart>Local start</LiveCanvasStart><ScreenMenu/><RedesignScreen route="/work/shop"/><LiveScreenRow/></div></LiveScreens>);`,
+    <input aria-label="Local edit"/>{params.has("editor")&&<><EditScreen item={screen}/><ScreenEdits item={screen}/></>}<LiveCanvasStart>Local start</LiveCanvasStart><ScreenMenu/><RedesignScreen route="/work/shop"/><LiveScreenRow/></div></LiveScreens>);`,
     },
     define: { "process.env.NODE_ENV": '"production"', "process.env.STUDIO_CLOUD_ENABLED": "window.cloudEnabled",
       "process.env.STUDIO_HELPER_BUILD": '"test"',
@@ -433,6 +445,22 @@ async function proof() {
       "A connected app without screenshots must still have a way to edit");
     assert.equal(await page.getByRole("link", { name: "Choose a page to edit" }).getAttribute("href"),
       "/cloud/editor?projectId=project&canvas=brand");
+    // A cold canvas read can finish after the new edit has been saved.
+    await page.waitForFunction("!!window.releaseOld");
+    const refresh = () => page.evaluate(() => dispatchEvent(new Event("studio:refresh-pages")));
+    const edit = page.getByTestId("edit-selected-screen");
+    await refresh();
+    await page.getByText(/Edited in Studio/).waitFor();
+    assert.match((await edit.getAttribute("href"))!, /designId=saved-2/);
+    await page.evaluate("window.releaseOld()");
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null)))));
+    assert.match((await edit.getAttribute("href"))!, /designId=saved-2/, "A late read replaced the latest canvas picture");
+    await refresh();
+    await page.getByRole("button", { name: "Retry pictures" }).click();
+    await page.waitForFunction(() => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes("saved-4"));
+    assert.equal(await page.getByText(/Edited in Studio/).count(), 0, "Undo all clears the picture and label");
+    assert.equal(await page.getByRole("button", { name: "Retry pictures" }).count(), 0);
+    console.log("PASS stale reads cannot replace the last edit, failed picture refresh can be retried");
     for (const mode of ["first", "resume"] as const) {
       landing = mode;
       const before: number = calls.length;

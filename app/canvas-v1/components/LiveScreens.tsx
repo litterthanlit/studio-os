@@ -90,7 +90,7 @@ function BridgeProvider({ id, canvas, name, token, version, routes, children }: 
   const [layoutBusy, setLayoutBusy] = useState(false);
   const [layoutError, setLayoutError] = useState("");
   const [recent, setRecent] = useState<Recent[]>([]);
-  const saved = useSavedPages(canvas ? id : "", token);
+  const { saved, failed } = useSavedPages(canvas ? id : "", token);
   const blocked = usePlayCheck(id, version, token);
   const page = useCallback((designId: string, signal: AbortSignal) => ownerRequest({ action: "page", projectId: id, designId }, token, signal), [id, token]);
   const [boundId, setBoundId] = useState(id);
@@ -269,6 +269,12 @@ function BridgeProvider({ id, canvas, name, token, version, routes, children }: 
       }}
     >
       {children}
+      {failed && <div role="status" className="absolute left-1/2 top-16 z-40 w-max max-w-[90%] -translate-x-1/2 rounded-lg border border-border-control bg-card-bg px-3 py-2 text-[13px] text-text-primary shadow-sm">
+        These pictures may be out of date.{" "}
+        <button type="button" className="underline underline-offset-2 focus-visible:outline-2" onClick={() => dispatchEvent(new Event("studio:refresh-pages"))}>
+          Retry pictures
+        </button>
+      </div>}
     </Context.Provider>
   );
 }
@@ -347,23 +353,41 @@ export function RedesignScreen({ route, legacyCapture }: { route?: string; legac
 
 /** The picture is of the published app, so work saved in the editor has to be told apart from it. */
 function useSavedPages(id: string, token: string) {
-  const [saved, setSaved] = useState<Bridge["saved"]>([]);
+  const [latest, setLatest] = useState<{ id: string; saved: Bridge["saved"]; failed?: boolean }>();
   useEffect(() => {
     if (!id || !token) return;
-    const controller = new AbortController();
-    const look = () => void ownerRequest({ action: "recent", projectId: id }, token, controller.signal).then(({ recent }: { recent: SavedDesign[] }) =>
-      setSaved(recent.flatMap((it) => {
-        const route = savedRoute(it);
-        return route ? [{ route, edited: it.activeEdited ?? !!it.edited, designId: it.designId, updatedAt: it.updatedAt }] : [];
-      }))).catch(() => {});
+    let active: AbortController | undefined;
+    function look() {
+      // A cold read may finish after a quick trip through Edit. Never
+      // let it put back the old picture, badge, or link to a stale design.
+      active?.abort();
+      active = new AbortController();
+      const { signal } = active;
+      void ownerRequest({ action: "recent", projectId: id }, token, signal).then(({ recent }: { recent: SavedDesign[] }) => {
+        if (signal.aborted) return;
+        const saved = recent.flatMap(it => {
+          const route = savedRoute(it);
+          return route ? [{ route, edited: it.activeEdited ?? !!it.edited, designId: it.designId, updatedAt: it.updatedAt }] : [];
+        });
+        setLatest({ id, saved });
+      }).catch(() => {
+        if (!signal.aborted) setLatest({ id, saved: [], failed: true });
+      });
+    }
     look();
-    // Back in the browser can bring this page back without loading it again.
     const again = (event: PageTransitionEvent) => { if (event.persisted) look(); };
+    const visible = () => { if (document.visibilityState === "visible") look(); };
     addEventListener("studio:refresh-pages", look);
     addEventListener("pageshow", again);
-    return () => { controller.abort(); removeEventListener("pageshow", again); removeEventListener("studio:refresh-pages", look); };
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      active?.abort();
+      removeEventListener("pageshow", again);
+      removeEventListener("studio:refresh-pages", look);
+      document.removeEventListener("visibilitychange", visible);
+    };
   }, [id, token]);
-  return saved;
+  return latest?.id === id ? latest : { saved: [], failed: false };
 }
 const useEdited = (item: CanvasItem) => {
   const live = useContext(Context);

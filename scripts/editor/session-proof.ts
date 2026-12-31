@@ -1,6 +1,6 @@
 /** Hand edits and agent edits on one saved design. Real rules and Convex functions, no network. */
 import assert from "node:assert/strict";
-import { openFrame } from "../../lib/editor/frame";
+import { openFrame, shownIn } from "../../lib/editor/frame";
 import { PROTOCOL, type ToPage } from "../../lib/editor/page/protocol";
 import { chatHost, type SyncReply } from "../../lib/editor/chat";
 import { hasEditTargets } from "../../lib/editor/component";
@@ -17,6 +17,27 @@ const until = async (what: string, ready: () => unknown) => {
   for (let i = 0; i < 200; i++) { if (ready()) return; await wait(20); }
   assert.fail("Timed out: " + what);
 };
+
+/** Each pointer movement changes one immutable edit. Existing parts and the
+ * panel that follows the immediate draw should reuse its declarations. */
+function dragStyles() {
+  const doc = newDoc({ entry: { file: "Page.tsx", name: "Page" }, files: {}, repo: null, commit: null, root: "", look: NO_LOOK }, {});
+  const cache = new WeakMap();
+  let reads = 0;
+  const prior = Object.fromEntries(Array.from({ length: 60 }, (_, i) =>
+    ["part" + i, { style: { get fontSize() { reads++; return 18; }, states: { hover: { opacity: 0.6 } } } }]));
+  for (let px = 20; px < 40; px++) {
+    const edits = { ...prior, dragged: { style: { fontSize: px }, text: "Size " + px } };
+    const next = { ...doc, variants: [{ ...doc.variants[0], edits }] };
+    const direct = shownIn(next, cache);
+    assert.deepEqual(shownIn(next, cache), direct);
+    assert.deepEqual(direct.find(it => it.part === "part0")?.states, [["hover", { opacity: "0.6" }]]);
+    const part = direct.find(it => it.part === "dragged")!;
+    assert.equal(part.css["font-size"], px + "px");
+    assert.equal(part.text, "Size " + px);
+  }
+  assert.equal(reads, 60, "A drag kept rebuilding CSS for untouched parts");
+}
 
 /** A drag draws one picture per frame, whether the page is quick to answer or slow. */
 async function pacing() {
@@ -325,6 +346,7 @@ async function localRename() {
 
 async function main() {
   await localRename();
+  dragStyles();
   await pacing();
   patches();
   resetEdits();

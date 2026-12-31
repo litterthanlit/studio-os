@@ -373,7 +373,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const variant = activeOf(doc);
   const entry = doc.source.entry.name;
   const title = entry !== "default" ? entry : pageName(doc.source.entry.file) ?? doc.source.entry.file.split("/").pop().replace(/\.\w+$/, "");
-  const shown = React.useMemo(() => (orig ? NONE : shownIn(doc)), [doc, orig]);
+  const styles = React.useMemo(() => new WeakMap(), []);
+  const shown = React.useMemo(() => (orig ? NONE : shownIn(doc, styles)), [doc, orig, styles]);
   const hasdraft = !!kept && kept.doc === current.current;
   const count = Object.keys(variant.edits).length;
   const part = spot && doc.parts[spot.part];
@@ -420,7 +421,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       }
       // Send directly to the running frame. A React render mustn't queue a
       // second, non-live draw behind it or turn transitions back on mid-drag.
-      line.current?.show(shownIn(next), true);
+      line.current?.show(shownIn(next, styles), true);
       host.preview?.(next);
     } else if (how === "add") remember(current.current);
     current.current = next;

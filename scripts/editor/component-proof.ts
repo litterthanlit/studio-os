@@ -66,7 +66,8 @@ const heading = "src/Team.tsx#Team.h1.1", list = "src/Team.tsx#Team.ul.1";
 
 /** Reopening an unchanged design must not make an implicit read point at a different one. */
 async function handoff() {
-  const studio = await connect(project());
+  const app = project();
+  let studio = await connect(app);
   try {
     const component = { file: "src/Team.tsx", name: "Team" };
     const a = await studio.agent("open_design_editor", { component });
@@ -75,14 +76,39 @@ async function handoff() {
     assert.notEqual(a.designId, b.designId);
     const reopened = await studio.agent("open_design_editor", { designId: a.designId });
     assert.deepEqual([reopened.designId, reopened.revision], [a.designId, a.revision]);
-    for (const tool of ["read_open_design", "open_design_editor"]) {
-      const implicit = await studio.raw(tool);
-      assert(implicit.failed, `${tool} must ask which design to use, got ${implicit.it.designId === b.designId ? "B" : "A"}`);
-      assert.match(implicit.it.error, /several.*designId/i);
-    }
-    assert.equal((await studio.raw("open_design_editor", { component })).failed, true, "Two designs can show the same component");
+    await studio.agent("app_sync_design", { projectId: "this-computer", designId: a.designId, revision: a.revision,
+      selection: { id: heading, label: "Team" } });
+    await studio.close();
+    studio = await connect(app);
+
+    type Choice = { component: typeof component; title: string; lastEdited: string; designId: string };
+    const choices = async (tool: string, args = {}) => {
+      const implicit = await studio.raw(tool, args);
+      assert(implicit.failed, `${tool} must ask which design to use`);
+      const [message, ...rows] = (implicit.it.error as string).split("\n");
+      assert.match(message, /several.*designId/i);
+      const matches = rows.map((row) => JSON.parse(row) as Choice);
+      const times = matches.map((match) => Date.parse(match.lastEdited));
+      assert(times.every(Number.isFinite));
+      assert.deepEqual(times, [...times].sort((a, b) => b - a));
+      return matches;
+    };
+    const matches = await choices("open_design_editor");
+    assert.deepEqual(matches.map((m) => m.designId), [b.designId, a.designId], "List both designs newest first, ignoring selection changes");
+    for (const match of matches) assert.deepEqual([match.component, match.title], [component, a.title]);
+    assert.deepEqual(await choices("read_open_design"), matches);
+    const other = { file: "src/Button.tsx", name: "Button" };
+    const c = await studio.agent("open_design_editor", { component: other });
+    assert.deepEqual((await choices("read_open_design")).map((m) => m.designId), [c.designId, b.designId, a.designId]);
+    const team = await choices("open_design_editor", { component });
+    assert.deepEqual(team, matches, "A component request lists only matching designs");
+    const selected = await studio.agent("open_design_editor", { designId: team[1].designId });
+    assert.equal(selected.designId, a.designId);
+    await studio.agent("edit_open_design", { designId: selected.designId, revision: selected.revision, note: "Larger heading",
+      ops: [{ op: "style", part: heading, set: { fontSize: 35 } }] });
+    assert.deepEqual((await choices("read_open_design")).map((m) => m.designId), [a.designId, c.designId, b.designId]);
     for (const { designId } of [a, b]) assert.equal((await studio.agent("read_open_design", { designId })).designId, designId);
-    console.log("PASS · local stdio tools ask which saved design to use after reopening an unchanged design");
+    console.log("PASS · local stdio restart lists matching designs newest first and reopens the exact choice");
   } finally { await studio.close(); }
 }
 

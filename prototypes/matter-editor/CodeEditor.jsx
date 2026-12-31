@@ -1131,6 +1131,18 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     }
     setWrote({ what, said, receipt, back: want === "before", rows: was });
   };
+  const refreshRestored = async ({ what, rows }) => {
+    // The files are already back. Retrying this read must never reuse Undo.
+    const restored = { what, rows, back: true };
+    setWrote({ ...restored, busy: true });
+    try {
+      const fresh = await again();
+      if (fresh) return await lookAgain(rows, "before", { note: what, html: fresh.html });
+    } catch {
+      // Keep the result visible even if the screen cannot be rebuilt.
+    }
+    setWrote({ ...restored, refresh: true, said: "The preview is out of date." });
+  };
   const takeBack = async () => {
     if (writing.current) return;
     writing.current = true;
@@ -1138,10 +1150,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     try {
       const it = await host.undo(wrote.receipt);
       if (!it.ok) return setWrote({ ...wrote, said: it.why, back: true });
-      const was = wrote.rows;
-      const fresh = await again();
-      if (!fresh) return setWrote({ what: it.note, back: true });
-      await lookAgain(was, "before", { note: it.note, html: fresh.html });
+      await refreshRestored({ what: it.note, rows: wrote.rows });
     } catch (error) {
       note(error.message);
     } finally {
@@ -1869,6 +1878,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
             <b>{wrote.what}.</b> {wrote.busy ? "Checking every place again…" : wrote.said}
           </p>
           {!wrote.back && <B i={Undo2} disabled={!!busy || wrote.busy} onClick={takeBack}>Undo this change</B>}
+          {wrote.refresh && <B disabled={!!busy} onClick={() => refreshRestored(wrote)}>Retry preview</B>}
           <B i={X} label="Dismiss" disabled={wrote.busy} onClick={() => setWrote(null)} />
         </div>
       )}

@@ -23,6 +23,12 @@ async function filesJourney() {
   page.setDefaultTimeout(15_000);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const title = page.frameLocator(".object iframe").locator("h1");
+  // The file receipt is visible before a successful rebuild replaces its old frame.
+  const rebuild = async (action: () => Promise<void>) => {
+    const previous = await (await title.elementHandle()).ownerFrame();
+    assert(previous);
+    await Promise.all([page.waitForEvent("framedetached", frame => frame === previous), action()]);
+  };
   let writes = 0, undos = 0;
   page.on("request", req => {
     if (req.url().endsWith("/write")) writes++;
@@ -71,7 +77,7 @@ async function filesJourney() {
     assert.equal(read(), original);
     assert.equal(await undo.count(), 0, "A failed refresh offered to undo an already restored file");
     await page.getByText(/Taken back in src/).waitFor();
-    await button("Retry preview").click();
+    await rebuild(() => button("Retry preview").click());
     await expectSize(title, 52);
     await button("Retry preview").waitFor({ state: "hidden" });
     assert.equal(await undo.count(), 0);
@@ -95,7 +101,7 @@ async function filesJourney() {
     assert.equal(read(), original.replace("<h1>", "<h1 style={{ fontSize: 41 }}>"));
     await page.reload();
     await expectSize(title, 41);
-    await undo.click();
+    await rebuild(() => undo.click());
     await page.getByText(/Taken back in src/).waitFor();
     await expectSize(title, 52);
     assert.equal(read(), original);

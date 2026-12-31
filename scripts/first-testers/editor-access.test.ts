@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { gzipSync } from "node:zlib";
+import axe from "axe-core";
 import { buildSync } from "esbuild";
 import type { Browser, Locator, Page } from "playwright";
 import { newDoc, NO_LOOK } from "../../lib/editor/document";
@@ -65,6 +66,38 @@ async function open(page: Page) {
 }
 
 const focused = (target: Locator) => target.evaluateAll(els => els.some(el => el.matches(":focus-visible")));
+async function ring(control: Locator) {
+  const visible = await control.evaluate(el => {
+    const surface = el.closest(".matter-tray, .value") ?? el;
+    const style = getComputedStyle(surface);
+    const box = surface.getBoundingClientRect();
+    const above = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    const outline = style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 2;
+    const shadow = surface.matches(".value") && style.boxShadow !== "none";
+    return el.matches(":focus-visible") && surface.contains(above) && (outline || shadow);
+  });
+  assert(visible, "Expected a visible focus ring on " + control);
+}
+
+async function audit(page: Page) {
+  // Only test Studio's own UI. No code is injected into the sealed preview.
+  await page.addScriptTag({ content: axe.source });
+  const { violations, moving } = await page.evaluate(async () => {
+    const editor = document.querySelector("[data-code]")!;
+    const { violations } = await (window as typeof window & { axe: typeof axe }).axe.run(editor, {
+      iframes: false, resultTypes: ["violations"],
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+    });
+    const moving = [...editor.querySelectorAll("button, .layer-row, .matter-tray, .matter-slab, input")]
+      .filter(el => getComputedStyle(el).transitionDuration.split(",").some(s => parseFloat(s) > 0.001))
+      .map(el => el.getAttribute("aria-label") ?? el.className);
+    return { moving, violations: violations.map(v => ({
+      rule: v.id, nodes: v.nodes.map(n => [n.target, n.failureSummary]),
+    })) };
+  });
+  assert.deepEqual(violations, []);
+  assert.deepEqual(moving, [], "Controls should respect reduced motion");
+}
 async function tabTo(page: Page, target: Locator, surface = target, key = "Tab") {
   await surface.waitFor();
   for (let n = 0; n < 48; n++) {
@@ -121,6 +154,8 @@ test("Keep, review code and return to editing without losing keyboard focus", as
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
   const namedCode = await focused(review.getByRole("region", { name: "Code changes" }));
+  await ring(review.getByRole("region", { name: "Code changes" }));
+  await audit(page);
   await page.keyboard.press("Escape");
   await review.waitFor({ state: "detached" });
   assert.deepEqual({ namedCode, returned: await focused(button("Review")) }, { namedCode: true, returned: true });
@@ -134,6 +169,7 @@ test("the Layers button and shortcut move focus in and out of the list", async t
   const { button, check } = await open(page);
   const layers = button("Layers");
   await tabTo(page, layers);
+  await ring(layers);
   await page.keyboard.press("Enter");
   const row = page.getByRole("treeitem").first();
   await row.waitFor();
@@ -154,6 +190,10 @@ for (const width of [390, 768, 1360]) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: "reduce" });
     t.after(() => page.close());
     const { button, field, title, check } = await open(page);
+    if (width === 768) {
+      await page.keyboard.press("t");
+      await page.locator("[data-code].dark").waitFor();
+    }
     const row = page.getByRole("treeitem").first();
     if (width < 1100) {
       await tabTo(page, button(width === 390 ? "Layers" : "Layers (L)"));
@@ -164,20 +204,32 @@ for (const width of [390, 768, 1360]) {
     await page.keyboard.press("End");
     const heading = page.getByRole("treeitem", { name: "Heading" });
     assert(await focused(heading), "Heading should be reachable in the tree");
+    await ring(heading);
     await page.keyboard.press("Enter");
     if (width < 980) {
       assert(await button("Select part").isVisible(), "Layers must give way to the inspector");
       assert(await focused(button("Select part")), "focus should follow the selection into the inspector");
     }
+    const words = page.getByRole("textbox", { name: "Words", exact: true });
+    await tabTo(page, words);
+    await ring(words);
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("Recent orders");
+    await page.keyboard.press("Tab");
+    await title.filter({ hasText: "Recent orders" }).waitFor();
     // The accessible thumb lives inside the matte track that shows its position.
     const size = page.getByRole("slider", { name: "Type size", exact: true });
     await tabTo(page, size, page.locator(".tune .matter-tray").filter({ has: size }));
+    await ring(size);
     await page.keyboard.press("ArrowRight");
     await expectSize(title, 33);
     await tabTo(page, field);
+    await ring(field);
     await page.keyboard.type("42");
     await page.keyboard.press("Tab");
     await expectSize(title, 42);
+    assert.equal(await title.innerText(), "Recent orders");
+    await audit(page);
     check();
   });
 }

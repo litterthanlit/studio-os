@@ -39,7 +39,7 @@ import { useProjectDesignState } from "@/lib/canvas/use-project-design-state";
 import { measureNextRowY } from "@/lib/canvas/idea-tree";
 import { tryIdeasCommand, tryIdeasMessage } from "@/lib/verify/helper";
 import { ApprovalPanel } from "./ApprovalPanel";
-import { CopyText } from "./ApprovalWindow";
+import { CopyText } from "./CopyText";
 import { IconSketchBrush } from "./EditorIcons";
 
 function uid(prefix: string): string {

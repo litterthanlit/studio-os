@@ -5,7 +5,7 @@ import { build } from "esbuild";
 import type { Browser, Locator, Page } from "playwright";
 import sharp from "sharp";
 import type { Adaptive, startAdaptive } from "../../app/cloud/adaptive-host";
-import { preparePlan } from "../../lib/cloud/runner/plan";
+import { preparePlan } from "../../lib/cloud/runner/preview";
 import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import type { CloudAction, CloudResponse } from "../../lib/cloud/types";
 import { screenHost } from "./hosts/screen";

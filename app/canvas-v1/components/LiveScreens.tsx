@@ -7,6 +7,8 @@ import { ProjectWave } from "@/components/new-project/ProjectWave";
 import { Play, GripVertical, PanelsTopLeft, Pencil, Redo2, Undo2 } from "lucide-react";
 import { ownerRequest } from "@/app/cloud/editor/request";
 import { pressEdit } from "@/app/cloud/editor/visit";
+import { playBlocked, PlayBlocked } from "@/app/cloud/PlayBlocked";
+import { usePlayCheck } from "@/app/cloud/play-check";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { capturablePaths, needsRouteValues } from "@/lib/repo/capture-paths";
 import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
@@ -28,6 +30,8 @@ type Bridge = {
   projectId: string;
   name: string;
   checking: boolean;
+  /** Why Play can't open this app, once that is known. */
+  blocked?: string;
   screen: ReturnType<typeof screenLaunch>;
   recent: Recent[];
   latest?: CloudResponse;
@@ -60,13 +64,14 @@ export function LiveScreens({ projectId, editorEnabled, children }: { projectId:
   const opens = editorEnabled && (!snapshot || !("framework" in snapshot) || editable(snapshot.framework));
   // Resolving eligibility must not remount the canvas underneath a local edit.
   return (
-    <BridgeProvider key={projectId} id={id ?? ""} canvas={opens ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}>
+    <BridgeProvider key={projectId} id={id ?? ""} canvas={opens ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}
+      version={project?.linkedRepo?.lastSyncedRef}>
       <Setup.Provider value={setup}>{children}</Setup.Provider>
     </BridgeProvider>
   );
 }
 
-function BridgeProvider({ id, canvas, name, token, children }: { id: string; canvas?: string; name: string; token: string; children: ReactNode }) {
+function BridgeProvider({ id, canvas, name, token, version, children }: { id: string; canvas?: string; name: string; token: string; version?: string; children: ReactNode }) {
   const { state, dispatch, flushLocalDraft, savedCanvasLoaded } = useCanvas();
   const [launch, setLaunch] = useState<Launch | undefined>(() => {
     if (typeof window === "undefined") return;
@@ -79,6 +84,7 @@ function BridgeProvider({ id, canvas, name, token, children }: { id: string; can
   const [layoutError, setLayoutError] = useState("");
   const [recent, setRecent] = useState<Recent[]>([]);
   const saved = useSavedPages(canvas ? id : "", token);
+  const blocked = usePlayCheck(id, version, token);
   const page = useCallback((designId: string, signal: AbortSignal) => ownerRequest({ action: "page", projectId: id, designId }, token, signal), [id, token]);
   const [boundId, setBoundId] = useState(id);
   if (boundId !== id) {
@@ -234,6 +240,7 @@ function BridgeProvider({ id, canvas, name, token, children }: { id: string; can
         projectId: id,
         name,
         checking,
+        blocked,
         latest,
         arrange,
         layoutBusy,
@@ -256,6 +263,8 @@ function BridgeProvider({ id, canvas, name, token, children }: { id: string; can
     </Context.Provider>
   );
 }
+
+const startButton = "mt-1 flex min-h-11 items-center gap-2 rounded-[8px] bg-[var(--ed-ink)] px-4 text-[13px] font-medium text-[var(--ed-ink-text)] focus-visible:outline-2 focus-visible:outline-accent";
 
 /** The existing cloud boundary decides eligibility. An empty local canvas
  * can still have a saved live screen, which takes precedence over this cue. */
@@ -281,17 +290,22 @@ export function LiveCanvasStart({ children, localHint }: { children: ReactNode; 
       {live.checking ? <p role="status" className="text-[13px] text-text-muted">Checking for a saved preview…</p> : <>
         <div className="w-44"><ProjectWave identity={live.name} /></div>
         <h2 className="max-w-full truncate text-[20px] font-medium text-text-primary">{live.name}</h2>
+        {live.blocked && !resume ? <div className="flex max-w-[320px] flex-col items-center gap-2 text-[13px] leading-relaxed text-text-secondary" data-testid="play-blocked">
+          <p className="font-medium text-text-primary">{playBlocked}</p>
+          <PlayBlocked projectId={live.projectId} reason={live.blocked} button={startButton} />
+        </div> : <>
         <p className="max-w-[280px] text-[13px] leading-relaxed text-text-secondary">
           {resume ? "Continue where you left off." : "Preview your app in a private workspace. You’ll review the commands before it runs."}
         </p>
         <button
           type="button"
           data-testid="canvas-open-preview"
-          className="mt-1 flex min-h-11 items-center gap-2 rounded-[8px] bg-[var(--ed-ink)] px-4 text-[13px] font-medium text-[var(--ed-ink-text)] focus-visible:outline-2 focus-visible:outline-accent"
+          className={startButton}
           onClick={() => live.start(resume ? { sessionId: session.sessionId } : { initialRoute: "/", initialIntent: "Explore this app" })}
         >
           <Play size={14} aria-hidden="true" />{resume ? "Resume preview" : "Open live preview"}
         </button>
+        </>}
       </>}
       <p className="text-[11px] text-text-muted">You can also paste or drop images here.</p>
       {children}
@@ -302,7 +316,7 @@ export function LiveCanvasStart({ children, localHint }: { children: ReactNode; 
 export function RedesignScreen({ route, legacyCapture }: { route?: string; legacyCapture?: true }) {
   const live = useContext(Context);
   // Where a screen has Edit, a second way in would only ask which one to use. Live still has it.
-  if (!live || !route || live.editPath) return null;
+  if (!live || !route || live.editPath || live.blocked) return null;
   return (
     <button
       type="button"
@@ -490,7 +504,11 @@ export function ScreenMenu() {
       </button>
       {open && (
         <div className="editor-dialog fixed left-3 top-14 z-50 w-64 max-w-[calc(100vw-24px)] max-h-[calc(100dvh-72px)] overflow-y-auto p-1.5 text-[var(--text-primary)]">
-          <button
+          {live.blocked ? <div className="grid gap-2 p-2 text-[13px] leading-relaxed text-[var(--ed-text-secondary)]">
+            <p className="font-medium text-[var(--text-primary)]">{playBlocked}</p>
+            <PlayBlocked projectId={live.projectId} reason={live.blocked}
+              button="min-h-8 rounded-md bg-[var(--ed-group)] px-2 py-2 text-left font-medium text-[var(--text-primary)]" />
+          </div> : <button
             className={button}
             data-testid="canvas-live-new"
             onClick={() =>
@@ -502,7 +520,7 @@ export function ScreenMenu() {
             }
           >
             Redesign {live.screen?.route || "a screen"}
-          </button>
+          </button>}
           <OpenPath projectId={live.projectId} start={live.start} />
           {live.latest?.previews?.length ? (
             <button

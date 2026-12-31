@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { screenHost } from "./hosts/screen";
 import { screenFixture } from "./runner/screen";
 import { launchBrowser } from "./runner/browser";
-import { preparePlan } from "../../lib/cloud/runner/plan";
+import { preparePlan } from "../../lib/cloud/runner/preview";
 import { CloudError, exactEdits } from "../../lib/cloud/edits";
 import { combineSections } from "../../lib/cloud/screen";
 import { screenStrip } from "../../lib/cloud/canvas";

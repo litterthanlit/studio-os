@@ -12,7 +12,7 @@ import type { Sandbox } from "@vercel/sandbox";
 import sharp from "sharp";
 import { capture } from "../../../lib/cloud/runner/capture.mjs";
 import { privatePool } from "../../../lib/cloud/runner/lease";
-import { preparePlan } from "../../../lib/cloud/runner/plan";
+import { preparePlan } from "../../../lib/cloud/runner/preview";
 import { runIsolated } from "../../../lib/cloud/runner/sandbox";
 import type { CloudFrame, RenderInput } from "../../../lib/cloud/types";
 import { launchBrowser } from "./browser";

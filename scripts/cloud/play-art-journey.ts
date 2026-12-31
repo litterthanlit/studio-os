@@ -11,7 +11,7 @@ import { CloudError, exactEdits, parseCloudRequest } from "../../lib/cloud/edits
 import { seekableCanvas, seekableInstrument, suggestInstrument } from "../../lib/cloud/instrument";
 import type { LiveSurface } from "../../lib/cloud/live";
 import { capture } from "../../lib/cloud/runner/capture.mjs";
-import { preparePlan } from "../../lib/cloud/runner/plan";
+import { preparePlan } from "../../lib/cloud/runner/preview";
 import { attachArtwork, playInSandbox } from "../../lib/cloud/runner/play";
 import { sanitizeFrame } from "../../lib/cloud/runner/sandbox";
 import { cloudSession, type CloudServices } from "../../lib/cloud/session";

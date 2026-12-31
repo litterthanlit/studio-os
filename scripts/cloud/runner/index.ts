@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { launchBrowser } from "./browser";
 import { capture } from "../../../lib/cloud/runner/capture.mjs";
-import { previewRuntime } from "../../../lib/cloud/runner/plan";
+import { previewRuntime } from "../../../lib/cloud/runner/preview";
 import type { CloudOption, CloudRunner, RenderInput } from "../../../lib/cloud/types";
 
 type App = "vite" | "next";

@@ -14,8 +14,8 @@ type Entry = z.infer<typeof npmEntry>;
 type Metadata = Record<string, object>;
 const rootLock = "package-lock.json";
 const manifest = "package.json";
-const publicOnly = () => new CloudError("Use a public npm v3 lockfile with pinned dependencies for this app.", 422);
-const invalidLink = () => new CloudError("Check the app’s workspace names and links in the root package.json and npm lockfile.", 422);
+const publicOnly = () => new CloudError("This app needs an up-to-date npm lockfile with only public packages. Run npm install, commit package-lock.json and re-sync.", 422);
+const invalidLink = () => new CloudError("Studio couldn’t match this app to the workspaces in the top package.json and npm lockfile. Run npm install at the top of the repository, commit both files and re-sync.", 422);
 const sensitiveManifest = (path: string) => new CloudError(
   "Studio left out " + path + " because it may contain credentials. Remove them and re-sync the project.", 422,
 );
@@ -73,7 +73,7 @@ function dependencies(packages: Record<string, unknown>, path: string, pkg: Entr
   });
 }
 
-function workspace(files: Files, root: string, framework: string, list: string[], skipped: string[]) {
+function workspace(files: Files, root: string, needs: string[], list: string[], skipped: string[]) {
   const lock = workspaceLock.safeParse(readJson(files[rootLock]));
   if (!lock.success || Object.keys(lock.data.packages).length > 4096) throw publicOnly();
   const { packages } = lock.data;
@@ -114,10 +114,12 @@ function workspace(files: Files, root: string, framework: string, list: string[]
     }
   }
 
-  for (const name of [framework, "react", "react-dom"]) {
+  for (const name of needs) {
     const key = installed(packages, root, name);
-    if (!key || !external.has(key)) throw new CloudError("Choose a React app with Vite or Next.js in its npm lockfile.", 422);
+    if (!key || !external.has(key))
+      throw needs.length > 1 ? new CloudError("Choose a React app with Vite or Next.js in its npm lockfile.", 422) : publicOnly();
   }
+  const tool = installed(packages, root, needs[0])!;
   // Rebuild a minimal v3 lock. npm ci sees neither sibling manifests nor
   // unrelated registry dependencies. Keep the original hoisting and integrity.
   for (const path of external) {
@@ -149,7 +151,29 @@ function workspace(files: Files, root: string, framework: string, list: string[]
   const sources = Object.fromEntries(Object.entries(files).filter(([path]) =>
     clean(path) && !path.endsWith("/" + rootLock) && inScope(path)));
   const fingerprint = Object.keys(sources).sort().map(path => [path, createHash("sha256").update(sources[path]).digest("hex")]);
-  return { metadata, workspaces, sources, fingerprint, inScope };
+  return { metadata, workspaces, sources, fingerprint, inScope, tool };
+}
+
+/** The declared packages when npm installs this folder from the lock at the top
+ * of the repository, or null for an app that stands alone. */
+function workspaceOf(files: Files, root: string) {
+  const parsed = workspaceList.optional().safeParse(root ? readJson(files[manifest])?.workspaces : undefined);
+  if (!parsed.success) throw invalidLink();
+  return parsed.data && declared(parsed.data)(root) ? parsed.data : null;
+}
+
+/** Play takes the same files, dependencies and exclusions from a workspace as
+ * the editor. It also runs apps without React. */
+export function previewWorkspace(input: Files, root: string) {
+  if (!root || !clean(root)) return null;
+  const skipped: string[] = [];
+  const files = withoutSecrets(input, skipped);
+  const list = workspaceOf(files, root);
+  if (!list) return null;
+  for (const path of [rootLock, root + "/" + manifest]) if (skipped.includes(path)) throw sensitiveManifest(path);
+  const app = appPackage(files[root + "/" + manifest]);
+  const linked = workspace(files, root, [app.dependency], list, skipped);
+  return { ...linked, app, omitted: skipped.filter(linked.inScope).sort() };
 }
 
 // A standalone client preview runs Vite, never the Next compiler, linter or
@@ -238,15 +262,13 @@ export function prepareEditor(input: Files, root: string, excluded: string[] = [
   const { pkg, dependency } = appPackage(files[prefix + manifest]);
   // npm ignores a leftover app lock when this folder is a root workspace.
   // An independent app elsewhere in the same repository still uses its own.
-  const parsed = workspaceList.optional().safeParse(root ? readJson(files[manifest])?.workspaces : undefined);
-  if (!parsed.success) throw invalidLink();
-  const linked = parsed.data && declared(parsed.data)(root) ? parsed.data : null;
+  const linked = workspaceOf(files, root);
   const lock = linked ? rootLock : prefix + rootLock;
   if (skipped.includes(lock)) throw sensitiveManifest(lock);
   if (!files[rootLock] && !files[prefix + rootLock]) throw publicOnly();
   if (root && !linked && !files[prefix + rootLock]) throw invalidLink();
   const { metadata, workspaces, sources, fingerprint, inScope } = linked
-    ? workspace(files, root, dependency, linked, skipped)
+    ? workspace(files, root, [dependency, "react", "react-dom"], linked, skipped)
     : standalone(files, root);
   const generators = preparation(pkg.scripts, sources, prefix);
   // A nested app with its own lock may read individual styles before the

@@ -4,6 +4,7 @@ import { maxCloudFrameBytes } from "./frame-parts";
 import { composeOption, guideVariation } from "./composition";
 import { changeLayout } from "./layout";
 import { visibleSiblings } from "./scope";
+import { runsVite } from "./launch";
 import {
   addPin, currentRequests, markedScreen, pinNotes, pointedBindings, resolveSubmittedPins, validatePin,
   withSharedPins, withoutRecipes,
@@ -182,7 +183,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   if (req.projectId !== services.projectId || (agent && !agentAllowed.has(req.action)))
     throw new CloudError("Owner access required.", 403);
   const { store } = services;
-  const byTask = req.action === "open" || req.action === "discover";
+  const byTask = req.action === "open" || req.action === "discover" || req.action === "check";
   const key = byTask ? req.taskId : req.sessionId;
   if (!key) throw new CloudError("Session ID required.");
   const snapshot = await store.read(key, byTask, (!agent && req.action !== "review_context") || req.action === "screen",
@@ -191,6 +192,15 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   const saved = snapshot.record;
   if (saved && (!sameLink(saved.link, link) || saved.session.projectId !== req.projectId))
     stale("The connected repo changed. Compare with the new revision before continuing.");
+  if (req.action === "check") {
+    try {
+      services.plan(await services.source(link, "/"), link.rootPath, "/");
+      return { playable: true };
+    } catch (error) {
+      if (error instanceof CloudError && error.status === 422) return { playable: false, reason: error.message };
+      throw error;
+    }
+  }
   // Resolve the operator's publishing policy on this same authorized snapshot.
   const publish = agent ? undefined : services.publisherFor ? services.publisherFor(link) : services.publish;
   if (req.action === "discover" && req.pointed) {
@@ -598,7 +608,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       const standalone = staticEntry(s.rootPath, s.route);
       const supported = standalone
         ? s.paths.length === 1 && s.paths[0] === standalone && s.plan.command.startsWith("node static.mjs\n")
-        : !s.route.startsWith("/_studio/") && /(?:^|\n)node node_modules\/vite\/bin\/vite\.js(?: |$)/.test(s.plan.command);
+        : !s.route.startsWith("/_studio/") && runsVite(s.plan);
       if (s.scope !== "screen" || s.selection?.selector !== ":screen" || s.scrollY || s.runtime ||
           !supported || !services.runner.adaptive)
         throw new CloudError("Start at the top of a drawing or Vite screen and confirm its source first.", 422);

@@ -35,7 +35,7 @@ async function filesJourney() {
     await selectInArtboard(page, title);
     const field = page.getByLabel("Type size value", { exact: true });
     await field.waitFor();
-    const scope = page.getByText(/Size changes apply .*phones/i);
+    const scope = page.getByText(/Size changes apply .*preview.*phones/i);
     assert(await scope.isVisible(), "Explain what a type size change does to a phone before the first change");
     await field.fill("43");
     await field.press("Enter");

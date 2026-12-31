@@ -1646,7 +1646,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                 />
               </div>
             )}
-            {look && <p className="hint">Size changes apply at every width, including phones.</p>}
+            {look && <p className="hint">Size changes apply across preview widths, including phones.</p>}
             {!look ? (
               <p className="hint">This part isn’t on screen right now.</p>
             ) : full ? (

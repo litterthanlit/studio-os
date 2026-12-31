@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { changedFiles } from "../../lib/editor/source/rebuild";
 import { changeFor, hashOf, type Change } from "../../lib/editor/source/write";
+import type { FileChanges } from "../../lib/editor/source/change";
 import { designPart, readFile as readParts } from "../../lib/editor/source/read";
 import { openParts } from "../../lib/editor/source/open";
 import { serverHost } from "../../lib/editor/local";
@@ -14,7 +15,7 @@ import { designSession } from "../../lib/editor/session";
 import { test } from "node:test";
 import { hostedRequest, hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
-import { carry, newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
+import { carry, MAX_VARIANTS, newDoc, NO_LOOK, rememberKept, type EditorDoc } from "../../lib/editor/document";
 import { agree, hasAgreed } from "../../app/cloud/editor/visit";
 import { testStore } from "../cloud/test-store";
 
@@ -580,6 +581,53 @@ for (const combined of [false, true]) test("a standalone editor restart recogniz
     if (storage) Object.defineProperty(globalThis, "localStorage", storage);
     else Reflect.deleteProperty(globalThis, "localStorage");
   }
+});
+
+for (const extra of ["", "export const footer = 'Updated';\n"]) test("an earlier Keep inside a shared button lands after a second Keep" +
+  (extra ? " with another change in the file" : ""), () => {
+  const before = "export function Panel(){return <button onClick={save}><span>Apply</span><em>Now</em></button>}";
+  const a = fromCode(before);
+  a.variants[0].edits = { [partId("span")]: { style: { fontSize: 41 } } };
+  a.variants.push({ id: "b", name: "Other", edits: { [partId("em")]: { style: { fontSize: 19 } } } });
+  const b = { ...a, active: "b" };
+  const left = changeFor(a, { [file]: before }), right = changeFor(b, { [file]: before });
+  assert(left.ok && right.ok && left.keptFiles && right.keptFiles);
+  const firstOnly = extra + changedFiles({ [file]: before }, left, "").get(file)!;
+  const lastOnly = extra + changedFiles({ [file]: before }, right, "").get(file)!;
+  const previous = rememberKept(a, undefined, left.keptFiles);
+  assert.equal(carry(fromCode(firstOnly, second), b, previous).conflict, undefined);
+  const proofs = rememberKept(b, previous, right.keptFiles);
+  for (const jsx of [firstOnly, lastOnly]) {
+    const reopened = carry(fromCode(jsx, second), b, proofs);
+    assert.equal(reopened.conflict, undefined);
+    assert.deepEqual(reopened.doc.variants, b.variants);
+    const changed = carry(fromCode(jsx.replace("save", "erase"), second), b, proofs);
+    assert.match(changed.conflict ?? "", /41px/);
+    assert.match(changed.conflict ?? "", /19px/);
+  }
+  assert.deepEqual(rememberKept(b, proofs, right.keptFiles), proofs, "A repeated Keep adds no new evidence");
+});
+
+test("earlier Keep hashes are bounded and apply only to the base they were checked against", () => {
+  const saved = styleAll(fromCode(original), heading);
+  const fresh: EditorDoc[] = [];
+  let proofs: FileChanges | undefined;
+  for (let i = 0; i <= MAX_VARIANTS; i++) {
+    saved.variants[0].edits[heading] = { style: { fontSize: 24 + i } };
+    const change = changeFor(saved, { [file]: original });
+    assert(change.ok && change.keptFiles);
+    proofs = rememberKept(saved, proofs, change.keptFiles);
+    fresh.push(fromCode(changedFiles({ [file]: original }, change, "").get(file)!, second));
+  }
+  assert(proofs);
+  assert.equal(proofs[file].earlier?.length, MAX_VARIANTS - 1);
+  assert.equal(proofs[file].parts![heading].earlier?.length, MAX_VARIANTS - 1);
+  assert.ok(carry(fresh[0], saved, proofs).conflict, "Expired evidence requires review");
+  assert.equal(carry(fresh[1], saved, proofs).conflict, undefined);
+  const { before, after, earlier } = proofs[file];
+  assert.equal(carry(fresh[1], saved, { [file]: { before, after, earlier } }).conflict, undefined);
+  const rebased = styleAll(fromCode("// Different base\n" + original), heading);
+  assert.ok(carry(fresh[1], rebased, proofs).conflict);
 });
 
 for (const mode of ["hosted", "folder", "standalone"]) test("separate Keeps from two versions land together in one file • " + mode, async () => {

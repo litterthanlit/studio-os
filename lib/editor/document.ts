@@ -2,7 +2,7 @@
 // It never holds source text. No DOM and no Node, so the editor, a chat host and a server run the same rules.
 import { organized, suggest, type Organized } from "./groups";
 import { longhands } from "./properties";
-import type { FileChanges, Lost } from "./source/change";
+import type { FileChanges, KeptTransition, Lost } from "./source/change";
 import { cssOf, stateCss, whyNot, type Style } from "./style";
 
 /** The JSX element that draws a part: file, component, tag and which one of those. Every copy it draws has this id. */
@@ -239,14 +239,32 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
 /** A plain container was called “Group” before layers could be grouped. Work saved then still finds it. */
 const titleOf = ({ name }: Part) => (name === "Group" ? "Box" : name);
 
-/** A second version may only touch a different element. Remember the
- * latest transition per element on this base, separate from the review. */
+// Versions can land out of order. Bound the exact hashes by the number of
+// versions a design can hold. A retry or a different base adds no history.
+function withEarlier<T extends KeptTransition>(change: T, previous?: T): T {
+  if (!previous || previous.before !== change.before) return change;
+  const hashes = [previous.after, ...(Array.isArray(previous.earlier) ? previous.earlier : [])];
+  const earlier = [...new Set(hashes)].filter(hash => hash !== change.after).slice(0, MAX_VARIANTS - 1);
+  return earlier.length ? { ...change, earlier } : change;
+}
+
+const earlierMatch = (change: KeptTransition, hash: string) =>
+  !!hash && Array.isArray(change.earlier) && change.earlier.includes(hash);
+
+/** Separate from the review. Two versions may change different children
+ * of one button, each producing a different signature for the button. */
 export function rememberKept(doc: EditorDoc, previous: FileChanges | undefined, kept: FileChanges): FileChanges {
   const next = Object.fromEntries(Object.entries(previous ?? {})
     .filter(([file, change]) => change?.before && change.before === doc.source.files[file]));
   for (const [file, change] of Object.entries(kept)) {
-    const parts = next[file]?.parts;
-    next[file] = parts ? { ...change, parts: { ...parts, ...change.parts } } : change;
+    const old = next[file]?.before === change.before ? next[file] : undefined;
+    const parts = { ...old?.parts };
+    for (const [id, part] of Object.entries(change.parts ?? {})) {
+      // Only a full signature can match an earlier patch. Never mix a
+      // container's opening and children from two different versions.
+      parts[id] = part.box || parts[id]?.box ? part : withEarlier(part, parts[id]);
+    }
+    next[file] = { ...withEarlier(change, old), ...(Object.keys(parts).length && { parts }) };
   }
   return next;
 }
@@ -260,7 +278,8 @@ export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc, k
   const left = new Set<string>();
   const missing: string[] = [];
   const exact = new Set([approvedFiles, keptFiles].flatMap(files => Object.entries(files ?? {})
-    .filter(([file, change]) => change?.before && change.after && saved.source.files[file] === change.before && fresh.source.files[file] === change.after)
+    .filter(([file, change]) => change?.before && change.after && saved.source.files[file] === change.before &&
+      (fresh.source.files[file] === change.after || (files === keptFiles && earlierMatch(change, fresh.source.files[file]))))
     .map(([file]) => file)));
   let recognized = exact.size > 0;
   // A new wrapper and the box it wraps can have the same opening tag
@@ -285,10 +304,12 @@ export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc, k
     // A teammate can edit this file alongside Keep. Require the exact
     // transition for this address and check all its ancestors below.
     // A unique box may also contain independently changed children.
-    const part = keptFiles?.[was.file]?.parts?.[id];
-    if (!part || !was.identity || !now.identity || was.repeated || now.repeated || part.before !== was.identity) return false;
+    const file = keptFiles?.[was.file];
+    const part = file?.parts?.[id];
+    if (!file || !part || !was.identity || !now.identity || was.repeated || now.repeated || part.before !== was.identity) return false;
     if (part.box && (!was.box || !now.box || part.box.before !== was.box || part.box.after !== now.box || !/^[\w-]{22}$/.test(part.after))) return false;
-    if (part.after !== now.identity && !part.box) return false;
+    if (part.after !== now.identity && !part.box &&
+        (was.box || now.box || file.before !== saved.source.files[was.file] || !earlierMatch(part, now.identity))) return false;
     before ??= identities(saved);
     after ??= identities(fresh);
     // The original, or the kept copy, appearing elsewhere is ambiguous.

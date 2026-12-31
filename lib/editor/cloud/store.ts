@@ -109,8 +109,8 @@ export function cloudStore(db: Client, access: Access) {
         initial: { page: saved.page, text: saved.packed, doc: built.doc, revision: revision + 1, sourceRevision,
           handHistory: handHistory(record) } } : undefined;
     },
-    async page(designId: string, page?: string, at = 0): Promise<PagePiece & Partial<DesignSnapshot> & { handHistory?: HandHistory }> {
-      const row = await db.query(api.editorDesigns.page, { ...access, designId, page, at });
+    async page(designId: string, page?: string, at = 0, whole = false): Promise<PagePiece & Partial<DesignSnapshot> & { handHistory?: HandHistory }> {
+      const row = await db.query(api.editorDesigns.page, { ...access, designId, page, at, ...(whole && { whole }) });
       if (!("state" in row)) return row;
       const { text, next } = row;
       const state = JSON.parse(row.state);

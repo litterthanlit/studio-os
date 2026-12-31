@@ -305,9 +305,9 @@ async function elsewhere(services: WorkshopServices, input: Extract<DesignReques
 }
 
 // The owner endpoint can return the whole bounded page (at most 2.4 MB).
-// Pin every subsequent read to the first page ID. Chat keeps its smaller pieces.
+// Convex returns it in one snapshot. Piece-based adapters remain pinned to the same page ID.
 async function ownerPage(store: CloudDesignStore, designId: string, page?: string) {
-  const { next, ...first } = await store.page(designId, page);
+  const { next, ...first } = await store.page(designId, page, 0, true);
   for (let at = next; at !== undefined;) {
     const piece = await store.page(designId, first.page, at);
     first.text += piece.text;

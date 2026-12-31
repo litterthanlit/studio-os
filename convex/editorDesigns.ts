@@ -357,7 +357,7 @@ export const draft = query({
 });
 
 export const page = query({
-  args: { ...access, designId: v.string(), page: v.optional(v.string()), at: v.number() },
+  args: { ...access, designId: v.string(), page: v.optional(v.string()), at: v.number(), whole: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     const row = await headOf(ctx, { ...args, cloud: true });
     if (!row?.component) fail("DESIGN_MISSING");
@@ -367,10 +367,24 @@ export const page = query({
     if (page !== row.component.page && (args.actingUserId || page !== kept?.page || kept.revision !== row.revision))
       fail("DESIGN_MISSING");
     if (!Number.isSafeInteger(at) || at < 0 || at % PIECE) fail("DESIGN_MISSING");
-    const part = await ctx.db.query("editorPages").withIndex("by_project_and_design", q =>
-      q.eq("projectId", projectId).eq("designId", designId).eq("page", page).eq("part", at / PIECE)).unique();
-    if (!part) fail("DESIGN_MISSING");
-    const piece = { page, text: part.text, ...(!part.last ? { next: at + PIECE } : {}) };
+    let piece: { page: string; text: string; next?: number };
+    if (args.whole) {
+      // The signed-in owner can read the entire bounded preview together
+      // with the edit state. Part -1 is the Keep description, never HTML.
+      if (args.actingUserId) fail("FORBIDDEN");
+      if (at) fail("DESIGN_MISSING");
+      const parts = await ctx.db.query("editorPages").withIndex("by_project_and_design", q =>
+        q.eq("projectId", projectId).eq("designId", designId).eq("page", page).gte("part", 0)).take(MAX_PIECES + 1);
+      if (!parts.length || parts.length > MAX_PIECES || parts.some((it, i) =>
+        it.part !== i || it.last !== (i === parts.length - 1) || !it.text.length || it.text.length > PIECE ||
+        (!it.last && it.text.length !== PIECE))) fail("DESIGN_MISSING");
+      piece = { page, text: parts.map(it => it.text).join("") };
+    } else {
+      const part = await ctx.db.query("editorPages").withIndex("by_project_and_design", q =>
+        q.eq("projectId", projectId).eq("designId", designId).eq("page", page).eq("part", at / PIECE)).unique();
+      if (!part) fail("DESIGN_MISSING");
+      piece = { page, text: part.text, ...(!part.last ? { next: at + PIECE } : {}) };
+    }
     if (args.page) return piece;
     const body = await stateOf(ctx, args);
     if (!body) fail("DESIGN_MISSING");

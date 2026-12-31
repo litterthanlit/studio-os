@@ -58,6 +58,49 @@ async function proof() {
       console.log("PASS exact page despite a partial catalog · " + how);
     }
 
+    // A dynamic matcher alone also answers the static path. Choosing it
+    // explicitly should go back to a different capture, including after search.
+    for (const how of ["saved", "build", "same"]) {
+      const page = await browser.newPage();
+      const fixed = candidate("/orders/new");
+      const dynamic = candidate("/orders/[id]");
+      const { check, button } = await serveOwner(page, bundle, async body => {
+        const { action, words } = body as { action: string; words?: string };
+        if (action === "recent") return { recent: how === "saved" ? [{
+          ...dynamic, designId: "orders1234", edited: false, updatedAt: 1,
+        }] : [] };
+        if (action === "catalog") return {
+          repo: "studio/shop", root: "", commit: "a".repeat(40), install: "npm ci", prepare: [], workspaces: [],
+          omitted: [], candidates: words ? [dynamic] : [fixed, dynamic],
+        };
+        if (action === "screens") return { screens: [] };
+        if (action === "build") return { designId: "orders1234" };
+        if (action === "page") throw new Error("End of route test");
+        assert.fail("Unexpected action " + action);
+      });
+      const asked = how === "same" ? "/orders/42" : fixed.route;
+      await page.goto(picker + "&canvas=demo&item=original&route=" + encodeURIComponent(asked));
+      await button("Run and open").waitFor();
+      if (how !== "same") {
+        await button("Components").click();
+        if (how === "build") {
+          await page.getByRole("search").getByRole("textbox").fill("orders");
+          await button("Find").click();
+          await page.getByRole("region", { name: "Pages" }).getByRole("button").nth(1).waitFor({ state: "detached" });
+        }
+        await page.getByRole("region", { name: "Pages" }).getByRole("button")
+          .filter({ hasText: pageTitle(dynamic.route) }).click();
+      }
+      if (how !== "saved") await button("Run and open").click();
+      await page.waitForURL(url => url.searchParams.has("designId"));
+      const address = new URL(page.url()).searchParams;
+      assert.deepEqual([address.get("item"), address.get("screen")], how === "same"
+        ? ["original", null] : [null, dynamic.route], "Wrong canvas target after " + how);
+      check();
+      await page.close();
+      console.log("PASS exact canvas return · " + how);
+    }
+
     // A long wait must say what is pending and where to find the result.
     for (const routed of [true, false]) {
       const page = await browser.newPage();

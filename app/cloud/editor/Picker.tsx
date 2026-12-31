@@ -29,11 +29,9 @@ function suggested(text: string | null): Given {
   } catch { return {}; }
 }
 
-/** The way back from a page leads to its own screen, unless they came from that one and it is known exactly. */
-function visitOf(params: URLSearchParams, route?: string) {
-  const asked = params.get("route");
-  return visitTo(visitIn(params), route && !(asked && pageFor([{ route }], asked)) ? route : undefined);
-}
+/** Resolve the original match once. A later search might omit the static
+ * page that won, leaving only a dynamic route matching the same path. */
+type Destination = { returnToPage(route?: string): Visit };
 
 const focus = (el: HTMLElement | null) => el?.focus();
 const toView = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
@@ -58,7 +56,7 @@ function BuildWait({ page, canvas }: { page: boolean; canvas: boolean }) {
   </p>;
 }
 
-function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, params, pictures, pressed }: Props & {
+function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, params, pictures, pressed, returnToPage }: Props & Destination & {
   selected: Candidate; catalog: Catalog; back(refresh: boolean): void; pressed: boolean;
 }) {
   const { file, name, pin, props, route } = selected;
@@ -79,7 +77,7 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
       const result = await post({ action: "build", projectId, pin, entry: { file, name },
         props: readValues(form.current, props, given), ...(params.has("fresh") ? { fresh: true } : {}) }) as Built;
       agree(ownerId, projectId, catalog);
-      onBuilt({ ...result, omitted: catalog.omitted }, visitOf(params, route));
+      onBuilt({ ...result, omitted: catalog.omitted }, returnToPage(route));
     } catch (e) { report(ownerReason(e, "build")); setBusy(false); }
     finally { building.current = false; }
   }
@@ -146,7 +144,7 @@ function useRecent(projectId: string, post: Post, fresh: boolean) {
   return { items, error, again: () => { report(""); retry(attempt + 1); } };
 }
 
-function RecentList({ params, words, catalog, catalogFailed, shown, recent: { items, error, again } }: Pick<Props, "params"> & {
+function RecentList({ returnToPage, words, catalog, catalogFailed, shown, recent: { items, error, again } }: Destination & {
   words: string; catalog?: Catalog; catalogFailed: boolean; recent: ReturnType<typeof useRecent>;
   /** Designs a page picture above already opens. */
   shown: string[];
@@ -169,7 +167,7 @@ function RecentList({ params, words, catalog, catalogFailed, shown, recent: { it
         const tied = designs.filter(other => other.edited === item.edited);
         const iso = new Date(item.updatedAt).toISOString();
         return <li key={item.designId}>
-          <a className={styles.row} href={pathFrom(visitOf(params, item.route ?? pageRoute(item.file)), { designId: item.designId })}>
+          <a className={styles.row} href={pathFrom(returnToPage(item.route ?? pageRoute(item.file)), { designId: item.designId })}>
             <History size={16} aria-hidden />
             <span>{title(item)}<small>{item.file}</small>
               {designs.length > 1 && <small>Edited <time dateTime={iso}>{item.edited}</time></small>}
@@ -190,6 +188,8 @@ export function Picker(props: Props) {
   const fresh = params.has("fresh");
   // The path of the screen they pressed Edit on. The code decides which page file that is.
   const [route, wanted] = useState(params.get("route"));
+  const [original, remember] = useState(params.get("route"));
+  const returnToPage = (page?: string) => visitTo(visitIn(params), page === original ? undefined : page);
   const [pressed, press] = useState(() => takeEdit(projectId, params.get("route")));
   const [missing, miss] = useState("");
   const [told, tell] = useState(0);
@@ -264,7 +264,7 @@ export function Picker(props: Props) {
   }
   function open(it: Candidate) {
     const saved = it.route && savedOn(it);
-    if (saved) return navigateEditor(pathFrom(visitOf(params, it.route), { designId: saved.designId }));
+    if (saved) return navigateEditor(pathFrom(returnToPage(it.route), { designId: saved.designId }));
     press(true);
     // Until the saved work is known, a page waits for it like one opened from the canvas.
     if (it.route && !fresh && !recent.items) {
@@ -283,8 +283,10 @@ export function Picker(props: Props) {
       explain(route, page);
       return wanted(null);
     }
+    const fromCanvas = route === params.get("route");
+    if (fromCanvas) remember(page.route!);
     const saved = savedOn(page);
-    if (saved) return location.replace(pathFrom(visitOf(params, page.route), { designId: saved.designId }));
+    if (saved) return location.replace(pathFrom(fromCanvas ? visitIn(params) : returnToPage(page.route), { designId: saved.designId }));
     choose(page);
     wanted(null);
   });
@@ -292,7 +294,7 @@ export function Picker(props: Props) {
 
   // Without the list of saved work, opening the page could hide edits already made to it. They can load it again below.
   if (route && !error && !recent.error) return <Opening route={route} pictures={pictures}>Finding this page in your code…</Opening>;
-  if (selected && catalog) return <Confirm {...props} selected={selected} catalog={catalog} pressed={pressed} back={refresh => {
+  if (selected && catalog) return <Confirm {...props} returnToPage={returnToPage} selected={selected} catalog={catalog} pressed={pressed} back={refresh => {
     returnTo.current = selected.pin;
     choose(undefined);
     if (refresh) submit(words);
@@ -367,7 +369,7 @@ export function Picker(props: Props) {
         })}
       </ul>
     </section>}
-    {!fresh && <RecentList {...{ params, words, catalog, recent }} catalogFailed={!!error}
+    {!fresh && <RecentList {...{ returnToPage, words, catalog, recent }} catalogFailed={!!error}
       shown={cards.flatMap(({ page }) => (page && savedOn(page)?.designId) || [])} />}
     <section aria-labelledby="repo-title">
       <h2 id="repo-title">All components</h2>

@@ -113,6 +113,8 @@ async function journey(browser: Browser) {
     await field.press("Enter");
   };
   const backup = () => page.evaluate(() => JSON.stringify(sessionStorage));
+  const journals = () => page.evaluate(() => Object.entries(localStorage)
+    .filter(([key]) => key.startsWith("studio:unsaved:")).map(([, values]) => values));
   const saved = () => until("acknowledged edits", async () => !(await backup()).includes("studio:pending:"));
   try {
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file }));
@@ -195,6 +197,7 @@ async function journey(browser: Browser) {
     await page.waitForTimeout(600);
     assert.equal(calls.length, before, "Request during inspector scrub");
     assert.equal(await backup(), "{}", "Storage write during inspector scrub");
+    assert.deepEqual(await journals(), [], "No durable storage write during a drag");
     await page.mouse.up();
     await button("Retry saving").waitFor();
     await expectSize(title, 40);
@@ -236,6 +239,10 @@ async function journey(browser: Browser) {
     // No Enter, no blur, no successful save. The latest visible value wins.
     await field.fill("41");
     await expectSize(title, 41);
+    // Closing a tab on a phone can skip both blur and pagehide. A typed
+    // value that's already visible must be recoverable without either.
+    assert.match((await journals()).join(""), /"value":41\b/, "Back up visible input before blur");
+    assert.doesNotMatch((await journals()).join(""), /Private fixture value|fixture-token|<!doctype|Original copy|source|parts/i);
     // A second authorized tab saved a different property while this one
     // was disconnected. Recovery must not replace its whole document.
     const part = (await title.getAttribute("data-studio-part"))!;
@@ -257,6 +264,7 @@ async function journey(browser: Browser) {
     await button("Retry saving").click();
     await saved();
     assert.match(JSON.stringify((await record()).doc), /"fontSize":41/);
+    assert.deepEqual(await journals(), [], "Acknowledgement removes the typed value");
     assert.match(JSON.stringify((await record()).doc), /"opacity":0.75/);
     console.log("PASS lost connection, 401, reload mid-input, failed page load, recovery and acknowledgement");
 

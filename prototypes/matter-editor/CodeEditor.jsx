@@ -427,12 +427,11 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     const before = first.current;
     first.current = null;
     setGesture(null);
-    host.preview?.();
     // A gesture edits variants only. Don't sort and serialize every source part.
     if (!same(before.variants, current.current.variants)) {
       remember(before);
       host.commit(current.current);
-    }
+    } else host.preview?.();
     save({ ...current.current });
   };
   const cancel = () => {

@@ -30,7 +30,7 @@ export type ChatDraft<Doc> = {
 export type ChatHost<Doc> = EditorHost<Doc> & {
   /** What is on screen. Cards outside the editor use it. */
   current(): Doc | undefined;
-  /** Remember a live value in memory only, in case the tab closes before release. */
+  /** Remember typed values locally. Pointer gestures stay in memory until release. */
   preview(doc?: Doc): void;
   retry(): Promise<void>;
   onStatus(listen: (status: ChatStatus) => void): () => void;
@@ -109,7 +109,7 @@ export function chatHost<Doc>(
     if (!draft || !base || !mine || closed) return;
     if (!leaving && pointers.size) { deferredSave = true; return; }
     deferredSave = false;
-    draft.save(base, kind.strip(leaving && live ? live : mine), revision, unconfirmed);
+    draft.save(base, kind.strip(live ?? mine), revision, unconfirmed);
   }
   const leavePage = () => backup(true);
 
@@ -262,7 +262,11 @@ export function chatHost<Doc>(
     }, 500);
   }
 
-  const onVisible = () => { if (document.visibilityState === "visible") { awake = asked = Date.now(); plan(0); } };
+  const onVisible = () => {
+    if (document.visibilityState === "visible") { awake = asked = Date.now(); plan(0); }
+    // On mobile this can be the last event the tab ever receives.
+    else leavePage();
+  };
   const wake = () => { const away = Date.now() - awake; awake = Date.now(); if (away > 600_000) plan(0); };
   // Nothing is sent or received while a finger or button is down.
   const press = (event: PointerEvent) => { pointers.add(event.pointerId); wake(); clearTimeout(timer); };
@@ -304,7 +308,12 @@ export function chatHost<Doc>(
       return { doc: mine, revision, dark: dark?.() ?? false };
     },
     current: () => mine,
-    preview(doc) { live = doc; },
+    preview(doc) {
+      live = doc;
+      // Enter and blur can both be skipped when a tab closes. No network
+      // request, and backup() defers writes while a pointer is down.
+      backup();
+    },
     retry: sync,
     commit(doc) {
       live = undefined;

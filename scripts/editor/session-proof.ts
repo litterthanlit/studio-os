@@ -34,12 +34,36 @@ function patches() {
   assert.deepEqual(poisoned, { a: 1 });
 }
 
+function resetEdits() {
+  for (const list of ["variants", "captures"]) {
+    const version = (edits: Json) => ({ [list]: [{ id: "a", edits }] });
+    const before = version({ title: { style: { fontSize: 24 } } });
+    const emptied = version({});
+    const reset = diff(before, emptied);
+    const subtitle = { style: { opacity: 0.6 } };
+    const concurrent = version({ title: { style: { fontSize: 24, gap: 8 } }, subtitle });
+    const expected = version({ title: { style: { gap: 8 } }, subtitle });
+    assert.deepEqual(patch(concurrent, reset), expected, "Clearing the last edit preserves new properties and parts");
+    assert.deepEqual(patch(emptied, diff(before, concurrent)), expected, "Either save can land first");
+    assert.deepEqual(patch(before, reset), emptied, "An empty part edit disappears");
+    const words = version({ title: { style: {}, text: "One" } });
+    const styled = version({ title: { style: { gap: 8 }, text: "One" } });
+    assert.deepEqual(patch(before, diff(before, words)), words);
+    assert.deepEqual(patch(version({ title: { style: { gap: 8 } } }), diff(emptied, words)), styled);
+    assert.deepEqual(patch(styled, diff(words, emptied)), version({ title: { style: { gap: 8 } } }));
+    assert.deepEqual(patch(styled, diff(styled, words)), words, "Clearing a style preserves text");
+    assert.deepEqual(patch(words, diff(words, emptied)), emptied);
+  }
+  console.log("PASS clearing the final property leaves concurrent part and style edits intact");
+}
+
 // Replies are read loosely here, the way an agent would.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Reply = Record<string, any>;
 
 async function main() {
   patches();
+  resetEdits();
   const { store, as, ownerId, otherId, projectId } = await testDesigns();
   const run = async (input: Record<string, unknown>) =>
     designSession(store, designRequest.parse({ projectId, ...input }) as DesignRequest) as Promise<Reply>;

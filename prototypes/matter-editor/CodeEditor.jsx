@@ -619,7 +619,19 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
 
   /* The layers list. Groups live in the document, so undo and saving work as they do for any edit. */
 
-  const chooseLayers = (ids) => {
+  // The phone's Layers button follows the list in tab order. Move keyboard
+  // focus after the new panel mounts, including when it replaces the list.
+  const layerFocus = ref(null);
+  const toggleLayers = (e) => {
+    if (e.detail === 0) layerFocus.current = listed ? "[data-layers-toggle]" : '.layers-tree [tabindex="0"]';
+    list(!listed);
+  };
+  React.useLayoutEffect(() => {
+    if (!layerFocus.current) return;
+    root.querySelector(layerFocus.current)?.focus();
+    layerFocus.current = null;
+  }, [root, listOn]);
+  const chooseLayers = (ids, keyboard) => {
     typing.current = false;
     if (ids.length > 1) {
       select(null, NONE);
@@ -630,7 +642,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     for (let id = ids[0]; id; id = doc.parts[id].parent) along.push({ part: id, copy: 0 });
     select(along[0], along);
     fromList.current = true;
-    if (mobile) list(false);
+    if (single && keyboard) layerFocus.current = ".inshead .selector button";
+    if (mobile || (single && keyboard)) list(false);
   };
   /** A layer chosen in the list is brought into view, and gets the same choices as one picked on the page. */
   const find = async ({ part: id, boxes, copy }) => {
@@ -685,7 +698,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const layerActs = {
     choose: chooseLayers,
     hold: (id) => (select(null, NONE), holdGroup(id)),
-    close: () => list(false),
+    close: toggleLayers,
     group: makeGroup,
     ungroup: breakGroup,
     ask: askForGroups,
@@ -1214,7 +1227,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       if (k === "k") keep();
       if (k === "0") fitView();
       if (k === "[") panelOn ? fold(true) : inspect();
-      if (k === "l" && edit) list(!listed);
+      if (k === "l" && edit) toggleLayers(e);
       if (k === "?") open("help");
     },
     up: (e) => e.key.toLowerCase() === "o" && hold(false),
@@ -1418,7 +1431,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
           </div>
           {!mobile && !compare && (
             <>
-              <B i={PanelLeft} className="key" aria-pressed={listOn} disabled={!edit} label="Layers (L)" onClick={() => list(!listed)} />
+              <B i={PanelLeft} className="key" data-layers-toggle="" aria-keyshortcuts="L" aria-pressed={listOn} disabled={!edit} label="Layers (L)" onClick={toggleLayers} />
               <B i={PanelRight} className="key" aria-pressed={panelOn} disabled={!edit || !spot} label={panelOn ? "Close the panel ([)" : "Open the panel ([)"}
                 onClick={() => (panelOn ? fold(true) : inspect())} />
               <B i={dark ? Moon : Sun} label="Toggle theme (T)" onClick={flip} />
@@ -1594,6 +1607,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
         <aside className="inspector full-rail nothing-chosen" aria-label="How to edit" style={{ "--rail-width": railWidth + "px", top }}>
           <h3>Choose something to change</h3>
           <p>Click any part of the page. Click words twice to type over them.</p>
+          <p>In Layers, use the arrow keys to find a part and Enter to select it.</p>
         </aside>
       )}
       {panelOn && !compare && (
@@ -1778,7 +1792,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
           {modes}
           {mobile && (
             <div className="pod">
-              {edit && <B i={ListTree} className={listed ? "on" : ""} aria-pressed={listed} label="Layers" onClick={() => list(!listed)} />}
+              {edit && <B i={ListTree} className={listed ? "on" : ""} data-layers-toggle="" aria-keyshortcuts="L" aria-pressed={listed} label="Layers" onClick={toggleLayers} />}
               <B i={Layers} label="Preview state" disabled={!spot} onClick={() => open("state")} />
               {original}
             </div>
@@ -1901,7 +1915,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                 {[
                   ["Edit / Use the app", "E / I"],
                   ["Select what is around it", "Esc"],
-                  ["Layers", "L"],
+                  ["Open or close Layers", "L"],
+                  ["Select a part in Layers", "↑ ↓ Enter"],
                   ["Group layers", "⌘ G"],
                   ["Hold for the original", "O"],
                   ["Open or close the panel", "["],

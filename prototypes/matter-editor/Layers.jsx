@@ -217,7 +217,7 @@ export const Layers = memo(function Layers({
       const near = between.filter((r) => r.layer.kind === "part" && r.level === row.level).map((r) => r.layer.id);
       return act.choose([chosen[0], ...near.filter((id) => id !== chosen[0])]);
     }
-    act.choose([layer.id]);
+    act.choose([layer.id], e.detail === 0);
   };
   const keys = (e) => {
     const i = rows.indexOf(current);

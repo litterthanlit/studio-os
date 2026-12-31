@@ -51,9 +51,13 @@ async function setup(t: TestContext) {
     Reflect.deleteProperty(globalThis, "localStorage");
   });
   const expire = () => db.finishAllScheduledFunctions(() => t.mock.timers.tick(30 * 60 * 1000));
-  const run = (after: (name: string, id: Id<"projects">) => Promise<void>, signal?: AbortSignal) => {
+  const run = (after: (name: string, id: Id<"projects">) => Promise<void>, signal?: AbortSignal, beforeSave?: () => void) => {
     const client = {
-      query: (fn: FunctionReference<"query">, args: Record<string, unknown>) => owner.query(fn, args),
+      async query(fn: FunctionReference<"query">, args: Record<string, unknown>) {
+        const result = await owner.query(fn, args);
+        if (getFunctionName(fn) === "projects:loadCanvas") beforeSave?.();
+        return result;
+      },
       async mutation(fn: FunctionReference<"mutation">, args: Record<string, unknown>) {
         const name = getFunctionName(fn);
         const result = await owner.mutation(fn, args).catch(err => {
@@ -148,6 +152,14 @@ test("a duplicate import cannot open the pending project and a closed tab releas
   assert.equal((await owner.query(api.projects.listMine, {})).length, 1);
 });
 
+test("Cancel while reading the first canvas cannot publish the project", async t => {
+  const { db, run } = await setup(t);
+  const controller = new AbortController();
+  const calls: string[] = [];
+  await assert.rejects(run(async name => { calls.push(name); }, controller.signal, () => controller.abort()), /aborted/);
+  assert(!calls.includes("projects:saveCanvas"), "A cancelled import must not submit another write");
+  assert.deepEqual(await db.run(ctx => ctx.db.query("projects").collect()), []);
+});
 
 test("a local folder is not published during capture and cannot clean up another tab’s work", async t => {
   await setup(t);

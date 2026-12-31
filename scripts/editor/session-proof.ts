@@ -93,7 +93,8 @@ function resetEdits() {
 
 /** Another tab's save reaches this one after the person started editing a stale page. */
 async function lateHandEdit() {
-  for (const [otherSize, byHand] of [[37, true], [36, true], [37, false]] as const) {
+  for (const [otherSize, gap, byHand] of [[37, 10, "both"], [36, 10, "both"], [37, 10, "neither"],
+    [32, 10, "both"], [32, 8, "size"], [32, 8, "gap"]] as const) {
     const doc = { size: 32, gap: 8 };
     const local = { ...doc, size: 36 };
     const poll = Promise.withResolvers<SyncReply>();
@@ -114,17 +115,21 @@ async function lateHandEdit() {
       const request = host.retry();
       host.commit(local);
       assert.match(host.saved(), /saving/i, "The editor cannot claim a pending change is saved");
-      poll.resolve({ revision: 2, doc: { size: otherSize, gap: 10 }, ...(byHand && { hand: [["size"], ["gap"]] }) });
+      // Another tab can edit and Undo before the poll returns, leaving the
+      // same value or even the same whole document as before.
+      poll.resolve({ revision: otherSize === doc.size ? 3 : 2, doc: { size: otherSize, gap },
+        ...(byHand !== "neither" && { hand: byHand === "both" ? [["size"], ["gap"]] : [[byHand]] }) });
       await request;
-      if (byHand && otherSize !== local.size) {
+      const sizeChanged = byHand === "size" || byHand === "both";
+      if (sizeChanged && otherSize !== local.size) {
         await assert.rejects(host.settle(host.current()!), /another tab/i);
         assert.deepEqual(host.current(), local, "The unsaved hand edit stays on screen");
         assert.equal(writes, 0, "A late poll must not silently authorize overwriting another tab's edit");
       } else {
         await host.settle(host.current()!);
         assert.match(host.saved(), /is saved/i);
-        assert.deepEqual(host.current(), { size: 36, gap: 10 }, "Merge unrelated edits and keep the hand edit over the agent's");
-        assert.equal(writes, byHand ? 0 : 1);
+        assert.deepEqual(host.current(), { size: 36, gap }, "Merge unrelated edits and keep the hand edit over the agent's");
+        assert.equal(writes, sizeChanged ? 0 : 1);
       }
     } finally { host.close(); }
   }

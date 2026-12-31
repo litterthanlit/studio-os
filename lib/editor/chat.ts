@@ -213,7 +213,11 @@ export function chatHost<Doc>(
     }
     const reconcile = recovery && draft?.reconcile;
     if (!reconcile) { unconfirmed = undefined; saveId = undefined; }
-    if (reply.doc === undefined || (!reconcile && sent && same(reply.doc, sent))) {
+    // On a read, every newer hand path belongs to another request. Undo
+    // can restore the exact document we started with while we were editing.
+    const poll = !change.length && !checking;
+    const crossedPoll = poll && !!reply.hand?.length && (!!live || steps().length > 0);
+    if (reply.doc === undefined || (!reconcile && !crossedPoll && sent && same(reply.doc, sent))) {
       revision = reply.revision;
       base = sent;
       if (change.length || checking) backup();
@@ -252,7 +256,7 @@ export function chatHost<Doc>(
         // doing so would turn a stale write into an apparently current one.
         if (!reconcile && hand.length && reply.hand?.length && diff(screen, theirs as Json).some(({ path }) =>
           hand.some(local => touches(local, path)) && reply.hand!.some(other => touches(other, path)) &&
-          remote.some(change => touches(change.path, path)))) {
+          (poll || remote.some(change => touches(change.path, path))))) {
           held = undefined;
           mine = now;
           backup();

@@ -9,6 +9,8 @@ import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
 import type { createBlankProjectWithUniqueSlug } from "./ExistingRepoView";
 
 type Upsert = Parameters<typeof createBlankProjectWithUniqueSlug>[0]["upsert"];
+type Step = "idle" | "creating" | "checking" | { label: "Check save" | "Open project"; message: string; run: () => void };
+const SAVE_WAIT_MS = 30_000;
 const ACCOUNT_CHANGED = "Your Studio account changed. Start the project again.";
 
 function createError(error: unknown) {
@@ -22,23 +24,48 @@ export function useBlankProject(ownerId?: Id<"users">) {
   const storeCurrent = useMutation(api.users.storeCurrent);
   const writeProject = useMutation(api.projects.upsertBySlug);
   const active = React.useRef<AbortController | null>(null);
-  const [creating, setCreating] = React.useState(false);
+  const [step, setStep] = React.useState<Step>("idle");
   const [formError, setFormError] = React.useState<string | null>(null);
   React.useLayoutEffect(() => () => active.current?.abort(), [ownerId]);
 
   function cancel() {
     active.current?.abort();
     active.current = null;
-    setCreating(false);
+    setStep("idle");
     setFormError(null);
   }
 
-  async function create(submit: (upsert: Upsert, signal: AbortSignal) => Promise<void>) {
+  async function create(submit: (upsert: Upsert) => Promise<() => void>) {
     if (!ownerId || active.current) return;
     const request = new AbortController();
     const { signal } = request;
     active.current = request;
-    setCreating(true);
+    let submitted = false;
+    let late = false;
+    let ready = false;
+    let timer: number | undefined;
+    const stop = () => window.clearTimeout(timer);
+    function check() {
+      if (active.current !== request || signal.aborted || ready) return;
+      stop();
+      setStep(late ? "checking" : "creating");
+      timer = window.setTimeout(() => {
+        if (!submitted) {
+          cancel();
+          setFormError("Studio couldn’t start saving your project. Check your connection and try again.");
+          return;
+        }
+        // A queued mutation can still finish. Check it without sending a second one.
+        late = true;
+        setStep({
+          label: "Check save",
+          message: "Studio hasn’t confirmed the save yet. Check your connection, then choose Check save. This won’t create another project.",
+          run: check,
+        });
+      }, SAVE_WAIT_MS);
+    }
+    signal.addEventListener("abort", stop);
+    check();
     try {
       const signedIn = await storeCurrent({});
       if (signal.aborted) return;
@@ -46,19 +73,37 @@ export function useBlankProject(ownerId?: Id<"users">) {
         setFormError(ACCOUNT_CHANGED);
         return;
       }
-      await submit(args => {
+      const open = await submit(args => {
         signal.throwIfAborted();
+        submitted = true;
         return writeProject({ ...args, expectedOwnerId: ownerId });
-      }, signal);
+      });
+      if (signal.aborted) return;
+      if (!late) return open();
+      ready = true;
+      setStep({
+        label: "Open project",
+        message: "Your project is saved. Open it when you’re ready.",
+        run: () => {
+          if (active.current !== request || signal.aborted) return;
+          active.current = null;
+          open();
+        },
+      });
     } catch (error) {
       if (!signal.aborted) setFormError(createError(error));
     } finally {
-      if (active.current === request) {
+      stop();
+      signal.removeEventListener("abort", stop);
+      if (!ready && active.current === request) {
         active.current = null;
-        if (!signal.aborted) setCreating(false);
+        if (!signal.aborted) setStep("idle");
       }
     }
   }
 
-  return { create, cancel, creating, formError, setFormError };
+  const action = typeof step === "object" ? step : null;
+  const creating = step === "creating" || step === "checking";
+  const label = action?.label ?? (step === "checking" ? "Checking…" : creating ? "Creating…" : "Create");
+  return { create, cancel, creating, locked: step !== "idle", action, label, formError, setFormError };
 }

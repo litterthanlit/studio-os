@@ -292,6 +292,7 @@ function ProjectForm({
   }
 
   async function handleCreateBlank() {
+    if (blank.action) return blank.action.run();
     if (!name.trim() || creating) return;
     setFormError(null);
     if (convexReady && currentUser === undefined) {
@@ -325,7 +326,7 @@ function ProjectForm({
       return;
     }
 
-    await blank.create(async (upsertProject, signal) => {
+    await blank.create(async (upsertProject) => {
       const { slug, convexProjectId } = await createBlankProjectWithUniqueSlug({
         baseSlug,
         takenSlugs,
@@ -334,11 +335,12 @@ function ProjectForm({
         color,
         upsert: (args) => upsertProject(args),
       });
-      if (signal.aborted) return;
-      saveProject({ id: slug, name: trimmedName, brief: trimmedBrief, color, createdAt, convexProjectId });
-      window.dispatchEvent(new Event("projects-updated"));
-      onClose();
-      router.push(`/canvas?project=${encodeURIComponent(slug)}`);
+      return () => {
+        saveProject({ id: slug, name: trimmedName, brief: trimmedBrief, color, createdAt, convexProjectId });
+        window.dispatchEvent(new Event("projects-updated"));
+        onClose();
+        router.push(`/canvas?project=${encodeURIComponent(slug)}`);
+      };
     });
   }
 
@@ -366,7 +368,7 @@ function ProjectForm({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, name, brief, color, creating, currentUser, onClose]);
+  }, [view, name, brief, color, creating, blank.action, currentUser, onClose]);
 
   // Installed repos imply a configured GitHub integration; folders never offer a GitHub action.
   const target = setup.target;
@@ -514,15 +516,18 @@ function ProjectForm({
                 Start blank
               </h2>
               <div className="flex flex-col gap-5">
-                <BlankProjectFields
-                  name={name}
-                  brief={brief}
-                  color={color}
-                  colors={ACCENT_COLORS}
-                  onName={setName}
-                  onBrief={setBrief}
-                  onColor={setColor}
-                />
+                <fieldset disabled={blank.locked} aria-label="Project details" className="flex min-w-0 flex-col gap-5 border-0 p-0">
+                  <BlankProjectFields
+                    name={name}
+                    brief={brief}
+                    color={color}
+                    colors={ACCENT_COLORS}
+                    onName={setName}
+                    onBrief={setBrief}
+                    onColor={setColor}
+                  />
+                </fieldset>
+                {blank.action && <p role="status" className="text-[13px] text-shell-text">{blank.action.message}</p>}
                 {formError ? (
                   <p role="alert" className="text-[13px] text-text-primary">
                     {formError}{" "}
@@ -542,7 +547,7 @@ function ProjectForm({
                   disabled={!name.trim() || creating || (convexReady && currentUser === undefined)}
                   className={PRIMARY_BUTTON}
                 >
-                  {creating ? "Creating…" : "Create"}
+                  {blank.label}
                 </button>
               </div>
             </div>

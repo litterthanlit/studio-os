@@ -1,0 +1,184 @@
+/** Production Owner, request transport and canvas bridge. The provider and
+ * the editor can be stalled independently. No project or remote service. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { build } from "esbuild";
+import type { Frame } from "playwright";
+import { launchBrowser } from "./browser";
+
+async function bundle() {
+  const mocks: Record<string, string> = {
+    "next/navigation": "export const useSearchParams = () => new URLSearchParams(location.search)",
+    "@/convex/_generated/api": "export const api = { users: { current: 'users:current' } }",
+    "convex/react": `
+      export const useConvex = () => ({ url: location.origin });
+      export const useConvexAuth = () => ({ isAuthenticated: true, isLoading: window.start === "loading" });
+      export const useQueries = () => ({ user: window.start === "lookup" ? undefined :
+        window.start === "error" ? new Error("private diagnostic") : { _id: "owner" } });`,
+    "@convex-dev/auth/react": `
+      export const useAuthToken = () => window.token;
+      export const useConvexAuth = () => ({ fetchAccessToken: () => new Promise(resolve => {
+        window.releaseRefresh = resolve;
+        document.body.dataset.refresh = "started";
+      }) });`,
+    "convex/browser": `
+      export class ConvexHttpClient {
+        constructor(url, options) { this.token = options.auth; }
+        query() {
+          if (window.stall) return new Promise(resolve => {
+            window.releaseLookup = () => resolve({ _id: "visitor" });
+            document.body.dataset.lookup = "started";
+          });
+          return Promise.resolve({ _id: this.token === "visitor" ? "visitor" : "owner" });
+        }
+      }`,
+    "./Workshop": `
+      import { useEffect } from "react";
+      export const Status = ({ alert, children }) => <main role={alert ? "alert" : "status"}>{children}</main>;
+      export function Workshop({ ownerId, post, onOpened, checking, notice }) {
+        useEffect(() => { onOpened(); }, [onOpened]);
+        window.save = () => {
+          document.body.dataset.save = "saving";
+          const controller = new AbortController();
+          window.cancel = () => controller.abort();
+          post({ action: "sync", steps: [{ path: ["edits"] }] }, controller.signal).then(
+            () => document.body.dataset.save = "saved",
+            error => document.body.dataset.save = controller.signal.aborted ? "cancelled" : error.message
+          );
+        };
+        return <section data-owner={ownerId} data-notice={notice}>
+          <input aria-label="Draft" />
+          {checking && <span>Checking your account…</span>}
+        </section>;
+      }`,
+  };
+  const result = await build({
+    stdin: { contents: `
+      import { createRoot } from "react-dom/client";
+      import { Owner } from "./app/cloud/editor/Owner";
+      import { CanvasBridge } from "./app/cloud/editor/CanvasBridge";
+      window.token = "initial";
+      window.posts = [];
+      window.fetch = async (url, init) => {
+        if (url !== "/api/cloud/editor") throw new Error("Unexpected request");
+        window.posts.push(init.headers.Authorization);
+        return window.expired ? Response.json({}, { status: 401 }) : Response.json({ revision: 2 });
+      };
+      const root = createRoot(document.querySelector("#app"));
+      window.update = patch => {
+        Object.assign(window, patch);
+        root.render(<><CanvasBridge /><Owner query={location.search.slice(1)} /></>);
+      };
+      window.update({});
+    `, resolveDir: process.cwd(), loader: "tsx" },
+    bundle: true, write: false, platform: "browser", jsx: "automatic", minify: true,
+    define: { "process.env.NODE_ENV": '"production"' },
+    plugins: [{ name: "account-provider", setup(builder) {
+      builder.onResolve({ filter: /.*/ }, ({ path }) => {
+        if (Object.hasOwn(mocks, path)) return { path, namespace: "fixture" };
+      });
+      builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) =>
+        ({ contents: mocks[path], loader: "tsx", resolveDir: process.cwd() }));
+    } }],
+  });
+  return result.outputFiles[0].text;
+}
+
+const origin = "https://studio.invalid";
+const editor = "/cloud/editor?projectId=project&canvas=my-canvas&item=one";
+const draft = (frame: Frame) => frame.getByRole("textbox", { name: "Draft" });
+const posts = (frame: Frame) => frame.evaluate<string[]>("window.posts");
+
+test("owner account checks", async suite => {
+  const script = await bundle();
+  const browser = await launchBrowser();
+  suite.after(() => browser.close());
+  async function open(start = "ready") {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(3_000);
+    await page.clock.install();
+    let mode = start;
+    await page.route("**/*", route => {
+      const address = route.request().url();
+      if (address === origin + "/owner.js") return route.fulfill({ contentType: "text/javascript", body: script });
+      if (address === origin + "/canvas") return route.fulfill({ contentType: "text/html",
+        body: `<style>body{margin:0}iframe{border:0;width:100%;height:100vh}</style>
+          <script>onmessage=e=>document.body.dataset.returned=e.data</script><iframe name="editor" src="${editor}"></iframe>` });
+      if (address !== origin + editor) return route.abort();
+      return route.fulfill({ contentType: "text/html", body:
+        `<div id="app"></div><script>window.start=${JSON.stringify(mode)}</script><script src="/owner.js"></script>` });
+    });
+    await page.goto(origin + "/canvas");
+    const frame = page.frame({ name: "editor" })!;
+    if (start === "ready") await draft(frame).fill("Work in progress");
+    return { page, frame, retry: () => { mode = "ready"; } };
+  }
+
+  for (const mode of ["loading", "lookup", "error"]) await suite.test("initial " + mode + " offers retry and Back", async t => {
+    const { page, frame, retry } = await open(mode);
+    t.after(() => page.close());
+    await frame.locator("main").waitFor();
+    await page.clock.fastForward(30_000);
+    const alert = frame.getByRole("alert");
+    await alert.waitFor();
+    assert.doesNotMatch(await alert.innerText(), /private diagnostic/i);
+    assert.deepEqual(await posts(frame), []);
+    await alert.getByRole("link", { name: "Back to canvas" }).click();
+    await page.locator('body[data-returned="studio:back"]').waitFor();
+    retry();
+    await alert.getByRole("button", { name: "Try again" }).click();
+    await draft(frame).waitFor();
+  });
+
+  await suite.test("replacement login times out privately, then retries without dropping the editor", async t => {
+    const { page, frame } = await open();
+    t.after(() => page.close());
+    const field = (await draft(frame).elementHandle())!;
+    await frame.evaluate('window.update({ token: "replacement", stall: true })');
+    await frame.locator("body[data-lookup]").waitFor();
+    await page.clock.fastForward(30_000);
+    const retry = frame.getByRole("button", { name: "Try again" });
+    await retry.waitFor();
+    assert(!await field.isVisible());
+    await frame.evaluate("window.save()");
+    assert.deepEqual(await posts(frame), [], "No draft under an unchecked login");
+    await frame.evaluate("window.stall = false");
+    await retry.click();
+    await draft(frame).waitFor();
+    await frame.evaluate("window.releaseLookup()");
+    await frame.evaluate("window.save()");
+    await frame.locator('body[data-save="saved"]').waitFor();
+    assert.deepEqual(await posts(frame), ["Bearer replacement"]);
+    assert.equal(await field.inputValue(), "Work in progress");
+    assert.equal(await frame.locator("section").getAttribute("data-notice"), null);
+  });
+
+  await suite.test("a confirmed refresh retries the save once", async t => {
+    const { page, frame } = await open();
+    t.after(() => page.close());
+    await frame.evaluate("window.expired = true; window.save()");
+    await frame.locator("body[data-refresh]").waitFor();
+    await frame.evaluate('window.expired = false; window.releaseRefresh("renewed")');
+    await frame.locator('body[data-save="saved"]').waitFor();
+    assert.deepEqual(await posts(frame), ["Bearer initial", "Bearer renewed"]);
+  });
+
+  for (const how of ["timeout", "cancel", "different account"]) await suite.test("forced refresh • " + how, async t => {
+    const { page, frame } = await open();
+    t.after(() => page.close());
+    const field = (await draft(frame).elementHandle())!;
+    await frame.evaluate("window.expired = true; window.save()");
+    await frame.locator("body[data-refresh]").waitFor();
+    if (how === "timeout") await page.clock.fastForward(30_000);
+    else if (how === "cancel") await frame.evaluate("window.cancel()");
+    else await frame.evaluate('window.releaseRefresh("visitor")');
+    await frame.locator('body[data-save]:not([data-save="saving"])').waitFor();
+    const result = await frame.locator("body").getAttribute("data-save");
+    assert.match(result!, how === "timeout" ? /try again/i : how === "cancel" ? /cancelled/ : /sign in|account/i);
+    await frame.evaluate('window.releaseRefresh("late"); window.expired = false');
+    assert.deepEqual(await posts(frame), ["Bearer initial"], "A late or unverified refresh cannot replay a save");
+    await frame.evaluate("window.save()");
+    await frame.locator('body[data-save="saved"]').waitFor();
+    assert.equal(await field.inputValue(), "Work in progress");
+  });
+});

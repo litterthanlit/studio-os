@@ -8,7 +8,7 @@ import { HAND_CHANGED, SOURCE_CHANGED, type EditorHost, type EditorRemote, type 
  */
 export type SyncReply = { revision: number; sourceRevision?: number; doc?: Json; note?: string; hand?: string[][] };
 export type ChatLink = {
-  sync(args: { revision: number; steps?: Step[]; selection?: EditorSelection | null }): Promise<SyncReply>;
+  sync(args: { revision: number; steps?: Step[]; selection?: EditorSelection | null; fence?: string[][] }): Promise<SyncReply>;
   /** What the agent should know the next time the person writes. */
   tell(text: string): void;
   ask(text: string): Promise<boolean>;
@@ -24,7 +24,7 @@ export type ChatDocument<Doc> = {
 };
 export type ChatStatus = "saved" | "saving" | "offline" | "conflict";
 export type ChatDraft<Doc> = {
-  restore(doc: Doc, sourceRevision?: number): Doc;
+  restore(doc: Doc, sourceRevision?: number, pending?: (sent: Doc) => void): Doc;
   save(base: Doc, current: Doc, revision?: number, sent?: Doc): void;
 };
 export type ChatHost<Doc> = EditorHost<Doc> & {
@@ -104,7 +104,7 @@ export function chatHost<Doc>(
     for (const listen of statuses) listen(next);
   };
   const steps = () => (base && mine ? diff(base as Json, kind.strip(mine) as Json) : []);
-  const pending = () => !selectionSent || steps().length > 0;
+  const pending = () => !selectionSent || !!unconfirmed || steps().length > 0;
   function backup(leaving = false) {
     if (!draft || !base || !mine || closed) return;
     if (!leaving && pointers.size) { deferredSave = true; return; }
@@ -139,13 +139,21 @@ export function chatHost<Doc>(
     const checking = unconfirmed && !same(unconfirmed, candidate);
     const change = checking ? [] : batch;
     let sent = checking ? base : candidate;
-    if (change.length && draft) unconfirmed = sent;
+    // A timed-out save may still be in flight. Before accepting a read as
+    // final, protect the affected fields against that older write.
+    const delayed = checking ? diff(base as Json, unconfirmed as Json) : [];
+    const fence = delayed.length <= MAX_SYNC_STEPS ? delayed.map(step => step.path)
+      : [...new Set(delayed.map(step => step.path[0]))].map(group => [group]);
+    if (change.length && draft) {
+      unconfirmed = sent;
+      backup();
+    }
     const pick = selectionSent ? undefined : { selection };
-    if (change.length) setStatus(failures ? "offline" : "saving");
+    if (change.length || checking) setStatus(failures ? "offline" : "saving");
     selectionSent = true;
     let reply: SyncReply;
     try {
-      reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...pick });
+      reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...(fence.length && { fence }), ...pick });
     } catch (error) {
       if (closed || from !== starts) return;
       if (error instanceof Error && [SOURCE_CHANGED, HAND_CHANGED].includes(error.message)) {
@@ -156,7 +164,7 @@ export function chatHost<Doc>(
       if (pick) selectionSent = false;
       failures = Math.min(failures + 1, 5);
       // One dropped request is normal. Say so only when work is waiting or it happens again.
-      if (change.length || failures > 1) setStatus("offline");
+      if (change.length || checking || failures > 1) setStatus("offline");
       return;
     }
     // A reply already in flight can contain agent edits. Applying one calls
@@ -173,8 +181,7 @@ export function chatHost<Doc>(
     }
     if (checking && unconfirmed && reply.doc && base) {
       // The response can also include changes to unrelated fields.
-      const sentSteps = diff(base as Json, unconfirmed as Json);
-      if (same(reply.doc, patch(reply.doc, sentSteps))) sent = unconfirmed;
+      if (same(reply.doc, patch(reply.doc, delayed))) sent = unconfirmed;
     }
     unconfirmed = undefined;
     if (reply.doc === undefined || (sent && same(reply.doc, sent))) {
@@ -320,7 +327,7 @@ export function chatHost<Doc>(
       mine = doc;
       backup();
       if (status === "conflict") return;
-      if (!steps().length) {
+      if (!unconfirmed && !steps().length) {
         if (!running && !failures) setStatus("saved");
         return;
       }
@@ -375,12 +382,13 @@ export function chatHost<Doc>(
       unconfirmed = undefined;
       revision = at;
       base = kind.strip(doc);
-      const next = local ? (local.length ? patch(doc, local) : doc) : draft?.restore(doc, sourceRevision) ?? doc;
+      const next = local ? (local.length ? patch(doc, local) : doc)
+        : draft?.restore(doc, sourceRevision, sent => { unconfirmed = sent; }) ?? doc;
       mine = kind.fill(next, mine);
       held = undefined;
       seen = new Set(kind.changes(base));
       failures = 0;
-      const dirty = steps().length > 0;
+      const dirty = !!unconfirmed || steps().length > 0;
       setStatus(dirty ? "saving" : "saved");
       tell();
       plan(dirty ? 0 : undefined);

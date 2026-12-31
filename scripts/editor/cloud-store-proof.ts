@@ -8,7 +8,7 @@ import { ownerDraft, type DraftWarning } from "../../lib/editor/cloud/draft";
 import { cloudStore, designStore } from "../../lib/editor/cloud/store";
 import { applyOps, newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
 import { accept, group, rename, tidied, ungroup } from "../../lib/editor/groups";
-import { designSession, refreshed, type DesignStore } from "../../lib/editor/session";
+import { designRequest, designSession, refreshed, type DesignStore } from "../../lib/editor/session";
 import { unpack, PIECE } from "../../lib/editor/workshop";
 import type { Change } from "../../lib/editor/source/change";
 import { diff } from "../../lib/editor/patch";
@@ -83,7 +83,91 @@ async function longSession() {
   console.log("PASS stale writes cannot replace hand edits after 800 fields");
 }
 
+async function delayedSave() {
+  const { auth, project, projectId, ownerId } = await testStore("a".repeat(40));
+  const store = cloudStore(auth as never, project);
+  const pin = await store.link();
+  const file = "src/Card.tsx";
+  const doc = newDoc({ entry: { file, name: "Card" }, files: {}, look: NO_LOOK,
+    root: "", repo: pin.repoKey, commit: pin.baseSha },
+    { title: { name: "Title", file, tag: "h1", line: 1, parent: null } });
+  const changed = applyOps(doc, { op: "style", part: "title", set: { fontSize: 41 } }).doc;
+  const storage = new Map<string, string>();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
+    getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  } });
+  try {
+    for (const restart of ["stay", "before undo", "after undo", "lost reply"]) {
+      const { designId } = await store.create({ doc, html: "<h1>Title</h1>" }, pin);
+      const reached = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+      const paused = { ...store, async write(...args: Parameters<DesignStore["write"]>) {
+        reached.resolve();
+        await finish.promise;
+        return store.write(...args);
+      } };
+      let delayed: Promise<unknown> | undefined;
+      let loseReply = restart === "lost reply";
+      const open = () => {
+        const host = chatHost<EditorDoc>({
+          document: { designId, title: "Card", strip: d => d, fill: tidied, property: component.property, changes: component.changes },
+          draft: ownerDraft(ownerId, projectId, designId, warning => assert(!warning)),
+          link: {
+            tell() {}, ask: async () => false,
+            async sync(args) {
+              const input = designRequest.parse({ action: "sync", designId, projectId, ...args });
+              if (!delayed && args.steps?.length) {
+                delayed = designSession(paused, input).catch(error => error);
+                await reached.promise;
+                throw new Error("Save timed out before the write");
+              }
+              const reply = await designSession(store, input) as SyncReply;
+              if (args.fence && loseReply) {
+                loseReply = false;
+                throw new Error("Undo saved but the reply was lost");
+              }
+              return reply;
+            },
+          },
+        });
+        host.restart(doc, 1);
+        host.onRemote(update => host.commit(update.onto(host.current()!)));
+        return host;
+      };
+      let host = open();
+      try {
+        host.commit(changed);
+        await host.retry();
+        if (restart === "before undo") { host.close(); host = open(); }
+        host.commit(doc);
+        if (restart === "after undo") { host.close(); host = open(); }
+        await host.retry();
+        if (restart === "lost reply") {
+          assert.equal(storage.size, 1, "The journal survives an uncertain Undo");
+          await host.retry();
+        }
+        finish.resolve();
+        await delayed;
+        await host.retry();
+        assert.deepEqual((await store.read(designId))!.doc, doc, "A late save cannot reverse Undo • " + restart);
+        assert.equal((await store.read(designId))!.revision, 2, "Undo protects a field exactly once");
+        assert.deepEqual(host.current(), doc);
+        assert.equal(storage.size, 0, "A confirmed Undo clears only its own journal");
+        await designSession(store, { action: "sync", designId, projectId, revision: 1,
+          steps: [{ path: ["variants", "a", "edits", "title", "style", "opacity"], value: 0.6 }] });
+        assert.deepEqual(component.parse((await store.read(designId))!.doc).variants[0].edits.title.style, { opacity: 0.6 });
+      } finally { finish.resolve(); host.close(); await delayed; }
+    }
+    console.log("PASS a timed-out save cannot reverse Undo after a poll or reload");
+  } finally {
+    if (original) Object.defineProperty(globalThis, "sessionStorage", original);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+}
+
 async function proof() {
+  await delayedSave();
   await longSession();
   const sha = "a".repeat(40);
   const { db, auth, project, projectId, installId, otherId } = await testStore(sha, "owner/demo", "client");

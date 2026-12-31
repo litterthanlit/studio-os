@@ -58,7 +58,8 @@ export class DesignError extends Error {
 const designId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 const revision = z.number().int().nonnegative();
 const json: z.ZodType<Json> = z.json() as z.ZodType<Json>;
-const stepSchema = z.object({ path: z.array(z.string().max(MAX_PART)).min(1).max(12), value: json.optional() }).strict();
+const editPath = z.array(z.string().max(MAX_PART)).min(1).max(12);
+const stepSchema = z.object({ path: editPath, value: json.optional() }).strict();
 const selection = z.object({ id: z.string().max(MAX_PART), label: z.string().max(120) }).strict().nullable();
 
 /** Plain values only. They become part of the code that draws the component. */
@@ -85,6 +86,7 @@ export const designRequest = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("sync"), projectId: z.string(), designId, revision,
     steps: z.array(stepSchema).max(400).optional(), selection: selection.optional(),
+    fence: z.array(editPath).max(400).optional(),
   }).strict(),
   // The rest is for the panel, on a design that is a real component.
   pageRequest.extend({ without: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
@@ -170,7 +172,7 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
   }
 
   // The panel. Most calls find nothing new, so they read only the small head row.
-  if (!input.steps?.length) {
+  if (!input.steps?.length && !input.fence?.length) {
     const head = await store.head(input.designId);
     if (!head) throw new DesignError("That design no longer exists. Open a new one.", 404);
     if (head.revision === input.revision) {
@@ -182,7 +184,7 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
   const { record, changed, hand } = await save(store, input.designId, (current) => {
     // Check inside each compare-and-swap attempt. A rebuild can win the race
     // after our first read and reuse the exact same part IDs.
-    if (steps.length && current.kind === "component" &&
+    if ((steps.length || input.fence?.length) && current.kind === "component" &&
         (input.revision < (current.sourceRevision ?? 1) || input.revision > current.revision))
       throw new DesignError(SOURCE_CHANGED, 409);
     const kind = kindOf(current.kind);
@@ -201,10 +203,17 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
       throw new DesignError(HAND_CHANGED, 409);
     if (steps.length && current.kind === "component" && !hasEditTargets(doc as EditorDoc, steps as Step[]))
       throw new DesignError("The code or version changed. Reload to review your unsaved edits.", 409);
+    // Undo can return a field to its original value while a timed-out save
+    // is still on the way. A read alone cannot rule that save out. Record
+    // these paths in the same compare-and-swap used by the delayed write.
+    // A retry after a lost reply needs no second revision.
+    const fence = current.kind === "component" ? (input.fence ?? [])
+      .filter(path => !newer.some(old => old.length <= path.length && touches(old, path)))
+      .map(path => ({ path })) : [];
     return {
       doc,
-      hand: mark(current.hand, steps, current.revision + 1, true), agent: current.agent, notes: current.notes,
-      extra: { refused: [], kept: [], ...(newer.length && { hand: newer }) },
+      hand: mark(current.hand, [...steps, ...fence], current.revision + 1, true), agent: current.agent, notes: current.notes,
+      extra: { refused: [], kept: [], fenced: !!fence.length, ...(newer.length && { hand: newer }) },
     };
   });
   if (input.selection !== undefined && input.revision >= (record.sourceRevision ?? 1) && input.revision <= record.revision)
@@ -390,7 +399,7 @@ function mark(paths: Record<string, number>, steps: readonly { path: string[] }[
   return result;
 }
 
-type Extra = { refused: { op: unknown; why: string }[]; kept: string[]; hand?: string[][] };
+type Extra = { refused: { op: unknown; why: string }[]; kept: string[]; hand?: string[][]; fenced?: boolean };
 
 async function save(
   store: DesignStore, id: string,
@@ -400,7 +409,7 @@ async function save(
     const current = await store.read(id);
     if (!current) throw new DesignError("That design no longer exists. Open a new one.", 404);
     const { extra, ...state } = change(current);
-    if (JSON.stringify(state.doc) === JSON.stringify(current.doc)) return { record: current, changed: false, ...extra };
+    if (!extra.fenced && JSON.stringify(state.doc) === JSON.stringify(current.doc)) return { record: current, changed: false, ...extra };
     const record = { ...current, ...state, revision: current.revision + 1 };
     if (await store.write(record, current.revision)) return { record, changed: true, ...extra };
   }

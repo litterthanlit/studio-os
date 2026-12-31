@@ -62,7 +62,7 @@ export function ownerDraft(
     async reserve(signal) {
       journal = await reserveJournal(ownerId, projectId, designId, signal);
     },
-    restore(doc, sourceRevision = 1) {
+    restore(doc, sourceRevision = 1, pending) {
       let raw: string | null;
       const additional: string[] = [];
       try {
@@ -100,16 +100,26 @@ export function ownerDraft(
           (item.revision ?? 1) >= sourceRevision;
         previous = saved.filter(item => !matches(item));
         let local = doc, recovered = false;
+        let outstanding = fields(doc);
         for (const entry of saved.filter(matches)) {
           const next = replay(local, doc, entry);
-          if (next) { local = next; recovered = true; }
+          if (next) {
+            local = next.doc;
+            recovered = true;
+            if (next.waiting) outstanding = patch(outstanding, next.waiting);
+          }
           else previous.push({ ...entry, unmatched: true });
         }
         report();
+        // A page read may have overtaken a save from a closed tab. Even
+        // when Undo left no visible difference, keep that request pending
+        // until the host has protected its fields in a transaction.
+        const sent = diff(fields(doc), outstanding).length ? { ...doc, ...outstanding } : undefined;
+        if (sent) pending?.(sent);
         // Consolidate successful replays and conflicts before releasing any
         // old copies. A save whose acknowledgement was lost needs no retry.
         if (journal?.others.length || (recovered && !diff(fields(doc), fields(local)).length))
-          this.save(doc, local, sourceRevision);
+          this.save(doc, local, sourceRevision, sent);
         return local;
       } catch {
         blocked = true;
@@ -123,7 +133,7 @@ export function ownerDraft(
       const after = sent && diff(fields(sent), fields(current));
       const saved = steps.length || after?.length ? [...previous, {
         commit: base.source.commit, revision, steps, before: diff(fields(current), fields(base)),
-        ...(sent && after?.length && { sending: diff(fields(base), fields(sent)), after }),
+        ...(sent && { sending: diff(fields(base), fields(sent)), after }),
       }] : previous;
       const next = saved.length ? JSON.stringify(saved) : null;
       if (next === last && !journal?.others.length) return;
@@ -150,7 +160,7 @@ export function ownerDraft(
 }
 
 /** Storage is untrusted. Never patch source or part metadata. */
-function replay(doc: EditorDoc, server: EditorDoc, entry: Pending): EditorDoc | undefined {
+function replay(doc: EditorDoc, server: EditorDoc, entry: Pending): { doc: EditorDoc; waiting?: Step[] } | undefined {
   if (!Array.isArray(entry.steps) || ![...entry.steps, ...(entry.before ?? []), ...(entry.sending ?? []), ...(entry.after ?? [])].every(step =>
     Array.isArray(step.path) && step.path.every(s => typeof s === "string") &&
     ["variants", "active", "captures", "groups", "suggested"].includes(step.path[0]))) throw new Error();
@@ -170,5 +180,8 @@ function replay(doc: EditorDoc, server: EditorDoc, entry: Pending): EditorDoc | 
   // Parsing can silently drop groups with missing or incompatible parts.
   if (checked && hasEditTargets(checked, steps) &&
       same(edits.groups ?? {}, checked.groups ?? {}) && same(edits.suggested ?? {}, checked.suggested ?? {}))
-    return diff(current, fields(checked)).length ? { ...checked, source: doc.source, parts: doc.parts } : doc;
+    return {
+      doc: diff(current, fields(checked)).length ? { ...checked, source: doc.source, parts: doc.parts } : doc,
+      waiting: landed ? undefined : entry.sending,
+    };
 }

@@ -316,7 +316,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const [busy, setBusy] = state("");
   const [trouble, setTrouble] = state(opened.conflict ?? "");
   const conflict = typeof trouble === "object" ? trouble : null;
-  const keeping = ref(false);
+  const keeping = ref(null);
   const writing = ref(false);
   const [frameProblem, setFrameProblem] = state("");
   const [frameRun, restartFrame] = state(0);
@@ -475,6 +475,9 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     // Keep the whole paste available without sending a partial edit.
     const bad = refused.find(({ op }) => op.op === "text" && op.text?.length > MAX_TEXT);
     if (bad) {
+      // The document hasn't changed. A pending review would otherwise
+      // replace this dialog and throw away the unsaved words.
+      if (keeping.current) keeping.current.superseded = true;
       open("words");
       write(bad.op.text);
       revise({ part: bad.op.part, why: bad.why, variant: activeOf(current.current) });
@@ -908,11 +911,11 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     if (busy || keeping.current || opening.current) return;
     finish();
     if (host.continueInStudio) {
-      keeping.current = true;
+      keeping.current = {};
       setBusy("Saving");
       try { await host.continueInStudio(current.current); }
       catch (error) { note(error.message); }
-      finally { keeping.current = false; setBusy(""); }
+      finally { keeping.current = null; setBusy(""); }
       return;
     }
     if (hasdraft) return open("review");
@@ -921,12 +924,13 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     const origin = document.activeElement;
     const mineNow = current.current;
     const changedSince = () => {
+      if (keeping.current?.superseded) return true;
       if (current.current === mineNow && !gone.current) return false;
       if (!gone.current) note("You made more edits. Keep again to check the latest version.");
       return true;
     };
     const { edits } = activeOf(mineNow);
-    keeping.current = true;
+    keeping.current = {};
     setTrouble("");
     setBusy("Building the change");
     try {
@@ -968,7 +972,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
         open("retry", origin);
       }
     } finally {
-      keeping.current = false;
+      keeping.current = null;
       setBusy("");
     }
   };

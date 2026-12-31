@@ -62,7 +62,7 @@ async function savedScreen(page: Page, options: {
   screens?: (parts: string[]) => string[];
   reach?: (parts: string[]) => Promise<void>;
   draw?: (request: Drawing) => Promise<void | string>;
-  onKeep?: (words: string | undefined) => void;
+  onKeep?: (words: string | undefined) => void | Promise<void>;
   newer?: "page" | "source";
 } = {}) {
   const { auth, project, projectId } = await testStore(doc.source.commit!, doc.source.repo!);
@@ -104,7 +104,7 @@ async function savedScreen(page: Page, options: {
     }
     if (action !== "keep") throw new Error("Unexpected request");
     const current = (await store.read(designId))!.doc as EditorDoc;
-    options.onKeep?.(current.variants[0].edits[headingId]?.text);
+    await options.onKeep?.(current.variants[0].edits[headingId]?.text);
     const faded = current.variants[0].edits[card]?.style.opacity === 0.8;
     const find = "<main><h1>Orders</h1></main>";
     const replace = faded ? "<main style={{opacity: 0.8}}><h1>Tea plans</h1></main>" : "<main><h1>Tea plans</h1></main>";
@@ -139,7 +139,7 @@ for (const width of [390, 1366]) {
     const page = await browser.newPage({ viewport: { width, height: 850 }, reducedMotion: "reduce" });
     t.after(() => page.close());
     const kept: (string | undefined)[] = [];
-    const { title, button, check } = await savedScreen(page, { onKeep: value => kept.push(value) });
+    const { title, button, check } = await savedScreen(page, { onKeep: value => { kept.push(value); } });
     if (width === 390) await button("Layers").click();
     await page.getByRole("treeitem").last().click();
     const words = page.getByRole("textbox", { name: "Words", exact: true });
@@ -182,6 +182,25 @@ for (const width of [390, 1366]) {
     check();
   });
 }
+
+test("a late Keep response cannot dismiss an overlong paste", async t => {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+  const release = Promise.withResolvers<void>();
+  t.after(() => { release.resolve(); return page.close(); });
+  const { button, check } = await savedScreen(page, { edited: true, onKeep: () => release.promise });
+  await page.getByRole("treeitem").last().click();
+  await button("Keep").click();
+  await button("Checking").waitFor();
+  const paste = "a".repeat(2001);
+  await page.getByRole("textbox", { name: "Words", exact: true }).fill(paste);
+  const dialog = page.getByRole("dialog", { name: "Unsaved words" });
+  await dialog.waitFor();
+  release.resolve();
+  await button("Checking").waitFor({ state: "detached" });
+  assert(await dialog.isVisible(), await page.getByRole("dialog").innerText());
+  assert.equal(await dialog.getByRole("textbox").inputValue(), paste);
+  check();
+});
 
 test("Keep marks a text-only edit unchecked when the heading only appears after a click", async t => {
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });

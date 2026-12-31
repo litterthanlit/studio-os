@@ -180,7 +180,7 @@ async function bundle() {
     "@/lib/convex/is-configured": "export const isConvexConfigured = () => true",
     "convex/react": `
       export const useConvex = () => ({ url: location.origin });
-      export const useConvexAuth = () => ({ isAuthenticated: true, isLoading: false });
+      export const useConvexAuth = () => ({ isAuthenticated: !!window.account, isLoading: !!window.checking });
       export const useQueries = args => ({user: {_id: window.account}, canvas: args.canvas && window.canvasDoc});
       export const useQuery = (key, args) => args === "skip" ? undefined : key === "user" ? window.account && {_id: window.account}
         : key === "get" ? window.projects[0] ?? null : key === "list" ? window.projects : null;
@@ -280,6 +280,41 @@ test("Home deletes the confirmed project and only that project", async suite => 
     const confirm = () => dialog.getByRole("button", { name: "Delete Project" }).click();
     return { home, dialog, ask, confirm };
   }
+  for (const phase of ["sign-in", "project list"]) {
+    await suite.test("Home never claims an empty account while waiting for " + phase, async t => {
+      const { home } = await open();
+      t.after(() => home.context().close());
+      await home.clock.install();
+      const remove = home.getByRole("button", { name: "Delete Tea" });
+      await remove.waitFor();
+      await home.evaluate(phase === "sign-in"
+        ? "window.show({checking:true,account:null})" : "window.show({projects:undefined})");
+      await remove.waitFor({ state: "hidden" });
+      assert.doesNotMatch(await home.locator("body").innerText(), /Nothing here yet|Bring in your React app|Start from a repo/);
+      await home.clock.fastForward(16_000);
+      const retry = home.getByRole("button", { name: "Retry loading projects" });
+      await retry.waitFor();
+      assert.match(await home.locator("body").innerText(), /connection/i);
+      await retry.focus();
+      await home.keyboard.press("Enter");
+      await remove.waitFor();
+      assert.equal(await retry.count(), 0);
+    });
+  }
+  await suite.test("a stalled project list clears its warning as soon as the connection returns", async t => {
+    const { home } = await open();
+    t.after(() => home.context().close());
+    await home.clock.install();
+    const remove = home.getByRole("button", { name: "Delete Tea" });
+    await remove.waitFor();
+    await home.evaluate("window.show({projects:undefined})");
+    await remove.waitFor({ state: "hidden" });
+    await home.clock.fastForward(16_000);
+    await home.getByRole("button", { name: "Retry loading projects" }).waitFor();
+    await home.evaluate("window.show({projects:[]})");
+    await home.getByRole("button", { name: /^Start from a repo/ }).waitFor();
+    assert.doesNotMatch(await home.locator("body").innerText(), /connection|Retry loading projects/i);
+  });
   await suite.test("a failed request leaves the local copy intact", async t => {
     const { home, ask, confirm, dialog } = await open();
     t.after(() => home.context().close());

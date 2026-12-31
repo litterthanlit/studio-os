@@ -67,13 +67,15 @@ async function main() {
     const errors: string[] = [];
     page.on("pageerror", e => errors.push(e.message));
     await page.route("**/*", route => {
+      if (route.request().url() === origin + "/home") return route.fulfill({ contentType: "text/html", body: "<h1>My projects</h1>" });
       if (route.request().url() === origin + "/studio-os-mark.svg")
         return route.fulfill({ path: "public/studio-os-mark.svg" });
       return route.request().url().startsWith(origin + "/cloud/editor?")
         ? route.fulfill({ contentType: "text/html", body: html }) : route.abort();
     });
-    let inject: ((action: string) => unknown) | undefined;
-    await page.exposeFunction("post", (body: { action: string }) => inject?.(body.action) ?? send(body));
+    type Input = { action: string; steps?: { path: string[]; value?: unknown }[] };
+    let inject: ((action: string, input: Input) => unknown) | undefined;
+    await page.exposeFunction("post", (body: Input) => inject?.(body.action, body) ?? send(body));
     const visitPicker = async (params: Record<string, string>) => {
       await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, ...params }));
       await page.addScriptTag({ content: js });
@@ -135,6 +137,14 @@ async function main() {
     assert.equal(builds, 0);
     assert.deepEqual(failures, []);
     console.log("PASS private errors, new designs with no Recent list, missing parts, fresh selection and renewed consent");
+    // The error boundary replaces the whole page, including its canvas bridge.
+    await page.setContent('<iframe src="/cloud/editor?projectId=' + projectId + '#editor-error"></iframe>');
+    const failed = page.frames().find(frame => frame.parentFrame() === page.mainFrame())!;
+    await failed.addScriptTag({ content: js });
+    await failed.getByRole("button", { name: "Try again" }).click();
+    assert.equal(await failed.locator("body").getAttribute("data-retry"), "refetch", "Retry must request a new page");
+    await failed.getByRole("link", { name: "View my projects" }).click();
+    await page.waitForURL(origin + "/home");
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, words: "checkout" }));
     await page.addScriptTag({ content: js });
     await button("Run and open").waitFor();
@@ -423,6 +433,32 @@ async function main() {
     assert.doesNotMatch(JSON.stringify((await owner.read(badgeId))!.doc), /"fontSize":40/);
     console.log("PASS owner copies unmatched values, keeps editing or explicitly opens without them");
     source[root + "/package.json"] = manifest;
+
+    // Another tab saves the very same property between the edit and its first write.
+    const strong = page.frameLocator(".object iframe").locator("strong.confidence-badge");
+    await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    await selectInArtboard(page, strong);
+    inject = async (action, input) => {
+      if (action === "sync" && input.steps?.length) {
+        inject = undefined;
+        const path = input.steps[0].path;
+        assert.equal(path.at(-1), "fontSize");
+        await send({ ...input, steps: [{ path, value: 44 }] });
+      }
+      return send(input);
+    };
+    await size.fill("49");
+    await size.press("Enter");
+    await page.getByText(/Another tab saved a different value/).waitFor();
+    const review = button("Reload to review");
+    assert.ok(await review.isVisible(), "A save conflict needs a way to review both values");
+    await Promise.all([page.waitForEvent("load"), review.click()]);
+    await page.addScriptTag({ content: js });
+    await page.getByText("Unsaved values").click();
+    assert.match(await page.getByRole("alert").innerText(), /fontSize[\s\S]*49/);
+    assert.equal(await shown("44px"), "44px");
+    assert.match(JSON.stringify((await owner.read(badgeId))!.doc), /"fontSize":44/);
+    console.log("PASS editor fallback refreshes and leaves the frame, concurrent values can be reviewed");
 
     // A component can't leave its frame with what it knows.
     const outside = await listen();

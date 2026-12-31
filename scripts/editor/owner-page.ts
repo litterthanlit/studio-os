@@ -8,8 +8,11 @@ export async function ownerPage(split = false, http = false) {
     stdin: { contents: `
       import {createRoot} from "react-dom/client";
       import {Workshop} from "./app/cloud/editor/Workshop";
+      import EditorError from "./app/cloud/editor/error";
       ${http ? 'import {ownerRequest} from "./app/cloud/editor/request"; const post = (body, signal) => ownerRequest(body, "fixture-token", signal);' : 'const post = body => window.post(body);'}
-      createRoot(document.getElementById("root")).render(<Workshop ownerId="fixture-owner" query={location.search.slice(1)} post={post}/>);
+      createRoot(document.getElementById("root")).render(location.hash === "#editor-error"
+        ? <EditorError retry={() => document.body.dataset.retry = "refetch"} reset={() => document.body.dataset.retry = "reset"} />
+        : <Workshop ownerId="fixture-owner" query={location.search.slice(1)} post={post}/>);
     `, resolveDir: process.cwd(), loader: "tsx" },
     platform: "browser", jsx: "automatic", format: split ? "esm" : "iife", splitting: split, write: false, bundle: true,
     // Shortened class names would clash with the editor's own, such as .b.

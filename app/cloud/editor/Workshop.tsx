@@ -34,8 +34,8 @@ export function Status({ children, alert }: { children: ReactNode; alert?: boole
   </main>;
 }
 
-function ProjectNav({ visit, host, notice, problem }: {
-  visit: Visit; host?: ChatCodeHost; notice?: Session["notice"]; problem?: string;
+function ProjectNav({ visit, host, notice, problem, unsafeToReload }: {
+  visit: Visit; host?: ChatCodeHost; notice?: Session["notice"]; problem?: string; unsafeToReload?: boolean;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -71,7 +71,10 @@ function ProjectNav({ visit, host, notice, problem }: {
     {notice === "signin" || notice === "account" || problem === signIn ? <span role="alert" className={styles.notice}>
       {notice === "account" ? "Use the account that opened this design." : "Keep this tab open while you sign in."}
       <a href="/auth/login?next=/home" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Sign in</a>
-    </span> : conflict ? <span role="alert" className={styles.notice}>{host?.saved()}</span> :
+    </span> : conflict ? <span role="alert" className={styles.notice}>
+      {unsafeToReload ? "Studio couldn’t save this edit. Copy your changes before leaving this tab." :
+        <>{host?.saved()} <button onClick={() => location.reload()}>Reload to review</button></>}
+    </span> :
     (notice === "retry" || error || problem) && <span role="alert" className={styles.notice}>
       {error || (notice === "retry" ? "Studio couldn’t confirm access." : "Not saved yet. " + problem)}
       <button disabled={saving} onClick={() => void save()}>{notice === "retry" ? "Try again" : "Retry saving"}</button>
@@ -185,7 +188,8 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
     <div className={styles.frame} data-component-editor="" hidden={notice === "account"}>
       <div id="app" ref={setRoot}>
         {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend}
-          nav={notice === "account" ? undefined : <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem} />} />}
+          nav={notice === "account" ? undefined : <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem}
+            unsafeToReload={!!warning || checking} />} />}
       </div>
     </div>
     {!checking && !notice && !problem && (warning ? <div role="alert" className={styles.warning}>

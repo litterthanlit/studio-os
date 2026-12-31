@@ -258,6 +258,7 @@ async function refresh(store: DesignStore, designId: string, fresh: EditorDoc) {
   let left: string[] = [];
   const { record } = await save(store, designId, (current) => {
     const moved = carry(fresh, partsOf(current));
+    if (moved.conflict) throw new DesignError(moved.conflict, 409);
     left = moved.left;
     return { doc: moved.doc as unknown as Json, sourceRevision: sourceRevisionFor(current, fresh),
       hand: current.hand, agent: current.agent, notes: current.notes, extra: { refused: [], kept: [] } };

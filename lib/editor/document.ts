@@ -229,23 +229,36 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
 /** A plain container was called “Group” before layers could be grouped. Work saved then still finds it. */
 const titleOf = ({ name }: Part) => (name === "Group" ? "Box" : name);
 
+/** The folder can prove exactly which file contents its last patch connected.
+ * Only a fresh build supplies this evidence. Never take it from a saved draft. */
+export type BuiltDoc = EditorDoc & { approvedFiles?: Record<string, { before: string; after: string }> };
+
 /** Puts saved work on the code as it is now. A place in the code that holds something else gets no edits, and is named. */
-export function carry(fresh: EditorDoc, saved: EditorDoc): { doc: EditorDoc; left: string[] } {
+export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc) {
   const left = new Set<string>();
+  const missing: string[] = [];
   const stays = (id: PartId) => {
     const [was, now] = [has(saved.parts, id) ? saved.parts[id] : undefined, has(fresh.parts, id) ? fresh.parts[id] : undefined];
-    return !!was && !!now && was.tag === now.tag && titleOf(was) === titleOf(now) && was.parent === now.parent;
+    if (!was || !now || was.file !== now.file || was.tag !== now.tag || was.parent !== now.parent) return false;
+    if (titleOf(was) === titleOf(now)) return true;
+    // changeFor checks that the JSX part IDs and order are identical. A
+    // different name is safe only across the exact write or its inverse.
+    const patch = approvedFiles?.[was.file];
+    return !!patch && patch.before === saved.source.files[was.file] && patch.after === fresh.source.files[now.file];
   };
-  const still = (edits: Edits) => Object.fromEntries(Object.entries(edits).filter(([id]) => {
+  const still = ({ name, edits }: Variant) => Object.fromEntries(Object.entries(edits).filter(([id, edit]) => {
     if (stays(id)) return true;
-    left.add(has(saved.parts, id) ? saved.parts[id].name : id);
+    const label = has(saved.parts, id) ? saved.parts[id].name : id;
+    left.add(label);
+    missing.push([name, label, ...linesOf(edit)].join(" · "));
     return false;
   }));
   const grouped = (groups: Organized["groups"]) => Object.fromEntries(Object.entries(groups ?? {}).map(([id, it]) => [id, { ...it, parts: it.parts.filter(stays) }]));
   const tidy = organized(fresh.parts, { groups: grouped(saved.groups), suggested: grouped(saved.suggested) });
   for (const [id, { name }] of Object.entries(saved.groups ?? {})) if (!tidy.groups?.[id]) left.add(`the group “${name}”`);
-  const doc = { ...fresh, variants: saved.variants.map((v) => ({ ...v, edits: still(v.edits) })), active: saved.active, captures: saved.captures.map((c) => ({ ...c, edits: still(c.edits) })), ...tidy };
-  return { doc, left: [...left] };
+  const doc = { ...fresh, variants: saved.variants.map((v) => ({ ...v, edits: still(v) })), active: saved.active, captures: saved.captures.map((c) => ({ ...c, edits: still(c) })), ...tidy };
+  const conflict = missing.length ? "The code changed. These edits are still saved in the previous design. Review them before reopening.\n" + missing.join("\n") : undefined;
+  return { doc, left: [...left], conflict };
 }
 
 export const linesOf = ({ style, text }: PartEdit): string[] => [

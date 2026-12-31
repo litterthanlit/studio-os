@@ -4,7 +4,7 @@ import { carry, parseDoc, type EditorDoc, type PartId } from "./document";
 import { localHost, type EditorHost, type EditorLoad } from "./host";
 import type { Drawing, Entry, Reach } from "./reach";
 import type { Kept } from "./source/change";
-import type { Done } from "./workshop";
+import type { Built, Done } from "./workshop";
 
 export type CodeHost = EditorHost<EditorDoc, Kept> & {
   /** Where else these parts show. Missing when the host can't read the rest of the app. */
@@ -33,12 +33,13 @@ export function serverHost(key: string): CodeHost {
   return {
     kind: "local",
     async load(): Promise<EditorLoad<EditorDoc>> {
-      const { doc: fresh, html } = (await ask("open")) as { doc: EditorDoc; html: string };
+      const { doc: fresh, html } = (await ask("open")) as Built;
       const { repo, root, entry } = fresh.source;
       drafts = localHost(`studio-editor:${[repo, root, entry.file, entry.name].join(":")}`, parseDoc);
       const { doc: saved } = await drafts.load();
       if (!saved) return { doc: fresh, revision: 0, html };
-      const { doc, left } = carry(fresh, saved);
+      const { doc, left, conflict } = carry(fresh, saved);
+      if (conflict) throw new Error(conflict);
       return { doc, revision: 0, html, ...(left.length ? { note: `The code changed. Edits to ${left.join(", ")} no longer have a place in it.` } : {}) };
     },
     commit: (doc) => drafts.commit(doc),

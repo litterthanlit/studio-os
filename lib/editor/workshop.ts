@@ -1,10 +1,10 @@
-import type { Drawn, EditorDoc, PartId } from "./document";
+import type { BuiltDoc, Drawn, EditorDoc, PartId } from "./document";
 import type { Drawing, Entry, Reach } from "./reach";
 import type { Kept, Lost } from "./source/change";
 
 /** Which component to open, as someone would say it. */
 export type Wanted = Drawn & { file: string; name?: string };
-export type Built = { doc: EditorDoc; html: string };
+export type Built = { doc: BuiltDoc; html: string };
 export type Found = { file: string; names: string[] };
 export type Done = { ok: true; note: string } | { ok: false; why: string };
 export type Review = { designId: string; revision: number };
@@ -23,11 +23,11 @@ export interface Workshop {
   /** The code this document's parts are written in, as it is now. */
   code(doc: EditorDoc): Promise<Record<string, string>>;
   /** Works out the exact change and builds a copy with it. Nothing in the project changes. */
-  keep(doc: EditorDoc, lost: Lost[], review: Review): Promise<Kept>;
+  keep(doc: EditorDoc, lost: Lost[], review?: Review): Promise<Kept>;
   /** The owner's yes to exactly the change with this id. */
-  approve(change: string, reason: string, review: Review): Promise<Done>;
+  approve(change: string, reason: string, review?: Review): Promise<Done>;
   /** Makes an approved change in the code. */
-  write(change: string, review: Review): Promise<Written>;
+  write(change: string, review?: Review): Promise<Written>;
   /** Everywhere else these parts show, read from the code. Runs nothing. */
   reach?(parts: PartId[], here: Entry): Promise<Reach>;
   /** Builds other places from the code as it is, or as a kept change would make it. One that fails says why by itself. */

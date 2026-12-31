@@ -10,7 +10,7 @@ import type { Drawing } from "../reach";
 import { componentsIn, openComponent } from "./open";
 import { placesIn, readable, type Sources } from "./places";
 import { changedFiles, inCopy, openChanged } from "./rebuild";
-import { changeFor, pathIn, type Change, type Files } from "./write";
+import { changeFor, hashOf, pathIn, type Change, type Files } from "./write";
 
 export type AppFolder = {
   folder: string;
@@ -26,6 +26,7 @@ const SKIP = new Set(["node_modules", "dist", "build", "out", "coverage", "publi
 
 export function folderWorkshop({ folder: at, root = "", repo = null, commit = () => null }: AppFolder): Workshop {
   const folder = realpathSync(at);
+  const local = { designId: crypto.randomUUID(), revision: 0 };
   const kept = new Map<string, { change: Change; files: Files; review: Review; approved: boolean }>();
   const reviewed = (id: string, { designId, revision }: Review) => {
     const it = kept.get(id);
@@ -33,7 +34,14 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
   };
   /** What the last write changed, to put it back in one step. */
   let written: { designId: string; receipt: string; files: Parameters<typeof writeAll>[1] } | undefined;
-  const open = (wanted: Wanted): Promise<Built> => openComponent({ ...wanted, folder, root, repo, commit: commit() });
+  let approvedFiles: Built["doc"]["approvedFiles"];
+  const remember = (files: Parameters<typeof writeAll>[1]) => {
+    approvedFiles = Object.fromEntries(files.map(({ file, before, after }) => [file, { before: hashOf(before), after: hashOf(after) }]));
+  };
+  const open = async (wanted: Wanted): Promise<Built> => {
+    const built = await openComponent({ ...wanted, folder, root, repo, commit: commit() });
+    return approvedFiles ? { ...built, doc: { ...built.doc, approvedFiles } } : built;
+  };
   const read = (doc: EditorDoc) => Object.keys(doc.source.files).filter((file) => ownFile(folder, join(folder, file)) === file && existsSync(join(folder, file)));
 
   /** The app's own files, with nothing in them run. */
@@ -71,7 +79,7 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
     },
     open,
     code: async (doc) => Object.fromEntries(read(doc).map((file) => [file, readFileSync(join(folder, file), "utf8")])),
-    async keep(doc, lost, review) {
+    async keep(doc, lost, review = local) {
       const files: Files = Object.fromEntries(read(doc).map((file) => [pathIn(root, file), readFileSync(join(folder, file))]));
       const change = changeFor(doc, files, lost, places());
       if (!change.ok || !change.edits.length) return change;
@@ -83,13 +91,13 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
       for (const old of [...kept.keys()].slice(0, -20)) kept.delete(old);
       return { ...change, id, html };
     },
-    async approve(id, _reason, review) {
+    async approve(id, _reason, review = local) {
       const it = reviewed(id, review);
       if (!it) return { ok: false, why: "Keep this version again first." };
       it.approved = true;
       return { ok: true, note: "Approved" };
     },
-    async write(id, review) {
+    async write(id, review = local) {
       const it = reviewed(id, review);
       if (!it?.approved) return { ok: false, why: "Keep and approve the current version first." };
       const after = changedFiles(it.files, it.change, root);
@@ -102,6 +110,7 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
       it.approved = false;
       const receipt = crypto.randomUUID();
       written = { designId: review.designId, receipt, files };
+      remember(files);
       const unresolved = it.change.unresolved.map(({ part, field }) => ({ part, property: field }));
       return { ok: true, receipt, unresolved, note: `Written to ${[...after.keys()].join(", ")}` };
     },
@@ -125,9 +134,11 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
     async undo(designId, receipt) {
       if (!written || written.designId !== designId || written.receipt !== receipt)
         return { ok: false, why: "That change is no longer the last write. Nothing was taken back." };
-      const why = writeAll(folder, written.files.map((it) => ({ ...it, before: it.after, after: it.before })));
+      const reverse = written.files.map((it) => ({ ...it, before: it.after, after: it.before }));
+      const why = writeAll(folder, reverse);
       if (why) return { ok: false, why: `Someone changed ${written.files.map((it) => it.file).join(" or ")} after Studio wrote it, so nothing was taken back.` };
       const files = written.files.map((it) => pathIn(root, it.file));
+      remember(reverse);
       written = undefined;
       return { ok: true, note: `Taken back in ${files.join(", ")}` };
     },

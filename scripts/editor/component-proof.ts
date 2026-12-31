@@ -62,7 +62,7 @@ async function connect(app: ReturnType<typeof project>) {
 
 const heading = "src/Team.tsx#Team.h1.1", list = "src/Team.tsx#Team.ul.1";
 
-async function writes(test: "undo" | "late" | "switch" | "during") {
+async function writes(test: "undo" | "late" | "switch" | "during" | "rename") {
   const app = project();
   const store = fileStore(app.folder, app.home);
   const code = { workshop: folderWorkshop({ folder: app.folder, root: "apps/web" }), pages: pages() };
@@ -77,6 +77,33 @@ async function writes(test: "undo" | "late" | "switch" | "during") {
     const approved = await send({ action: "approve", projectId, designId, change, reason: "" });
     assert("ok" in approved && approved.ok);
     return { designId, revision: edited.revision, change };
+  }
+  if (test === "rename") {
+    const { designId, revision } = await send({ action: "open", projectId, component, fresh: true }) as DesignSnapshot;
+    const edits = { [heading]: { style: { fontSize: 35 } } };
+    const styled = await send({ action: "sync", projectId, designId, revision, steps: [
+      { path: ["variants", "b"], value: { id: "b", name: "Other", edits } },
+      { path: ["captures", "c"], value: { id: "c", name: "Backup", at: 10, edits } },
+      { path: ["variants", "a", "edits", heading], value: { style: {}, text: "ONE" } },
+    ] }) as { revision: number };
+    const { kept } = await send({ action: "keep", projectId, designId, revision: styled.revision, lost: [] }) as { kept: Kept };
+    assert(kept.ok);
+    await send({ action: "approve", projectId, designId, change: kept.id, reason: "" });
+    const wrote = await send({ action: "write", projectId, designId, change: kept.id }) as Written;
+    assert(wrote.ok);
+    const refresh = () => send({ action: "page", projectId, designId, again: true, at: 0 }) as Promise<{ doc: EditorDoc }>;
+    const matches = (doc: EditorDoc) => assert.deepEqual([doc.variants[1].edits, doc.captures[0].edits], [edits, edits]);
+    const renamed = await refresh();
+    matches(renamed.doc);
+    await send({ action: "undo", projectId, designId, receipt: wrote.receipt });
+    matches((await refresh()).doc);
+    // Same tag, parent and part ID, but Studio did not make this replacement.
+    const before = await store.read(designId);
+    app.write(app.read().replace(">Team</h1>", ">Someone else</h1>"));
+    await assert.rejects(refresh(), /35px/);
+    assert.deepEqual(await store.read(designId), before, "Keep ambiguous values available for review");
+    console.log("PASS · approved rename and Undo preserve another version and a capture, external replacement stops for review");
+    return;
   }
   if (test !== "undo") {
     const current = app.read();
@@ -484,7 +511,7 @@ async function grouping(browser: Browser) {
 async function main() {
   let browser: Browser | undefined;
   try {
-    for (const test of ["undo", "late", "switch", "during"] as const) {
+    for (const test of ["undo", "late", "switch", "during", "rename"] as const) {
       if (!process.argv[2] || process.argv[2] === "writes" || process.argv[2] === test) await writes(test);
     }
     if (process.argv[2]) return;

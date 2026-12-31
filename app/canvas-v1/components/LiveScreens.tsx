@@ -269,7 +269,7 @@ function BridgeProvider({ id, canvas, name, token, version, routes, children }: 
       }}
     >
       {children}
-      {failed && <div role="status" className="absolute left-1/2 top-16 z-40 w-max max-w-[90%] -translate-x-1/2 rounded-lg border border-border-control bg-card-bg px-3 py-2 text-[13px] text-text-primary shadow-sm">
+      {failed && <div role="status" className="absolute left-1/2 top-16 z-40 w-max max-w-[90%] -translate-x-1/2 rounded-panel border border-[var(--border-control)] bg-[var(--card-bg)] px-3 py-2 text-[13px] text-text-primary shadow-sm">
         These pictures may be out of date.{" "}
         <button type="button" className="underline underline-offset-2 focus-visible:outline-2" onClick={() => dispatchEvent(new Event("studio:refresh-pages"))}>
           Retry pictures

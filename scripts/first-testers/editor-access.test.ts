@@ -4,8 +4,11 @@ import { gzipSync } from "node:zlib";
 import axe from "axe-core";
 import { buildSync } from "esbuild";
 import type { Browser, Locator, Page } from "playwright";
+import { cloudStore } from "../../lib/editor/cloud/store";
 import { newDoc, NO_LOOK } from "../../lib/editor/document";
 import { writePage } from "../../lib/editor/lock";
+import { designRequest, designSession } from "../../lib/editor/session";
+import { testStore } from "../cloud/test-store";
 import { launchBrowser } from "../editor/browser";
 import { expectSize, origin, serveOwner } from "../editor/owner-browser";
 import { ownerPage } from "../editor/owner-page";
@@ -22,14 +25,15 @@ const doc = newDoc({
   [card]: { tag: "main", name: "Card", file, line: 1, parent: null },
   [headingId]: { tag: "h1", name: "Heading", file, line: 2, parent: card, words: true },
 });
-const html = writePage({
-  html: "", body: "", scripts: [], styles: ["h1{font-size:32px}"],
-  runtime: buildSync({
-    entryPoints: ["lib/editor/page/runtime.ts"], bundle: true, globalName: "StudioEditable",
-    format: "iife", write: false, minify: true,
-  }).outputFiles[0].text + ";StudioEditable.start(true)",
-  main: `document.querySelector("#root").innerHTML='<main data-studio-part="${card}"><h1 data-studio-part="${headingId}">Orders</h1></main>'`,
+const runtime = buildSync({
+  entryPoints: ["lib/editor/page/runtime.ts"], bundle: true, globalName: "StudioEditable",
+  format: "iife", write: false, minify: true,
+}).outputFiles[0].text + ";StudioEditable.start(true)";
+const screen = (heading: "Orders" | "Tea plans") => writePage({
+  html: "", body: "", scripts: [], styles: ["h1{font-size:32px}"], runtime,
+  main: `document.querySelector("#root").innerHTML='<main data-studio-part="${card}"><h1 data-studio-part="${headingId}">${heading}</h1></main>'`,
 });
+const html = screen("Orders");
 
 let browser: Browser;
 let bundle: Awaited<ReturnType<typeof ownerPage>>;
@@ -38,6 +42,112 @@ before(async () => {
   browser = await launchBrowser();
 });
 after(async () => browser?.close());
+
+// Replay a saved page with the original code and the owner's edits separate.
+// The real account-scoped store runs in memory. Keep's built page is local.
+async function savedScreen(page: Page, options: { edited?: boolean; reach?: () => Promise<void> } = {}) {
+  const { auth, project, projectId } = await testStore(doc.source.commit!, doc.source.repo!);
+  const store = cloudStore(auth as never, project);
+  const saved = structuredClone(doc);
+  saved.parts[headingId].name = "“Orders”";
+  if (options.edited) saved.variants[0].edits[headingId] = { style: {}, text: "Tea plans" };
+  const { designId } = await store.create({ doc: saved, html }, await store.link());
+  const owner = await serveOwner(page, bundle, async body => {
+    const { action } = body as { action: string };
+    if (action === "page") return store.page(designId);
+    if (action === "sync") return designSession(store, designRequest.parse(body));
+    if (action === "reach") {
+      await options.reach?.();
+      return { of: ["Card"], parts: [headingId], places: [], clear: [] };
+    }
+    if (action !== "keep") throw new Error("Unexpected request");
+    const kept = {
+      ok: true, id: "change", edits: [{ path: file, find: "Orders", replace: "Tea plans" }],
+      diff: "-Orders\n+Tea plans", unresolved: [], notes: [], lines: [{ path: file, line: 2 }],
+    };
+    return { kept, page: "test", text: gzipSync(screen("Tea plans")).toString("base64") };
+  });
+  await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, designId }));
+  await owner.title.waitFor();
+  return owner;
+}
+
+test("quoted layer and inspector names follow typing, Undo, Redo and reload", async t => {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  const { title, button, check } = await savedScreen(page);
+  const layer = page.getByRole("treeitem").last();
+  assert.equal(await layer.getAttribute("aria-label"), "“Orders”");
+  await layer.click();
+  const names = async () => [await layer.innerText(), await layer.getAttribute("aria-label"), await button("Select part").innerText()];
+  const words = page.getByRole("textbox", { name: "Words", exact: true });
+  await words.fill("Tea plans");
+  await words.press("Tab");
+  await title.filter({ hasText: "Tea plans" }).waitFor();
+  const changed = await names();
+  await button("Undo (⌘Z)").click();
+  await title.filter({ hasText: "Orders" }).waitFor();
+  const undone = await names();
+  await button("Redo (⇧⌘Z)").click();
+  await title.filter({ hasText: "Tea plans" }).waitFor();
+  const redone = await names();
+  await button("Keep").click();
+  await button("Keep editing").waitFor();
+  await page.reload();
+  await title.filter({ hasText: "Tea plans" }).waitFor();
+  await layer.click();
+  const reopened = await names();
+  assert.deepEqual({ changed, undone, redone, reopened }, {
+    changed: Array(3).fill("“Tea plans”"), undone: Array(3).fill("“Orders”"),
+    redone: Array(3).fill("“Tea plans”"), reopened: Array(3).fill("“Tea plans”"),
+  });
+  check();
+});
+
+test("review waits for the other screens check and replaces an earlier failure after reload", async t => {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  let calls = 0;
+  const release = Promise.withResolvers<void>();
+  const { title, button, check } = await savedScreen(page, { edited: true, reach: async () => {
+    if (++calls === 1) throw new Error("Studio couldn’t check your account. Check your connection and try again.");
+    await release.promise;
+  } });
+  await title.filter({ hasText: "Tea plans" }).waitFor();
+  await page.getByRole("treeitem").last().click();
+  const panel = page.locator(".inspector .else");
+  await panel.getByText(/couldn’t/).waitFor();
+  await button("Keep").click();
+  const review = page.getByRole("dialog").getByRole("region", { name: "What else changes?" });
+  await review.waitFor();
+  const pending = await review.innerText();
+  release.resolve();
+  await review.getByText("Nothing else in your app uses this.").waitFor();
+  await button("Keep editing").click();
+  const final = await panel.innerText();
+  assert.deepEqual({
+    calls, premature: pending.includes("Nothing else"), checked: final.includes("Only Card uses this"), failed: final.includes("couldn’t"),
+  }, { calls: 2, premature: false, checked: true, failed: false });
+  check();
+});
+
+test("the inspector offers another check after a failed lookup without requiring Keep", async t => {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  let calls = 0;
+  const { check } = await savedScreen(page, { reach: async () => {
+    if (++calls === 1) throw new TypeError("Offline");
+  } });
+  await page.getByRole("treeitem").last().click();
+  const panel = page.locator(".inspector .else");
+  await panel.getByText(/couldn’t/).waitFor();
+  const retry = panel.getByRole("button", { name: "Check again" });
+  assert(await retry.isVisible(), "A failed lookup needs a way to try again");
+  await retry.click();
+  await panel.getByText(/Only Card uses this/).waitFor();
+  assert.equal(calls, 2);
+  check();
+});
 
 async function open(page: Page) {
   const unexpected: string[] = [];

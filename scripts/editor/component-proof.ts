@@ -16,6 +16,7 @@ import { accept, group, layersOf, leaveOut, rename, tidied, ungroup, type Layer 
 import { diff, patch, type Json } from "../../lib/editor/patch";
 import { fileStore } from "../../lib/editor/files";
 import { designSession, type DesignSnapshot } from "../../lib/editor/session";
+import { serveEditor } from "../../lib/editor/source/serve";
 import { folderWorkshop } from "../../lib/editor/source/folder";
 import { pages, type Written } from "../../lib/editor/workshop";
 import { changeFor, type Kept } from "../../lib/editor/source/write";
@@ -61,6 +62,45 @@ async function connect(app: ReturnType<typeof project>) {
 }
 
 const heading = "src/Team.tsx#Team.h1.1", list = "src/Team.tsx#Team.ul.1";
+
+/** A second tab rebuilt the same server's component with a different heading at the same part ID. */
+async function standalone() {
+  const app = project();
+  const server = await serveEditor({ folder: app.folder, root: "apps/web", file: "src/Team.tsx", name: "Team" }, () => "");
+  const url = new URL(server.url);
+  async function post<T>(action: string, body: object = {}): Promise<T> {
+    const response = await fetch(new URL(action, url), {
+      method: "POST", headers: { "content-type": "application/json", "x-studio-key": url.searchParams.get("key")! },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  try {
+    const { doc } = await post<{ doc: EditorDoc }>("open");
+    const edit = (doc: EditorDoc) => applyOps(doc, { op: "style", part: heading, set: { fontSize: 35 } }).doc;
+    const pending = edit(doc);
+    const original = app.read();
+    const changed = original.replace(">Team</h1>", ">Delete</h1>");
+    app.write(changed);
+    const { doc: fresh } = await post<{ doc: EditorDoc }>("open");
+    assert.match(fresh.parts[heading].name, /Delete/);
+    const keep = (doc: EditorDoc) => post<Kept>("keep", { doc });
+    for (const stale of [pending, { ...pending, parts: fresh.parts }, { ...pending, source: fresh.source }]) {
+      const result = await keep(stale);
+      assert(!result.ok, "A stale draft must not produce a patch for the replacement heading");
+      assert.match(result.why, /changed/);
+    }
+    const current = await keep(edit(fresh));
+    assert(current.ok && current.edits.length, "A fresh tab can still keep its own edit");
+    assert.equal(app.read(), changed);
+    app.write(original);
+    await post("open");
+    const recovered = await keep(pending);
+    assert(recovered.ok && /35px/.test(recovered.diff), "The pending edit is usable again on the original code");
+    console.log("PASS · standalone Keep checks source and part identity across tabs");
+  } finally { await server.close(); }
+}
 
 async function writes(test: "undo" | "late" | "switch" | "during" | "rename") {
   const app = project();
@@ -515,6 +555,7 @@ async function grouping(browser: Browser) {
 async function main() {
   let browser: Browser | undefined;
   try {
+    if (!process.argv[2] || process.argv[2] === "standalone") await standalone();
     for (const test of ["undo", "late", "switch", "during", "rename"] as const) {
       if (!process.argv[2] || process.argv[2] === "writes" || process.argv[2] === test) await writes(test);
     }

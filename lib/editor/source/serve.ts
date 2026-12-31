@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { parseDoc } from "../document";
+import { parseDoc, same } from "../document";
 import type { Entry } from "../reach";
 import type { Built } from "../workshop";
 import { folderWorkshop } from "./folder";
@@ -27,6 +27,9 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
       if (!theirs || !open) return { ok: false, why: "Open the component again." };
       // The page says what was edited. Where that goes comes from the code this server read.
       const { source, parts } = open.doc;
+      // Another tab can reopen this component and reuse IDs for different elements.
+      if (!same(theirs.source, source) || !same(theirs.parts, parts))
+        return { ok: false, why: "The code changed in another tab. Your edits are still here. Reopen the component to review them." };
       return workshop.keep({ ...theirs, source, parts }, Array.isArray(lost) ? lost.filter((l): l is Lost => typeof l?.part === "string" && typeof l.property === "string") : [], review);
     },
     approve: ({ id, reason }) => workshop.approve(String(id), String(reason ?? "").slice(0, 2000), review),

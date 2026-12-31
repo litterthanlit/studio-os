@@ -1,3 +1,4 @@
+import { rememberResponse } from "@/lib/feedback";
 import { ownerMessage, ownerResult, signIn } from "@/lib/editor/cloud/owner-errors";
 
 export { signIn };
@@ -55,6 +56,7 @@ export async function ownerRequest(body: object, token: string | null | undefine
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
       body: JSON.stringify(body),
     });
+    rememberResponse("editor", response);
     if (response.status === 401) throw new OwnerRequestError(401, signIn);
     const data = await response.json().catch(() => null);
     request.throwIfAborted();

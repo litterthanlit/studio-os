@@ -1,3 +1,4 @@
+import { rememberResponse } from "@/lib/feedback";
 // lib/repo/setup-requests.ts
 // The requests behind "Reading your repo" and Re-sync: analyze, capture, upload, and the error copy.
 // No React: the onboarding hook and Re-sync both call these.
@@ -93,6 +94,7 @@ export async function analyzeTarget(
     body: JSON.stringify(body),
     signal,
   });
+  rememberResponse("import", res);
   const data = (await res.json().catch(() => ({}))) as Partial<Analyzed> & { error?: string; code?: string };
   const appRoots = Array.isArray(data.appRoots) ? data.appRoots.filter((r): r is string => typeof r === "string") : [];
   const warnings = Array.isArray(data.warnings)
@@ -250,6 +252,7 @@ export async function requestCapture(
       }),
       signal: controller.signal,
     });
+    rememberResponse("import", res);
     if (!res.ok) return null;
     const data = (await res.json()) as { pages?: unknown };
     return Array.isArray(data.pages) ? (data.pages as CapturedPage[]) : null;

@@ -1,3 +1,4 @@
+import { traceFailure } from "@/lib/feedback-server";
 import { NextRequest, NextResponse } from "next/server";
 import {
   captureDeadlineMs,
@@ -21,6 +22,10 @@ export const dynamic = "force-dynamic";
  * rest as taken. A client disconnect closes the browser and frees the slot.
  */
 export async function POST(req: NextRequest) {
+  return traceFailure(await capture(req), "import");
+}
+
+async function capture(req: NextRequest) {
   const guarded = await readGuardedJson<unknown>(req, {
     requireAuth: true,
     maxBytes: 16 * 1024,

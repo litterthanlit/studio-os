@@ -1,3 +1,4 @@
+import { traceFailure } from "@/lib/feedback-server";
 import { NextRequest, NextResponse } from "next/server";
 import { analyzeRepoFiles } from "@/lib/repo/analyze-repo";
 import { analyzeGithubRepo } from "@/lib/repo/analyze-github";
@@ -79,6 +80,10 @@ function formatGithubFetchErrorMessage(message: string, isPublic: boolean): stri
  * analyzes again with the chosen `rootPath` ("" is the repo root). Folders have no deployed site.
  */
 export async function POST(req: NextRequest) {
+  return traceFailure(await analyze(req), "import");
+}
+
+async function analyze(req: NextRequest) {
   const guarded = await readGuardedJson<AnalyzeRepoBody>(req, {
     requireAuth: true,
     maxBytes: REPO_MAX_TOTAL_BYTES,

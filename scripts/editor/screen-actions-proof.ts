@@ -148,7 +148,10 @@ async function proof() {
     // A wider face may arrive after layout. Both the resized row and the
     // next viewport must fit without moving the camera or waiting for motion.
     await page.emulateMedia({ reducedMotion: "reduce" });
-    const font = await page.addStyleTag({ content: ".editor-canvas-surface :is(a,button){font: 20px sans-serif}" });
+    const font = await page.addStyleTag({ content: `
+      .editor-canvas-surface :is(a,button){font:20px sans-serif}
+      @media(prefers-reduced-motion:reduce){[data-canvas-zoom]{transition-duration:0.01ms!important}}
+    ` });
     await page.evaluate(() => document.fonts.ready);
     await show({});
     const wider = await check(64, 390, 776);
@@ -161,8 +164,34 @@ async function proof() {
     await page.setViewportSize({ width: 390, height: 844 });
     await firstFrame(64, 390, 776);
     await check(64, 390, 776);
+    const world = page.locator("[data-canvas-zoom]");
+    await world.evaluate((el) => { el.style.transition = "transform 150ms ease-out"; });
+    await show({ x: 350, y: 130, zoom: 0.5 });
+    await check(64, 390, 776);
     await font.evaluate((el) => el.parentNode!.removeChild(el));
     await page.emulateMedia({ reducedMotion: "no-preference" });
+    // Hold a real canvas zoom halfway through. Sampling by wall time can
+    // miss the entire transition on a busy runner.
+    await world.evaluate((el) => {
+      const start = new MutationObserver(() => {
+        start.disconnect();
+        el.getAnimations()[0]!.playbackRate = 0;
+      });
+      start.observe(el, { attributeFilter: ["style"] });
+    });
+    await show({ x: 120, zoom: 1 });
+    assert.equal(await world.evaluate((el) => el.getAnimations()[0]?.playbackRate), 0);
+    await world.evaluate((el) => { el.getAnimations()[0]!.currentTime = 75; });
+    await show({});
+    await check(64, 390, 776);
+    await world.evaluate((el) => {
+      const zoom = el.getAnimations()[0]!;
+      zoom.playbackRate = 1;
+      zoom.finish();
+    });
+    await show({});
+    await check(64, 390, 776);
+    await world.evaluate((el) => el.style.removeProperty("transition"));
     console.log(
       "ok  Edit follows the visible part of the screen through zoom, panel and phone changes without moving the canvas",
     );

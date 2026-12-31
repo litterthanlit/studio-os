@@ -43,7 +43,19 @@ export function followScreen(panel: HTMLElement, barZoom: number, gap: number) {
   if (!item || !picture || !world || !surface || !shell) return;
 
   let obstacles: Element[];
+  let zoomFrame = 0;
   const position = () => {
+    // A zoom changes the world's transform every frame, while the style
+    // attribute and layout boxes only report the new target once.
+    if (!zoomFrame && world.getAnimations().some(
+      (animation) => animation.playState === "running" && "transitionProperty" in animation &&
+        animation.transitionProperty === "transform",
+    )) {
+      zoomFrame = requestAnimationFrame(() => {
+        zoomFrame = 0;
+        position();
+      });
+    }
     const frame = surface.getBoundingClientRect();
     const card = picture.getBoundingClientRect();
     if (!inSight(card, frame, obstacles)) {
@@ -99,6 +111,7 @@ export function followScreen(panel: HTMLElement, barZoom: number, gap: number) {
     panels.disconnect();
     movement.disconnect();
     resize.disconnect();
+    cancelAnimationFrame(zoomFrame);
     window.removeEventListener("resize", position);
     world.removeEventListener("transitionend", settle);
   };

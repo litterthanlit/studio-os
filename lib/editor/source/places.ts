@@ -376,6 +376,12 @@ export function placesIn(files: Sources, framed = false) {
     return code.some((file) => file !== part.file && word.test(files[file]) && !!read(file)?.parts.some((p) => p.classes.how === "written" &&
       (p.classes.modules.some((m) => m.file === sheet && m.name === name) || (!sheet.endsWith(".module.css") && p.classes.words.some((w) => w.text.split(/\s+/).includes(name))))));
   };
-  return { reachOf, usedBy, topOf, sharesRule };
+  /** The app's own components a file's default export draws, under the names other files import them by. */
+  const drawnIn = (file: string) => {
+    const [page] = found({ file, name: "default" });
+    const top = page && read(page.file)?.tops.find((t) => t.name === page.name);
+    return (top?.links ?? []).flatMap(({ to, part }) => (part ? found(to) : [])).flatMap((it) => { const name = exportOf(it); return name ? [{ file: it.file, name }] : []; });
+  };
+  return { reachOf, usedBy, topOf, sharesRule, drawnIn };
 }
 export type Places = ReturnType<typeof placesIn>;

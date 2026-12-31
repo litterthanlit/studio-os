@@ -140,12 +140,14 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
   }
   // A page that waits for a server can still be edited piece by piece.
   const pieces = new Map<string, string[]>();
+  let app: ReturnType<typeof placesIn> | undefined;
   if (plan.framework === "next") for (const page of candidates) {
     if (!page.route) continue;
     const source = Buffer.from(sources[prefix + page.file]).toString();
     if (!inspectComponents(source, page.file)(page.name).issue) continue;
-    const used = new Set([...source.matchAll(/<([A-Z]\w*)/g)].map(([, name]) => name));
-    pieces.set(page.pin, candidates.filter(it => !it.route && used.has(it.label ?? it.name) &&
+    // Two folders can each have a Header. Follow the page's own imports to the one it draws.
+    const used = (app ??= appIn(sources, root, true)).drawnIn(page.file);
+    pieces.set(page.pin, candidates.filter(it => !it.route && used.some(own => own.file === it.file && own.name === it.name) &&
       !inspectComponents(Buffer.from(sources[prefix + it.file]).toString(), it.file)(it.name).issue).slice(0, 8).map(it => it.pin));
   }
   const near = new Set([...pieces.values()].flat());

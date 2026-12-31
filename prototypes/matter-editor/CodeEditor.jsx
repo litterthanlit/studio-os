@@ -682,12 +682,18 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   );
   const panTo = (x, y, z = zoom) => {
     const spareX = Math.max(0, pageWidth * factor - W * 0.6) / 2;
-    shift([
-      clamp(x, -W * 0.28 - spareX, W * 0.28 + spareX),
-      clamp(y, -Math.max(H * 0.32, tall - room * 0.6), H * 0.32),
-    ]);
+    const next = (was) => {
+      const [toX, toY] = typeof x === "function" ? x(was) : [x, y];
+      return [
+        clamp(toX, -W * 0.28 - spareX, W * 0.28 + spareX),
+        clamp(toY, -Math.max(H * 0.32, tall - room * 0.6), H * 0.32),
+      ];
+    };
+    shift(next);
     scale(z);
   };
+  // Several moves can come in before one is drawn, and each has to count.
+  const panBy = (dx, dy, z) => panTo(([x, y]) => [x + dx, y + dy], undefined, z);
   const zoomBy = (ratio) => {
     step();
     panTo(offset[0], offset[1], clamp(zoom * ratio, 0.5, 3));
@@ -712,7 +718,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
             3,
           ),
         );
-      else panTo(offset[0] - e.deltaX * px, offset[1] - e.deltaY * px);
+      else panBy(-e.deltaX * px, -e.deltaY * px);
     },
   });
   effect(() => {
@@ -726,13 +732,12 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   const swiped = ref(false);
   const flick = ref(0);
   const touch = useStable({
-    pan: (x, y) => !first.current && panTo(offset[0] + x, clamp(offset[1] + y, Math.min(-spare, offset[1]), Math.max(0, offset[1]))),
+    pan: (x, y) => !first.current && panTo(([ox, oy]) => [ox + x, clamp(oy + y, Math.min(-spare, oy), Math.max(0, oy))]),
     // Pulled past its edge, the page comes back when the finger lets go.
     rest: () => {
-      const to = [pageWidth * factor > W ? offset[0] : 0, clamp(offset[1], -spare, 0)];
-      if (!mobile || gone.current || same(to, offset)) return;
+      if (!mobile || gone.current) return;
       step();
-      panTo(...to);
+      panTo(([x, y]) => [pageWidth * factor > W ? x : 0, clamp(y, -spare, 0)]);
     },
     down: (e) => {
       cancelAnimationFrame(flick.current);
@@ -752,11 +757,12 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
       if (!swiped.current && Math.hypot(x, y) < 8) return;
       if (!swiped.current) setHover(null);
       swiped.current = true;
-      if (all.size === 1) panTo(offset[0] + x, offset[1] + y);
+      if (all.size === 1) panBy(x, y);
       else {
         const other = [...all].find(([id]) => id !== e.pointerId)[1];
         const apart = (at) => Math.max(24, Math.hypot(at.x - other.x, at.y - other.y));
-        panTo(offset[0] + x / 2, offset[1] + y / 2, clamp((zoom * apart({ x: e.clientX, y: e.clientY })) / apart(was), 0.5, 3));
+        const ratio = apart({ x: e.clientX, y: e.clientY }) / apart(was);
+        panBy(x / 2, y / 2, (now) => clamp(now * ratio, 0.5, 3));
       }
       all.set(e.pointerId, { x: e.clientX, y: e.clientY, at: e.timeStamp, vy: 0.6 * (y / Math.max(1, e.timeStamp - was.at)) + 0.4 * was.vy });
     },

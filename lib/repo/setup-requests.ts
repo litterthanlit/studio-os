@@ -11,6 +11,7 @@ import type { CapturedPage } from "@/lib/repo/capture-pages";
 import type { FolderPayload } from "@/lib/repo/read-folder-selection";
 import { INSTALLATION_BLOCKED_CODE } from "@/lib/repo/installation-access";
 import { RESYNC_SIGN_IN_MESSAGE, SIGN_IN_MESSAGE, analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
+import { editable } from "@/lib/editor/cloud/pages";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 import { buildCaptureArtboards, buildCaptureReferences, type UploadedCapture } from "@/lib/repo/setup-steps";
 
@@ -189,7 +190,7 @@ export function resolveResyncErrorActions(
 
 /** Studio reads this repo through GitHub and can run its kind of app, so its editor opens the real pages. */
 export const editorOpens = ({ framework, linkedRepo }: Pick<RepoAnalysisResult, "framework" | "linkedRepo">) =>
-  !!linkedRepo.installationId && /^(?:nextjs-app|nextjs-pages|vite-react)$/.test(framework);
+  !!linkedRepo.installationId && editable(framework);
 
 /**
  * Screenshots the deployed pages. The server is asked to reply by CAPTURE_SERVER_DEADLINE_MS with

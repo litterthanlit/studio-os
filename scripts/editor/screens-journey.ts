@@ -236,8 +236,14 @@ export async function screensJourney(page: Page, base: string, projectId: string
     near(await swipe(380, 260), -120);
     near(await swipe(260, 380), 120);
     const rested = await top();
+    // Pulled hard and let go at once, too.
     await swipe(260, 380);
     await page.waitForTimeout(700);
+    near(await top() - rested, 0);
+    await touch("touchStart", [{ x: 300, y: 200 }]);
+    for (const y of [240, 300, 360, 400]) await touch("touchMove", [{ x: 300, y }]);
+    await touch("touchEnd", []);
+    await page.waitForTimeout(1500);
     near(await top() - rested, 0);
     assert.equal(await page.getByLabel("Type size value", { exact: true }).count(), 0, "A swipe chooses nothing");
     await modes.getByText("Use the app", { exact: true }).click();

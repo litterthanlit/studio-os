@@ -35,14 +35,14 @@ export async function refusals(browser: Browser, checkout: Checkout) {
   // An app with more pages than the list holds still opens the one that was asked for, with its parts.
   const many = { ...files };
   for (let i = 0; i < 70; i++) many[`${root}/src/app/p${i}/page.tsx`] = Buffer.from(`export default function P() { return <p>${i}</p> }`);
-  many[root + "/src/Total.tsx"] = Buffer.from("export function Total() { return <b>12</b> }");
-  many[root + "/src/app/reports/yearly/[year]/page.tsx"] = Buffer.from('import { Total } from "@/Total";\nexport default async function Report() { return <Total /> }');
+  for (const folder of ["admin", "reports"]) many[`${root}/src/${folder}/Total.tsx`] = Buffer.from("export function Total() { return <b>12</b> }");
+  many[root + "/src/app/reports/yearly/[year]/page.tsx"] = Buffer.from('import { Total } from "@/reports/Total";\nexport default async function Report() { return <Total /> }');
   const large: WorkshopServices = { ...services, source: async () => many };
   const report = async (route?: string) => (await hostedSession(large, { action: "catalog", projectId, words: "", ...(route ? { route } : {}) }) as Catalog);
   assert(!(await report()).candidates.some(c => c.route?.startsWith("/reports")));
   const asked = await report("/reports/yearly/2026");
   const found = asked.candidates.find(c => c.route === "/reports/yearly/[year]")!;
-  assert.deepEqual(asked.candidates.filter(c => found.parts?.includes(c.pin)).map(c => c.name), ["Total"]);
+  assert.deepEqual(asked.candidates.filter(c => found.parts?.includes(c.pin)).map(c => c.file), ["src/reports/Total.tsx"], "Only the one it imports");
   assert.equal(asked.more, true);
 
   // This dependency only becomes apparent when the alias is resolved in Vite.

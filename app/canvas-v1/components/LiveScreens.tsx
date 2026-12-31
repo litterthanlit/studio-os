@@ -14,7 +14,7 @@ import { useCanvas } from "@/lib/canvas/canvas-context";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
 import { liveRoute, screenLaunch, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
 import { editorPath } from "@/lib/editor/cloud/link";
-import { pageFor, pageRoute } from "@/lib/editor/cloud/pages";
+import { editable, pageFor, pageRoute } from "@/lib/editor/cloud/pages";
 import type { Recent as SavedDesign } from "@/lib/editor/cloud/session";
 import { cn } from "@/lib/utils";
 import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
@@ -52,9 +52,12 @@ export function LiveScreens({ projectId, editorEnabled, children }: { projectId:
     ? project.convexProjectId : undefined;
   const setup = !id && signedIn && token && project?.source === "convex" && project.linkedRepo?.source === "github"
     ? project.convexProjectId : undefined;
+  const { snapshot } = useRepoSnapshot(projectId);
+  // The editor runs React apps. Any other kind keeps the action it had.
+  const opens = editorEnabled && (!snapshot || !("framework" in snapshot) || editable(snapshot.framework));
   // Resolving eligibility must not remount the canvas underneath a local edit.
   return (
-    <BridgeProvider key={projectId} id={id ?? ""} canvas={editorEnabled ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}>
+    <BridgeProvider key={projectId} id={id ?? ""} canvas={opens ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}>
       <Setup.Provider value={setup}>{children}</Setup.Provider>
     </BridgeProvider>
   );

@@ -1,5 +1,8 @@
 type Page = { route?: string };
 
+/** The kinds of app the component editor can run, as the repository analysis names them. */
+export const editable = (framework: string) => /^(?:nextjs-app|nextjs-pages|vite-react)$/.test(framework);
+
 const pattern = (route: string) => new RegExp("^" + route.split("/").filter(Boolean).map(part =>
   /^\[\[\.{3}.+\]\]$/.test(part) ? "(?:/.+)?" :
   /^\[\.{3}.+\]$/.test(part) ? "/.+" :

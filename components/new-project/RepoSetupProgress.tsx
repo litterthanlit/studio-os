@@ -27,6 +27,8 @@ const AgentConnectPanel = dynamic(
 
 const FOCUS = "shell-focus";
 const PRIMARY_BUTTON = "shell-button-primary inline-flex h-11 items-center justify-center gap-2 px-5 text-[14px]";
+/** New text and actions rise into place. */
+const ARRIVE = "transition-[opacity,translate] duration-300 ease-out starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none";
 const STATUS_NAMES: Record<SetupStepStatus, string> = { done: "Done", active: "In progress", todo: "Not started", skipped: "Skipped" };
 
 export function appTitle(path: string) {
@@ -190,28 +192,30 @@ export function RepoSetupProgress({
     );
   }
 
-  const progress = Math.round(setupProgress(state) * 100);
+  const progress = readyProjectId ? 100 : Math.round(setupProgress(state) * 100);
   return (
     <div className="flex min-w-0 flex-col gap-5">
       <div className="min-w-0 text-center [overflow-wrap:anywhere]">
         {heading}
         <p className="mt-1.5 truncate text-[13px] text-shell-secondary" title={identity}>{identity}</p>
       </div>
-      {!error && !connectOpen && <ProjectWave identity={identity} playing={!readyProjectId} />}
+      {!error && !connectOpen && <ProjectWave identity={identity} playing={!readyProjectId} progress={progress} />}
       {!error && (
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2 text-[14px]">
             <span role="status" aria-live="polite" className="flex items-center gap-2">
-              {!readyProjectId && <Spinner />}{announcement}
+              {!readyProjectId && <Spinner />}
+              <span key={announcement} className={ARRIVE}>{announcement}</span>
             </span>
             {ticking && secondsLeft !== null && (
               <span className="shrink-0 text-[12px] tabular-nums text-shell-secondary">About {secondsLeft}s</span>
             )}
           </div>
           <div role="progressbar" aria-label="Project setup" aria-valuenow={progress}
-            className="h-[3px] overflow-hidden rounded-[2px] bg-shell-input">
-            <div className="h-full bg-accent transition-[width] duration-300 motion-reduce:transition-none"
-              style={{ width: `${progress}%` }} />
+            className="relative h-[3px] overflow-hidden rounded-[2px] bg-shell-input">
+            {!readyProjectId && <div className="setup-sweep absolute inset-y-0 left-0 w-1/3 bg-accent opacity-30" />}
+            <div className="relative h-full origin-left bg-accent transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+              style={{ transform: `scaleX(${progress / 100})` }} />
           </div>
         </div>
       )}
@@ -247,13 +251,13 @@ export function RepoSetupProgress({
           ) : null}
         </div>
       ) : readyProjectId ? (
-        <button type="button" className={PRIMARY_BUTTON} onClick={onOpenCanvas}>Open the canvas</button>
+        <button type="button" className={cn(PRIMARY_BUTTON, ARRIVE)} onClick={onOpenCanvas}>Open the canvas</button>
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-x-3 text-[13px] text-shell-secondary">
         <button type="button" className="shell-focus flex min-h-11 items-center gap-1 hover:text-shell-text"
           aria-expanded={expanded} aria-controls="setup-details" onClick={() => setExpanded(!expanded)}>
-          Details <ChevronDown size={14} aria-hidden="true" className={expanded ? "rotate-180" : ""} />
+          Details <ChevronDown size={14} aria-hidden="true" className={cn("transition-transform duration-200 motion-reduce:transition-none", expanded && "rotate-180")} />
         </button>
         {!error && (
           <button ref={connectToggleRef} type="button" aria-expanded={connectOpen} aria-controls="setup-connect-sheet"

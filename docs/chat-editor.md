@@ -105,7 +105,7 @@ The sample design has no layers list. Wrapping layers in a real element in the s
 
 | Tool | Who calls it | What it does |
 | --- | --- | --- |
-| `open_design_editor` | Agent | Opens the project’s latest design, or a new one with `fresh`. The only tool with a page, because a chat opens a new view for each call to a tool that has one. |
+| `open_design_editor` | Agent | Resumes a hosted design by `designId` or a unique match. If several match, use the selected Studio link. Use `fresh` to start over. The only tool with a page, because a chat opens a new view for each call to a tool that has one. |
 | `read_open_design` | Agent | Selection, pins, part ids, current values and revision. Some chats drop the panel’s notes, so an agent must be able to ask. |
 | `edit_open_design` | Agent | Changes named properties, words or layout, adds a version, or suggests a group of layers. Returns the values that are now on screen. |
 | `app_sync_design` | Panel only | Saves hand edits and picks up the agent’s. |

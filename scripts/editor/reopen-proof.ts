@@ -131,3 +131,36 @@ for (const scope of ["script", "workspace", "revision"]) test("reopen requires c
   await hostedSession(services, { action: "page", projectId, designId, at: 0 });
   assert.equal(starts, 1, "Opening saved work never starts a build");
 });
+
+test("owner reopens A without editing after B, hosted handoff cannot silently resume B", async () => {
+  const { db, auth, project, projectId } = await testStore(first, source.repo);
+  const actingUserId = (await db.run(ctx => ctx.db.get(projectId)))!.ownerId;
+  const store = cloudStore(auth as never, project);
+  const agent = cloudStore(db as never, { ...project, actingUserId });
+  const create = (name: string) => store.link().then(link => store.create({
+    doc: newDoc({ ...source, entry: { file, name } }, { title }), html: "<h1>" + name + "</h1>",
+  }, link));
+  const services: WorkshopServices = {
+    store, origin: "https://studio.invalid", role: "owner", head: async link => link.baseSha,
+    source: async () => ({ ...files, [file]: Buffer.from("export function Panel(){return <h1>Panel</h1>}") }),
+    build: async () => assert.fail("A saved design at this commit needs no build"),
+  };
+  const chat = (args: object) => hostedSession({ ...services, role: "agent", store: agent },
+    hostedRequest.parse({ projectId, ...args })) as Promise<{ designId?: string; sessionUrl?: string }>;
+  const a = await create("Panel");
+  assert.equal((await chat({ action: "open" })).designId, a.designId);
+  const b = await create("Other");
+  assert.equal(await agent.latest(), b.designId);
+  const catalog = await hostedSession(services, { action: "catalog", projectId, words: "Panel" }) as { candidates: { pin: string }[] };
+  const chosen = await hostedSession(services, { action: "build", projectId, entry: source.entry,
+    pin: catalog.candidates[0].pin, props: {} }) as { designId: string };
+  assert.equal(chosen.designId, a.designId);
+  await assert.rejects(chat({ action: "open" }), /designId/);
+  await assert.rejects(chat({ action: "read" }), /designId/);
+  assert.equal((await chat({ action: "open", component: source.entry })).designId, a.designId);
+  await create("Panel");
+  await assert.rejects(chat({ action: "open", component: source.entry }), /designId/);
+  const exact = await chat({ action: "open", designId: chosen.designId });
+  assert.equal(exact.designId, a.designId);
+  assert.equal(new URL(exact.sessionUrl!).searchParams.get("designId"), a.designId);
+});

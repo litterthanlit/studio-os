@@ -18,7 +18,7 @@ export const editorInstructions = [
 /** Added where a project's own components can be opened. */
 export const componentInstructions = "This Studio opens components from the person’s own code. If they name one, find its file with find_component and pass it to open_design_editor. If it needs data to look right, pass plain props, or a short example that shows it in use. read_open_design includes the code, so read it before choosing values. Only the person can keep, approve and write a change, in the editor. Don’t say the code changed until they have. To help them tidy the layers list, use op group once for each set of layers that belong together. These are suggestions. The person accepts, changes or dismisses them, and neither the code nor the look changes.";
 
-export const hostedEditorInstructions = "For a project's component, use open_design_editor with words from the request or a known component file. If it asks for values, pass plain props. If needsConsent, share sessionUrl and wait for the owner to choose and run it in Studio. Once they have, reopen without fresh or words to resume their design. Share sessionUrl if the editor can't open in chat. Only the signed-in owner can Keep and review in Studio. No chat tool here builds the project or writes code.";
+export const hostedEditorInstructions = "For a project's component, use open_design_editor with words from the request or a known component file. If it asks for values, pass plain props. If needsConsent, share sessionUrl and wait for the owner to choose and run it in Studio. Resume with the designId from the selected editor link. If several designs match, ask for that link before opening or reading. Share sessionUrl if the editor can't open in chat. Only the signed-in owner can Keep and review in Studio. No chat tool here builds the project or writes code.";
 
 const ENDPOINT = "/api/agent/editor";
 const project = z.string().trim().min(1).max(128).optional().describe("Omit when the connection is bound to a project. Otherwise use list_projects.");
@@ -67,8 +67,8 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
     "open_design_editor",
     {
       title: "Open Studio",
-      description: "Open a live design in this conversation so the person can edit it by hand while you both work on it. Resumes the latest design unless fresh is true. " + (hosted
-        ? "Resume an owner-built component or return a link for the owner to choose and run it in Studio."
+      description: "Open a live design in this conversation so the person can edit it by hand while you both work on it. " + (hosted
+        ? "Resume a unique owner-built component by designId or matching file, or return a link for the owner to choose and run it in Studio."
         : components
         ? "Opens one real component from the project, running, and turns edits into a change to its code."
         : "This Studio opens a sample money transfer screen here. It does not open the project’s own code. Say so."),
@@ -123,7 +123,7 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
     {
       title: "Read the open design",
       description: "What the person sees now: their selection, pins, current values, hand edits, part ids and the revision to edit from.",
-      inputSchema: { projectId: project, designId: design.optional().describe("Omit for the latest design.") },
+      inputSchema: { projectId: project, designId: design.optional().describe(hosted ? "Use the selected designId. Omit only if there is just one design." : "Omit for the latest design.") },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args, extra) => withContext(extra, (context) =>

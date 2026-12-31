@@ -8,7 +8,7 @@ import { digest } from "@/lib/cloud/edits";
 import { component } from "../component";
 import type { EditorDoc } from "../document";
 import type { Json } from "../patch";
-import type { DesignHead, DesignRecord, DesignSnapshot, DesignState, DesignStore } from "../session";
+import { DesignError, type DesignHead, type DesignRecord, type DesignSnapshot, type DesignState, type DesignStore } from "../session";
 import type { Change } from "../source/change";
 import { PIECE, type Built, type PagePiece } from "../workshop";
 import type { InstallStore } from "./install";
@@ -42,9 +42,15 @@ export const packedPage = async (html: string) => (await compress(html)).toStrin
 
 export function designStore(db: Client, access: Access & { cloud?: boolean }) {
   return {
-    latest: async (about?: About) => (await db.query(api.editorDesigns.head, {
-      ...access, file: about?.file, name: about?.name, ...(about?.props ? { drawn: drawnKey(about.props) } : {}),
-    }))?.designId,
+    async latest(about?: About, requireUnique = false) {
+      const match = await db.query(api.editorDesigns.head, {
+        ...access, file: about?.file, name: about?.name, ...(about?.props ? { drawn: drawnKey(about.props) } : {}),
+      });
+      if (requireUnique && match && (!("ambiguous" in match) || match.ambiguous)) {
+        throw new DesignError("Several designs may match. Ask for the selected Studio editor link and use its designId.", 409);
+      }
+      return match?.designId;
+    },
     head: async (designId) => (await db.query(api.editorDesigns.head, { ...access, designId })) as DesignHead | null ?? undefined,
     async read(designId) {
       const row = await db.query(api.editorDesigns.read, { ...access, designId });

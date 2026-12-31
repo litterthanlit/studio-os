@@ -80,10 +80,11 @@ export const head = query({
     }
     const allowed = await authorize(ctx, args);
     const rows = await byUpdated(ctx, args.projectId);
-    const latest = rows.find(row => allowed(row) && (!args.file || args.file === row.component?.file)
+    const matches = rows.filter(row => allowed(row) && (!args.file || args.file === row.component?.file)
       && (!args.name || args.name === row.component?.name)
       && (args.drawn === undefined || args.drawn === (row.component?.drawn ?? "")));
-    return latest ? summary(latest) : null;
+    // Only count designs visible to this caller at the authorized project pin.
+    return matches.length ? { ...summary(matches[0]), ambiguous: matches.length > 1 } : null;
   },
 });
 

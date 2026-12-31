@@ -334,6 +334,13 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     if (role === "owner" && !input.page && !input.at) return ownerPage(store, input.designId);
     return store.page(input.designId, input.page, input.at);
   }
+  // Opening a saved design does not edit it. The most recent write is not evidence
+  // of which design the owner chose in another window.
+  if (input.action === "read" && !input.designId) {
+    const designId = await store.latest(undefined, true);
+    if (!designId) throw new DesignError("No design is open yet. Use open_design_editor first.", 404);
+    return designSession(store, { ...input, designId });
+  }
   if (input.action === "find") {
     const id = await store.latest();
     const recent = id && await store.read(id);
@@ -355,14 +362,14 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       throw new DesignError("Choose one design or one component.", 400);
     // A natural-language request is a search, never permission to pick the
     // last unrelated design. Only the owner chooses among possible matches.
-    const designId = input.designId ?? (!fresh && !words ? await store.latest(asked) : undefined);
+    const designId = input.designId ?? (!fresh && !words ? await store.latest(asked, true) : undefined);
     if (!designId) {
       const search: Record<string, string> = {
         ...(asked ? { file: asked.file, ...(asked.name ? { name: asked.name } : {}) } : { words: words ?? "" }),
         ...(values ? { props: values } : {}), ...(fresh ? { fresh: "1" } : {}),
       };
       return { needsConsent: true, sessionUrl: ownerLink(origin, projectId, search),
-        next: "Open the link to choose and run the component. Then resume the design in this project." };
+        next: "Open the link to choose and run the component. Resume with the designId from the chosen Studio editor link. Ask for the link if several designs match." };
     }
     const result = await designSession(store, { action: "open", projectId, designId });
     return { ...result, sessionUrl: ownerLink(origin, projectId, { designId }) };

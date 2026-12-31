@@ -5,7 +5,7 @@ import axe from "axe-core";
 import { buildSync } from "esbuild";
 import type { Browser, Locator, Page } from "playwright";
 import { cloudStore } from "../../lib/editor/cloud/store";
-import { newDoc, NO_LOOK } from "../../lib/editor/document";
+import { newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
 import { writePage } from "../../lib/editor/lock";
 import { designRequest, designSession } from "../../lib/editor/session";
 import { testStore } from "../cloud/test-store";
@@ -29,8 +29,8 @@ const runtime = buildSync({
   entryPoints: ["lib/editor/page/runtime.ts"], bundle: true, globalName: "StudioEditable",
   format: "iife", write: false, minify: true,
 }).outputFiles[0].text + ";StudioEditable.start(true)";
-const screen = (heading: "Orders" | "Tea plans") => writePage({
-  html: "", body: "", scripts: [], styles: ["h1{font-size:32px}"], runtime,
+const screen = (heading: "Orders" | "Tea plans", faded = false) => writePage({
+  html: "", body: "", scripts: [], styles: ["h1{font-size:32px}" + (faded ? "main{opacity:0.8}" : "")], runtime,
   main: `document.querySelector("#root").innerHTML='<main data-studio-part="${card}"><h1 data-studio-part="${headingId}">${heading}</h1></main>'`,
 });
 const html = screen("Orders");
@@ -45,7 +45,7 @@ after(async () => browser?.close());
 
 // Replay a saved page with the original code and the owner's edits separate.
 // The real account-scoped store runs in memory. Keep's built page is local.
-async function savedScreen(page: Page, options: { edited?: boolean; reach?: () => Promise<void> } = {}) {
+async function savedScreen(page: Page, options: { edited?: boolean; shared?: boolean; reach?: (parts: string[]) => Promise<void> } = {}) {
   const { auth, project, projectId } = await testStore(doc.source.commit!, doc.source.repo!);
   const store = cloudStore(auth as never, project);
   const saved = structuredClone(doc);
@@ -53,19 +53,27 @@ async function savedScreen(page: Page, options: { edited?: boolean; reach?: () =
   if (options.edited) saved.variants[0].edits[headingId] = { style: {}, text: "Tea plans" };
   const { designId } = await store.create({ doc: saved, html }, await store.link());
   const owner = await serveOwner(page, bundle, async body => {
-    const { action } = body as { action: string };
+    const { action, parts } = body as { action: string; parts: string[] };
     if (action === "page") return store.page(designId);
     if (action === "sync") return designSession(store, designRequest.parse(body));
     if (action === "reach") {
-      await options.reach?.();
-      return { of: ["Card"], parts: [headingId], places: [], clear: [] };
+      await options.reach?.(parts);
+      const places = options.shared ? [{
+        id: "shared", title: "Pricing", file, uses: [{ part: headingId, name: "Card", file, line: 2 }],
+        draw: { title: "Pricing", file, name: "Pricing" },
+      }] : [];
+      return { of: ["Card"], parts, places, clear: [] };
     }
     if (action !== "keep") throw new Error("Unexpected request");
+    const current = (await store.read(designId))!.doc as EditorDoc;
+    const faded = current.variants[0].edits[card]?.style.opacity === 0.8;
+    const find = "<main><h1>Orders</h1></main>";
+    const replace = faded ? "<main style={{opacity: 0.8}}><h1>Tea plans</h1></main>" : "<main><h1>Tea plans</h1></main>";
     const kept = {
-      ok: true, id: "change", edits: [{ path: file, find: "Orders", replace: "Tea plans" }],
-      diff: "-Orders\n+Tea plans", unresolved: [], notes: [], lines: [{ path: file, line: 2 }],
+      ok: true, id: faded ? "second" : "first", edits: [{ path: file, find, replace }],
+      diff: "-" + find + "\n+" + replace, unresolved: [], notes: [], lines: [{ path: file, line: 2 }],
     };
-    return { kept, page: "test", text: gzipSync(screen("Tea plans")).toString("base64") };
+    return { kept, page: "test", text: gzipSync(screen("Tea plans", faded)).toString("base64") };
   });
   await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, designId }));
   await owner.title.waitFor();
@@ -148,6 +156,37 @@ test("the inspector offers another check after a failed lookup without requiring
   assert.equal(calls, 2);
   check();
 });
+
+for (const timing of ["ready", "late"]) {
+  test("a failed check on the second Keep cannot offer to build places from the first, " + timing, async t => {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    const release = Promise.withResolvers<void>();
+    if (timing === "ready") release.resolve();
+    const { button, check } = await savedScreen(page, { edited: true, shared: true, reach: async parts => {
+      if (parts.includes(card)) throw new TypeError("Offline");
+      await release.promise;
+    } });
+    await button("Keep").click();
+    const review = page.getByRole("dialog").getByRole("region", { name: "What else changes?" });
+    await review.waitFor();
+    const build = button("Check these places");
+    if (timing === "ready") await build.waitFor();
+    else assert.equal(await review.getAttribute("aria-busy"), "true");
+    await button("Keep editing").click();
+    await page.getByRole("treeitem", { name: "Card" }).click();
+    const opacity = page.getByRole("textbox", { name: "Opacity value" });
+    await opacity.fill("80");
+    await opacity.press("Tab");
+    await button("Keep").click();
+    await review.getByText("The rest of your app").waitFor();
+    release.resolve();
+    // Let the first lookup's pending continuation and React render finish.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await build.count(), 0, "A new review must not use a previous change's build request");
+    check();
+  });
+}
 
 async function open(page: Page) {
   const unexpected: string[] = [];

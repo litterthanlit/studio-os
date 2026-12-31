@@ -966,17 +966,21 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const looking = ref(0);
   const lookAround = async (doc, change, unresolved, ask = !others.waits) => {
     const mine = ++looking.current;
-    const tell = (next) => mine === looking.current && setRows(next);
+    const active = () => mine === looking.current && doc === current.current && !gone.current;
+    const tell = (next) => active() && setRows(next);
     const here = { id: "here", title, here: true };
+    // “Check these places” must never build screens for a previous change.
+    setLater(null);
     tell([here]);
     try {
       let reach = await others.reachOf(Object.keys(activeOf(doc).edits));
-      setLater(null);
+      if (!active()) return;
       if (!ask && reach.places.some((p) => p.draw)) {
         reach = { ...reach, places: reach.places.map((p) => (p.draw ? { ...p, draw: undefined, why: "Studio hasn’t drawn it yet." } : p)) };
         setLater(() => () => (others.show(), lookAround(doc, change, unresolved, true)));
       }
       const pages = await others.draw(reach.places.slice(0, 12));
+      if (!active()) return;
       await checkPlaces({ host, doc, title, change, unresolved, before: html, reach, pages, width: pageWidth, tell });
     } catch (error) {
       tell([{ ...here, state: "same", words: "" }, { id: "failed", title: "The rest of your app", state: "unchecked", words: error.message }]);

@@ -23,7 +23,7 @@ export async function firstRun(signedIn: Page, base: string) {
     const [details] = await Promise.all([page.waitForEvent("popup"), data.click()]);
     await details.getByRole("heading", { name: "What Studio reads, runs and stores" }).waitFor();
     const explanation = await details.getByRole("main").innerText();
-    for (const topic of [/signed out/i, /permission/i, /GitHub/i, /browser/i, /agent/i, /delete project/i, /feedback/i])
+    for (const topic of [/signed out/i, /permission/i, /GitHub/i, /browser/i, /agent/i, /\bAI providers\b/i, /delete project/i, /feedback/i])
       assert.match(explanation, topic);
     await details.close();
 

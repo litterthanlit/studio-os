@@ -22,7 +22,8 @@ export default function ProjectData() {
       <section>
         <h2 className="mb-1 font-semibold">While you edit</h2>
         <p>Studio saves your canvas, images, preview, source needed for editing and draft changes with your project. Connected agents can read the code and edits you share. Keep checks a copy and shows the code change. Your GitHub repository stays unchanged.</p>
-        <p className="mt-2">This browser can hold local copies and pending edits. The sample project stays in this browser.</p>
+        <p className="mt-2">When image analysis is enabled, Studio can send canvas images, including page pictures, to AI providers to identify colors, fonts and tags automatically.</p>
+        <p className="mt-2">This browser can hold local copies and pending edits. The starter canvas is saved in this browser.</p>
       </section>
       <section>
         <h2 className="mb-1 font-semibold">Feedback and deletion</h2>

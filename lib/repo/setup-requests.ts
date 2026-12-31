@@ -13,7 +13,7 @@ import { INSTALLATION_BLOCKED_CODE } from "@/lib/repo/installation-access";
 import { RESYNC_SIGN_IN_MESSAGE, SIGN_IN_MESSAGE, analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
 import { editable } from "@/lib/editor/cloud/pages";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
-import { buildCaptureArtboards, buildCaptureReferences, type UploadedCapture } from "@/lib/repo/setup-steps";
+import { buildCaptureArtboards, buildCaptureReferences, type SetupPage, type UploadedCapture } from "@/lib/repo/setup-steps";
 
 /** What analyze needs from a target; Re-sync builds one from the project's stored repo link. */
 export type AnalyzeTarget =
@@ -191,6 +191,28 @@ export function resolveResyncErrorActions(
 /** Studio reads this repo through GitHub and can run its kind of app, so its editor opens the real pages. */
 export const editorOpens = ({ framework, linkedRepo }: Pick<RepoAnalysisResult, "framework" | "linkedRepo">) =>
   !!linkedRepo.installationId && editable(framework);
+
+/** Explain limits before setup closes. A failed screenshot says nothing
+ * about whether the source editor can build the page. */
+export function importNotice(
+  { framework, linkedRepo }: Pick<RepoAnalysisResult, "framework" | "linkedRepo">,
+  pages: SetupPage[],
+): string {
+  if (linkedRepo.source === "folder-upload")
+    return "A folder gives you a canvas only. To change the running app, connect your personal GitHub repository.";
+  if (!editable(framework))
+    return "Studio couldn’t identify a supported app here. You can use the canvas. To edit a running page, import a Next.js or Vite React app.";
+  if (!linkedRepo.installationId)
+    return "A public link gives you a canvas only. To edit this app, connect your own repository through GitHub.";
+  const missed = pages.filter(page => page.status === "failed");
+  if (missed.length) {
+    const reasons = missed.slice(0, 3).map(({ path, reason }) =>
+      path + (reason === "login_wall" ? " needs sign-in" : reason === "timeout" ? " took too much time" : " didn’t load"));
+    return "Studio opens pages signed out. " + reasons.join(", ") + ". Check Details for the full list. You can still try Edit in Studio from your projects.";
+  }
+  return pages.some(page => page.status === "captured") ? ""
+    : "Studio couldn’t get page pictures. If Edit in Studio is available on your project, choose a page there to try opening it from code.";
+}
 
 /**
  * Screenshots the deployed pages. The server is asked to reply by CAPTURE_SERVER_DEADLINE_MS with

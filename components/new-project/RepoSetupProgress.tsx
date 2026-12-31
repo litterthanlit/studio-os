@@ -1,5 +1,6 @@
 "use client";
 
+import { importNotice } from "@/lib/repo/setup-requests";
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { AlertTriangle, ChevronDown, ChevronRight, Plug } from "lucide-react";
@@ -158,6 +159,7 @@ export function RepoSetupProgress({
   const identity = [repoLabel, rootPath].filter(Boolean).join("/");
   // One line per step change, so screen readers hear progress without the ticking seconds.
   const announcement = phase !== "progress" ? "" : readyProjectId ? "Your canvas is ready." : active;
+  const limitation = readyProjectId && analysis ? importNotice(analysis, state.pages) : "";
   const signInRequired = error?.message === SIGN_IN_MESSAGE;
 
   if (phase === "choose") {
@@ -216,6 +218,7 @@ export function RepoSetupProgress({
         </div>
       )}
       <AnalysisWarningsBanner warnings={state.warnings} treeTruncated={state.treeTruncated} />
+      {limitation && <p role="status" className="text-[14px] leading-relaxed text-shell-text [overflow-wrap:anywhere]">{limitation}</p>}
       {error ? (
         <div className="flex flex-col items-start gap-3">
           <p role="alert" className="text-[13px] leading-relaxed text-shell-text">

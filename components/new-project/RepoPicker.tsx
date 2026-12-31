@@ -456,6 +456,10 @@ export function RepoPicker({
         </label>
       </div>
 
+      <p className="text-[13px] leading-relaxed text-shell-secondary">
+        To edit a Next.js or Vite React app, choose your own connected GitHub repository.
+        Pages behind sign-in open signed out.
+      </p>
       {listBody ?? (
         <ul aria-label="Your repositories" className="-mx-2 flex max-h-[300px] flex-col gap-0.5 overflow-y-auto p-1">
           {rows.map((row, index) => {

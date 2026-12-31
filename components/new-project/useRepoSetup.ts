@@ -16,6 +16,7 @@ import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 import {
   analyzeTarget,
   editorOpens,
+  importNotice,
   requestCapture,
   setupErrorFrom,
   uploadCapturesAndArtboards,
@@ -151,6 +152,8 @@ export function useRepoSetup({
           : undefined,
       });
       if (signal.aborted) return;
+      // Leave limitations visible until the owner chooses Open the canvas.
+      if (importNotice(analysis, s.pages)) holdRef.current = true;
       finish(projectId);
     } catch (err) {
       if (signal.aborted) return;

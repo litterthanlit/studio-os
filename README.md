@@ -1,6 +1,6 @@
 # Studio OS
 
-**Design in the app you're building.** Point at something you want to change. Try three ideas from your coding agent, shape one by hand and check the result in code. If you already have something worth playing with, start there.
+**Build software visually.** Design in the app you're building. Point at something you want to change. Try three ideas from your coding agent, shape one by hand and check the result in code. If you already have something worth playing with, start there.
 
 [Open Studio OS](https://studio-os.io) · [Try a cloud session](docs/cloud-editing.md) · [Read the vision](VISION.md) · [Contribute](AGENTS.md)
 

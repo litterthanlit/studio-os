@@ -1,6 +1,6 @@
 # Studio OS
 
-**Turn the app someone is building into an instrument they can play.** A designer should be able to point at something, try three ideas from their coding agent in place, shape one by hand and keep it in code. They should also be able to start by playing, before they know what to ask for.
+**Build software visually. Your app is like an instrument, and Studio is the designer’s best friend.** A designer should be able to point at something, try three ideas from their coding agent in place, shape one by hand and keep it in code. They should also be able to start by playing, before they know what to ask for.
 
 [VISION.md](VISION.md) describes the experience we’re building toward. Keep the current work order here. [README](README.md) explains what someone can use today. [Design](DESIGN.md) covers interaction and appearance. [Regression checks](docs/regression-checks.md) protect existing workflows.
 
@@ -19,11 +19,11 @@
 
 Give someone a project they know. Ask them to change how it feels. Avoid naming a tool, a file or a sequence of clicks.
 
-- **Artwork.** In Solar Wind Breath, find the live scene, change the glow, move around it without changing the controls, save a moment and reopen it. Can the person explain what was saved?
 - **Product UI.** In an unfamiliar app, ask for a calmer screen. Try three ideas, combine one header with another layout and adjust spacing by hand. Resume from a second authorized host. Check that the selected app, version and hand edits survived.
+- **Artwork.** In Solar Wind Breath, find the live scene, change the glow, move around it without changing the controls, save a moment and reopen it. Can the person explain what was saved?
 - **Trust.** Change the source while an idea is open. The owner's edit must survive. Check the approved version independently and report any behavior the visual check missed.
 
-Record the first request for help, time to first useful change and whether the builder came back voluntarily. Test with ten builders. The provisional signal is four completing a second distinct decision within 14 days. Track implementation reviews separately. Count embedded and full-screen use equally. Separate real host runs from simulations.
+Record the first request for help, time to first useful change and whether the designer came back voluntarily. Test with ten designers. The provisional signal is four completing a second distinct decision within 14 days. Track implementation reviews separately. Count embedded and full-screen use equally. Separate real host runs from simulations.
 
 ## Where to work
 

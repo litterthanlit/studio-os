@@ -9,6 +9,7 @@ import { B, ic } from "./controls";
 /** Pages held live at a time. Each place is two running copies of a screen. */
 const LIVE = 4;
 const NONE = [];
+const CHECKING = { checking: true, places: NONE, clear: NONE, of: NONE, parts: NONE };
 const plural = (n, one) => n + " " + one + (n === 1 ? "" : "s");
 const list = (all) => (all.length < 2 ? (all[0] ?? "") : all.slice(0, -1).join(", ") + " and " + all.at(-1));
 const isUseId = (id) => /#[^.]+\.[A-Z]/.test(id);
@@ -18,7 +19,8 @@ const isUseId = (id) => /#[^.]+\.[A-Z]/.test(id);
  * a page is built once for as long as the code stays the same, so nothing is built during a drag.
  */
 export function useReach(host, html, parts) {
-  const [reach, setReach] = state(null);
+  const [answer, setAnswer] = state(null);
+  const [attempt, retry] = state(0);
   const [pages, setPages] = state({});
   const [drawing, setDrawing] = state(false);
   const [asked, ask] = state(false);
@@ -39,20 +41,28 @@ export function useReach(host, html, parts) {
     const mine = held.current;
     const key = [...ids].sort().join("\n");
     if (!mine.reach.has(key)) mine.reach.set(key, host.reach(ids));
+    const request = mine.reach.get(key);
     try {
-      return await mine.reach.get(key);
+      const reach = await request;
+      // Keep can retry a check that failed while reopening the page. That
+      // result also belongs in the inspector, but only for the same parts.
+      setAnswer((old) => old?.page === mine && old.key === key && old.reach.failed ? { ...old, reach } : old);
+      return reach;
     } catch (error) {
-      mine.reach.delete(key);
+      if (mine.reach.get(key) === request) mine.reach.delete(key);
       throw error;
     }
   }, [host]);
   effect(() => {
-    if (!host.reach || !key) return setReach(null);
+    if (!host.reach || !key) return setAnswer(null);
+    const page = held.current;
     let here = true;
-    const failed = (error) => here && setReach({ failed: error.message, places: NONE, clear: NONE, of: NONE, parts: NONE });
+    const failed = (error) => here && setAnswer({ page, key, reach: {
+      ...CHECKING, checking: false, failed: error.message || "Studio couldn’t check the other screens. Try again.",
+    } });
     reachOf(key.split("\n")).then(async (it) => {
       if (!here) return;
-      setReach(it);
+      setAnswer({ page, key, reach: it });
       if (!host.draw || (host.drawAsked && !asked) || !it.places.length) return;
       setDrawing(true);
       await drawn(it.places.slice(0, 12)).finally(() => here && setDrawing(false));
@@ -61,8 +71,14 @@ export function useReach(host, html, parts) {
       here = false;
       setDrawing(false);
     };
-  }, [host, html, key, asked, drawn, reachOf]);
-  return { reach, pages, drawing, draw: drawn, reachOf, show: () => ask(true), waits: !asked && host.drawAsked };
+  }, [host, html, key, asked, drawn, reachOf, attempt]);
+  const current = answer?.page === held.current && answer.key === key;
+  const reach = !host.reach || !key ? null : current ? answer.reach : CHECKING;
+  const checkAgain = () => {
+    setAnswer(null);
+    retry((n) => n + 1);
+  };
+  return { reach, pages, drawing, draw: drawn, reachOf, checkAgain, show: () => ask(true), waits: !asked && host.drawAsked };
 }
 
 /** One part of another screen, close up. The whole screen runs behind it, so it is that screen and not a copy of the part. */
@@ -164,7 +180,7 @@ function PlaceCard({ Live, place, page, shown, width, theme, part, dragging, tel
 }
 
 /** Under the sliders, for the part that is selected. */
-export function WhatElse({ Live, reach: { reach, pages, waits, show, drawing }, part, title, shown, width, theme, dragging, canDraw, style }) {
+export function WhatElse({ Live, reach: { reach, pages, waits, show, drawing, checkAgain }, part, title, shown, width, theme, dragging, canDraw, style }) {
   // The list closes again when it is about something else.
   const [opened, open] = state(null);
   const more = opened === reach;
@@ -181,8 +197,13 @@ export function WhatElse({ Live, reach: { reach, pages, waits, show, drawing }, 
   return (
     <section className={style ? "else beside" : "else"} style={style} aria-labelledby="what-else">
       <h3 id="what-else">What else changes?</h3>
-      {reach.failed ? (
-        <p>Studio couldn’t read the rest of your code. {reach.failed}</p>
+      {reach.checking ? (
+        <p role="status">Checking where else this appears…</p>
+      ) : reach.failed ? (
+        <>
+          <p role="status">{reach.failed}</p>
+          <B className="soft full" onClick={checkAgain}>Check again</B>
+        </>
       ) : !places.length ? (
         <p>Nothing. Only {title} uses this{clear.length ? ", so " + (clear.length > 3 ? "the other " + clear.length + " screens stay" : list(clear.map((c) => c.title)) + (clear.length > 1 ? " stay" : " stays")) + " as " + (clear.length > 1 ? "they are" : "it is") : ""}.</p>
       ) : (
@@ -302,7 +323,7 @@ export function PlacesReview({ Live, rows, width, theme, check, cost }) {
     <section className="else else-review" aria-labelledby="what-else-review" aria-busy={rows.some((r) => !r.state)}>
       <h3 id="what-else-review">What else changes?</h3>
       {here.state === "differs" && <p className="else-wrong">{ic(TriangleAlert, 16)} On this screen: {here.words}</p>}
-      {!others.length && <p>Nothing else in your app uses this.</p>}
+      {!others.length && <p role="status">{here.state ? "Nothing else in your app uses this." : "Checking where else this appears…"}</p>}
       {part("Checking", others.filter((r) => !r.state))}
       {part("Doesn’t match your edit", group(["differs"]))}
       {part("Changes too", group(["changes"]))}

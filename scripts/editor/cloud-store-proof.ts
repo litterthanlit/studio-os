@@ -90,6 +90,14 @@ async function proof() {
   const [last, previous] = await owner().recent();
   assert.deepEqual(last, { ...entry, designId, updatedAt: last.updatedAt, edited: true });
   assert.equal(previous.edited, false, "Opening something isn't editing it");
+  const { revision, doc: edited } = (await owner().read(another.designId))!;
+  const more = structuredClone(edited);
+  (more as unknown as EditorDoc).variants[0].edits.notice = { style: {}, text: "Closed" };
+  await designSession(owner(), { projectId, action: "sync", designId: another.designId, revision, steps: diff(edited, more) });
+  const about = async (id: string) => (await owner().recent()).find(item => item.designId === id)?.edited;
+  assert.equal(await about(another.designId), true);
+  await designSession(owner(), { projectId, action: "sync", designId: another.designId, revision: revision + 1, steps: diff(more, edited) });
+  assert.equal(await about(another.designId), false, "Undoing everything leaves nothing to continue");
   assert.equal(previous.designId, filled, "The same export with other values still has its own link");
   console.log("PASS recent exports follow edits, exclude samples, and require the signed-in owner even on a shared project");
   await assert.rejects(owner().keep(designId, 1, changed), /REVISION_CONFLICT/);

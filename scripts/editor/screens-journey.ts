@@ -87,7 +87,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.waitForTimeout(400);
     await page.screenshot({ path: join(evidence, name + ".png") });
   };
-  const consent = page.getByRole("button", { name: "Run & share in Studio" });
+  const consent = page.getByRole("button", { name: "Run and open" });
   const heading = page.frameLocator(".object iframe").locator("h1");
   const editLink = page.getByTestId("edit-selected-screen").first();
   const screen = (path: string) => page.getByRole("img", { name: path, exact: true }).first();
@@ -147,6 +147,13 @@ export async function screensJourney(page: Page, base: string, projectId: string
     assert.equal(await editLink.innerText(), "Continue editing");
     const bar = (await editLink.boundingBox())!;
     assert(await editLink.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [bar.x + bar.width / 2, bar.y + bar.height / 2]), "Edit is on top");
+    // And it shows that version over the picture, without a build and without its rules reaching the canvas.
+    const savedPage = page.getByTestId("saved-screen");
+    await page.locator("[data-testid=saved-screen][data-drawn]").waitFor();
+    assert.equal(await savedPage.count(), 1, "Only the edited screen is drawn again");
+    assert.equal(await savedPage.contentFrame().locator("iframe").contentFrame().locator("h1").evaluate(el => getComputedStyle(el).fontSize), "80px");
+    assert.equal(await page.locator("meta[data-studio-frames]").count(), 0);
+    assert.equal(built.length, 1);
     await shot("canvas-edited");
     assert.match((await editLink.getAttribute("href"))!, /route=%2Fpricing/, "The screen they left is selected");
 
@@ -184,6 +191,11 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await heading.getByText("Tea to take home").waitFor();
     await typed.press("Enter");
 
+    // Undoing everything leaves nothing to continue.
+    const undo = page.getByRole("button", { name: "Undo (⌘Z)" });
+    for (let i = 0; i < 50 && await undo.isEnabled(); i++) await undo.click();
+    await heading.getByText("Tea for your counter").waitFor();
+
     // Choosing from the editor: pages by their picture, parts by name.
     const read = Promise.withResolvers<void>();
     reading = read.promise;
@@ -199,6 +211,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
       ["Home", "Pricing", "Wholesale", "Orders"]);
     assert.equal(await pages.locator("img").count(), 3);
     assert.match(await pages.getByRole("button", { name: /Pricing/ }).innerText(), /Continue editing/);
+    assert.doesNotMatch(await pages.getByRole("button", { name: /Wholesale/ }).innerText(), /Continue editing/);
     assert.equal(await page.getByRole("region", { name: "Recent" }).getByRole("link", { name: /Pricing/ }).count(), 0, "A page is listed once");
     await page.getByText("1 page Studio can’t open yet").waitFor();
     await page.getByRole("region", { name: "All components" }).getByRole("button", { name: /Shell/ }).waitFor();
@@ -219,6 +232,13 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.waitForURL(reopened);
     await heading.waitFor();
     assert.equal(built.length, 2, "A page with saved work reopens it");
+    // They came from Wholesale and chose Pricing, so Pricing is the screen they go back to.
+    await page.getByRole("link", { name: "Back to canvas" }).click();
+    await editLink.waitFor();
+    assert.match((await editLink.getAttribute("href"))!, /route=%2Fpricing/, "The page they were editing is selected");
+    await editLink.click();
+    await page.waitForURL(reopened);
+    await heading.waitFor();
     console.log("ok  second page without asking again, pages chosen by picture, saved work reopened");
 
     // By finger, a swipe moves the page and a tap chooses, both while editing and while using the app.
@@ -258,7 +278,8 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await touch("touchStart", [{ x: 300, y: 200 }]);
     for (const y of [240, 300, 360, 400]) await touch("touchMove", [{ x: 300, y }]);
     await touch("touchEnd", []);
-    await page.waitForTimeout(1500);
+    // It comes straight back. A glide past the edge would hold it down for a second or more.
+    await page.waitForTimeout(700);
     near(await top() - rested, 0);
     assert.equal(await page.getByLabel("Type size value", { exact: true }).count(), 0, "A swipe chooses nothing");
     await modes.getByText("Use the app", { exact: true }).click();

@@ -154,7 +154,7 @@ function Design({ ownerId, visit, designId, post, conflict, initial, omitted = [
       {warning.pending && <details><summary>Unsaved values</summary><pre>{warning.pending}</pre></details>}
     </div> : !!paths.length && <div className={styles.warning} role="status">
       <details>
-        <summary>Left out of the sandbox ({paths.length})</summary>
+        <summary>Left out of the copy ({paths.length})</summary>
         <OmittedFiles paths={paths} />
         <button onClick={() => exclude([])}>Dismiss</button>
       </details>
@@ -183,7 +183,7 @@ function usePictures(projectId: string, post: Post, wanted: boolean) {
 
 export function Workshop({ ownerId, query, post, ...session }: { ownerId: string; query: string; post: Post } & Session) {
   const params = new URLSearchParams(query);
-  const visit = visitIn(params);
+  const [visit, go] = useState(() => visitIn(params));
   const { projectId } = visit;
   const designId = params.get("designId");
   const [design, open] = useState<DesignInfo | undefined>(designId ? { designId } : undefined);
@@ -193,9 +193,10 @@ export function Workshop({ ownerId, query, post, ...session }: { ownerId: string
   return <main className={styles.stage}>
     <div className={styles.picker}>
       <ProjectNav visit={visit} />
-      <Picker {...{ ownerId, projectId, post, params, pictures }} onBuilt={({ initial: saved, ...built }) => {
+      <Picker {...{ ownerId, projectId, post, params, pictures }} onBuilt={({ initial: saved, ...built }, from) => {
         // Replace the consent link so reload always returns to the saved design.
-        window.history.replaceState(null, "", pathFrom(visit, { designId: built.designId }));
+        window.history.replaceState(null, "", pathFrom(from, { designId: built.designId }));
+        go(from);
         initial.current = saved;
         open(built);
       }} />

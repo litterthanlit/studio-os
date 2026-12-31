@@ -2,17 +2,17 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, CircleAlert, History, Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { StudioButton } from "@/components/ui/studio-button";
-import { pageFor, pageTitle } from "@/lib/editor/cloud/pages";
+import { pageFor, pageRoute, pageTitle } from "@/lib/editor/cloud/pages";
 import { targets } from "@/lib/editor/cloud/search";
 import type { Candidate, Catalog, Recent } from "@/lib/editor/cloud/session";
 import { relativeProjectTime } from "@/lib/studio-projects";
 import { Opening, Picture, type Pictures } from "./Pages";
 import { Values, readValues, type Given } from "./Values";
-import { agree, hasAgreed, pathFrom, takeEdit, visitIn } from "./visit";
+import { agree, hasAgreed, pathFrom, takeEdit, visitIn, visitTo, type Visit } from "./visit";
 import type { Built, Post } from "./Workshop";
 import styles from "./workshop.module.css";
 
-type Props = { ownerId: string; projectId: string; post: Post; params: URLSearchParams; pictures: Pictures; onBuilt(built: Built): void };
+type Props = { ownerId: string; projectId: string; post: Post; params: URLSearchParams; pictures: Pictures; onBuilt(built: Built, from: Visit): void };
 
 function title({ file, name, label, route }: Pick<Candidate, "file" | "name" | "label" | "route">) {
   return route ? pageTitle(route) : label ?? (name === "default" ? file.split("/").pop()!.replace(/\.[jt]sx$/, "") : name);
@@ -30,10 +30,16 @@ function suggested(text: string | null): Given {
   } catch { return {}; }
 }
 
+/** The way back from a page leads to its own screen, unless they came from that one and it is known exactly. */
+function visitOf(params: URLSearchParams, route?: string) {
+  const asked = params.get("route");
+  return visitTo(visitIn(params), route && !(asked && pageFor([{ route }], asked)) ? route : undefined);
+}
+
 const focus = (el: HTMLElement | null) => el?.focus();
 
 export function OmittedFiles({ paths }: { paths: string[] }) {
-  return <ul className={styles.files} aria-label="Files left out of the sandbox" tabIndex={0}>
+  return <ul className={styles.files} aria-label="Files left out" tabIndex={0}>
     {paths.map(path => <li key={path}><bdi>{path}</bdi></li>)}
   </ul>;
 }
@@ -58,7 +64,7 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
       const result = await post({ action: "build", projectId, pin, entry: { file, name },
         props: readValues(form.current, props, given), ...(params.has("fresh") ? { fresh: true } : {}) }) as Built;
       agree(ownerId, projectId, catalog);
-      onBuilt({ ...result, omitted: catalog.omitted });
+      onBuilt({ ...result, omitted: catalog.omitted }, visitOf(params, route));
     } catch (e) { report(reason(e)); setBusy(false); }
     finally { building.current = false; }
   }
@@ -77,10 +83,10 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
     <p className={styles.repo}>{catalog.repo}{catalog.root && " / " + catalog.root} · {catalog.commit.slice(0, 8)}</p>
     <form ref={form} onSubmit={event => { event.preventDefault(); void run(); }}>
       <Values props={props} given={given} disabled={busy} />
-      <p>Studio runs this app in an isolated sandbox. Agents with access to this project can see the running component, its bundled code and your edits.</p>
+      <p>Studio runs a private copy of this app. Agents connected to this project can see {route ? "this page" : "this component"}, its code and your edits.</p>
       {!!catalog.workspaces.length && <p>Included workspaces · {catalog.workspaces.join(", ")}</p>}
       {!!catalog.omitted?.length && <div className={styles.omitted}>
-        <strong>Left out of the sandbox</strong>
+        <strong>Left out of the copy</strong>
         <p>These files may contain credentials. Check the rest of the app for secrets before running it.</p>
         <OmittedFiles paths={catalog.omitted} />
       </div>}
@@ -92,7 +98,7 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
       </details>
       {error && <p role="alert">{error}</p>}
       <StudioButton type="submit" className={styles.run} disabled={busy}>
-        {busy ? <span role="status">Building {route ? title(selected) : "your component"}…</span> : error ? "Retry build" : "Run & share in Studio"}
+        {busy ? <span role="status">Building {route ? title(selected) : "your component"}…</span> : error ? "Try again" : "Run and open"}
       </StudioButton>
     </form>
   </div>;
@@ -143,7 +149,7 @@ function RecentList({ params, words, catalog, catalogFailed, shown, recent: { it
         const tied = designs.filter(other => other.edited === item.edited);
         const iso = new Date(item.updatedAt).toISOString();
         return <li key={item.designId}>
-          <a className={styles.row} href={pathFrom(visitIn(params), { designId: item.designId })}>
+          <a className={styles.row} href={pathFrom(visitOf(params, item.route ?? pageRoute(item.file)), { designId: item.designId })}>
             <History size={16} aria-hidden />
             <span>{title(item)}<small>{item.file}</small>
               {designs.length > 1 && <small>Edited <time dateTime={iso}>{item.edited}</time></small>}
@@ -161,7 +167,6 @@ function RecentList({ params, words, catalog, catalogFailed, shown, recent: { it
 
 export function Picker(props: Props) {
   const { projectId, post, params, pictures } = props;
-  const visit = visitIn(params);
   const fresh = params.has("fresh");
   // The path of the screen they pressed Edit on. The code decides which page file that is.
   const [route, wanted] = useState(params.get("route"));
@@ -218,7 +223,7 @@ export function Picker(props: Props) {
   const savedOn = (page: Candidate) => fresh ? undefined : recent.items?.find(it => it.file === page.file && it.name === page.name);
   function open(it: Candidate) {
     const saved = it.route && savedOn(it);
-    if (saved) return location.assign(pathFrom(visit, { designId: saved.designId }));
+    if (saved) return location.assign(pathFrom(visitOf(params, it.route), { designId: saved.designId }));
     press(true);
     // Until the saved work is known, a page waits for it like one opened from the canvas.
     if (it.route && !fresh && !recent.items) {
@@ -241,7 +246,7 @@ export function Picker(props: Props) {
       return wanted(null);
     }
     const saved = savedOn(page);
-    if (saved) return location.replace(pathFrom(visit, { designId: saved.designId }));
+    if (saved) return location.replace(pathFrom(visitOf(params, page.route), { designId: saved.designId }));
     choose(page);
     wanted(null);
   });

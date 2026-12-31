@@ -101,7 +101,7 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, name: example.component ?? name, file, props: JSON.stringify(props) }));
     await page.addScriptTag({ content: js });
     const button = (label: string) => page.getByRole("button", { name: label, exact: true });
-    const run = button("Run & share in Studio");
+    const run = button("Run and open");
     await run.waitFor();
     assert.equal(builds.length, 0);
     if (folders.length > 1) await page.getByText("Included workspaces · " + folders.join(", "), { exact: true }).waitFor();

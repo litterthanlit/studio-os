@@ -1,6 +1,6 @@
 "use client";
 
-import { EditScreen, ScreenEdits, RedesignScreen } from "./LiveScreens";
+import { EditScreen, SavedScreen, ScreenEdits, RedesignScreen } from "./LiveScreens";
 import { screenLaunch } from "@/lib/cloud/canvas";
 import * as React from "react";
 import { cn } from "@/lib/utils";
@@ -185,6 +185,7 @@ export const CanvasReference = React.memo(function CanvasReference({
           draggable={false}
           onLoad={(e) => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
         />
+        {isScreen && <SavedScreen item={item} />}
 
         {(isSelected || currentWeight === "primary" || isHovered) && (
           <SelectionOutlineOverlay

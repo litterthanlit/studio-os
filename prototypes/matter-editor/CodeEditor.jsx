@@ -733,6 +733,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   const flick = ref(0);
   const touch = useStable({
     pan: (x, y) => !first.current && panTo(([ox, oy]) => [ox + x, clamp(oy + y, Math.min(-spare, oy), Math.max(0, oy))]),
+    // Pulled past its edge, or already at it, there is nowhere left to glide.
+    out: (speed) => speed > 0 ? offset[1] >= 0 : offset[1] <= -spare,
     // Pulled past its edge, the page comes back when the finger lets go.
     rest: () => {
       if (!mobile || gone.current) return;
@@ -776,7 +778,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
         const passed = Math.min(32, now - then);
         then = now;
         speed *= Math.exp(-passed / 325);
-        if (Math.abs(speed) < 0.03 || gone.current) return touch.rest();
+        if (Math.abs(speed) < 0.03 || gone.current || touch.out(speed)) return touch.rest();
         touch.pan(0, speed * passed);
         flick.current = requestAnimationFrame(glide);
       };
@@ -1799,7 +1801,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
                 <p>
                   This is your own component, running. Click a part to change it, and click again to go further in.{" "}
                   {host.continueInStudio ? "Open in Studio to keep the draft and review its code." :
-                    !host.approve ? "Keep builds and checks a draft. Your repository stays unchanged." :
+                    !host.approve ? "Keep saves a draft and checks it. Your code stays as it is." :
                     "Keep works out the change to your code and builds a copy to check it. Approving it is a separate step."}
                 </p>
                 {[

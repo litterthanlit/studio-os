@@ -8,6 +8,8 @@
  * Handles pan/zoom gestures, item dragging, file drop, and clipboard paste.
  */
 
+import { screenRoute } from "@/lib/cloud/canvas";
+import { pageFor } from "@/lib/editor/cloud/pages";
 import { useReferenceXray } from "../hooks/useReferenceXray";
 import { LiveCanvasStart, LiveScreenRow } from "./LiveScreens";
 import * as React from "react";
@@ -129,6 +131,7 @@ function referenceDisplaySize(width: number, height: number): { width: number; h
 type UnifiedCanvasViewProps = {
   projectId: string;
   initialFocusItemId?: string | null;
+  initialFocusScreen?: string;
   initialFocusNodeId?: string | null;
   initialFocusDirectionId?: string | null;
   initialOpenClaude?: boolean;
@@ -237,6 +240,7 @@ function subscribeLayersDefaultQuery(onChange: () => void): () => void {
 export function UnifiedCanvasView({
   projectId,
   initialFocusItemId,
+  initialFocusScreen,
   initialFocusNodeId,
   initialFocusDirectionId,
   initialOpenClaude,
@@ -1521,7 +1525,7 @@ export function UnifiedCanvasView({
     if (openedFromRef.current === source) return;
     const was = openedFromRef.current;
     openedFromRef.current = source;
-    const phone = (containerRef.current?.clientWidth ?? 0) < 640 && !initialFocusItemId;
+    const phone = (containerRef.current?.clientWidth ?? 0) < 640 && !initialFocusItemId && !initialFocusScreen;
     // A view left on a desktop shows next to nothing on a phone. The screen chosen there fills this one.
     if (phone && source && was === null && itemsRef.current.length > 0) return fitOverview(true);
     if (!source || hasBegun || isTypingInEditableElement() || itemsRef.current.length === 0) return;
@@ -1529,7 +1533,7 @@ export function UnifiedCanvasView({
     if (pan.x !== 0 || pan.y !== 0 || zoom !== 1) return;
     writeCanvasPreference(`studio-os:comfort-zoom-v2:${projectId}`, "done");
     fitScreens();
-  }, [fitOverview, fitScreens, hasBegun, initialFocusItemId, initialReconcileDone, isFullEditor, isHydrated, projectId]);
+  }, [fitOverview, fitScreens, hasBegun, initialFocusItemId, initialFocusScreen, initialReconcileDone, isFullEditor, isHydrated, projectId]);
 
   // Wire stable refs so keyboard shortcuts can call the real implementations
   React.useEffect(() => {
@@ -1639,8 +1643,12 @@ export function UnifiedCanvasView({
     }
   }, [embedConfig?.navigateSeq, initialFocusItemId, initialFocusNodeId]);
   React.useEffect(() => {
-    if (appliedInitialFocusRef.current || !initialFocusItemId) return;
-    const targetItem = items.find((item) => item.id === initialFocusItemId);
+    if (appliedInitialFocusRef.current || !(initialFocusItemId || initialFocusScreen)) return;
+    const targetItem = items.find((item) => {
+      if (initialFocusItemId) return item.id === initialFocusItemId;
+      const path = screenRoute(item);
+      return !!path && !!pageFor([{ route: initialFocusScreen }], path);
+    });
     if (!targetItem) return;
 
     appliedInitialFocusRef.current = true;
@@ -1658,7 +1666,7 @@ export function UnifiedCanvasView({
     } else {
       dispatch({ type: "SELECT_ITEM", itemId: targetItem.id });
     }
-  }, [embedConfig?.navigateSeq, initialFocusItemId, initialFocusNodeId, items, dispatch]);
+  }, [embedConfig?.navigateSeq, initialFocusItemId, initialFocusScreen, initialFocusNodeId, items, dispatch]);
 
   React.useEffect(() => {
     const itemId = pendingFocusZoomRef.current;

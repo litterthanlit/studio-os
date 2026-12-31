@@ -31,7 +31,7 @@ export const SILENT = "Your component didn’t start here. This app may block it
  * A sandboxed page can still send itself to another address, with whatever it knows in the link. Its own policy
  * can't stop that, only the page around it can. A page written into the frame, as ours is, still opens.
  */
-function keepFramesHere() {
+function keepFramesHere(document: Document) {
   if (document.head.querySelector("meta[data-studio-frames]")) return;
   const rule = document.createElement("meta");
   rule.httpEquiv = "Content-Security-Policy";
@@ -40,8 +40,14 @@ function keepFramesHere() {
   document.head.append(rule);
 }
 
-/** Runs the page in `frame` on an origin of its own. It can run its scripts and nothing else. */
-export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message: FromPage) => void): Live {
+type Hand = (frame: HTMLIFrameElement, message: object, ports: MessagePort[]) => void;
+/**
+ * Runs the page in `frame` on an origin of its own. It can run its scripts and nothing else. The page only takes its
+ * line from the document it stands in, so a frame inside another document needs that document's own `hand`.
+ */
+export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message: FromPage) => void,
+  hand: Hand = (it, message, ports) => it.contentWindow!.postMessage(message, "*", ports)): Live {
+  const home = frame.ownerDocument, view = home.defaultView!;
   const channel = new MessageChannel();
   const port = channel.port1;
   let ready = false;
@@ -92,12 +98,12 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   const late = setTimeout(() => ready || hear({ type: "problem", message: SILENT }), 12_000);
   const greet = (event: MessageEvent) => {
     if (event.source !== frame.contentWindow || event.data?.studio !== "editable") return;
-    window.removeEventListener("message", greet);
+    view.removeEventListener("message", greet);
     if (event.data.protocol !== PROTOCOL) return hear({ type: "problem", message: "This component was opened by another version of Studio. Open it again." });
-    frame.contentWindow!.postMessage({ studio: "edit" }, "*", [channel.port2]);
+    hand(frame, { studio: "edit" }, [channel.port2]);
   };
-  window.addEventListener("message", greet);
-  keepFramesHere();
+  view.addEventListener("message", greet);
+  keepFramesHere(home);
   frame.setAttribute("sandbox", "allow-scripts");
   frame.referrerPolicy = "no-referrer";
   frame.srcdoc = html;
@@ -129,7 +135,7 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
     },
     close() {
       clearTimeout(late);
-      window.removeEventListener("message", greet);
+      view.removeEventListener("message", greet);
       port.close();
       for (const resolve of asked.values()) resolve([]);
       for (const resolve of reading.values()) resolve({});

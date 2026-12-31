@@ -2,18 +2,25 @@ import type { Catalog } from "@/lib/editor/cloud/session";
 import { editorPath } from "@/lib/editor/cloud/link";
 
 /** Where the person came from, so the way back leads to the screen they left. */
-export type Visit = { projectId: string; canvas?: string; item?: string };
+export type Visit = { projectId: string; canvas?: string; item?: string; screen?: string };
 
 export const visitIn = (params: URLSearchParams): Visit => ({
   projectId: params.get("projectId")!, canvas: params.get("canvas") ?? undefined, item: params.get("item") ?? undefined,
+  screen: params.get("screen") ?? undefined,
 });
 
-/** Every link inside the editor keeps the way back. */
-export const pathFrom = ({ projectId, canvas, item }: Visit, params: Record<string, string> = {}) =>
-  editorPath(projectId, { ...params, ...(canvas ? { canvas, ...(item ? { item } : {}) } : {}) });
+/** Another page is another screen on the canvas. A part belongs to the screen they came from. */
+export const visitTo = (visit: Visit, route?: string): Visit =>
+  route ? { projectId: visit.projectId, canvas: visit.canvas, screen: route } : visit;
 
-export const canvasPath = ({ canvas, item }: Visit) =>
-  "/canvas?" + new URLSearchParams({ project: canvas!, ...(item ? { item } : {}) });
+const place = ({ item, screen }: Visit) => ({ ...(item ? { item } : {}), ...(screen ? { screen } : {}) });
+
+/** Every link inside the editor keeps the way back. */
+export const pathFrom = (visit: Visit, params: Record<string, string> = {}) =>
+  editorPath(visit.projectId, { ...params, ...(visit.canvas ? { canvas: visit.canvas, ...place(visit) } : {}) });
+
+export const canvasPath = (visit: Visit) =>
+  "/canvas?" + new URLSearchParams({ project: visit.canvas!, ...place(visit) });
 
 const pressed = "studio:edit";
 

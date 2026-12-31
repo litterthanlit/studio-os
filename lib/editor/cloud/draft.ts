@@ -12,6 +12,14 @@ const fields = ({ variants, active, captures, groups, suggested }: EditorDoc) =>
 });
 const unavailable = "This tab can’t back up edits. Keep it open until Studio saves them.";
 
+function pendingEdit(base: EditorDoc, current: EditorDoc, revision?: number, sent?: EditorDoc, saveId?: string): Pending {
+  const before = fields(base), now = fields(current);
+  return {
+    commit: base.source.commit, revision, steps: diff(before, now), before: diff(now, before),
+    ...(sent && { sending: diff(before, fields(sent)), after: diff(fields(sent), now), saveId }),
+  };
+}
+
 /** Reserve an independent journal until the tab closes. A new tab may
  * recover an abandoned journal, but must never read a live tab's edits.
  * Keep the session copy for browsers without Web Locks or durable storage. */
@@ -147,14 +155,18 @@ export function ownerDraft(
         return doc;
       }
     },
+    reconcile(server, current, { base, revision, sent, saveId, hand }) {
+      const entry = pendingEdit(base, current, revision, sent, saveId);
+      const next = replay(server, server, entry, hand);
+      if (!next) previous.push({ ...entry, unmatched: true });
+      else if (next.rejected) previous.push(next.rejected);
+      if (blocked) failedBackup();
+      return next?.doc ?? server;
+    },
     save(base, current, revision, sent, saveId) {
       if (blocked) return;
-      const steps = diff(fields(base), fields(current));
-      const after = sent && diff(fields(sent), fields(current));
-      const saved = steps.length || after?.length ? [...previous, {
-        commit: base.source.commit, revision, steps, before: diff(fields(current), fields(base)),
-        ...(sent && { sending: diff(fields(base), fields(sent)), after, saveId }),
-      }] : previous;
+      const entry = pendingEdit(base, current, revision, sent, saveId);
+      const saved = entry.steps.length || entry.after?.length ? [...previous, entry] : previous;
       const next = saved.length ? JSON.stringify(saved) : null;
       if (!failed && next === last && !journal?.others.length) return;
       try {
@@ -193,27 +205,31 @@ function replay(doc: EditorDoc, server: EditorDoc, entry: Pending, history: Hand
   if (!Array.isArray(entry.steps) || ![...entry.steps, ...(entry.before ?? []), ...(entry.sending ?? []), ...(entry.after ?? [])].every(step =>
     Array.isArray(step.path) && step.path.every(s => typeof s === "string") &&
     ["variants", "active", "captures", "groups", "suggested"].includes(step.path[0]))) throw new Error();
-  // An Undo can race a save. Only use the second delta when that exact
-  // save landed, otherwise replay against the original base.
   const current = fields(doc);
-  // Patching a deleted list item is a no-op, not an acknowledgement.
-  const landed = entry.sending && entry.after && hasEditTargets(server, entry.sending) &&
-    same(patch(fields(server), entry.sending), fields(server));
-  const steps = landed ? entry.after! : entry.steps;
+  const sent = entry.sending ?? [];
+  const attempted = patch(fields(server), sent);
+  if (sent.length && !hasEditTargets({ ...server, ...attempted }, sent)) return;
+  // A single save can have landed on some fields while another tab
+  // replaced others. Undo only the fields still carrying the sent values.
+  const missing = diff(fields(server), attempted);
+  const landed = sent.filter(step => !missing.some(other => touches(other.path, step.path)));
+  const undo = (entry.after ?? []).filter(step => !entry.steps.some(other => touches(other.path, step.path)));
+  const steps = [...entry.steps, ...undo.filter(step => landed.some(other => touches(other.path, step.path)))];
   // Compare just the pending fields to their old hand values. A lost
   // acknowledgement (already equal) and unrelated edits are safe.
   const expected = entry.before ? patch(current, entry.before) : current;
-  const changed = diff(current, landed ? patch(expected, entry.sending!) : expected);
+  const changed = diff(current, patch(expected, landed));
   // A second tab can restore a field to exactly the original value. The
   // values alone then hide its Undo. Only this journal's acknowledged
   // write can be undone locally without reviewing a newer hand edit first.
   const newer = history.filter(hand => hand.revision > (entry.revision ?? 1) &&
-    !(landed && entry.saveId && hand.saveId === entry.saveId));
-  const conflicts = diff(current, patch(current, steps)).filter(step =>
+    !(entry.saveId && hand.saveId === entry.saveId));
+  const requested = [...entry.steps, ...undo];
+  const conflicts = diff(current, patch(current, requested)).filter(step =>
     changed.some(other => touches(step.path, other.path)) || newer.some(hand => touches(step.path, hand.path)));
   // Keep version creation, selection, groups and ordering atomic. Independent
   // element values from the same journal can still be recovered one by one.
-  if (conflicts.length && steps.some(({ path }) => path[2] !== "edits" || !["style", "text"].includes(path[4]))) return;
+  if (conflicts.length && requested.some(({ path }) => path[2] !== "edits" || !["style", "text"].includes(path[4]))) return;
   const blocked = (step: Step) => conflicts.some(other => touches(step.path, other.path));
   const allowed = (step: Step) => !blocked(step);
   const safe = steps.filter(allowed);
@@ -224,7 +240,7 @@ function replay(doc: EditorDoc, server: EditorDoc, entry: Pending, history: Hand
       same(edits.groups ?? {}, checked.groups ?? {}) && same(edits.suggested ?? {}, checked.suggested ?? {}))
     return {
       doc: diff(current, fields(checked)).length ? { ...checked, source: doc.source, parts: doc.parts } : doc,
-      waiting: landed ? undefined : entry.sending?.filter(allowed),
+      waiting: sent.filter(step => allowed(step) && !landed.includes(step) && !newer.some(hand => touches(step.path, hand.path))),
       rejected: conflicts.length ? { ...entry, unmatched: true, steps: entry.steps.filter(blocked),
         before: entry.before?.filter(blocked), sending: entry.sending?.filter(blocked), after: entry.after?.filter(blocked) } : undefined,
     };

@@ -6,7 +6,7 @@ import { HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED, type EditorHost, type Edi
  * always changes first. Saving, retrying and picking up the agent's edits
  * happen here, one request at a time.
  */
-export type SyncReply = { revision: number; sourceRevision?: number; doc?: Json; note?: string; hand?: string[][] };
+export type SyncReply = { revision: number; sourceRevision?: number; doc?: Json; note?: string; hand?: string[][]; confirmed?: string[][] };
 export type ChatLink = {
   sync(args: { revision: number; steps?: Step[]; saveId?: string; selection?: EditorSelection | null; fence?: string[][] }): Promise<SyncReply>;
   /** What the agent should know the next time the person writes. */
@@ -29,6 +29,8 @@ export type ChatDraft<Doc> = {
   restore(doc: Doc, sourceRevision?: number, pending?: (sent: Doc, saveId?: string) => void,
     current?: { revision: number; hand?: HandHistory }): Doc;
   save(base: Doc, current: Doc, revision?: number, sent?: Doc, saveId?: string): void;
+  /** Resolve a lost save exactly as on reload, including partial acknowledgments. */
+  reconcile?(server: Doc, current: Doc, pending: { base: Doc; revision: number; sent: Doc; saveId?: string; hand: HandHistory }): Doc;
 };
 export type ChatHost<Doc> = EditorHost<Doc> & {
   /** What is on screen. Cards outside the editor use it. */
@@ -158,7 +160,7 @@ export function chatHost<Doc>(
     selectionSent = true;
     let reply: SyncReply;
     try {
-      reply = await link.sync({ revision, ...(change.length ? { steps: change, ...(saveId && { saveId }) } : {}), ...(fence.length && { fence }), ...pick });
+      reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...(saveId && { saveId }), ...(fence.length && { fence }), ...pick });
     } catch (error) {
       if (closed || from !== starts) return;
       if (error instanceof Error && [SOURCE_CHANGED, HAND_CHANGED, TARGET_CHANGED].includes(error.message)) {
@@ -184,6 +186,12 @@ export function chatHost<Doc>(
       setStatus("conflict");
       return;
     }
+    const confirmed = reply.confirmed && new Set(reply.confirmed.map(path => JSON.stringify(path)));
+    const recovery = checking && base && unconfirmed && reply.doc && reply.hand?.length ? {
+      base, revision, sent: unconfirmed, saveId,
+      hand: reply.hand.map(path => ({ path, revision: reply.revision,
+        saveId: confirmed?.has(JSON.stringify(path)) ? saveId : undefined })),
+    } : undefined;
     if (reply.doc && (change.length || checking)) {
       // patch() skips a missing list item. An unchanged document alone is
       // not proof that the previous write landed on the intended version.
@@ -194,11 +202,18 @@ export function chatHost<Doc>(
         setStatus("conflict");
         return;
       }
+      if (recovery && !draft?.reconcile && recovery.hand.some(hand =>
+        (!saveId || hand.saveId !== saveId) && delayed.some(step => touches(hand.path, step.path)))) {
+        conflict = HAND_CHANGED;
+        backup();
+        setStatus("conflict");
+        return;
+      }
       if (checking && same(reply.doc, applied)) sent = unconfirmed;
     }
-    unconfirmed = undefined;
-    saveId = undefined;
-    if (reply.doc === undefined || (sent && same(reply.doc, sent))) {
+    const reconcile = recovery && draft?.reconcile;
+    if (!reconcile) { unconfirmed = undefined; saveId = undefined; }
+    if (reply.doc === undefined || (!reconcile && sent && same(reply.doc, sent))) {
       revision = reply.revision;
       base = sent;
       if (change.length || checking) backup();
@@ -235,7 +250,7 @@ export function chatHost<Doc>(
         // A poll can start just before a drag and return after it. Don't
         // advance our revision past another tab's conflicting hand edit:
         // doing so would turn a stale write into an apparently current one.
-        if (hand.length && reply.hand?.length && diff(screen, theirs as Json).some(({ path }) =>
+        if (!reconcile && hand.length && reply.hand?.length && diff(screen, theirs as Json).some(({ path }) =>
           hand.some(local => touches(local, path)) && reply.hand!.some(other => touches(other, path)) &&
           remote.some(change => touches(change.path, path)))) {
           held = undefined;
@@ -247,11 +262,12 @@ export function chatHost<Doc>(
         }
         const incoming = remote.filter((step) =>
           !reach(sent as Json, step).map(kind.property).some((path) => hand.some((mine) => touches(mine, path))));
-        const next = patch(screen, incoming) as Doc;
+        const next = reconcile && recovery ? reconcile(theirs, screen as Doc, recovery) : patch(screen, incoming) as Doc;
         revision = reply.revision;
         base = theirs;
         mine = kind.fill(next, now);
         held = undefined;
+        if (reconcile) { unconfirmed = undefined; saveId = undefined; backup(); }
         seen = new Set(kind.changes(theirs).filter((line) => !crossed.has(line)));
         setStatus(steps().length ? "saving" : "saved");
         tell();

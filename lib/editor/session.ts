@@ -184,7 +184,7 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     }
   }
   const steps = input.steps ?? [];
-  const { record, changed, hand } = await save(store, input.designId, (current) => {
+  const { record, changed, hand, confirmed } = await save(store, input.designId, (current) => {
     // Check inside each compare-and-swap attempt. A rebuild can win the race
     // after our first read and reuse the exact same part IDs.
     if ((steps.length || input.fence?.length) && current.kind === "component" &&
@@ -213,16 +213,21 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     const fence = current.kind === "component" ? (input.fence ?? [])
       .filter(path => !newer.some(old => old.length <= path.length && touches(old, path)))
       .map(path => ({ path })) : [];
+    // Tell the sender which individual fields still have its receipt.
+    // Never return another tab’s ID, or treat a history cutoff as proof.
+    const confirmed = input.fence?.length && input.saveId ? newer.filter(path =>
+      path.length && current.handSaves?.[current.hand[JSON.stringify(path)]] === input.saveId) : [];
     const hand = mark(current.hand, [...steps, ...fence], current.revision + 1, true);
     // A receipt distinguishes "my write landed" from a later hand edit
     // with an identical value. It never authorizes or bypasses a write.
     const handSaves = current.handSaves || input.saveId ? Object.fromEntries([...new Set(Object.values(hand))].flatMap(at => {
-      const id = at === current.revision + 1 && steps.length ? input.saveId : current.handSaves?.[at];
+      const id = at === current.revision + 1 ? input.saveId : current.handSaves?.[at];
       return id ? [[at, id]] : [];
     })) : undefined;
     return {
       doc, hand, ...(handSaves && { handSaves }), agent: current.agent, notes: current.notes,
-      extra: { refused: [], kept: [], fenced: !!fence.length, ...(newer.length && { hand: newer }) },
+      extra: { refused: [], kept: [], fenced: !!fence.length, ...(newer.length && { hand: newer }),
+        ...(confirmed.length && { confirmed }) },
     };
   });
   if (input.selection !== undefined && input.revision >= (record.sourceRevision ?? 1) && input.revision <= record.revision)
@@ -230,7 +235,8 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
   // Send the document only when it holds something this panel has not seen.
   const behind = record.revision - (changed ? 1 : 0) > input.revision;
   const news = record.notes.filter((n) => n.revision > input.revision).at(-1);
-  return { ...identity(record), ...(behind ? { doc: record.doc } : {}), ...(hand && { hand }), ...(news ? { note: news.note } : {}) };
+  return { ...identity(record), ...(behind ? { doc: record.doc } : {}), ...(hand && { hand }),
+    ...(confirmed && { confirmed }), ...(news ? { note: news.note } : {}) };
 }
 
 /* Real components */
@@ -420,7 +426,7 @@ function mark(paths: Record<string, number>, steps: readonly { path: string[] }[
   return result;
 }
 
-type Extra = { refused: { op: unknown; why: string }[]; kept: string[]; hand?: string[][]; fenced?: boolean };
+type Extra = { refused: { op: unknown; why: string }[]; kept: string[]; hand?: string[][]; confirmed?: string[][]; fenced?: boolean };
 
 async function save(
   store: DesignStore, id: string,

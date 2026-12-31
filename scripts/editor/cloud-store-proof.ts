@@ -32,9 +32,12 @@ async function recoveryAfterUndo() {
     removeItem: (key: string) => storage.delete(key),
   } });
   try {
-    for (const scenario of ["Undo in B", "independent edits", "same save", "not sent", "Undo in A", "same value in B", "back to 41 in B"]) {
+    const unsafe: string[] = [];
+    for (const scenario of ["Undo in B", "independent edits", "same save", "not sent", "Undo in A", "same value in B", "back to 41 in B",
+      "live same value", "partial live", "partial reload"]) {
       storage.clear();
-      const { designId } = await store.create({ doc, html: "<h1>Title</h1>" }, pin);
+      const base = scenario === "live same value" ? styled({ fontSize: 52 }) : doc;
+      const { designId } = await store.create({ doc: base, html: "<h1>Title</h1>" }, pin);
       let lost = true, writes = 0;
       const warnings: (DraftWarning | undefined)[] = [];
       const open = async () => {
@@ -48,7 +51,7 @@ async function recoveryAfterUndo() {
               if (args.steps?.length) writes++;
               if (lost && args.steps?.length) {
                 lost = false;
-                if (!["not sent", "same value in B"].includes(scenario)) await designSession(store, input);
+                if (!["not sent", "same value in B", "live same value"].includes(scenario)) await designSession(store, input);
                 throw new Error("Lost reply");
               }
               return designSession(store, input) as Promise<SyncReply>;
@@ -66,6 +69,25 @@ async function recoveryAfterUndo() {
       };
       let host = await open();
       try {
+        if (scenario === "live same value" || scenario.startsWith("partial")) {
+          const mixed = scenario.startsWith("partial");
+          host.commit(styled(mixed ? { fontSize: 41, gap: 8 } : { fontSize: 43 }));
+          await host.retry();
+          host.commit(base); // A undoes all while its original write is still uncertain.
+          await inB(styled(mixed ? { fontSize: 41, gap: 20 } : { fontSize: 43 }));
+          if (scenario === "partial reload") { host.close(); host = await open(); }
+          await host.retry();
+          await host.settle(host.current()!);
+          const after = (await store.read(designId))!;
+          const wanted = styled(mixed ? { gap: 20 } : { fontSize: 43 });
+          const why = warnings.at(-1)?.pending ?? "";
+          if (diff(after.doc, wanted as unknown as Json).length) unsafe.push(scenario + " changed the wrong value: " + JSON.stringify(component.parse(after.doc).variants[0].edits));
+          if (diff(host.current()! as unknown as Json, wanted as unknown as Json).length) unsafe.push(scenario + " showed the wrong value");
+          if (writes !== (mixed ? 2 : 1)) unsafe.push(scenario + " sent " + writes + " writes");
+          if (!(mixed ? /gap[\s\S]*8/.test(why) && !why.includes("fontSize") : /fontSize[\s\S]*43/.test(why)))
+            unsafe.push(scenario + " did not retain only the disputed value for review");
+          continue;
+        }
         host.commit(changed);
         await host.retry();
         if (scenario === "Undo in B") {
@@ -109,7 +131,8 @@ async function recoveryAfterUndo() {
         assert(!("handHistory" in await agent.page(designId)), "Keep recovery history in the owner’s page only");
       } finally { host.close(); }
     }
-    console.log("PASS a lost reply cannot reverse another tab’s Undo, including equal values and independent edits");
+    assert.deepEqual(unsafe, []);
+    console.log("PASS a lost reply cannot reverse another tab’s Undo, including equal values and partial receipts live and after reload");
   } finally {
     if (original) Object.defineProperty(globalThis, "sessionStorage", original);
     else Reflect.deleteProperty(globalThis, "sessionStorage");

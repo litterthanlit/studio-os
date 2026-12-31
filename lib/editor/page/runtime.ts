@@ -576,16 +576,32 @@ export function start(hosted = false, fontFallback = false) {
   // scrolling boxes can scroll here, and those keep their own.
   document.documentElement.style.touchAction = "none";
   let finger: Touch | null = null;
+  let moved = false;
   addEventListener("touchstart", (e) => {
     finger = e.touches.length === 1 ? e.touches[0] : null;
     held = -Infinity;
+    moved = false;
   }, { passive: true });
   addEventListener("touchmove", (e) => {
     const now = e.touches[0];
     // The frame moves along under the finger, so only its place on the screen counts.
-    if (finger && e.touches.length === 1) pan(e, now.screenX - finger.screenX, now.screenY - finger.screenY);
+    if (finger && e.touches.length === 1 && finger.identifier === now.identifier) {
+      moved = true;
+      pan(e, now.screenX - finger.screenX, now.screenY - finger.screenY);
+    }
     finger = e.touches.length === 1 ? now : null;
   }, { passive: true });
+
+  // A scaled frame can receive its final screen coordinates only on lift.
+  // Never finish a tap, pinch or an app-owned scroll as a canvas swipe.
+  addEventListener("touchend", (e) => {
+    const end = e.changedTouches[0];
+    if (finger && moved && held === -Infinity && !e.touches.length && end?.identifier === finger.identifier &&
+        (end.screenX !== finger.screenX || end.screenY !== finger.screenY))
+      pan(e, end.screenX - finger.screenX, end.screenY - finger.screenY);
+    finger = null;
+  }, { passive: true });
+  addEventListener("touchcancel", () => { finger = null; }, { passive: true });
 
   document.head.append(sheet, forced);
   const problem = (message: string) => {

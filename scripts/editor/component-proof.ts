@@ -15,10 +15,10 @@ import { applyOps, carry, parseDoc, type EditorDoc } from "../../lib/editor/docu
 import { accept, group, layersOf, leaveOut, rename, tidied, ungroup, type Layer } from "../../lib/editor/groups";
 import { diff, patch, type Json } from "../../lib/editor/patch";
 import { fileStore } from "../../lib/editor/files";
-import { designSession } from "../../lib/editor/session";
+import { designSession, type DesignSnapshot } from "../../lib/editor/session";
 import { folderWorkshop } from "../../lib/editor/source/folder";
-import { pages } from "../../lib/editor/workshop";
-import { changeFor } from "../../lib/editor/source/write";
+import { pages, type Written } from "../../lib/editor/workshop";
+import { changeFor, type Kept } from "../../lib/editor/source/write";
 import { openParts } from "../../lib/editor/source/open";
 import { launchBrowser, openChat } from "./browser";
 import { launch } from "./local";
@@ -62,27 +62,53 @@ async function connect(app: ReturnType<typeof project>) {
 
 const heading = "src/Team.tsx#Team.h1.1", list = "src/Team.tsx#Team.ul.1";
 
-async function writes() {
+async function writes(test: "undo" | "late" | "switch" | "during") {
   const app = project();
   const store = fileStore(app.folder, app.home);
   const code = { workshop: folderWorkshop({ folder: app.folder, root: "apps/web" }), pages: pages() };
   const projectId = "this-computer", component = { file: "src/Team.tsx", name: "Team" };
   const send = (input: Parameters<typeof designSession>[1]) => designSession(store, input, { code });
-  async function write(text: string) {
-    const opened = await send({ action: "open", projectId, component, fresh: true });
-    assert("designId" in opened);
-    const { designId, revision } = opened;
-    const edited = await send({ action: "edit", projectId, designId, revision, note: text, ops: [{ op: "text", part: heading, text }] });
-    assert("revision" in edited);
-    const result = await send({ action: "keep", projectId, designId, revision: edited.revision, lost: [] });
-    assert("kept" in result && result.kept.ok);
-    const change = result.kept.id;
+  async function approve(text: string) {
+    const { designId, revision } = await send({ action: "open", projectId, component, fresh: true }) as DesignSnapshot;
+    const edited = await send({ action: "edit", projectId, designId, revision, note: text, ops: [{ op: "text", part: heading, text }] }) as { revision: number };
+    const { kept } = await send({ action: "keep", projectId, designId, revision: edited.revision, lost: [] }) as { kept: Kept };
+    assert(kept.ok);
+    const change = kept.id;
     const approved = await send({ action: "approve", projectId, designId, change, reason: "" });
     assert("ok" in approved && approved.ok);
-    const wrote = await send({ action: "write", projectId, designId, change });
-    assert("ok" in wrote && wrote.ok);
-    return { designId, receipt: "receipt" in wrote ? wrote.receipt : undefined };
+    return { designId, revision: edited.revision, change };
   }
+  if (test !== "undo") {
+    const current = app.read();
+    const { designId, revision, change } = await approve("ONE");
+    const edit = () => send({ action: "edit", projectId, designId, revision, note: "Another idea",
+      ops: test === "switch" ? [{ op: "variant", id: "b", name: "Other" }] : [{ op: "style", part: heading, set: { fontSize: 35 } }] });
+    if (test === "during") {
+      const write = code.workshop.write;
+      code.workshop.write = async (...args) => { const result = await write(...args); await edit(); return result; };
+    } else await edit();
+    const result = await send({ action: "write", projectId, designId, change }) as Written;
+    const doc = (await store.read(designId))!.doc as unknown as EditorDoc;
+    if (test === "during") {
+      assert(result.ok);
+      assert.match(app.read(), />ONE<\/h1>/);
+      assert.deepEqual(doc.variants[0].edits[heading], { style: { fontSize: 35 } }, "Clear only the text actually written");
+    } else {
+      assert(!result.ok, "A " + test + " edit after approval must stop the write");
+      assert.equal(app.read(), current);
+      assert.equal(doc.active, test === "late" ? "a" : "b");
+      assert.equal(doc.variants[0].edits[heading].text, "ONE");
+      if (test === "late") assert.equal(doc.variants[0].edits[heading].style.fontSize, 35);
+    }
+    console.log("PASS · approval and concurrent edits ·", test);
+    return;
+  }
+  const write = async (text: string) => {
+    const { designId, change } = await approve(text);
+    const wrote = await send({ action: "write", projectId, designId, change }) as Written;
+    assert(wrote.ok);
+    return { designId, receipt: wrote.receipt };
+  };
   const undo = (args: Awaited<ReturnType<typeof write>>) => send({ action: "undo", projectId, ...args });
   const a = await write("ONE"), one = app.read();
   const b = await write("TWO"), two = app.read();
@@ -194,7 +220,19 @@ async function round(browser: Browser) {
     await view.getByRole("button", { name: "Approve", exact: true }).click();
     await heard(/approved the change they kept\. It isn’t in their code yet/);
     assert.equal(app.read(), before, "approving writes nothing");
-    await view.getByRole("button", { name: "Write to my files" }).click();
+    // An identical-looking version is a separate choice. The old approval
+    // must disappear as soon as the agent switches the open design to it.
+    const write = view.getByRole("button", { name: "Write to my files" });
+    await write.waitFor();
+    await studio.agent("edit_open_design", {
+      designId, revision: (await studio.agent("read_open_design")).revision, note: "Another version",
+      ops: [{ op: "variant", id: "another", name: "Alternative" }],
+    });
+    await write.waitFor({ state: "detached" });
+    assert.equal(app.read(), before);
+    await view.getByRole("button", { name: "Keep", exact: true }).click();
+    await view.getByRole("button", { name: "Approve", exact: true }).click({ timeout: 60_000 });
+    await write.click();
     await heard(/wrote their approved change to the code/);
     const after = app.read();
     assert.match(after, /text-\[28px\]/);
@@ -446,8 +484,10 @@ async function grouping(browser: Browser) {
 async function main() {
   let browser: Browser | undefined;
   try {
-    await writes();
-    if (process.argv[2] === "writes") return;
+    for (const test of ["undo", "late", "switch", "during"] as const) {
+      if (!process.argv[2] || process.argv[2] === "writes" || process.argv[2] === test) await writes(test);
+    }
+    if (process.argv[2]) return;
     await rules();
     browser = await launchBrowser();
     await grouping(browser);

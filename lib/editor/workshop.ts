@@ -7,7 +7,8 @@ export type Wanted = Drawn & { file: string; name?: string };
 export type Built = { doc: EditorDoc; html: string };
 export type Found = { file: string; names: string[] };
 export type Done = { ok: true; note: string } | { ok: false; why: string };
-export type Written = { ok: true; note: string; receipt: string } | { ok: false; why: string };
+export type Review = { designId: string; revision: number };
+export type Written = { ok: true; note: string; receipt: string; unresolved: Lost[]; saved?: boolean } | { ok: false; why: string };
 
 /**
  * Where a component's code is and can be built. The editor's rules never read
@@ -22,11 +23,11 @@ export interface Workshop {
   /** The code this document's parts are written in, as it is now. */
   code(doc: EditorDoc): Promise<Record<string, string>>;
   /** Works out the exact change and builds a copy with it. Nothing in the project changes. */
-  keep(doc: EditorDoc, lost: Lost[]): Promise<Kept>;
+  keep(doc: EditorDoc, lost: Lost[], review: Review): Promise<Kept>;
   /** The owner's yes to exactly the change with this id. */
-  approve(change: string, reason: string): Promise<Done>;
+  approve(change: string, reason: string, review: Review): Promise<Done>;
   /** Makes an approved change in the code. */
-  write(change: string, designId: string): Promise<Written>;
+  write(change: string, review: Review): Promise<Written>;
   /** Everywhere else these parts show, read from the code. Runs nothing. */
   reach?(parts: PartId[], here: Entry): Promise<Reach>;
   /** Builds other places from the code as it is, or as a kept change would make it. One that fails says why by itself. */

@@ -5,7 +5,7 @@ import { join, relative } from "node:path";
 import { ownFile } from "@/packages/instrument/src/app";
 import { writeAll } from "@/packages/instrument/src/keep";
 import type { EditorDoc } from "../document";
-import type { Built, Found, Wanted, Workshop } from "../workshop";
+import type { Built, Found, Review, Wanted, Workshop } from "../workshop";
 import type { Drawing } from "../reach";
 import { componentsIn, openComponent } from "./open";
 import { placesIn, readable, type Sources } from "./places";
@@ -26,8 +26,11 @@ const SKIP = new Set(["node_modules", "dist", "build", "out", "coverage", "publi
 
 export function folderWorkshop({ folder: at, root = "", repo = null, commit = () => null }: AppFolder): Workshop {
   const folder = realpathSync(at);
-  const kept = new Map<string, { change: Change; files: Files }>();
-  const approved = new Set<string>();
+  const kept = new Map<string, { change: Change; files: Files; review: Review; approved: boolean }>();
+  const reviewed = (id: string, { designId, revision }: Review) => {
+    const it = kept.get(id);
+    return it && it.review.designId === designId && it.review.revision === revision ? it : undefined;
+  };
   /** What the last write changed, to put it back in one step. */
   let written: { designId: string; receipt: string; files: Parameters<typeof writeAll>[1] } | undefined;
   const open = (wanted: Wanted): Promise<Built> => openComponent({ ...wanted, folder, root, repo, commit: commit() });
@@ -68,24 +71,27 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
     },
     open,
     code: async (doc) => Object.fromEntries(read(doc).map((file) => [file, readFileSync(join(folder, file), "utf8")])),
-    async keep(doc, lost) {
+    async keep(doc, lost, review) {
       const files: Files = Object.fromEntries(read(doc).map((file) => [pathIn(root, file), readFileSync(join(folder, file))]));
       const change = changeFor(doc, files, lost, places());
       if (!change.ok || !change.edits.length) return change;
       const { entry, drawn } = doc.source;
       const { html } = await openChanged({ ...entry, ...drawn, folder, root, repo, commit: doc.source.commit }, files, change);
-      kept.set(change.id, { change, files });
+      // Two versions can have the same diff. Each review needs its own approval.
+      const id = crypto.randomUUID();
+      kept.set(id, { change, files, review, approved: false });
       for (const old of [...kept.keys()].slice(0, -20)) kept.delete(old);
-      return { ...change, html };
+      return { ...change, id, html };
     },
-    async approve(id) {
-      if (!kept.has(id)) return { ok: false, why: "Keep this version again first." };
-      approved.add(id);
+    async approve(id, _reason, review) {
+      const it = reviewed(id, review);
+      if (!it) return { ok: false, why: "Keep this version again first." };
+      it.approved = true;
       return { ok: true, note: "Approved" };
     },
-    async write(id, designId) {
-      const it = approved.has(id) ? kept.get(id) : undefined;
-      if (!it) return { ok: false, why: "Approve this change first." };
+    async write(id, review) {
+      const it = reviewed(id, review);
+      if (!it?.approved) return { ok: false, why: "Keep and approve the current version first." };
       const after = changedFiles(it.files, it.change, root);
       const files = [...after].map(([path, text]) => {
         const file = relative(root || ".", path);
@@ -93,10 +99,11 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
       });
       const why = writeAll(folder, files);
       if (why) return { ok: false, why };
-      approved.delete(id);
+      it.approved = false;
       const receipt = crypto.randomUUID();
-      written = { designId, receipt, files };
-      return { ok: true, receipt, note: `Written to ${[...after.keys()].join(", ")}` };
+      written = { designId: review.designId, receipt, files };
+      const unresolved = it.change.unresolved.map(({ part, field }) => ({ part, property: field }));
+      return { ok: true, receipt, unresolved, note: `Written to ${[...after.keys()].join(", ")}` };
     },
     reach: async (parts, here) => places().reachOf(parts, here),
     async draw(entries, id) {

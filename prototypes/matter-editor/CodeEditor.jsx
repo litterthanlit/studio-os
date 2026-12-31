@@ -41,6 +41,7 @@ import { before as was, checkChange, unresolvedFrom } from "../../lib/editor/che
 import { unreadable } from "../../lib/editor/contrast";
 import {
   activeOf,
+  afterWrite,
   applyOps,
   linesOf,
   same,
@@ -326,7 +327,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     // Every screen of a Next app is called page. Its folder is what people call it.
     : (/([^/]+)\/page\.\w+$/.exec(doc.source.entry.file)?.[1].replace(/^./, (c) => c.toUpperCase()) ?? doc.source.entry.file.split("/").pop().replace(/\.\w+$/, ""));
   const shown = React.useMemo(() => (orig ? NONE : shownIn(doc)), [doc, orig]);
-  const hasdraft = !!kept && same(kept.edits, variant.edits);
+  const hasdraft = !!kept && kept.doc === current.current;
   const count = Object.keys(variant.edits).length;
   const part = spot && doc.parts[spot.part];
   const mine = spot ? variant.edits[spot.part] : undefined;
@@ -358,6 +359,11 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     future.current = [];
   };
   const put = (next, how) => {
+    if (kept && next !== kept.doc) {
+      setKept(null);
+      approve(false);
+      show((open) => open === "review" ? "" : open);
+    }
     if (how === "drag") {
       if (!first.current) {
         first.current = current.current;
@@ -764,7 +770,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
         ...result.unresolved,
         ...(checked ? unresolvedFrom(mineNow, checked.lost) : []),
       ];
-      setKept({ edits, change: result, checked, unresolved });
+      setKept({ doc: mineNow, edits, change: result, checked, unresolved });
       setRows(null);
       if (host.reach && host.draw && result.html && result.edits.length) lookAround(mineNow, result, unresolved);
       approve(false);
@@ -855,9 +861,10 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     note("Opened on newer code");
   };
   const sayYes = async () => {
+    if (kept.doc !== current.current) return;
     try {
       await host.approve(kept.change.id, why);
-      approve(true);
+      if (kept.doc === current.current) approve(true);
     } catch (error) {
       note(error.message);
     }
@@ -872,20 +879,18 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     }
   };
   const goOn = async () => {
+    if (!approved || kept.doc !== current.current) return;
     setBusy(host.next.label);
     try {
-      const it = await host.next.run(kept.change.id);
+      const it = await host.next.run(kept.change.id, kept.checked?.lost);
       if (!it.ok) {
         setTrouble(it.why);
         return open("moved");
       }
-      // The code says it now. What it couldn't say stays an edit.
-      const left = new Set(kept.unresolved.map((u) => u.part));
-      const edits = Object.fromEntries(
-        Object.entries(kept.edits).filter(([id]) => left.has(id)),
-      );
       const was = rows;
-      const fresh = await again(withActive(current.current, edits));
+      // The chat server already reconciled its copy. A browser-only draft lives here.
+      const fresh = await again(it.saved ? undefined : afterWrite(current.current, kept.doc,
+        kept.unresolved.map(({ part, field }) => ({ part, property: field }))));
       if (fresh?.note || !fresh || !host.undo) note(fresh?.note ?? it.note);
       if (fresh && host.undo) await lookAgain(was, "after", { note: it.note, html: fresh.html, receipt: it.receipt });
     } catch (error) {
@@ -1737,7 +1742,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
               >
                 <B onClick={() => show("")}>Keep editing</B>
                 {approved && host.next ? (
-                  <B className="ink" i={FileCode2} disabled={!!busy} onClick={goOn}>
+                  <B className="ink" i={FileCode2} disabled={!hasdraft || !!busy} onClick={goOn}>
                     {host.next.label}
                   </B>
                 ) : approved || !host.approve ? (

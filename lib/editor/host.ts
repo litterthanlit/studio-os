@@ -3,6 +3,7 @@
  * It never sees a network, a chat app or a database, so the same editor runs
  * from a file, in Studio and inside a conversation.
  */
+import type { Lost } from "./source/change";
 import type { Written } from "./workshop";
 
 export type EditorSelection = { id: string; label: string };
@@ -45,7 +46,7 @@ export interface EditorHost<Doc, Kept = void> {
   /** The owner's yes to exactly the change with this id. Nothing is written or published by it. */
   approve?(id: string, reason: string): Promise<void>;
   /** What this host can do with an approved change, such as writing it to the files on this computer. */
-  next?: { label: string; run(id: string): Promise<Written> };
+  next?: { label: string; run(id: string, lost?: Lost[]): Promise<Written> };
   /** Where the work is saved, in words for the person. */
   saved(): string;
 }

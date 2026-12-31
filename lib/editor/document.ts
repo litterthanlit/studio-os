@@ -1,6 +1,8 @@
 // The editor's document: which code is open, and what a hand or an agent changed on top of it.
 // It never holds source text. No DOM and no Node, so the editor, a chat host and a server run the same rules.
 import { organized, suggest, type Organized } from "./groups";
+import { longhands } from "./properties";
+import type { Lost } from "./source/change";
 import { cssOf, stateCss, whyNot, type Style } from "./style";
 
 /** The JSX element that draws a part: file, component, tag and which one of those. Every copy it draws has this id. */
@@ -97,6 +99,32 @@ export function setEdit(edits: Edits, part: PartId, { style = {}, text }: { styl
   const rest = { ...edits };
   delete rest[part];
   return Object.keys(next.style).length || next.text !== undefined ? { ...rest, [part]: next } : rest;
+}
+
+/** Only remove values written from this version, even if a different one is active when the write finishes. */
+export function afterWrite(doc: EditorDoc, reviewed: EditorDoc, unresolved: Lost[]): EditorDoc {
+  if (!same(doc.source, reviewed.source)) return doc;
+  const from = activeOf(reviewed);
+  return { ...doc, variants: doc.variants.map((variant) => {
+    if (variant.id !== from.id) return variant;
+    let edits = variant.edits;
+    for (const [part, was] of Object.entries(from.edits)) {
+      const now = edits[part];
+      if (!now) continue;
+      const left = new Set(unresolved.filter((u) => u.part === part).flatMap((u) => longhands(u.property)));
+      if (left.has("everything")) continue;
+      const style: Record<string, null> = {};
+      for (const [field, value] of Object.entries(was.style)) {
+        if (!same(value, now.style[field as keyof Style])) continue;
+        const one = { [field]: value };
+        const fields = [...Object.keys(cssOf(one)), ...stateCss(one).flatMap(([state, css]) => Object.keys(css).map((p) => `${p} on ${state}`))];
+        if (fields.length && fields.flatMap(longhands).every((p) => !left.has(p))) style[field] = null;
+      }
+      const clearText = was.text !== undefined && was.text === now.text && !left.has("words");
+      edits = setEdit(edits, part, { style, ...(clearText ? { text: null } : {}) });
+    }
+    return { ...variant, edits };
+  }) };
 }
 
 /** Anyone's edits, checked. What can't be used is refused by itself, and the rest still goes in. */

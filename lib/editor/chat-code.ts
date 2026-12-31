@@ -102,8 +102,8 @@ export function chatCodeHost(
     },
     next: {
       label: "Write to my files",
-      async run(change) {
-        const it = await step("write", { change }) as Written;
+      async run(change, lost = []) {
+        const it = await step("write", { change, lost }) as Written;
         if (it.ok) host.mention(`The person wrote their approved change to the code. ${it.note}.`);
         return it;
       },

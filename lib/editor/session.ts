@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { component, hasEditTargets } from "./component";
-import { carry, type EditorDoc } from "./document";
+import { afterWrite, carry, type EditorDoc } from "./document";
 import { MAX_PART, opSchema, type DocumentKind } from "./kind";
 import { matter } from "./matter";
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
@@ -65,6 +65,7 @@ export const pageRequest = z.object({
   page: z.string().max(64).optional(), at: z.number().int().nonnegative().default(0),
 }).strict();
 
+const lost = z.array(z.object({ part: z.string().max(MAX_PART), property: z.string().max(80) }).strict()).max(400);
 export const designRequest = z.discriminatedUnion("action", [
   z.object({ action: z.literal("open"), projectId: z.string(), designId: designId.optional(), fresh: z.boolean().optional(), component: wanted.optional(), words: z.string().trim().min(1).max(200).optional() }).strict(),
   z.object({ action: z.literal("find"), projectId: z.string(), words: z.string().max(200).default("") }).strict(),
@@ -81,10 +82,10 @@ export const designRequest = z.discriminatedUnion("action", [
   pageRequest,
   z.object({
     action: z.literal("keep"), projectId: z.string(), designId, revision,
-    lost: z.array(z.object({ part: z.string().max(MAX_PART), property: z.string().max(80) }).strict()).max(400).default([]),
+    lost: lost.default([]),
   }).strict(),
   z.object({ action: z.literal("approve"), projectId: z.string(), designId, change: z.string().max(128), reason: z.string().max(2000).default("") }).strict(),
-  z.object({ action: z.literal("write"), projectId: z.string(), designId, change: z.string().max(128) }).strict(),
+  z.object({ action: z.literal("write"), projectId: z.string(), designId, change: z.string().max(128), lost: lost.optional() }).strict(),
   z.object({ action: z.literal("undo"), projectId: z.string(), designId, receipt: z.string().max(128).optional() }).strict(),
   z.object({ action: z.literal("reach"), projectId: z.string(), designId, parts: z.array(z.string().max(MAX_PART)).max(400) }).strict(),
   z.object({
@@ -266,16 +267,25 @@ async function onCode(store: DesignStore, input: Extract<DesignRequest, { action
       ...(left.length ? { note: lostNote(left) } : {}),
     };
   }
+  const review = { designId: record.designId, revision: record.revision };
   if (input.action === "keep") {
     // What is built has to be what the person was looking at when they pressed Keep.
     if (record.revision !== input.revision) return { kept: { ok: false, why: "This just changed. Look at it, then keep it again." } };
-    const kept: Kept = await said(workshop.keep(doc, input.lost));
+    const kept: Kept = await said(workshop.keep(doc, input.lost, review));
     if (!kept.ok || !kept.html) return { kept };
     const { html, ...change } = kept;
     return { kept: change, ...pages.piece(await pages.put(html)) };
   }
-  if (input.action === "approve") return workshop.approve(input.change, input.reason);
-  return workshop.write(input.change, input.designId);
+  if (input.action === "approve") return workshop.approve(input.change, input.reason, review);
+  const written = await workshop.write(input.change, review);
+  if (!written.ok) return written;
+  // Clear the reviewed values against the latest record. The panel may still
+  // be waiting to hear about a concurrent edit or a newly selected version.
+  await save(store, input.designId, (current) => ({
+    doc: afterWrite(partsOf(current), doc, [...written.unresolved, ...(input.lost ?? [])]) as unknown as Json,
+    hand: current.hand, agent: current.agent, notes: current.notes, extra: { refused: [], kept: [] },
+  }));
+  return { ...written, saved: true };
 }
 
 /** One built place, on its way to a panel. Its page travels in pieces, as any page does. */

@@ -8,7 +8,7 @@ import { nextTailwind } from "./next-tailwind";
 import { nextFonts } from "./next-font";
 import { isPage } from "../cloud/pages";
 import { inspectComponents } from "./props";
-import { written } from "./root";
+import { wrapperOf, type Wrapper } from "./root";
 import { ComponentIssue, serverImport, serverModule, type Issue } from "./issues";
 
 // These modules are bundled into the sealed page. Preserve React props, refs
@@ -123,21 +123,16 @@ function browserDisabled(importer: string, id: string) {
   return false;
 }
 
-type Wrapper = { local: string; props: Record<string, string | number | boolean> };
 /** The app's own client component, and how to import it. */
 type Provider = Pick<Wrapper, "props"> & { file: string; name: string };
 
-/** The components a layout or an entry file puts around its page, outermost first. One that is given a value from code is left out. */
-function wrappersOf(program: Program, at = "Component"): Wrapper[] {
+/** The components a layout puts around its page, outermost first. One that is given a value from code is left out. */
+function wrappersOf(program: Program): Wrapper[] {
   function find(it: Node, around: Wrapper[]): Wrapper[] | undefined {
     const page = it.type === "JSXExpressionContainer" ? it.expression.type === "Identifier" && it.expression.name === "children"
-      : it.type === "JSXOpeningElement" && it.name.type === "JSXIdentifier" && it.name.name === at;
+      : it.type === "JSXOpeningElement" && it.name.type === "JSXIdentifier" && it.name.name === "Component";
     if (page) return around;
-    let within = around;
-    if (it.type === "JSXElement" && it.openingElement.name.type === "JSXIdentifier" && /^[A-Z]/.test(it.openingElement.name.name)) {
-      const { props, all } = written(it.openingElement);
-      if (all && it.openingElement.name.name !== at) within = [...around, { local: it.openingElement.name.name, props }];
-    }
+    const within = it.type === "JSXElement" ? [...around, ...wrapperOf(it.openingElement).filter(at => at.local !== "Component")] : around;
     for (const v of Object.values(it))
       for (const n of Array.isArray(v) ? v : [v]) {
         const found = n && typeof n.type === "string" && find(n, within);
@@ -182,10 +177,10 @@ function inBody(code: string) {
 }
 
 /** What the entry file of a Vite app puts around the app. Their files are read by the build, not here. */
-export function providersIn(folder: string, main: string, tag: string): Provider[] {
+export function providersIn(folder: string, main: string, around: Wrapper[]): Provider[] {
   const program = programOf(readFileSync(join(folder, main), "utf8"));
   const providers: Provider[] = [];
-  for (const { local, props } of wrappersOf(program, tag)) for (const it of program.body) {
+  for (const { local, props } of around) for (const it of program.body) {
     const spec = it.type === "ImportDeclaration" && it.specifiers.find(s => s.local.name === local);
     if (!spec || spec.type === "ImportNamespaceSpecifier" || it.source.value === "react") continue;
     const name = spec.type === "ImportDefaultSpecifier" ? "default" : spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value;

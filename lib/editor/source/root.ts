@@ -16,6 +16,13 @@ export function written({ attributes }: JSXOpeningElement) {
   return { props, all };
 }
 
+/** A component around the page that can be drawn again: everything it is given is written out. */
+export type Wrapper = { local: string; props: Record<string, string | number | boolean> };
+export function wrapperOf(it: JSXOpeningElement): Wrapper[] {
+  const { props, all } = written(it);
+  return all && it.name.type === "JSXIdentifier" && /^[A-Z]/.test(it.name.name) ? [{ local: it.name.name, props }] : [];
+}
+
 type Read = (file: string) => string | undefined;
 
 function bodyOf(file: string, source: string): Statement[] {
@@ -72,7 +79,7 @@ export function rootOf(read: Read) {
     const tag = it.openingElement.name.type === "JSXIdentifier" && it.openingElement.name.name;
     const from = tag && importOf(body, tag);
     const at = from && sourceOf(read, main, from.from, from.name);
-    if (at) return { ...at, main, props: written(it.openingElement).props, tag };
+    if (at) return { ...at, main, props: written(it.openingElement).props };
   };
   const nodes = (it: unknown): Node[] => (Array.isArray(it) ? it : [it]).filter(n => typeof n?.type === "string");
   // What a name in this file stands for, so <Root /> and render(app) lead to what they draw.
@@ -89,16 +96,20 @@ export function rootOf(read: Read) {
   })({ type: "BlockStatement", body } as Node);
   // The innermost one of the app's own is the screen. What holds it is a provider or a frame.
   const seen = new Set<Node>();
-  const visit = (it: Node): ReturnType<typeof found> => {
+  const visit = (it: Node, around: Wrapper[]): (NonNullable<ReturnType<typeof found>> & { around: Wrapper[] }) | undefined => {
     if (seen.has(it)) return;
     seen.add(it);
-    const first = (all: Node[]) => { for (const n of all) { const root = visit(n); if (root) return root; } };
-    if (it.type === "JSXElement") return first(it.children) ?? found(it) ?? first([it.openingElement]);
+    const first = (all: Node[], within = around) => { for (const n of all) { const root = visit(n, within); if (root) return root; } };
+    if (it.type === "JSXElement") {
+      const inner = first(it.children, [...around, ...wrapperOf(it.openingElement)]);
+      const own = inner ? undefined : found(it);
+      return inner ?? (own ? { ...own, around } : first([it.openingElement]));
+    }
     if (it.type === "Identifier" || it.type === "JSXIdentifier") return first(nodes(named.get(it.name)));
     return first(Object.values(it).flatMap(nodes));
   };
   for (const it of mounted) {
-    const root = visit(it);
+    const root = visit(it, []);
     if (root) return root;
   }
 }

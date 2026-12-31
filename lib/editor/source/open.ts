@@ -117,7 +117,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   const page = adapter?.page ?? pageOf(folder);
   const first = adapter ? undefined : rootOf(it => existsSync(join(folder, it)) ? readFileSync(join(folder, it), "utf8") : undefined);
   const app = first?.file === file && first.name === entry ? first : undefined;
-  const around = adapter?.around ?? { layouts: [], providers: app && tried.way !== "nothing" ? providersIn(folder, app.main, app.tag) : [] };
+  const around = adapter?.around ?? { layouts: [], providers: app && tried.way !== "nothing" ? providersIn(folder, app.main, app.around) : [] };
 
   const parts = new Map<string, ReadPart>();
   const files: Record<string, string> = {};

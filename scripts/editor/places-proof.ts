@@ -199,11 +199,16 @@ for (const [path, route] of Object.entries({ "/posts/edit": "/posts/[id]", "/pos
 
 for (const [line, name] of [['import App from "./App"', "default"], ['import { App } from "./App"', "App"], ['import App from "@/App"', "default"], ['import { Main as App, x } from "./App"', "Main"]]) {
   const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.tsx"></script>', "src/main.tsx": `${line};\nrender(<Theme><App /></Theme>);`, "src/App.tsx": "code" };
-  assert.deepEqual(rootOf(file => app[file]), { file: "src/App.tsx", name, main: "src/main.tsx", tag: "App", props: {} });
+  assert.deepEqual(rootOf(file => app[file]), { file: "src/App.tsx", name, main: "src/main.tsx", props: {}, around: [{ local: "Theme", props: {} }] });
 }
 for (const drawn of ['<App theme="dark" />', "<App></App>", "<StrictMode>\n<App {...first} />\n</StrictMode>", "<Shell nav={<Logo />}><App /></Shell>"]) {
   const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.jsx"></script>', "src/main.jsx": `import { StrictMode } from "react";\nimport { Shell } from "./Shell";\nimport App from "./App";\nimport Logo from "./Logo";\nrender(${drawn});`, "src/App.jsx": "code", "src/Shell.jsx": "code", "src/Logo.jsx": "code" };
   assert.equal(rootOf(file => app[file])?.file, "src/App.jsx", drawn);
+}
+// What holds the screen is found on the way to it, not at the first place its name appears.
+{
+  const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.jsx"></script>', "src/main.jsx": 'import App from "./App";\nimport { Theme } from "./Theme";\nconst app = <App />;\nfunction Root() { return <Theme mode="dark">{app}</Theme>; }\ncreateRoot(el).render(<StrictMode><Root /></StrictMode>);', "src/App.jsx": "code", "src/Theme.jsx": "code" };
+  assert.deepEqual(rootOf(file => app[file])?.around, [{ local: "StrictMode", props: {} }, { local: "Theme", props: { mode: "dark" } }]);
 }
 // An index file that passes the screen on is not the screen.
 for (const [passes, name] of [['export { default as App } from "../App";', "default"], ['export * from "./more";\nexport * from "../App";', "App"], ['import Main from "../App";\nexport { Main as App };', "default"], ['export { Main as App } from "./more";', "App"], ["export function App() {}", "App"]]) {

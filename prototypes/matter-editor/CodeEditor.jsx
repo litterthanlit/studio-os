@@ -984,7 +984,11 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       if (!active()) return;
       await checkPlaces({ host, doc, title, change, unresolved, before: html, reach, pages, width: pageWidth, tell });
     } catch (error) {
-      tell([{ ...here, state: "same", words: "" }, { id: "failed", title: "The rest of your app", state: "unchecked", words: error.message }]);
+      // Even if other screens are unreachable, the current screen is
+      // already built. Check it now and keep both versions for Write and Undo.
+      const failed = { id: "failed", title: "The rest of your app", state: "unchecked", words: error.message };
+      await checkPlaces({ host, doc, title, change, unresolved, before: html, width: pageWidth,
+        reach: { parts: Object.keys(activeOf(doc).edits), places: [] }, tell: (rows) => tell([...rows, failed]) });
     }
   };
   const again = async (next, without) => {
@@ -1102,7 +1106,11 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       if (was?.length) {
         const { count, wrong } = await recheck({ host, rows: was, html: now, width: pageWidth, want });
         const like = want === "before" ? "as before" : "like the version you approved";
-        said = wrong.length ? "Look at " + wrong.join(" and ") + ". It isn’t " + like + "." : count === 1 ? "Checked again from your files. It looks " + like + "." : "Checked again from your files. All " + count + " places look " + like + ".";
+        if (!count) said = "Studio couldn’t compare these files. Open the screen again to check the change.";
+        else {
+          said = wrong.length ? "Look at " + wrong.join(" and ") + ". It isn’t " + like + "." : count === 1 ? "Checked again from your files. It looks " + like + "." : "Checked again from your files. All " + count + " places look " + like + ".";
+          if (count < was.length) said += " Some screens were not checked.";
+        }
       }
     } catch (error) {
       said = "Studio couldn’t check it again. " + error.message;

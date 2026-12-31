@@ -216,14 +216,10 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator("main.mobile").waitFor();
     // A slow machine is still moving the page into place.
-    await page.waitForFunction(() => new Promise(done => {
-      const at = () => document.querySelector(".object")!.getBoundingClientRect().top;
-      const before = at();
-      setTimeout(() => done(at() === before && !document.querySelector(".code-starting")), 500);
-    }));
+    const top = async () => (await page.locator(".object").boundingBox())!.y;
+    for (let was = NaN; was !== (was = await top()) || await page.locator(".code-starting").count();) await page.waitForTimeout(500);
     const fingers = await page.context().newCDPSession(page);
     const touch = (type: string, touchPoints: { x: number; y: number }[]) => fingers.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints });
-    const top = async () => (await page.locator(".object").boundingBox())!.y;
     const swipe = async (from: number, to: number) => {
       const before = await top();
       await touch("touchStart", [{ x: 300, y: from }]);
@@ -235,6 +231,9 @@ export async function screensJourney(page: Page, base: string, projectId: string
       // Held still before letting go, so it doesn't glide on.
       await page.waitForTimeout(100);
       await touch("touchEnd", []);
+      await page.waitForTimeout(100);
+      // The app's page is its own process, and a slow machine takes a while to pass a swipe on.
+      for (let i = 0; i < 50 && Math.abs(await top() - before - (to - from)) > 12; i++) await page.waitForTimeout(100);
       await page.waitForTimeout(100);
       return await top() - before;
     };
@@ -254,7 +253,24 @@ export async function screensJourney(page: Page, base: string, projectId: string
     near(await top() - rested, 0);
     assert.equal(await page.getByLabel("Type size value", { exact: true }).count(), 0, "A swipe chooses nothing");
     await modes.getByText("Use the app", { exact: true }).click();
+    await page.locator(".code-hit").waitFor({ state: "detached" });
+    await page.waitForTimeout(300);
     near(await swipe(380, 260), -120);
+    // A row in the app that scrolls sideways keeps that for itself, and lets go at its end.
+    const app = page.locator(".object iframe").contentFrame().locator("body");
+    await app.evaluate(body => body.insertAdjacentHTML("afterbegin", '<div id="row" style="position:fixed;inset:0;z-index:99;overflow-x:auto"><div style="width:calc(100% + 40px);height:9px"></div></div>'));
+    const side = async () => (await page.locator(".object").boundingBox())!.x;
+    const still = await side();
+    await page.mouse.move(300, 300);
+    await page.mouse.wheel(10, 0);
+    await page.mouse.wheel(60, 0);
+    await page.waitForTimeout(400);
+    assert.equal(await side(), still, "The page stays put while a row in it scrolls");
+    assert((await app.locator("#row").evaluate(row => row.scrollLeft)) > 30);
+    await page.mouse.wheel(60, 0);
+    await page.waitForTimeout(400);
+    assert(await side() < still, "Past the end of the row, the page moves");
+    await app.locator("#row").evaluate(row => row.remove());
     await modes.getByText("Edit", { exact: true }).click();
     await page.waitForTimeout(300);
     await shot("page-phone");

@@ -531,11 +531,19 @@ export function start(hosted = false, fontFallback = false) {
   }
 
   /** Moves the page around, unless something in the app takes the scroll for itself. */
+  let held = -Infinity;
   function pan(e: Event, x: number, y: number) {
     if (e.defaultPrevented) return;
+    // A box that took the start of a scroll keeps the rest of it, as in any browser. It may be at its end by now.
+    if (e.timeStamp - held < 200) return void (held = e.timeStamp);
+    const across = Math.abs(x) > Math.abs(y);
     for (let n = e.target instanceof Element ? e.target : null; n && n !== document.body; n = n.parentElement) {
-      const room = n.scrollHeight - n.clientHeight;
-      if (room > 1 && /auto|scroll/.test(getComputedStyle(n).overflowY) && (y < 0 ? n.scrollTop < room - 1 : n.scrollTop > 0)) return;
+      const { overflowX, overflowY, direction } = getComputedStyle(n);
+      if (!/auto|scroll/.test(across ? overflowX : overflowY)) continue;
+      const room = across ? n.scrollWidth - n.clientWidth : n.scrollHeight - n.clientHeight;
+      // Read from right to left, a box starts at 0 and counts down.
+      const at = across ? n.scrollLeft + (direction === "rtl" ? room : 0) : n.scrollTop;
+      if (room > 1 && ((across ? x : y) < 0 ? at < room - 1 : at > 0)) return void (held = e.timeStamp);
     }
     say({ type: "pan", x, y });
   }
@@ -547,7 +555,10 @@ export function start(hosted = false, fontFallback = false) {
   // scrolling boxes can scroll here, and those keep their own.
   document.documentElement.style.touchAction = "none";
   let finger: Touch | null = null;
-  addEventListener("touchstart", (e) => void (finger = e.touches.length === 1 ? e.touches[0] : null), { passive: true });
+  addEventListener("touchstart", (e) => {
+    finger = e.touches.length === 1 ? e.touches[0] : null;
+    held = -Infinity;
+  }, { passive: true });
   addEventListener("touchmove", (e) => {
     const now = e.touches[0];
     // The frame moves along under the finger, so only its place on the screen counts.

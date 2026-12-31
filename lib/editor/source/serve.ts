@@ -22,6 +22,7 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
   // This server and folderWorkshop have the same lifetime. Never save a
   // receipt in browser storage or restore one on a different server.
   let written: { receipt: string; what: string } | undefined;
+  let restored: { receipt: string; note: string } | undefined;
   // Match folderWorkshop's retained approvals by their unique review id.
   // A lost Write response must still retire precisely the edits that landed.
   const reviews = new Map<string, EditorDoc>();
@@ -52,6 +53,7 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
     async write({ id }) {
       const result = await workshop.write(String(id), review);
       if (result.ok) {
+        restored = undefined;
         written = { receipt: result.receipt, what: result.note };
         const reviewed = reviews.get(String(id));
         applied = reviewed && { reviewed, unresolved: result.unresolved };
@@ -62,11 +64,17 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
     draw: ({ places, change }) => workshop.draw!(entriesIn(places), typeof change === "string" ? change : undefined),
     async undo({ receipt }) {
       const result = await workshop.undo!(key, String(receipt));
-      if (result.ok && written?.receipt === receipt) {
+      if (result.ok && written && written.receipt === receipt) {
+        restored = { receipt: written.receipt, note: result.note };
         written = undefined;
         applied = undefined;
       }
       return result;
+    },
+    // A reply may be lost after the files were restored. Only the matching
+    // receipt can confirm this Undo, and only until the next successful Write.
+    async undoResult({ receipt }) {
+      return restored && restored.receipt === receipt ? { ok: true, note: restored.note } : null;
     },
   };
 

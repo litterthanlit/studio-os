@@ -87,7 +87,15 @@ export function serverHost(key: string): CodeHost {
     next: { label: "Write to my files", run: (id) => ask("write", { id }) },
     reach: (parts) => ask("reach", { parts }),
     draw: (places, change) => ask("draw", { places, change }),
-    undo: (receipt) => ask("undo", { receipt }),
+    async undo(receipt) {
+      try {
+        return await ask("undo", { receipt });
+      } catch (error) {
+        const confirmed = await ask("undoResult", { receipt }).catch(() => null);
+        if (confirmed) return confirmed;
+        throw error;
+      }
+    },
     saved: () => drafts?.saved() ?? "",
   };
 }

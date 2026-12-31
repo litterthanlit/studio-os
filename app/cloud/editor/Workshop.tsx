@@ -34,14 +34,20 @@ export function Status({ children, alert }: { children: ReactNode; alert?: boole
   </main>;
 }
 
-function ProjectNav({ visit, host, notice, problem, unsafeToReload }: {
-  visit: Visit; host?: ChatCodeHost; notice?: Session["notice"]; problem?: string; unsafeToReload?: boolean;
+function BackupNotice({ warning }: { warning: DraftWarning }) {
+  return <div>
+    {warning.message}
+    {warning.pending && <details><summary>Unsaved values</summary><pre tabIndex={0}>{warning.pending}</pre></details>}
+  </div>;
+}
+
+function ProjectNav({ visit, host, notice, problem, conflict, warning, checking }: {
+  visit: Visit; host?: ChatCodeHost; notice?: Session["notice"]; problem?: string;
+  conflict?: boolean; warning?: DraftWarning; checking?: boolean;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [conflict, setConflict] = useState(false);
   useEffect(() => host?.onStatus(status => {
-    setConflict(status === "conflict");
     if (status === "saved") setError("");
   }), [host]);
   async function save(target?: string) {
@@ -71,14 +77,21 @@ function ProjectNav({ visit, host, notice, problem, unsafeToReload }: {
     {notice === "signin" || notice === "account" || problem === signIn ? <span role="alert" className={styles.notice}>
       {notice === "account" ? "Use the account that opened this design." : "Keep this tab open while you sign in."}
       <a href="/auth/login?next=/home" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Sign in</a>
-    </span> : conflict ? <span role="alert" className={styles.notice}>
-      {unsafeToReload ? "Studio couldn’t save this edit. Copy your changes before leaving this tab." :
-        <>{host?.saved()} <button onClick={() => location.reload()}>Reload to review</button></>}
-    </span> :
-    (notice === "retry" || error || problem) && <span role="alert" className={styles.notice}>
-      {error || (notice === "retry" ? "Studio couldn’t confirm access." : "Not saved yet. " + problem)}
+    </span> : conflict && checking ? <span role="status">Checking your account…</span> :
+    conflict ? <div role="alert" className={styles.notice}>
+      <div>
+        {warning?.unavailable ? "Studio couldn’t save this edit. Copy your changes before leaving this tab." : host?.saved()}
+        {warning && <BackupNotice warning={warning} />}
+      </div>
+      {!warning?.unavailable && <button onClick={() => location.reload()}>Reload to review</button>}
+    </div> :
+    (notice === "retry" || error || problem) && <div role="alert" className={styles.notice}>
+      <div>
+        {error || (notice === "retry" ? "Studio couldn’t confirm access." : "Not saved yet. " + problem)}
+        {warning && <BackupNotice warning={warning} />}
+      </div>
       <button disabled={saving} onClick={() => void save()}>{notice === "retry" ? "Try again" : "Retry saving"}</button>
-    </span>}
+    </div>}
   </nav>;
 }
 
@@ -91,6 +104,8 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
   const [attempt, retry] = useState(0);
   const [problem, report] = useState("");
   const [warning, warn] = useState<DraftWarning>();
+  const [saveConflict, setSaveConflict] = useState(false);
+  useEffect(() => view?.host.onStatus(status => setSaveConflict(status === "conflict")), [view]);
   const [paths, exclude] = useState(omitted);
   const newest = useRef(fresh);
   /** A saved page can come from a Studio that couldn't show it yet. That is worth one new build, with every edit kept. */
@@ -189,12 +204,11 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       <div id="app" ref={setRoot}>
         {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend}
           nav={notice === "account" ? undefined : <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem}
-            unsafeToReload={!!warning || checking} />} />}
+            conflict={saveConflict} checking={checking} warning={!checking && !notice ? warning : undefined} />} />}
       </div>
     </div>
-    {!checking && !notice && !problem && (warning ? <div role="alert" className={styles.warning}>
-      {warning.message}
-      {warning.pending && <details><summary>Unsaved values</summary><pre>{warning.pending}</pre></details>}
+    {!checking && !notice && !problem && !saveConflict && (warning ? <div role="alert" className={styles.warning}>
+      <BackupNotice warning={warning} />
     </div> : !!paths.length && <div className={styles.warning} role="status">
       <details>
         <summary>Left out of the copy ({paths.length})</summary>

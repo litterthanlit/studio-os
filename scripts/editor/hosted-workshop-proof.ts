@@ -438,17 +438,20 @@ async function main() {
     const strong = page.frameLocator(".object iframe").locator("strong.confidence-badge");
     await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
     await selectInArtboard(page, strong);
-    inject = async (action, input) => {
-      if (action === "sync" && input.steps?.length) {
-        inject = undefined;
-        const path = input.steps[0].path;
-        assert.equal(path.at(-1), "fontSize");
-        await send({ ...input, steps: [{ path, value: 44 }] });
-      }
-      return send(input);
+    const race = async (saved: number, local: number) => {
+      inject = async (action, input) => {
+        if (action === "sync" && input.steps?.length) {
+          inject = undefined;
+          const path = input.steps[0].path;
+          assert.equal(path.at(-1), "fontSize");
+          await send({ ...input, saveId: crypto.randomUUID(), steps: [{ path, value: saved }] });
+        }
+        return send(input);
+      };
+      await size.fill(String(local));
+      await size.press("Enter");
     };
-    await size.fill("49");
-    await size.press("Enter");
+    await race(44, 49);
     await page.getByText(/Another tab saved a different value/).waitFor();
     const review = button("Reload to review");
     assert.ok(await review.isVisible(), "A save conflict needs a way to review both values");
@@ -459,6 +462,48 @@ async function main() {
     assert.equal(await shown("44px"), "44px");
     assert.match(JSON.stringify((await owner.read(badgeId))!.doc), /"fontSize":44/);
     console.log("PASS editor fallback refreshes and leaves the frame, concurrent values can be reviewed");
+
+    // A previous unresolved value can coexist with a second failure. A
+    // storage failure must be visible even when the network is down too.
+    const unsaved = page.getByText("Unsaved values", { exact: true });
+    await unsaved.click();
+    await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    await selectInArtboard(page, strong);
+    await page.evaluate(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key.startsWith("studio:pending:")) throw new DOMException("Full", "QuotaExceededError");
+        set.call(this, key, value);
+      };
+      window.addEventListener("restore-storage", () => { Storage.prototype.setItem = set; }, { once: true });
+    });
+    inject = action => { if (action === "sync") throw new Error("Offline"); };
+    await size.fill("47");
+    await size.press("Enter");
+    await button("Retry saving").waitFor();
+    const offline = await page.getByText(/This tab can’t back up edits/).isVisible();
+    await page.evaluate(() => { window.dispatchEvent(new Event("restore-storage")); });
+    inject = undefined;
+    await button("Retry saving").click();
+    await button("Retry saving").waitFor({ state: "hidden" });
+    await race(53, 55);
+    await page.getByText(/Another tab saved|Studio couldn’t save this edit/).waitFor();
+    assert.deepEqual({ offline, pending: await unsaved.isVisible(), review: await review.isVisible() },
+      { offline: true, pending: true, review: true });
+    await unsaved.click();
+    assert.match(await page.getByRole("alert").innerText(), /fontSize[\s\S]*49/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert(await review.isVisible());
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await Promise.all([page.waitForEvent("load"), review.click()]);
+    await page.addScriptTag({ content: js });
+    await unsaved.click();
+    const lostAgain = await page.getByRole("alert").innerText();
+    assert.match(lostAgain, /fontSize[\s\S]*49/);
+    assert.match(lostAgain, /fontSize[\s\S]*55/);
+    assert.equal(await shown("53px"), "53px");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    console.log("PASS offline storage warning and two save conflicts keep both unsaved values available on a phone");
 
     // A component can't leave its frame with what it knows.
     const outside = await listen();

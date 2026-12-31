@@ -4,7 +4,7 @@ import { parseDoc, same, type EditorDoc } from "../document";
 import type { HandHistory } from "../host";
 import { diff, patch, touches, type Step } from "../patch";
 
-export type DraftWarning = { message: string; pending?: string };
+export type DraftWarning = { message: string; pending?: string; unavailable?: true };
 type Pending = { commit: string | null; revision?: number; steps: Step[]; before?: Step[];
   sending?: Step[]; saveId?: string; after?: Step[]; unmatched?: true };
 const fields = ({ variants, active, captures, groups, suggested }: EditorDoc) => ({
@@ -63,6 +63,9 @@ export function ownerDraft(
       pending: JSON.stringify(previous, null, 2),
     } : undefined);
   }
+  function failedBackup(values = previous) {
+    warn({ message: unavailable, unavailable: true, ...(values.length && { pending: JSON.stringify(values, null, 2) }) });
+  }
   return {
     async reserve(signal) {
       journal = await reserveJournal(ownerId, projectId, designId, signal);
@@ -93,7 +96,7 @@ export function ownerDraft(
         // A storage error can leave several old journals unread. Closing
         // this tab must not treat an empty screen as their acknowledgement.
         blocked = true;
-        warn({ message: unavailable });
+        failedBackup();
         return doc;
       }
       if (!raw) return doc;
@@ -140,7 +143,7 @@ export function ownerDraft(
         return local;
       } catch {
         blocked = true;
-        warn({ message: "This backup couldn’t be read. Copy the unsaved values and keep this tab open until new work saves.", pending: [raw, ...additional].join("\n") });
+        warn({ message: "This backup couldn’t be read. Copy the unsaved values and keep this tab open until new work saves.", unavailable: true, pending: [raw, ...additional].join("\n") });
         return doc;
       }
     },
@@ -174,11 +177,11 @@ export function ownerDraft(
         }
         last = next;
         failed = false;
-        if (next && !journal && typeof window !== "undefined") warn({ message: unavailable });
+        if (next && !journal && typeof window !== "undefined") failedBackup(saved);
         else report();
       } catch {
         failed = true;
-        warn({ message: unavailable });
+        failedBackup(saved);
       }
     },
   };

@@ -99,7 +99,7 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.notice button:focus-visible, .warning :is(summary, button):focus-visible, .files:focus-visible {
+.notice :is(summary, button, pre):focus-visible, .warning :is(summary, button, pre):focus-visible, .files:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -313,8 +313,10 @@
   .warning[role=status] { place-self: end start; margin: 0 0 16px 148px; max-width: min(calc(50% - 300px), 510px); }
 }
 .warning[role=alert] { padding-block: 10px; color: var(--issue); }
-.warning summary { cursor: pointer; color: var(--ink); font-weight: 500; padding: 12px 0; }
-.warning pre { white-space: pre-wrap; color: var(--ink); font-size: 13px; }
+.notice > div { min-width: 0; }
+.notice summary, .warning summary { cursor: pointer; color: var(--ink); font-weight: 500; padding: 12px 0; }
+.notice pre, .warning pre { white-space: pre-wrap; color: var(--ink); font-size: 13px; }
+.notice pre { max-height: 28dvh; overflow: auto; }
 /* The editor's own error dialog or preview retry takes precedence. */
 .editor:has(.frame [role=dialog] [role=alert], .frame :global(.code-retry)) .frame .notice,
 .editor:has(.nav [role=alert], .frame [role=dialog], .frame [role=alert]) .warning { display: none; }

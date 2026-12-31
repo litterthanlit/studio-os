@@ -6,7 +6,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { useConvex, useMutation, useQuery } from "convex/react";
+import { useConvex, useQuery } from "convex/react";
 import { FolderUp, Loader2, Lock } from "lucide-react";
 import { CloseIcon as X } from "@/components/ui/icon";
 import { api } from "@/convex/_generated/api";
@@ -27,6 +27,7 @@ import {
 } from "@/components/new-project/ExistingRepoView";
 import { appTitle, RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
 import { useDialogFocus } from "@/components/new-project/useDialogFocus";
+import { useBlankProject } from "@/components/new-project/useBlankProject";
 import { useRepoLookup } from "@/components/new-project/useRepoLookup";
 import { CAPTURE_WAIT_MS, useRepoSetup } from "@/components/new-project/useRepoSetup";
 import { BlankProjectFields } from "@/components/new-project/BlankProjectFields";
@@ -163,8 +164,6 @@ function ProjectForm({
   const router = useRouter();
   const reduced = useReducedMotion();
   const convex = useConvex();
-  const storeCurrent = useMutation(api.users.storeCurrent);
-  const upsertProject = useMutation(api.projects.upsertBySlug);
 
   const [rawView, setView] = React.useState<View>(initialView);
   const { projects, loading: projectsLoading } = useStudioProjects(true);
@@ -218,8 +217,8 @@ function ProjectForm({
   const [name, setName] = React.useState("");
   const [brief, setBrief] = React.useState("");
   const [color, setColor] = React.useState<string>(ACCENT_COLORS[0]);
-  const [creating, setCreating] = React.useState(false);
-  const [formError, setFormError] = React.useState<string | null>(null);
+  const blank = useBlankProject(currentUser?._id);
+  const { creating, formError, setFormError } = blank;
 
   // Folder upload
   const [rootPath, setRootPath] = React.useState("");
@@ -250,6 +249,7 @@ function ProjectForm({
     setReadingFolder(false);
     setConnectOpen(false);
     lookup.cancel();
+    blank.cancel();
   }
 
   function close() {
@@ -325,9 +325,7 @@ function ProjectForm({
       return;
     }
 
-    setCreating(true);
-    try {
-      await storeCurrent({});
+    await blank.create(async (upsertProject, signal) => {
       const { slug, convexProjectId } = await createBlankProjectWithUniqueSlug({
         baseSlug,
         takenSlugs,
@@ -336,20 +334,12 @@ function ProjectForm({
         color,
         upsert: (args) => upsertProject(args),
       });
+      if (signal.aborted) return;
       saveProject({ id: slug, name: trimmedName, brief: trimmedBrief, color, createdAt, convexProjectId });
       window.dispatchEvent(new Event("projects-updated"));
       onClose();
       router.push(`/canvas?project=${encodeURIComponent(slug)}`);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      setFormError(
-        message.includes("UNAUTHENTICATED") || message.includes("UNAUTHORIZED")
-          ? SIGN_IN_MESSAGE
-          : message || "Couldn’t create the cloud project. Try again.",
-      );
-    } finally {
-      setCreating(false);
-    }
+    });
   }
 
   // Keyboard: Escape closes, Enter creates in the blank form, Tab stays inside the dialog.
@@ -545,7 +535,7 @@ function ProjectForm({
                 ) : null}
               </div>
               <div className="flex items-center justify-between">
-                <BackLink onClick={() => setView("pick")} />
+                <BackLink onClick={backToRepos} />
                 <button
                   type="button"
                   onClick={() => void handleCreateBlank()}

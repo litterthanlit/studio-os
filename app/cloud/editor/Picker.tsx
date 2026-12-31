@@ -139,7 +139,7 @@ function RecentList({ params, words, catalog, catalogFailed, shown, recent: { it
   if (!items) return <p role="status">Looking for saved work…</p>;
   const matches = items.map(item => {
     const { label, route } = catalog?.candidates.find(c => c.file === item.file && c.name === item.name) ?? {};
-    return { ...item, edited: new Date(item.updatedAt).toLocaleString(), label, route };
+    return { ...item, edited: new Date(item.updatedAt).toLocaleString(), label, route: route ?? item.route };
   }).filter(item => !shown.includes(item.designId) && targets(item, words));
   if (!matches.length) return null;
   return <section aria-labelledby="recent-title">

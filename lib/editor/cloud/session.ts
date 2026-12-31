@@ -10,7 +10,7 @@ import { component } from "../component";
 import { linesOf, type EditorDoc } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
 import { editorPath } from "./link";
-import { pageFor } from "./pages";
+import { pageFor, pageRoute } from "./pages";
 import { targets } from "./search";
 import { packedPage } from "./store";
 import { DesignError, designRequest, designSession, pageRequest, propValues, refreshed, type DesignRecord, type DesignRequest, type DrawnPlace } from "../session";
@@ -199,7 +199,10 @@ async function build(services: WorkshopServices, link: CloudLink, files: Files, 
       drawnKey(source.drawn?.props) !== drawnKey(wanted.props) || !built.html)
     throw new DesignError("The build didn’t match the component you chose.", 409);
   await current(services, link);
-  return { doc, html: built.html };
+  // An app with one entry file has one page, whatever its file is called.
+  const prefix = link.rootPath ? link.rootPath + "/" : "";
+  const main = pageRoute(wanted.file) ? undefined : rootOf(file => files[prefix + file] && Buffer.from(files[prefix + file]).toString());
+  return { doc, html: built.html, ...(main?.file === wanted.file && main.name === wanted.name ? { route: "/" } : {}) };
 }
 
 const drawing = ({ source }: EditorDoc): Drawing => ({ ...entry.parse(source.entry), ...(source.drawn?.props ? { props: source.drawn.props } : {}) });

@@ -340,7 +340,7 @@ function useSavedPages(id: string, token: string) {
     if (!id || !token) return;
     const controller = new AbortController();
     const look = () => void ownerRequest({ action: "recent", projectId: id }, token, controller.signal).then(({ recent }: { recent: SavedDesign[] }) =>
-      setSaved(recent.flatMap(({ file, edited, designId, updatedAt }) => { const route = pageRoute(file); return route ? [{ route, edited: !!edited, designId, updatedAt }] : []; }))).catch(() => {});
+      setSaved(recent.flatMap(({ file, edited, designId, updatedAt, route = pageRoute(file) }) => route ? [{ route, edited: !!edited, designId, updatedAt }] : []))).catch(() => {});
     look();
     // Back in the browser can bring this page back without loading it again.
     const again = (event: PageTransitionEvent) => { if (event.persisted) look(); };

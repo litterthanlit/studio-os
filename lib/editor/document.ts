@@ -65,7 +65,7 @@ export type Op =
 export type Applied = { doc: EditorDoc; applied: Op[]; refused: { op: unknown; why: string }[] };
 
 export const MAX_VARIANTS = 12;
-const MAX_TEXT = 2000;
+export const MAX_TEXT = 2000;
 export const NO_LOOK: Look = { tailwind: false, v4: false, step: 0, radii: {}, classes: {} };
 const ID = /^[A-Za-z0-9][\w-]{0,63}$/;
 
@@ -181,7 +181,11 @@ function refusal(doc: EditorDoc, op: unknown): string | undefined {
   if (op.op !== "style" && op.op !== "text") return `There is no edit called “${String(op.op)}”.`;
   if (typeof op.part !== "string" || !has(doc.parts, op.part)) return `There is no part “${String(op.part)}” in this component.`;
   if (op.variant !== undefined && !doc.variants.some((v) => v.id === op.variant)) return `There is no version “${String(op.variant)}”.`;
-  if (op.op === "text") return op.text === null || (typeof op.text === "string" && op.text.length <= MAX_TEXT) ? undefined : "Words have to be text.";
+  if (op.op === "text") {
+    if (op.text === null) return;
+    if (typeof op.text !== "string") return "Words have to be text.";
+    return op.text.length > MAX_TEXT ? "Use 2,000 characters or fewer." : undefined;
+  }
   return plain(op.set) && Object.keys(op.set).length ? whyNot(op.set) : "A style edit needs a “set” with at least one field.";
 }
 

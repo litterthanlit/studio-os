@@ -44,6 +44,7 @@ import {
   afterWrite,
   applyOps,
   linesOf,
+  MAX_TEXT,
   same,
 } from "../../lib/editor/document";
 import { formatGap, parseGap } from "../../lib/canvas/alignment-grid";
@@ -309,6 +310,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const [rounding, setRounding] = state("");
   const [device, setDevice] = state(null);
   const [text, write] = state("");
+  const [rejected, revise] = state(null);
   const [why, reason] = state("");
   const [kept, setKept] = state(null);
   const [busy, setBusy] = state("");
@@ -371,6 +373,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const single = W < 980;
   const panelOn = edit && !folded && !!spot && !(single && listOn);
   const variant = activeOf(doc);
+  const fixing = modal === "words";
+  const stale = fixing && (rejected.variant !== variant || rejected.part !== spot?.part);
   const entry = doc.source.entry.name;
   const title = entry !== "default" ? entry : pageName(doc.source.entry.file) ?? doc.source.entry.file.split("/").pop().replace(/\.\w+$/, "");
   const styles = React.useMemo(() => new WeakMap(), []);
@@ -467,8 +471,14 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   };
   const change = (ops, how = "add") => {
     const { doc: next, refused } = applyOps(current.current, ops);
-    if (refused.length) note(refused[0].why);
     if (next !== current.current) put(next, how);
+    // Keep the whole paste available without sending a partial edit.
+    const bad = refused.find(({ op }) => op.op === "text" && op.text?.length > MAX_TEXT);
+    if (bad) {
+      open("words");
+      write(bad.op.text);
+      revise({ part: bad.op.part, why: bad.why, variant: activeOf(current.current) });
+    } else if (refused.length) note(refused[0].why);
   };
   const adjust = (set) =>
     change({ op: "style", part: spot.part, set }, "drag");
@@ -1473,7 +1483,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
               {!mobile && original}
             </>
           )}
-          <B className="ink" label={host.continueInStudio && !busy ? "Open in Studio" : undefined} disabled={!!busy} onClick={keep}>
+          <B className="ink" label={host.continueInStudio && !busy ? "Open in Studio" : undefined} disabled={!!busy || fixing} onClick={keep}>
             {host.continueInStudio ? (busy ? "Saving" : mobile ? "Studio" : "Open in Studio") : busy ? "Checking" : hasdraft ? "Review" : "Keep"}
           </B>
         </div>
@@ -1878,7 +1888,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       )}
 
       {modal && (
-        <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && show("")}>
+        <div className="scrim" onMouseDown={(e) => !fixing && e.target === e.currentTarget && show("")}>
           <div ref={dialog} className={"dialog " + modal} role="dialog" aria-modal="true" aria-labelledby="modal-title" onKeyDown={trap}>
             <div className="title">
               <h2 id="modal-title">
@@ -1888,6 +1898,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                   retry: "Couldn’t keep this draft",
                   reopen: conflict ? "Some edits no longer fit" : "Couldn’t reopen the code",
                   capture: "Capture this moment",
+                  words: "Unsaved words",
                   saved: "Captures",
                   state: "Preview state",
                   help: "How it works",
@@ -1895,6 +1906,18 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
               </h2>
               <B i={X} label="Close" onClick={() => show("")} />
             </div>
+            {fixing && (
+              <>
+                <p id="word-limit">{stale ? "This part changed. Copy your words before closing." : rejected.why}</p>
+                <textarea className="field code-values" rows={5} aria-label="Unsaved words" aria-describedby="word-limit"
+                  aria-invalid={text.length > MAX_TEXT} value={text} onChange={(e) => write(e.target.value)} />
+                <div className="foot">
+                  <B onClick={() => show("")}>Discard</B>
+                  <B className="ink" disabled={stale || text.length > MAX_TEXT}
+                    onClick={() => { change({ op: "text", part: rejected.part, text }); show(""); }}>Use words</B>
+                </div>
+              </>
+            )}
             {modal === "capture" && (
               <form onSubmit={(e) => (e.preventDefault(), capture())}>
                 <p>A capture holds {variant.name}’s edits. It doesn’t change any code.</p>

@@ -5,7 +5,7 @@ import axe from "axe-core";
 import { buildSync } from "esbuild";
 import type { Browser, Locator, Page } from "playwright";
 import { cloudStore } from "../../lib/editor/cloud/store";
-import { newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
+import { applyOps, newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
 import { writePage } from "../../lib/editor/lock";
 import { designRequest, designSession } from "../../lib/editor/session";
 import { testStore } from "../cloud/test-store";
@@ -62,6 +62,7 @@ async function savedScreen(page: Page, options: {
   screens?: (parts: string[]) => string[];
   reach?: (parts: string[]) => Promise<void>;
   draw?: (request: Drawing) => Promise<void | string>;
+  onKeep?: (words: string | undefined) => void;
   newer?: "page" | "source";
 } = {}) {
   const { auth, project, projectId } = await testStore(doc.source.commit!, doc.source.repo!);
@@ -103,6 +104,7 @@ async function savedScreen(page: Page, options: {
     }
     if (action !== "keep") throw new Error("Unexpected request");
     const current = (await store.read(designId))!.doc as EditorDoc;
+    options.onKeep?.(current.variants[0].edits[headingId]?.text);
     const faded = current.variants[0].edits[card]?.style.opacity === 0.8;
     const find = "<main><h1>Orders</h1></main>";
     const replace = faded ? "<main style={{opacity: 0.8}}><h1>Tea plans</h1></main>" : "<main><h1>Tea plans</h1></main>";
@@ -120,6 +122,65 @@ async function savedScreen(page: Page, options: {
   }
   await owner.title.waitFor();
   return owner;
+}
+
+test("the Words limit accepts 2,000 characters and explains an overlong edit", () => {
+  const text = "a".repeat(2000);
+  const edit = { op: "text", part: headingId, text };
+  const first = applyOps(doc, edit).doc;
+  assert.equal(first.variants[0].edits[headingId].text, text);
+  const next = applyOps(first, { ...edit, text: text + "b" });
+  assert.equal(next.doc, first);
+  assert.match(next.refused[0].why, /2,000 characters/);
+});
+
+for (const width of [390, 1366]) {
+  test("an overlong paste stays available and blocks Keep until resolved at " + width + "px", async t => {
+    const page = await browser.newPage({ viewport: { width, height: 850 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    const kept: (string | undefined)[] = [];
+    const { title, button, check } = await savedScreen(page, { onKeep: value => kept.push(value) });
+    if (width === 390) await button("Layers").click();
+    await page.getByRole("treeitem").last().click();
+    const words = page.getByRole("textbox", { name: "Words", exact: true });
+    const previous = width === 390 ? "Tea plans" : "First edit";
+    await words.fill(previous);
+    await title.filter({ hasText: previous }).waitFor();
+    await words.press("Control+a");
+    const paste = "a".repeat(2000) + "b";
+    await page.keyboard.insertText(paste);
+    const dialog = page.getByRole("dialog", { name: "Unsaved words" });
+    assert(await dialog.isVisible(), await page.locator("[data-code]").innerText());
+    assert.match(await dialog.innerText(), /2,000 characters/);
+    const draft = dialog.getByRole("textbox");
+    assert.equal(await draft.inputValue(), paste);
+    assert.equal(await draft.getAttribute("aria-invalid"), "true");
+    assert(await button("Keep").isDisabled());
+    const apply = button("Use words");
+    assert(await apply.isDisabled());
+    await button("Discard").focus();
+    await page.keyboard.press("k");
+    assert.equal(await draft.inputValue(), paste);
+    assert.equal(await title.innerText(), previous);
+    assert.deepEqual(kept, []);
+    if (width === 390) {
+      await button("Discard").click();
+    } else {
+      await draft.press("End");
+      await draft.press("Backspace");
+      assert.equal((await draft.inputValue()).length, 2000);
+      assert(await apply.isEnabled());
+      await draft.fill("Tea plans");
+      await apply.click();
+    }
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(await words.inputValue(), "Tea plans");
+    await title.filter({ hasText: "Tea plans" }).waitFor();
+    await button("Keep").click();
+    await button("Keep editing").waitFor();
+    assert.deepEqual(kept, ["Tea plans"]);
+    check();
+  });
 }
 
 test("Keep marks a text-only edit unchecked when the heading only appears after a click", async t => {

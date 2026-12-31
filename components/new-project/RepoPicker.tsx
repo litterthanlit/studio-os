@@ -31,13 +31,16 @@ type GitHubStatus = {
 type ListError = { message: string; missingAccounts?: string[] };
 
 function partialList(warnings: Array<{ code: string; accountLogin: string }>): ListError | null {
-  const missing = warnings.filter(w => w.code === "installation_fetch_failed" || w.code === "installation_revoked");
+  const missing = warnings.filter(w =>
+    w.code === "installation_fetch_failed" || w.code === "installation_revoked" || w.code === "installation_incomplete");
   if (!missing.length) return null;
   return {
     missingAccounts: missing.map(w => w.accountLogin.toLowerCase()),
     message: missing.some(w => w.code === "installation_revoked")
       ? "GitHub access changed. Choose Adjust GitHub access to reconnect."
-      : "Some GitHub repositories didn’t load. Try again to see the rest.",
+      : missing.some(w => w.code === "installation_incomplete")
+        ? "Only some repositories are shown. Choose Adjust GitHub access to select the repositories you need."
+        : "Some GitHub repositories didn’t load. Try again to see the rest.",
   };
 }
 

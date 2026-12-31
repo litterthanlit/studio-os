@@ -19,7 +19,7 @@ const limited = "You’ve reached the GitHub request limit. Wait a little, then 
 type GithubRepoWarning = {
   installationId: number;
   accountLogin: string;
-  code: "installation_revoked" | "installation_fetch_failed" | `installation_${InstallationBlock}`;
+  code: "installation_incomplete" | "installation_revoked" | "installation_fetch_failed" | `installation_${InstallationBlock}`;
   message: string;
 };
 
@@ -124,7 +124,15 @@ async function githubRepos(req: NextRequest) {
           perPage: 100,
         });
         succeededCount += 1;
-        for (const repo of list) {
+        if (list.incomplete) {
+          warnings.push({
+            installationId: inst.installationId,
+            accountLogin: inst.accountLogin,
+            code: "installation_incomplete",
+            message: "Only some repositories are shown. Adjust GitHub access to select the repositories you need.",
+          });
+        }
+        for (const repo of list.repos) {
           repos.push({
             ...repo,
             installationId: inst.installationId,

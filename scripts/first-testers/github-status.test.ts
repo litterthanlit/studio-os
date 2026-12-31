@@ -197,6 +197,22 @@ test("import at 390 px", async suite => {
     assert.deepEqual(await page.evaluate("window.picks"), ["installed"]);
   });
 
+  await suite.test("a private URL beyond the listing cap never falls back to public import", async t => {
+    const { page, alert, query, request } = await open();
+    t.after(() => page.close());
+    await request(0, "status", connected);
+    await request(1, "repos", { ...listing, warnings: [{ code: "installation_incomplete", accountLogin: "Flora" }] });
+    await page.getByText("flora/tea-shop").waitFor();
+    await query.fill("https://github.com/flora/private-501");
+    await query.press("Enter");
+    assert.deepEqual(await page.evaluate("window.picks"), []);
+    assert.match(await alert.innerText(), /Adjust GitHub access/);
+    assert.equal(await page.getByRole("button", { name: "Continue" }).count(), 0);
+    await query.fill("https://github.com/flora/tea-shop");
+    await query.press("Enter");
+    assert.deepEqual(await page.evaluate("window.picks"), ["installed"]);
+  });
+
   await suite.test("a pasted URL waits for the private listing, and signing out hides it immediately", async t => {
     const { page, request, query } = await open();
     t.after(() => page.close());

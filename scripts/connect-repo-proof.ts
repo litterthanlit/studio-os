@@ -1539,7 +1539,8 @@ async function main() {
         [`${LIST}?per_page=1&page=2`]: () => json({ repositories: [repo(2)] }, next(`${LIST}?per_page=1&page=3`)),
         [`${LIST}?per_page=1&page=3`]: () => json({ repositories: [repo(3)] }),
       };
-      const all = await listInstallationRepos({ installationId: 42, perPage: 1 });
+      const { repos: all, incomplete } = await listInstallationRepos({ installationId: 42, perPage: 1 });
+      assert.equal(incomplete, false);
       assert.deepEqual(all.map((r) => r.fullName), ["acme/repo-1", "acme/repo-2", "acme/repo-3"]);
       assert.equal(all[1]?.private, true);
       assert.equal(listCalls.length, 3);
@@ -1551,7 +1552,9 @@ async function main() {
         [`${LIST}?per_page=2`]: () => json({ repositories: [repo(1)] }, next(`${LIST}?per_page=2&page=2`)),
         [`${LIST}?per_page=2&page=2`]: () => json({ repositories: [repo(2), repo(3)] }),
       };
-      assert.equal((await listInstallationRepos({ installationId: 42, perPage: 2 })).length, 1);
+      const shortPage = await listInstallationRepos({ installationId: 42, perPage: 2 });
+      assert.equal(shortPage.repos.length, 1);
+      assert.equal(shortPage.incomplete, true);
       assert.equal(listCalls.length, 1);
 
       // A next link off api.github.com is never followed (the token must not leave GitHub).
@@ -1559,7 +1562,9 @@ async function main() {
       pages = {
         [`${LIST}?per_page=1`]: () => json({ repositories: [repo(1)] }, '<https://evil.example/installation/repositories?page=2>; rel="next"'),
       };
-      assert.equal((await listInstallationRepos({ installationId: 42, perPage: 1 })).length, 1);
+      const foreignNext = await listInstallationRepos({ installationId: 42, perPage: 1 });
+      assert.equal(foreignNext.repos.length, 1);
+      assert.equal(foreignNext.incomplete, true);
       assert.deepEqual(listCalls, [`${LIST}?per_page=1`]);
 
       // An endless chain stops at the 5-page cap.
@@ -1571,7 +1576,8 @@ async function main() {
       }
       const capped = await listInstallationRepos({ installationId: 42, perPage: 1 });
       assert.equal(listCalls.length, 5, "listing stops after MAX_REPO_PAGES requests");
-      assert.deepEqual(capped.map((r) => r.id), [1, 2, 3, 4, 5]);
+      assert.equal(capped.incomplete, true);
+      assert.deepEqual(capped.repos.map((r) => r.id), [1, 2, 3, 4, 5]);
     } finally {
       globalThis.fetch = originalFetch;
       for (const key of envKeys) {
@@ -2138,6 +2144,8 @@ async function main() {
     }> = [];
     let mintBehavior: Record<number, { status: number; body?: unknown }> = {};
     const mintedInstallationIds: number[] = [];
+    let largeAccount = false;
+    let pagesFetched = 0;
 
     const originalFetch = globalThis.fetch;
     const originalWarn = console.warn;
@@ -2174,6 +2182,18 @@ async function main() {
         if (url.startsWith("https://api.github.com/installation/repositories")) {
           const auth = new Headers(init?.headers).get("Authorization");
           if (auth === "Bearer ghs_tok_101") {
+            if (largeAccount) {
+              const page = Number(new URL(url).searchParams.get("page") ?? 1);
+              pagesFetched++;
+              const repositories = Array.from({ length: 100 }, (_, i) => {
+                const id = (page - 1) * 100 + i + 1;
+                return { id, full_name: `good-org/private-${id}`, name: `private-${id}`,
+                  owner: { login: "good-org" }, private: true, default_branch: "main" };
+              });
+              const result = jsonRes({ repositories, total_count: 600 });
+              if (page < 6) result.headers.set("link", `<https://api.github.com/installation/repositories?per_page=100&page=${page + 1}>; rel="next"`);
+              return result;
+            }
             return jsonRes({
               repositories: [
                 {
@@ -2259,6 +2279,16 @@ async function main() {
       const data4 = (await res4.json()) as { repos: Array<{ fullName: string }>; warnings: Array<{ code: string }> };
       assert.deepEqual(data4.repos.map((r) => r.fullName), ["good-org/web-app"]);
       assert.equal(data4.warnings[0]?.code, "installation_fetch_failed");
+
+      // A repository beyond the page cap is still private. The picker needs to know which account is partial.
+      largeAccount = true;
+      convexInstallations = convexInstallations.filter(inst => inst.installationId === 101);
+      const res5 = await githubReposGET(makeReq());
+      assert.equal(res5.status, 200);
+      const data5 = await res5.json() as { repos: unknown[]; warnings: Array<{ code: string; accountLogin: string }> };
+      assert.equal(pagesFetched, 5, "respect the existing per-installation cap");
+      assert.equal(data5.repos.length, 500);
+      assert.deepEqual(data5.warnings.map(w => [w.code, w.accountLogin]), [["installation_incomplete", "good-org"]]);
     } finally {
       console.warn = originalWarn;
       globalThis.fetch = originalFetch;

@@ -567,7 +567,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       // Something can go wrong on a page that is still there. One with nothing but the reason on it never opened.
       if (mend && message.message && message.message !== SILENT && performance.now() - born.current < 15_000)
         blankTimer.current = setTimeout(() => {
-          if (gone.current || opening.current || drawnTall.current > NOTICE) return;
+          if (gone.current || opening.current || !(message.blank ?? drawnTall.current <= NOTICE)) return;
           if (mend()) reopen(undefined, true);
           else setBlank(true);
         }, 1000);
@@ -970,6 +970,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       current.current = fresh.doc;
       save(fresh.doc);
       setHtml(fresh.html);
+      // The same code gives the same page, which has to start over to say how it went.
+      restartFrame((n) => n + 1);
       setKept(null);
       show("");
       return fresh;

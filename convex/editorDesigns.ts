@@ -53,8 +53,8 @@ async function headOf(ctx: QueryCtx, args: Access & Key & { cloud?: boolean }) {
 const stateOf = (ctx: QueryCtx, { projectId, designId }: Key) =>
   ctx.db.query("editorDesignStates").withIndex("by_project_and_design", (q) => q.eq("projectId", projectId).eq("designId", designId)).unique();
 
-/** Undoing everything leaves nothing to go back to. A second version is worth keeping, even before it differs. */
-const isEdited = ({ variants }: EditorDoc) => variants.length > 1 || variants.some(it => Object.values(it.edits).some(edit => linesOf(edit).length));
+/** Undoing everything leaves nothing to go back to. A second version, a saved moment or a named group is worth keeping, even before anything differs. */
+const isEdited = ({ variants, captures, groups }: EditorDoc) => variants.length > 1 || !!captures?.length || !!Object.keys(groups ?? {}).length || variants.some(it => Object.values(it.edits).some(edit => linesOf(edit).length));
 
 const summary = ({ designId, kind, revision, selection }: Doc<"editorDesigns">) => ({ designId, kind, revision, selection });
 const byUpdated = (ctx: QueryCtx, projectId: Id<"projects">) =>

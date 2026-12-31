@@ -383,8 +383,13 @@ export function placesIn(files: Sources, framed = false) {
       });
     }
     // The pages a layout holds say it all. The layout itself isn't one more place.
-    for (const { folder, place, drawn } of wrappers)
-      if (drawn && code.some((file) => file.startsWith(folder) && screenAt(file))) places.splice(places.indexOf(place), 1);
+    for (const { folder, place, drawn } of wrappers) {
+      if (!drawn || !code.some((file) => file.startsWith(folder) && screenAt(file))) continue;
+      places.splice(places.indexOf(place), 1);
+      // A page can also use it itself. The layout's use is on that page too.
+      for (const page of places) if (page.route && page.file.startsWith(folder))
+        page.uses = [...page.uses, ...place.uses.filter(({ part }) => !page.uses.some((use) => use.part === part))];
+    }
     // A page and its parallel slots share one URL. An affected or unchecked slot
     // rules out a clear result for the whole route, regardless of file order.
     for (const place of places) if (place.route) clear.delete(place.route);

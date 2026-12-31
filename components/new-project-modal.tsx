@@ -10,6 +10,7 @@ import { useConvex, useMutation, useQuery } from "convex/react";
 import { FolderUp, Loader2, Lock } from "lucide-react";
 import { CloseIcon as X } from "@/components/ui/icon";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
@@ -22,11 +23,11 @@ import {
   collectConnectedRepoKeys,
   createBlankProjectWithUniqueSlug,
   mapConflictToListItem,
-  mapRemoteRepoMatches,
   matchProjectsByRepoKey,
 } from "@/components/new-project/ExistingRepoView";
 import { appTitle, RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
 import { useDialogFocus } from "@/components/new-project/useDialogFocus";
+import { useRepoLookup } from "@/components/new-project/useRepoLookup";
 import { CAPTURE_WAIT_MS, useRepoSetup } from "@/components/new-project/useRepoSetup";
 import { BlankProjectFields } from "@/components/new-project/BlankProjectFields";
 import { getProjects, LOCAL_PROJECT_SAVE_ERROR, saveProject, trySaveLocalProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
@@ -40,7 +41,7 @@ export const ACCENT_COLORS = ["#4B57DB", "#0F172A", "#0D9488", "#D97706", "#DC26
 export type AccentColor = (typeof ACCENT_COLORS)[number];
 /** "github" is the default: the modal opens on the repo picker. Blank and folder are reached from its footer. */
 export type NewProjectSource = "blank" | "github" | "folder";
-type View = "pick" | "existing" | "setup" | "blank" | "folder";
+type View = "pick" | "lookup" | "existing" | "setup" | "blank" | "folder";
 type OpenOptions = { hintRepoKey?: string | null };
 
 const FOCUS = "shell-focus";
@@ -139,22 +140,33 @@ function BackLink({ onClick }: { onClick: () => void }) {
 
 // ─── Modal ────────────────────────────────────────────────────────────────────
 
-function NewProjectModalInner({
-  initialView,
-  hintRepoKey,
-  onClose,
-  onSyncError,
-}: {
+type ModalProps = {
   initialView: View;
   hintRepoKey: string | null;
   onClose: () => void;
   onSyncError: (msg: string | null) => void;
-}) {
+};
+
+function NewProjectModalInner(props: ModalProps) {
+  const convexReady = isConvexConfigured();
+  const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
+  const [ownerId, setOwnerId] = React.useState(currentUser?._id);
+  if (!ownerId && currentUser) setOwnerId(currentUser._id);
+  // Drop the whole form before paint. Neither an exit animation nor a new
+  // picker should retain this account's private choices or in-flight work.
+  const changed = ownerId && ownerId !== currentUser?._id;
+  const { onClose } = props;
+  React.useLayoutEffect(() => { if (changed) onClose(); }, [changed, onClose]);
+  if (changed) return null;
+  return <ProjectForm {...props} convexReady={convexReady} currentUser={currentUser} />;
+}
+
+function ProjectForm({
+  initialView, hintRepoKey, onClose, onSyncError, convexReady, currentUser,
+}: ModalProps & { convexReady: boolean; currentUser: { _id: Id<"users"> } | null | undefined }) {
   const router = useRouter();
   const reduced = useReducedMotion();
   const convex = useConvex();
-  const convexReady = isConvexConfigured();
-  const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
   const storeCurrent = useMutation(api.users.storeCurrent);
   const upsertProject = useMutation(api.projects.upsertBySlug);
 
@@ -162,7 +174,6 @@ function NewProjectModalInner({
   const { projects, loading: projectsLoading } = useStudioProjects(true);
   const [repeated, setRepeated] = React.useState<RepoPickTarget | null>(null);
   const [existingMatches, setExistingMatches] = React.useState<StudioProjectListItem[]>([]);
-  const pickingRef = React.useRef(false);
   const [dismissedHint, setDismissedHint] = React.useState(false);
 
   const connectedRepoKeys = React.useMemo(() => collectConnectedRepoKeys(projects), [projects]);
@@ -172,7 +183,16 @@ function NewProjectModalInner({
     return matchProjectsByRepoKey(projects, normalizeRepoKey(hintRepoKey));
   }, [dismissedHint, hintRepoKey, projects, projectsLoading, rawView]);
 
-  const view: View = rawView === "pick" && hintMatches.length > 0 ? "existing" : rawView;
+  const lookup = useRepoLookup({
+    convex, ownerId: currentUser?._id, projects, loading: projectsLoading,
+    onResult: (pick, matches) => {
+      if (!matches.length) return startSetup(pick);
+      setRepeated(pick);
+      setExistingMatches(matches);
+      setView("existing");
+    },
+  });
+  const view: View = lookup.active ? "lookup" : rawView === "pick" && hintMatches.length > 0 ? "existing" : rawView;
   const displayedMatches = rawView === "existing" ? existingMatches : hintMatches;
 
   const modalRef = React.useRef<HTMLDivElement>(null);
@@ -211,7 +231,7 @@ function NewProjectModalInner({
   const [folderError, setFolderError] = React.useState<string | null>(null);
   const folderReadGenRef = React.useRef(0);
 
-  React.useEffect(
+  React.useLayoutEffect(
     () => () => {
       folderReadGenRef.current += 1;
     },
@@ -233,7 +253,7 @@ function NewProjectModalInner({
     folderReadGenRef.current += 1;
     setReadingFolder(false);
     setConnectOpen(false);
-    pickingRef.current = false;
+    lookup.cancel();
   }
 
   function close() {
@@ -253,38 +273,6 @@ function NewProjectModalInner({
     cancelSetup();
     setView("setup");
     void setup.start(target, undefined, opts);
-  }
-
-  async function handlePickRepo(pick: RepoPickTarget) {
-    if (pickingRef.current) return;
-    pickingRef.current = true;
-    try {
-      const fullName = pick.kind === "installed" ? pick.repo.fullName : pick.fullName;
-      const repoKey = normalizeRepoKey(fullName);
-      let matches = matchProjectsByRepoKey(projects, repoKey);
-
-      // Avoid a loading race: if listMine hasn't hydrated yet, check Convex directly by index.
-      if (matches.length === 0 && projectsLoading && repoKey && convexReady && currentUser) {
-        try {
-          const remoteMatches = await convex.query(api.projects.findByLinkedRepo, { repoKey });
-          if (Array.isArray(remoteMatches) && remoteMatches.length > 0) {
-            matches = mapRemoteRepoMatches(remoteMatches);
-          }
-        } catch {
-          // Proceed with setup; server-side failIfRepoExists still prevents concurrent duplicates.
-        }
-      }
-
-      if (matches.length === 0) {
-        startSetup(pick);
-        return;
-      }
-      setRepeated(pick);
-      setExistingMatches(matches);
-      setView("existing");
-    } finally {
-      pickingRef.current = false;
-    }
   }
 
   async function handleFolderFilesChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -441,23 +429,33 @@ function NewProjectModalInner({
 
       <div className="flex flex-1 flex-col items-center justify-center gap-6 px-4 pt-2 pb-10 sm:pb-16" onClick={closeOnBackdrop}>
         <div className="w-full max-w-[520px] rounded-sheet bg-shell-surface p-6 shadow-shell-panel sm:p-10">
-          {view === "pick" ? (
+          {view === "pick" || view === "lookup" ? (
             <div className="flex flex-col gap-6">
               <div className="flex flex-col gap-1.5">
                 <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
                   Start a project
                 </h2>
-                <p className="text-[14px] text-shell-secondary">Choose a repository to explore in Studio.</p>
+                {view === "pick" && <p className="text-[14px] text-shell-secondary">Choose a repository to explore in Studio.</p>}
               </div>
-              <RepoPicker
-                hintRepoKey={hintRepoKey}
-                connectedRepoKeys={connectedRepoKeys}
-                onPick={(pick) => {
-                  void handlePickRepo(pick);
-                }}
-                onStartBlank={() => setView("blank")}
-                onUploadFolder={() => setView("folder")}
-              />
+              {view === "lookup" ? (
+                <>
+                  {lookup.retry ? (
+                    <>
+                      <p role="alert">Studio couldn’t check your projects. Check your connection and try again.</p>
+                      <button type="button" className={cn(PRIMARY_BUTTON, FOCUS)} onClick={lookup.retry}>Try again</button>
+                    </>
+                  ) : <p role="status">Checking for existing projects…</p>}
+                  <BackLink onClick={backToRepos} />
+                </>
+              ) : (
+                <RepoPicker
+                  hintRepoKey={hintRepoKey}
+                  connectedRepoKeys={connectedRepoKeys}
+                  onPick={lookup.pick}
+                  onStartBlank={() => setView("blank")}
+                  onUploadFolder={() => setView("folder")}
+                />
+              )}
             </div>
           ) : null}
 

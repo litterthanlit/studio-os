@@ -10,8 +10,11 @@ import {
   type InstallationBlock,
 } from "@/lib/repo/installation-access";
 import { guardRequest } from "@/lib/security/api-guard";
+import { traceFailure } from "@/lib/feedback-server";
 
 export const dynamic = "force-dynamic";
+const unavailable = "Studio couldn’t load your GitHub repositories. Try again in a moment.";
+const limited = "You’ve reached the GitHub request limit. Wait a little, then try again.";
 
 type GithubRepoWarning = {
   installationId: number;
@@ -34,6 +37,10 @@ function isStaleOrRevokedInstallationError(message: string): boolean {
 }
 
 export async function GET(req: NextRequest) {
+  return traceFailure(await githubRepos(req), "import");
+}
+
+async function githubRepos(req: NextRequest) {
   const guarded = await guardRequest(req, {
     requireAuth: true,
     rateLimit: {
@@ -42,12 +49,15 @@ export async function GET(req: NextRequest) {
       windowMs: 60 * 60 * 1000,
     },
   });
-  if (!guarded.ok) return guarded.response;
+  if (!guarded.ok) {
+    if (guarded.response.status !== 429) return guarded.response;
+    return NextResponse.json({ error: limited }, { status: 429, headers: guarded.response.headers });
+  }
 
   const authMode = getGithubAuthMode();
   if (authMode === "none") {
     return NextResponse.json(
-      { error: "The GitHub App is not configured on this deployment." },
+      { error: "GitHub import is unavailable here. Paste a public repository link or upload a folder." },
       { status: 501 },
     );
   }
@@ -64,11 +74,11 @@ export async function GET(req: NextRequest) {
     if (installationIdParam) {
       const requestedId = Number(installationIdParam);
       if (!Number.isInteger(requestedId) || requestedId <= 0) {
-        return NextResponse.json({ error: "Invalid installationId" }, { status: 400 });
+        return NextResponse.json({ error: "Choose a connected GitHub account and try again." }, { status: 400 });
       }
       const match = installations.find((inst) => inst.installationId === requestedId);
       if (!match) {
-        return NextResponse.json({ error: "GitHub installation not found" }, { status: 403 });
+        return NextResponse.json({ error: "Reconnect your GitHub account and try again." }, { status: 403 });
       }
       const block = installationBlock(match);
       if (block) {
@@ -104,7 +114,7 @@ export async function GET(req: NextRequest) {
     }> = [];
 
     let succeededCount = 0;
-    let lastErrorMessage: string | null = null;
+    let rateLimited = false;
 
     for (const inst of targetInstallations) {
       try {
@@ -124,7 +134,7 @@ export async function GET(req: NextRequest) {
       } catch (instError) {
         const message =
           instError instanceof Error ? instError.message : "Failed to list GitHub repositories";
-        lastErrorMessage = message;
+        if (message.startsWith("GITHUB_RATE_LIMITED:429")) rateLimited = true;
         const stale = isStaleOrRevokedInstallationError(message);
         if (stale) {
           staleInstallationIds.push(inst.installationId);
@@ -137,10 +147,6 @@ export async function GET(req: NextRequest) {
             ? `GitHub access for ${inst.accountLogin} was revoked or uninstalled. Adjust GitHub access to refresh.`
             : `Could not load repositories for ${inst.accountLogin}.`,
         });
-        console.warn(
-          `[github-repos] skipping failed installation ${inst.installationId} (${inst.accountLogin}):`,
-          message,
-        );
       }
     }
 
@@ -151,19 +157,18 @@ export async function GET(req: NextRequest) {
     ) {
       return NextResponse.json(
         {
-          error: lastErrorMessage ?? "Failed to list GitHub repositories",
+          error: rateLimited ? limited : unavailable,
           warnings,
           staleInstallationIds,
         },
-        { status: 502 },
+        { status: rateLimited ? 429 : 502 },
       );
     }
 
     repos.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
 
     return NextResponse.json({ authMode, repos, warnings, staleInstallationIds });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to list GitHub repositories";
-    return NextResponse.json({ error: message }, { status: 502 });
+  } catch {
+    return NextResponse.json({ error: unavailable }, { status: 502 });
   }
 }

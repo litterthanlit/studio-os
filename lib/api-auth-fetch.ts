@@ -14,6 +14,9 @@ export function setApiAuthToken(next: string | null): void {
 function isSameOriginApi(input: RequestInfo | URL): boolean {
   const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   const url = new URL(raw, window.location.href);
+  // A report works signed out. Even in an authenticated canvas, it must
+  // never carry the account token alongside the issue category.
+  if (url.pathname === "/api/feedback" || url.pathname === "/api/feedback/") return false;
   return url.origin === window.location.origin && url.pathname.startsWith("/api/");
 }
 

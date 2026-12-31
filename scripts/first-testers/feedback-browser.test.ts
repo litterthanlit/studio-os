@@ -9,6 +9,8 @@ test("a 390 px feedback report is explicit, safe to retry and leaves focus on th
       import { createRoot } from "react-dom/client";
       import { SendFeedback } from "./components/send-feedback";
       import { rememberResponse } from "./lib/feedback";
+      import { setApiAuthToken } from "./lib/api-auth-fetch";
+      setApiAuthToken("PRIVATE");
       rememberResponse("editor", new Response("PRIVATE body", {status:409,
         headers:{"x-studio-error-id":"err_11111111-1234-4123-9123-111111111111"}}));
       createRoot(document.querySelector("main")).render(<SendFeedback screen="editor" compact />);
@@ -21,6 +23,7 @@ test("a 390 px feedback report is explicit, safe to retry and leaves focus on th
     page.setDefaultTimeout(10_000);
     const origin = "https://studio.invalid";
     const reports: string[] = [];
+    let normalRequestHasAccount = false;
     await page.clock.install();
     await page.context().addCookies([{ name: "identity", value: "PRIVATE", url: origin }]);
     await page.route("**/*", async route => {
@@ -28,6 +31,10 @@ test("a 390 px feedback report is explicit, safe to retry and leaves focus on th
       if (request.isNavigationRequest()) return route.fulfill({
         contentType: "text/html", body: '<div role="alert">PRIVATE token in error text</div><main></main>',
       });
+      if (request.url() === origin + "/api/projects") {
+        normalRequestHasAccount = (await request.allHeaders()).authorization === "Bearer PRIVATE";
+        return route.fulfill({ json: {} });
+      }
       if (request.url() !== origin + "/api/feedback") return route.abort();
       reports.push(JSON.stringify({ headers: await request.allHeaders(), body: request.postDataJSON() }));
       if (reports.length === 1) return route.fulfill({ status: 503, body: "PRIVATE stack" });
@@ -36,6 +43,8 @@ test("a 390 px feedback report is explicit, safe to retry and leaves focus on th
     });
     await page.goto(origin + "/cloud/editor?projectId=PRIVATE&token=PRIVATE");
     await page.addScriptTag({ content: script.outputFiles[0].text });
+    await page.evaluate(async () => { await fetch("/api/projects"); });
+    assert.equal(normalRequestHasAccount, true);
     const opener = page.getByRole("button", { name: "Send feedback", exact: true });
     const dialog = page.getByRole("dialog", { name: "Send feedback" });
     await opener.click();

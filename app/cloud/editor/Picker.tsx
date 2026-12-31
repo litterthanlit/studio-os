@@ -68,6 +68,7 @@ function Confirm({ selected, catalog, back, post, projectId, onBuilt, params }: 
       <Values props={props} given={given} disabled={busy} />
       <p>Studio runs this app in an isolated sandbox. Agents with access to this project can see the running component, its bundled code and your edits.</p>
       {!!catalog.workspaces.length && <p>Included workspaces · {catalog.workspaces.join(", ")}</p>}
+      {!!catalog.sharedFiles?.length && <p>Shared styles from outside the {catalog.root} folder · {catalog.sharedFiles.join(", ")}</p>}
       {!!catalog.omitted?.length && <div className={styles.omitted}>
         <strong>Left out of the sandbox</strong>
         <p>These files may contain credentials. Check the rest of the app for secrets before running it.</p>

@@ -3,6 +3,7 @@ import { hasEditTargets } from "../component";
 import { parseDoc, same, type EditorDoc } from "../document";
 import type { HandHistory } from "../host";
 import { diff, patch, touches, type Step } from "../patch";
+import { projectRemoved } from "../../project-deletion";
 
 export type DraftWarning = { message: string; pending?: string; unavailable?: true };
 type Pending = { commit: string | null; revision?: number; steps: Step[]; before?: Step[];
@@ -79,6 +80,7 @@ export function ownerDraft(
       journal = await reserveJournal(ownerId, projectId, designId, signal);
     },
     restore(doc, sourceRevision = 1, pending, current) {
+      if (projectRemoved(ownerId, projectId)) return doc;
       let raw: string | null;
       const additional: string[] = [];
       try {
@@ -164,7 +166,7 @@ export function ownerDraft(
       return next?.doc ?? server;
     },
     save(base, current, revision, sent, saveId) {
-      if (blocked) return;
+      if (blocked || projectRemoved(ownerId, projectId)) return;
       const entry = pendingEdit(base, current, revision, sent, saveId);
       const saved = entry.steps.length || entry.after?.length ? [...previous, entry] : previous;
       const next = saved.length ? JSON.stringify(saved) : null;

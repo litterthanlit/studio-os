@@ -1,11 +1,13 @@
 /** In-memory Convex functions and storage only. Never connect to a real project. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { build } from "esbuild";
 import { api } from "../../convex/_generated/api";
 import type { MutationCtx } from "../../convex/_generated/server";
 import type { Id } from "../../convex/_generated/dataModel";
 import { deleteProject } from "../../convex/projects";
 import { testStore } from "../cloud/test-store";
+import { launchBrowser } from "./browser";
 
 test("a failed file deletion cannot leave a public file behind and report success", async () => {
   const { db, auth, projectId, ownerId } = await testStore("0".repeat(40));
@@ -57,6 +59,7 @@ test("only the owner can delete a project, its editor pages, frames and exclusiv
   await assert.rejects(db.withIdentity({ subject: otherId }).mutation(api.projects.deleteProject, { projectId }), /PROJECT_FORBIDDEN/);
   assert.deepEqual(await auth.mutation(api.projects.deleteProject, { projectId }), { deleted: true });
   await assert.rejects(auth.query(api.projects.loadCanvas, { projectId }), /PROJECT_NOT_FOUND/);
+  assert.deepEqual((await auth.query(api.projects.listMine, {})).map(p => p._id), [sibling]);
   assert.equal((await db.run(ctx => ctx.db.get(projectId)))?.status, "deleted", "Large projects purge in batches");
   await db.finishAllScheduledFunctions(() => t.mock.timers.tick(1));
   await db.run(async ctx => {
@@ -73,4 +76,191 @@ test("only the owner can delete a project, its editor pages, frames and exclusiv
     assert(await ctx.db.get(installId), "Deleting one project preserves the GitHub connection");
   });
   assert.deepEqual(await auth.mutation(api.projects.deleteProject, { projectId }), { deleted: false });
+});
+
+/** Real Home, Owner and draft storage. The signed-in account and mutation
+ * use fixtures so a test click can never reach a project outside this page. */
+async function bundle() {
+  const mocks: Record<string, string> = {
+    "next/link": "export default 'a'",
+    "next/navigation": "export const useRouter = () => ({}), useSearchParams = () => new URLSearchParams(location.search)",
+    "@/components/new-project-modal": "export const useNewProjectModal = () => ({})",
+    "./ProjectPlay": "export const ProjectPlay = () => null",
+    "@/convex/_generated/api": "export const api = { users: { current: 'user' }, projects: { listMine: 'list', deleteProject: 'delete' } }",
+    "@/lib/convex/is-configured": "export const isConvexConfigured = () => true",
+    "convex/react": `
+      export const useConvex = () => ({ url: location.origin });
+      export const useConvexAuth = () => ({ isAuthenticated: true, isLoading: false });
+      export const useQueries = () => ({user: {_id: window.account}});
+      export const useQuery = key => key === "user" ? window.account && {_id: window.account} : window.projects;
+      export const useMutation = name => async ({projectId}) => {
+        if (name !== "delete") return;
+        if (window.fail) throw new Error("CONVEX private diagnostic");
+        window.removed.push(projectId);
+        return { deleted: true };
+      };`,
+    "@convex-dev/auth/react": "export const useAuthToken = () => 'fixture', useConvexAuth = () => ({})",
+    "convex/browser": "export class ConvexHttpClient {}",
+    "./Workshop": `
+      import { useEffect } from "react";
+      import { ownerDraft } from "./lib/editor/cloud/draft";
+      import { agree } from "./app/cloud/editor/visit";
+      export const Status = ({children}) => <main>{children}</main>;
+      export function Workshop({ ownerId, query, onOpened }) {
+        useEffect(() => {
+          const projectId = new URLSearchParams(query).get("projectId");
+          const controller = new AbortController();
+          const draft = ownerDraft(ownerId, projectId, "home", () => {});
+          const doc = { source: {commit: "a"}, variants: [{id:"a", edits:{}}], captures: [], active: "a" };
+          draft.reserve(controller.signal).then(() => {
+            if (controller.signal.aborted) return;
+            onOpened();
+            window.backup = text => {
+              draft.save(doc, {...doc, variants:[{id:"a", edits:{title:{style:{},text}}}]}, 1);
+              agree(ownerId, projectId, {repo:"private",commit:"a"});
+            };
+            window.backup("offline");
+          });
+          return () => { controller.abort(); window.backup?.("last save"); };
+        }, [ownerId, query, onOpened]);
+        return <p>Current design</p>;
+      }`,
+  };
+  const result = await build({
+    stdin: { contents: `
+      import {createRoot} from "react-dom/client";
+      import {HomeClient} from "./app/(dashboard)/home/home-client";
+      import {Owner} from "./app/cloud/editor/Owner";
+      window.account = "owner";
+      window.removed = [];
+      window.projects = [{_id:"cloud", slug:"studio", ownerId:"owner", name:"Tea", preview:{rects:[]}}];
+      const root = createRoot(document.querySelector("#app"));
+      window.show = patch => {
+        Object.assign(window, patch);
+        root.render(location.pathname === "/home" ? <HomeClient /> : <Owner query={location.search.slice(1)} />);
+      };
+      window.show({});
+    `, resolveDir: process.cwd(), loader: "tsx" },
+    bundle: true, write: false, platform: "browser", jsx: "automatic", minify: true,
+    define: { "process.env.NODE_ENV": '"production"' },
+    plugins: [{ name: "test-projects", setup(builder) {
+      builder.onResolve({ filter: /.*/ }, ({ path }) => {
+        if (Object.hasOwn(mocks, path)) return { path, namespace: "fixture" };
+      });
+      builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) =>
+        ({ contents: mocks[path], loader: "tsx", resolveDir: process.cwd() }));
+    } }],
+  });
+  return result.outputFiles.find(file => !file.path.endsWith(".css"))!.text;
+}
+
+test("Home deletes the confirmed project and only that project", async suite => {
+  const script = await bundle();
+  const browser = await launchBrowser();
+  suite.after(() => browser.close());
+  const origin = "https://studio.invalid";
+  async function open() {
+    const home = await (await browser.newContext()).newPage();
+    home.context().setDefaultTimeout(10_000);
+    await home.context().route("**/*", route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
+      return route.fulfill({ contentType: "text/html", body: '<div id="app"></div><script src="/fixture.js"></script>' });
+    });
+    await home.goto(origin + "/home");
+    const ask = () => home.getByRole("button", { name: "Delete Tea" }).click();
+    const dialog = home.getByRole("dialog");
+    const confirm = () => dialog.getByRole("button", { name: "Delete Project" }).click();
+    return { home, dialog, ask, confirm };
+  }
+  await suite.test("a failed request leaves the local copy intact", async t => {
+    const { home, ask, confirm, dialog } = await open();
+    t.after(() => home.context().close());
+    await home.evaluate(() => localStorage.setItem("studio-os:canvas-v3:cloud", "keep"));
+    await ask();
+    await home.evaluate("window.fail = true");
+    await confirm();
+    const error = dialog.getByRole("alert");
+    assert.match(await error.innerText(), /try again/i);
+    assert.doesNotMatch(await error.innerText(), /convex|private/i);
+    assert.equal(await home.evaluate(() => localStorage.getItem("studio-os:canvas-v3:cloud")), "keep");
+  });
+  await suite.test("a sign-out during confirmation leaves the local copy intact", async t => {
+    const { home, ask, confirm, dialog } = await open();
+    t.after(() => home.context().close());
+    await home.evaluate(() => localStorage.setItem("studio-os:canvas-v3:cloud", "keep"));
+    await ask();
+    await home.evaluate('window.show({fail:false, account:null})');
+    await home.getByRole("button", { name: "Delete Tea" }).waitFor({ state: "hidden" });
+    await confirm();
+    assert.deepEqual(await home.evaluate("window.removed"), []);
+    assert.equal(await home.evaluate(() => localStorage.getItem("studio-os:canvas-v3:cloud")), "keep");
+    assert.match(await dialog.getByRole("alert").innerText(), /sign in/i);
+  });
+  await suite.test("a cloud slug or ID matching another local project never erases it", async t => {
+    const { home, ask, confirm, dialog } = await open();
+    t.after(() => home.context().close());
+    const local = [{ id: "studio", convexProjectId: "other" }, { id: "cloud" }];
+    await home.evaluate(local => {
+      localStorage.setItem("studio-os:projects", JSON.stringify(local));
+      for (const id of ["studio", "other", "cloud"]) localStorage.setItem("studio-os:canvas-v3:" + id, "mine");
+    }, local);
+    await ask();
+    await confirm();
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(await home.evaluate("window.removed"), ["cloud"]);
+    assert.deepEqual(await home.evaluate(() => JSON.parse(localStorage.getItem("studio-os:projects")!)), local);
+    for (const id of ["studio", "other", "cloud"]) {
+      assert.equal(await home.evaluate(id => localStorage.getItem("studio-os:canvas-v3:" + id), id), "mine");
+    }
+  });
+  await suite.test("deleting also clears the signed-in owner's open and closed editor backups", async t => {
+    const { home, ask, confirm, dialog } = await open();
+    t.after(() => home.context().close());
+    const editor = await home.context().newPage();
+    await editor.goto(origin + "/cloud/editor?projectId=cloud");
+    await editor.waitForFunction("!!window.backup");
+    await home.bringToFront();
+    await home.evaluate(() => {
+      localStorage.setItem("studio-os:projects", JSON.stringify([{id:"studio", convexProjectId:"cloud"}]));
+      localStorage.setItem("studio-os:canvas-v3:studio", "saved");
+      localStorage.setItem("studio-os:canvas-guides:studio", "guides");
+      localStorage.setItem("studio-os:canvas-v3:cloud", "saved");
+      sessionStorage.setItem("studio-play:cloud:version", "1");
+      for (const scope of [["owner","cloud"],["visitor","cloud"],["owner","cloud-two"]]) {
+        const key = JSON.stringify([...scope, "second"]);
+        sessionStorage.setItem("studio:pending:" + key, "offline");
+        localStorage.setItem("studio:unsaved:" + key + ":closed", "offline");
+        localStorage.setItem("studio:agreed:" + JSON.stringify(scope), "private files");
+      }
+    });
+    const keys = () => home.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("studio:unsaved:")));
+    assert.equal((await keys()).length, 4);
+    await ask();
+    const warning = await dialog.innerText();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal((await keys()).length, 4);
+    await ask();
+    await confirm();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal((await keys()).length, 2, "Remove only the owner's journals");
+    await editor.bringToFront();
+    await editor.getByRole("heading", { name: "This project was deleted" }).waitFor();
+    await editor.getByRole("link", { name: "View my projects" }).waitFor();
+    await editor.evaluate('window.backup("late request")');
+    const remaining = await home.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)]);
+    for (const scope of [["visitor", "cloud"], ["owner", "cloud-two"]]) {
+      const id = JSON.stringify([...scope, "second"]);
+      assert(remaining.includes("studio:pending:" + id));
+      assert(remaining.includes("studio:unsaved:" + id + ":closed"));
+      assert(remaining.includes("studio:agreed:" + JSON.stringify(scope)));
+    }
+    assert.equal((await keys()).length, 2);
+    assert(!remaining.some(key => /^(studio:agreed:|studio:pending:)\["owner","cloud"[\],]|^studio-play:cloud:|^studio-os:canvas-/.test(key)));
+    assert.deepEqual(await editor.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith("studio:"))), []);
+    assert.match(warning, /unsaved.*tabs/i);
+    assert.match(warning, /GitHub/i);
+  });
 });

@@ -7,6 +7,7 @@ import type { FunctionReturnType } from "convex/server";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "@/convex/_generated/api";
+import { watchProjectRemoval } from "@/lib/project-deletion";
 import { ACCOUNT_WAIT, accountCheck, accountIssue, OwnerRequestError, ownerRequest } from "./request";
 import { canvasPath, visitIn } from "./visit";
 import { Workshop, Status, type Post } from "./Workshop";
@@ -70,6 +71,11 @@ export function Owner({ query }: { query: string }) {
   // changes only who is looking at it, never which backup we read or write.
   const [session, setSession] = useState<{ openedBy: string; checked: typeof token; signedInAs?: string }>();
   const ownerId = session?.openedBy ?? userId;
+  const projectId = visitIn(new URLSearchParams(query)).projectId;
+  const [removed, setRemoved] = useState<{ ownerId: string; projectId: string }>();
+  useEffect(() => {
+    if (ownerId && projectId) return watchProjectRemoval(ownerId, projectId, () => setRemoved({ ownerId, projectId }));
+  }, [ownerId, projectId]);
   const checking = !!session && !!token && session.checked !== token;
   const [unconfirmed, setUnconfirmed] = useState<string>();
   const stopped = checking && unconfirmed === token;
@@ -133,6 +139,10 @@ export function Owner({ query }: { query: string }) {
       throw error;
     }
   }, [url]);
+  if (removed && removed.ownerId === ownerId && removed.projectId === projectId) return <Status alert>
+    <h1>This project was deleted</h1>
+    <a href="/home">View my projects</a>
+  </Status>;
   if (!session) {
     if (isLoading || (isAuthenticated && user === undefined)) return <Connecting query={query} />;
     if (!isAuthenticated || !token || !user || failure?.status === 401) return <SignIn query={query} />;

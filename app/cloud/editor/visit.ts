@@ -1,6 +1,7 @@
 import { pageFor } from "@/lib/editor/cloud/pages";
 import type { Catalog } from "@/lib/editor/cloud/session";
 import { editorPath } from "@/lib/editor/cloud/link";
+import { projectRemoved } from "@/lib/project-deletion";
 
 /** Where the person came from, so the way back leads to the screen they left. */
 export type Visit = { projectId: string; canvas?: string; item?: string; screen?: string };
@@ -75,5 +76,6 @@ export function hasAgreed(ownerId: string, projectId: string, catalog: Catalog) 
   try { return localStorage.getItem(key(ownerId, projectId)) === scope(catalog); } catch { return false; }
 }
 export function agree(ownerId: string, projectId: string, catalog: Catalog) {
+  if (projectRemoved(ownerId, projectId)) return;
   try { localStorage.setItem(key(ownerId, projectId), scope(catalog)); } catch { /* It asks next time. */ }
 }

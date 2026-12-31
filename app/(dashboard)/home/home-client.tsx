@@ -19,6 +19,7 @@ import {
   type StudioProjectListItem,
 } from "@/lib/studio-projects";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { removeProjectBackups } from "@/lib/project-deletion";
 import { editorPath, projectAnchor } from "@/lib/editor/cloud/link";
 import {
   PROJECT_REFERENCES_UPDATED_EVENT,
@@ -537,27 +538,31 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
     if (!projectPendingDelete || deleting) return;
     setDeleting(true);
     setDeleteError(null);
+    let removed = false;
     try {
       if (projectPendingDelete.convexProjectId && convexReady && signedIn) {
-        try {
-          await deleteProjectMutation({
-            projectId: projectPendingDelete.convexProjectId as Id<"projects">,
-          });
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          if (!msg.includes("PROJECT_NOT_FOUND")) {
-            throw err;
-          }
+        const { ownerId, convexProjectId, id } = projectPendingDelete;
+        if (!ownerId || !projects.some(p => p.ownerId === ownerId && p.convexProjectId === convexProjectId)) {
+          setDeleteError("Open your projects with the account that owns this project and try again.");
+          return;
         }
-      }
-      deleteProject(projectPendingDelete.id);
-      if (projectPendingDelete.convexProjectId) {
-        deleteProject(projectPendingDelete.convexProjectId);
+        await deleteProjectMutation({ projectId: convexProjectId as Id<"projects"> });
+        removed = true;
+        const cleared = deleteProject(convexProjectId, { cloudSlug: id });
+        removeProjectBackups(ownerId, convexProjectId);
+        if (!cleared) throw new Error();
+      } else if (projectPendingDelete.convexProjectId) {
+        setDeleteError("Sign in with the account that owns this project and try again.");
+        return;
+      } else if (loading || signedIn || !deleteProject(projectPendingDelete.id, "local")) {
+        setDeleteError("Studio couldn’t remove the browser copy. Reload your projects and try again.");
+        return;
       }
       setProjectPendingDelete(null);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "";
-      setDeleteError(msg || "Couldn’t delete the project. Please try again.");
+    } catch {
+      setDeleteError(removed
+        ? "Studio removed the project, but couldn’t clear all browser copies. Close its tabs, allow site data and try again."
+        : "Studio couldn’t confirm deletion. Check your connection and account, then try again.");
     } finally {
       setDeleting(false);
     }
@@ -957,9 +962,9 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
           <DialogHeader>
             <DialogTitle>Delete project?</DialogTitle>
             <DialogDescription>
-              {projectPendingDelete
-                ? `This will permanently delete "${projectPendingDelete.name}" and its canvas, references, design memory, and connected agent tokens. This action cannot be undone.`
-                : "This will permanently delete the project and all of its data."}
+              {projectPendingDelete?.convexProjectId
+                ? `This permanently deletes “${projectPendingDelete.name}”, its canvas, files, previews, saved designs and unsaved edits in other tabs. Studio revokes project access for connected agents. Your GitHub repository stays unchanged. You can’t undo this.`
+                : `This permanently deletes “${projectPendingDelete?.name ?? "this project"}” and its data from this browser. You can’t undo this.`}
             </DialogDescription>
           </DialogHeader>
 

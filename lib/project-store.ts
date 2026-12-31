@@ -428,22 +428,32 @@ export function backupResponsiveCanvas(projectId: string, state: UnifiedCanvasSt
   }
 }
 
-export function deleteProject(projectId: string) {
+/** Home knows whether this is a cloud ID or a browser-only slug. Legacy
+ * import rollbacks can still pass either form without a scope. */
+export function deleteProject(projectId: string, scope?: "local" | { cloudSlug: string }) {
   const storage = getStorage();
-  if (!storage) return;
+  if (!storage) return false;
 
   const existingProjects = getProjects();
-  const matchedProjects = existingProjects.filter(
-    (project) => project.id === projectId || project.convexProjectId === projectId
-  );
-  const nextProjects = existingProjects.filter(
-    (project) => project.id !== projectId && project.convexProjectId !== projectId
-  );
+  const matches = (project: StoredProject) => scope === "local" ? project.id === projectId && !project.convexProjectId
+    : scope ? project.convexProjectId === projectId : project.id === projectId || project.convexProjectId === projectId;
+  const matchedProjects = existingProjects.filter(matches);
+  const nextProjects = existingProjects.filter(project => !matches(project));
+  if (scope === "local" && !matchedProjects.length) return false;
 
   const targetIds = new Set<string>([projectId]);
   for (const matched of matchedProjects) {
     if (matched.id) targetIds.add(matched.id);
     if (matched.convexProjectId) targetIds.add(matched.convexProjectId);
+  }
+  if (scope && scope !== "local") {
+    // A project opened on a second device can have only the canvas metadata.
+    // A matching slug alone says nothing about which account owns the work.
+    if (loadCanvasSyncMetadata(scope.cloudSlug)?.cloudId === projectId) targetIds.add(scope.cloudSlug);
+    for (const id of targetIds) {
+      const owner = loadCanvasSyncMetadata(id)?.cloudId;
+      if ((owner && owner !== projectId) || nextProjects.some(project => project.id === id)) targetIds.delete(id);
+    }
   }
 
   // Free per-project canvas/state payloads first so shrinking PROJECTS_KEY and
@@ -456,6 +466,7 @@ export function deleteProject(projectId: string) {
     storage.removeItem(`${COMPOSE_WORKSPACE_PREFIX}${id}`);
     storage.removeItem(`${CANVAS_SESSION_PREFIX}${id}`);
     storage.removeItem(`${CANVAS_V3_PREFIX}${id}`);
+    storage.removeItem(`studio-os:canvas-guides:${id}`);
     clearCanvasSyncMetadata(id);
     storage.removeItem(`${RESPONSIVE_BACKUP_PREFIX}${id}`);
     storage.removeItem(`${CANVAS_CONFLICT_BACKUP_PREFIX}${id}`);
@@ -463,15 +474,17 @@ export function deleteProject(projectId: string) {
     storage.removeItem(`${FIT_ON_OPEN_PREFIX}${id}`);
   }
 
-  writeStorageWithEviction(storage, PROJECTS_KEY, JSON.stringify(nextProjects));
+  const listed = !matchedProjects.length || writeStorageWithEviction(storage, PROJECTS_KEY, JSON.stringify(nextProjects)).ok;
 
-  const otherTasks = getAllTasks().filter((task) => !targetIds.has(task.projectId));
-  writeStorageWithEviction(storage, TASKS_KEY, JSON.stringify(otherTasks));
+  const tasks = getAllTasks();
+  const otherTasks = tasks.filter((task) => !targetIds.has(task.projectId));
+  const updated = tasks.length === otherTasks.length || writeStorageWithEviction(storage, TASKS_KEY, JSON.stringify(otherTasks)).ok;
 
   emit(PROJECTS_UPDATED_EVENT);
   emit(PROJECT_REFERENCES_UPDATED_EVENT);
   emit(PROJECT_STATE_UPDATED_EVENT);
   emit(PROJECT_TASKS_UPDATED_EVENT);
+  return listed && updated;
 }
 
 /** Settings cleanup. Returns how many entries were removed. */

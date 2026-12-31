@@ -4,7 +4,7 @@ import type { Kept, Lost } from "./source/change";
 
 /** Which component to open, as someone would say it. */
 export type Wanted = Drawn & { file: string; name?: string };
-export type Built = { doc: EditorDoc; html: string };
+export type Built = { doc: EditorDoc; html: string; /** The path it answers, for a page whose file name doesn't say. */ route?: string };
 export type Found = { file: string; names: string[] };
 export type Done = { ok: true; note: string } | { ok: false; why: string };
 

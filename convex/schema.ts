@@ -191,6 +191,8 @@ export default defineSchema({
       kept: v.optional(v.object({ revision: v.number(), page: v.string() })),
       // Whether it holds any changes now. Unset on one saved before Studio noted it.
       edited: v.optional(v.boolean()),
+      // The path it answers, for a page whose file name doesn't say.
+      route: v.optional(v.string()),
     })),
   }).index("by_project_and_design", ["projectId", "designId"])
     .index("by_project_and_updated", ["projectId", "updatedAt"]),

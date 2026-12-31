@@ -73,3 +73,28 @@ for (const captured of [false, true]) test("reopen after losing only a " + (capt
   assert.deepEqual((await store.read(designId))!.doc, opened.doc);
   assert.notEqual((await store.page(designId)).page, before.page);
 });
+
+test("the one page of a Vite app keeps its path, on newer code too", async () => {
+  const { db, auth, project, projectId } = await testStore(first, source.repo);
+  const store = cloudStore(auth as never, project);
+  const app: Record<string, Buffer> = { ...files, [file]: Buffer.from("export function Panel() { return <h1>New</h1> }\nexport function Other() { return <p>Part</p> }"),
+    "index.html": Buffer.from('<div id="root"></div><script type="module" src="/src/main.jsx"></script>'),
+    "src/main.jsx": Buffer.from('import { createRoot } from "react-dom/client";\nimport { Panel } from "./Panel";\ncreateRoot(document.getElementById("root")).render(<Panel />);') };
+  const services: WorkshopServices = {
+    store, origin: "https://studio.invalid", role: "owner", head: async link => link.baseSha, source: async () => app,
+    build: async ({ commit, wanted }) => ({ doc: newDoc({ ...source, commit, entry: wanted as typeof source.entry }, { title }), html: "<h1>New</h1>" }),
+  };
+  const send = (body: object) => hostedSession(services, hostedRequest.parse({ projectId, ...body }));
+  const { candidates } = await send({ action: "catalog" }) as { candidates: { file: string; name: string; pin: string }[] };
+  for (const { pin, ...entry } of candidates.filter(it => it.file === file))
+    await send({ action: "build", pin, entry: { file: entry.file, name: entry.name } });
+  const routes = async () => Object.fromEntries((await store.recent()).map(it => [it.name, it.route]));
+  assert.deepEqual(await routes(), { Panel: "/", Other: undefined });
+  await db.run(async ctx => {
+    const { linkedRepo } = (await ctx.db.get(projectId))!;
+    await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: second } });
+  });
+  const designId = (await store.recent()).find(it => it.name === "Panel")!.designId;
+  await send({ action: "page", designId, again: true });
+  assert.deepEqual(await routes(), { Panel: "/", Other: undefined });
+});

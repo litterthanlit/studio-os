@@ -87,11 +87,30 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.waitForTimeout(400);
     await page.screenshot({ path: join(evidence, name + ".png") });
   };
+  // The opening logo plays once in a tab. Seen again on the way to the editor or back, it hides the work for a moment.
+  let covered = 0;
+  await page.exposeFunction("logoSeen", () => { covered++; });
+  // Text, because a function here can lose the names its compiler gave it.
+  await page.addInitScript(`if (window === window.top) requestAnimationFrame(function look() {
+    const logo = document.querySelector('.fixed.inset-0[class*="z-[99999]"]');
+    if (logo && getComputedStyle(logo).display !== "none") window.logoSeen(); else requestAnimationFrame(look);
+  })`);
   const consent = page.getByRole("button", { name: "Run and open" });
   const heading = page.frameLocator(".object iframe").locator("h1");
   const editLink = page.getByTestId("edit-selected-screen").first();
   const screen = (path: string) => page.getByRole("img", { name: path, exact: true }).first();
   try {
+    // In a new tab the logo plays, which also proves that it would be noticed below.
+    await page.emulateMedia({ reducedMotion: "no-preference", colorScheme: "dark" });
+    await page.evaluate(() => sessionStorage.removeItem("studio-os:preloader-shown"));
+    await page.goto(base + "/canvas?project=" + slug);
+    await page.waitForFunction(() => sessionStorage.getItem("studio-os:preloader-shown"));
+    assert.equal(covered, 1);
+    for (const path of ["/cloud/editor?" + new URLSearchParams({ projectId, route: "/", canvas: slug }), "/canvas?project=" + slug]) {
+      await page.goto(base + path);
+      await page.waitForLoadState("networkidle");
+    }
+    assert.equal(covered, 1, "The logo covered a page after it had played");
     await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
     await page.setViewportSize({ width: 1440, height: 900 });
     const canvas = base + "/canvas?project=" + slug;

@@ -71,8 +71,8 @@ export const recent = query({
     const recent = [];
     for (const row of await byUpdated(ctx, args.projectId)) {
       if (!row.component || !allowed(row)) continue;
-      const { file, name, edited } = row.component;
-      recent.push({ file, name, designId: row.designId, updatedAt: row.updatedAt, edited: edited ?? row.revision > 1 });
+      const { file, name, edited, route } = row.component;
+      recent.push({ file, name, designId: row.designId, updatedAt: row.updatedAt, edited: edited ?? row.revision > 1, ...(route ? { route } : {}) });
     }
     return recent;
   },
@@ -212,8 +212,8 @@ async function savePage(ctx: MutationCtx, { projectId, designId }: Key, page: st
   }
 }
 
-const build = { ...access, designId: v.string(), pin: cloudLink, state: v.string(), page: v.string(), packed: v.string(), drawn: v.string() };
-type Build = Access & Key & { pin: CloudLink; state: string; page: string; packed: string; drawn: string };
+const build = { ...access, designId: v.string(), pin: cloudLink, state: v.string(), page: v.string(), packed: v.string(), drawn: v.string(), route: v.optional(v.string()) };
+type Build = Access & Key & { pin: CloudLink; state: string; page: string; packed: string; drawn: string; route?: string };
 
 /** What a finished build is bound to, once the project is still at the commit it was built from. */
 async function builtFrom(ctx: MutationCtx, args: Build) {
@@ -223,7 +223,7 @@ async function builtFrom(ctx: MutationCtx, args: Build) {
   if (!sameLink(pinned, args.pin) || source.repo !== pinned.repoKey ||
       source.commit !== pinned.baseSha || source.root !== pinned.rootPath) fail("LINK_CHANGED");
   return { ownerId, ...pinned, file: source.entry.file as string, name: source.entry.name as string, page: args.page,
-    ...(args.drawn ? { drawn: args.drawn } : {}) };
+    ...(args.drawn ? { drawn: args.drawn } : {}), ...(args.route ? { route: args.route } : {}) };
 }
 
 export const create = mutation({

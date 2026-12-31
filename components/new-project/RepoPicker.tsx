@@ -28,6 +28,19 @@ type GitHubStatus = {
   installations?: Array<{ installationId: number; accountLogin: string; blockedReason?: string | null }>;
 };
 
+type ListError = { message: string; missingAccounts?: string[] };
+
+function partialList(warnings: Array<{ code: string; accountLogin: string }>): ListError | null {
+  const missing = warnings.filter(w => w.code === "installation_fetch_failed" || w.code === "installation_revoked");
+  if (!missing.length) return null;
+  return {
+    missingAccounts: missing.map(w => w.accountLogin.toLowerCase()),
+    message: missing.some(w => w.code === "installation_revoked")
+      ? "GitHub access changed. Choose Adjust GitHub access to reconnect."
+      : "Some GitHub repositories didn’t load. Try again to see the rest.",
+  };
+}
+
 const FOCUS_RING = "shell-focus";
 
 function GitHubMark({ className }: { className?: string }) {
@@ -97,13 +110,13 @@ export function RepoPicker(props: PickerProps) {
 function Picker({
   onPick, onStartBlank, onUploadFolder, hintRepoKey = null, connectedRepoKeys, signedOutOfStudio, userPending,
 }: PickerProps & { signedOutOfStudio: boolean; userPending: boolean }) {
-  const [authDelayed, setAuthDelayed] = React.useState(false);
+  const [signInIssue, setSignInIssue] = React.useState<string | null>(null);
   const [status, setStatus] = React.useState<GitHubStatus | null>(null);
   const [statusFailed, setStatusFailed] = React.useState(false);
   const [statusError, setStatusError] = React.useState<string | null>(null);
   const [repos, setRepos] = React.useState<InstalledRepo[]>([]);
   const [reposLoading, setReposLoading] = React.useState(false);
-  const [listError, setListError] = React.useState<string | null>(null);
+  const [listError, setListError] = React.useState<ListError | null>(null);
   const [query, setQuery] = React.useState("");
   const [account, setAccount] = React.useState<string | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = React.useState(false);
@@ -122,7 +135,9 @@ function Picker({
 
   React.useEffect(() => {
     if (!userPending) return;
-    const timer = window.setTimeout(() => setAuthDelayed(true), GITHUB_WAIT_MS);
+    const timer = window.setTimeout(() => {
+      setSignInIssue("Studio couldn’t confirm your account. Check your connection and sign in again.");
+    }, GITHUB_WAIT_MS);
     return () => window.clearTimeout(timer);
   }, [userPending]);
 
@@ -138,7 +153,7 @@ function Picker({
     setListError(null);
     const clear = requestDeadline(controller, () => {
       reposReqIdRef.current++;
-      setListError(githubFailure("load your GitHub repositories"));
+      setListError({ message: githubFailure("load your GitHub repositories") });
       setReposLoading(false);
     });
     try {
@@ -149,16 +164,21 @@ function Picker({
       if (reqId !== reposReqIdRef.current) return;
       if (!res.ok) {
         rememberResponse("import", res);
-        setListError(githubFailure("load your GitHub repositories", res));
+        const message = githubFailure("load your GitHub repositories", res);
+        if (res.status === 401) {
+          setStatus(null);
+          setSignInIssue(message);
+        } else setListError({ message });
         return;
       }
       const data = await res.json();
       if (reqId !== reposReqIdRef.current) return;
       if (!Array.isArray(data?.repos)) throw new Error();
+      if (Array.isArray(data.warnings)) setListError(partialList(data.warnings));
       setRepos(parseRepoList(data));
     } catch {
       if (reqId !== reposReqIdRef.current) return;
-      setListError(githubFailure("load your GitHub repositories"));
+      setListError({ message: githubFailure("load your GitHub repositories") });
     } finally {
       clear();
       if (reqId === reposReqIdRef.current) {
@@ -199,6 +219,7 @@ function Picker({
       if (reqId !== statusReqIdRef.current) return;
       if (!res.ok) {
         rememberResponse("import", res);
+        if (res.status === 401) return setSignInIssue(githubFailure("check your GitHub connection", res));
         return fail(res);
       }
       const data = (await res.json()) as GitHubStatus;
@@ -256,10 +277,11 @@ function Picker({
   const rows = React.useMemo((): Row[] => {
     // Pasting a link and pressing Enter must not downgrade an installed repo
     // to a public import while the account lookup is still in flight.
-    if (!status || reposLoading || listError) return [];
+    if (!status || reposLoading || (listError && !listError.missingAccounts)) return [];
     if (urlFullName) {
       // A pasted URL of a repo the user already installed goes through the installation, not the public path.
       const installed = findInstalledRepo(repos, urlFullName);
+      if (!installed && listError?.missingAccounts?.includes(urlFullName.split("/")[0].toLowerCase())) return [];
       if (!installed) return [{ key: `public:${urlFullName}`, kind: "public", fullName: urlFullName }];
       const [repo] = rankReposForPicker([installed], { now });
       return [{ key: `${repo.installationId}:${repo.fullName}`, kind: "installed", repo }];
@@ -338,13 +360,26 @@ function Picker({
   const accountLabel = account ?? (accounts.length === 1 ? accounts[0] : "All accounts");
   const footerLink = cn("rounded-panel px-1 text-[13px] transition-colors", FOCUS_RING);
 
+  const listAlert = connected && listError ? (
+    <div role="alert" className="flex items-center justify-between gap-3 rounded-panel bg-shell-input px-3 py-2 text-[13px] text-shell-text">
+      <span>{listError.message}</span>
+      <button
+        type="button"
+        onClick={() => void loadRepos()}
+        className={cn("min-h-11 shrink-0 rounded-panel px-2 font-medium text-accent-text hover:underline", FOCUS_RING)}
+      >
+        Retry
+      </button>
+    </div>
+  ) : null;
+
   let listBody: React.ReactNode = null;
   if (rows.length > 0) {
     listBody = null;
-  } else if (signedOutOfStudio || authDelayed) {
+  } else if (signedOutOfStudio || signInIssue) {
     listBody = (
-      <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-[13px] text-shell-secondary" role={authDelayed ? "alert" : "status"}>
-        <span>{authDelayed ? "Studio couldn’t confirm your account. Check your connection and sign in again." : "Sign in to open your repos."}</span>
+      <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-[13px] text-shell-secondary" role={signInIssue ? "alert" : "status"}>
+        <span>{signInIssue ?? "Sign in to open your repos."}</span>
         <a href="/auth/login?next=/home" className={cn("font-medium text-accent-text hover:underline", FOCUS_RING)}>
           Sign in
         </a>
@@ -397,25 +432,8 @@ function Picker({
         </p>
       </div>
     );
-  } else if (connected && listError) {
-    listBody = (
-      <div
-        role="alert"
-        className="flex flex-col items-center gap-3 px-4 py-10 text-center text-[13px] text-shell-secondary"
-      >
-        <span className="text-shell-text">{listError}</span>
-        <button
-          type="button"
-          onClick={() => void loadRepos()}
-          className={cn(
-            "inline-flex h-9 items-center rounded-panel bg-shell-input px-3.5 text-[13px] font-medium text-shell-text transition-opacity hover:opacity-80",
-            FOCUS_RING,
-          )}
-        >
-          Retry
-        </button>
-      </div>
-    );
+  } else if (listAlert) {
+    listBody = listAlert;
   } else if (connected) {
     listBody = (
       <EmptyArea>
@@ -510,7 +528,7 @@ function Picker({
             type="text"
             autoFocus
             autoComplete="off"
-            disabled={signedOutOfStudio || userPending}
+            disabled={signedOutOfStudio || userPending || Boolean(signInIssue)}
             spellCheck={false}
             data-prevent-modal-enter="true"
             value={query}
@@ -590,6 +608,7 @@ function Picker({
         </ul>
       )}
 
+      {rows.length ? listAlert : null}
       <BlockedInstallationNotes
         installations={status?.installations ?? []}
         className="text-[13px] leading-relaxed text-shell-secondary"

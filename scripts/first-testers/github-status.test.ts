@@ -167,6 +167,36 @@ test("import at 390 px", async suite => {
     assert.equal(await page.evaluate("window.requests.length"), 0);
   });
 
+  await suite.test("an expired Studio session offers sign-in instead of retrying a private listing", async t => {
+    const { page, alert, request } = await open();
+    t.after(() => page.close());
+    await request(0, "status", connected);
+    await request(1, "repos", { error: privateText }, 401);
+    assert.match(await alert.innerText(), /sign in/i);
+    assert.equal(await alert.getByRole("link", { name: "Sign in" }).count(), 1);
+    assert.equal(await alert.getByRole("button", { name: "Retry" }).count(), 0);
+    assert.deepEqual(await page.evaluate("window.issue()"), { error: "access", trace });
+  });
+
+  await suite.test("partial listings preserve healthy choices and keep missing private links out of public import", async t => {
+    const { page, alert, query, request, button } = await open();
+    t.after(() => page.close());
+    await request(0, "status", connected);
+    await request(1, "repos", {
+      repos: [listing.repos[0]], warnings: [{ code: "installation_fetch_failed", accountLogin: "other", message: privateText }],
+    });
+    await page.getByText("flora/tea-shop").waitFor();
+    await query.fill("https://github.com/other/tea");
+    await query.press("Enter");
+    assert.deepEqual(await page.evaluate("window.picks"), []);
+    assert.doesNotMatch(await alert.innerText(), /PRIVATE/);
+    await button("Retry").click();
+    await request(2, "repos", listing);
+    await page.getByText("other/tea").waitFor();
+    await query.press("Enter");
+    assert.deepEqual(await page.evaluate("window.picks"), ["installed"]);
+  });
+
   await suite.test("a pasted URL waits for the private listing, and signing out hides it immediately", async t => {
     const { page, request, query } = await open();
     t.after(() => page.close());

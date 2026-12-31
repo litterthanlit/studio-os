@@ -6,6 +6,13 @@ export class OwnerRequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+/** Covers errors before the request, such as an unsuccessful session refresh. */
+export function ownerReason(error: unknown, action?: string) {
+  if (error instanceof OwnerRequestError) return error.message;
+  if (error instanceof TypeError) return "Connection lost. Check your connection and try again.";
+  return ownerMessage(error instanceof Error ? error.message : undefined, 0, action);
+}
+
 /** One attempt only. The owner can refresh a rejected token before resending. */
 export async function ownerRequest(body: object, token: string | null | undefined, signal?: AbortSignal) {
   if (!token) throw new OwnerRequestError(401, signIn);
@@ -30,8 +37,8 @@ export async function ownerRequest(body: object, token: string | null | undefine
     return ownerResult(action, data);
   } catch (error) {
     if (signal?.aborted) throw signal.reason;
-    if (controller.signal.aborted) throw new Error("Studio took too long to respond. Try again.");
-    if (error instanceof TypeError) throw new Error("Connection lost. Check your connection and try again.");
-    throw error;
+    if (controller.signal.aborted) throw new OwnerRequestError(0, ownerMessage(undefined, 504));
+    if (error instanceof OwnerRequestError) throw error;
+    throw new OwnerRequestError(0, ownerReason(error, action));
   } finally { clearTimeout(timer); }
 }

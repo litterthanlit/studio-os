@@ -66,6 +66,29 @@ test("Preserve sign-in and edit conflict signals exactly", async context => {
   }
 });
 
+test("A failed network request explains recovery without exposing rejected data", async context => {
+  for (const [failure, expected] of [
+    [new TypeError(sensitive), /Connection lost.*try again/i],
+    [new Error(sensitive), /couldn’t confirm the save.*Keep this tab open.*try again/i],
+    [sensitive, /couldn’t confirm the save.*Keep this tab open.*try again/i],
+  ] as const) {
+    const fetch = context.mock.method(globalThis, "fetch", async () => { throw failure; });
+    await assert.rejects(ownerRequest({ action: "sync" }, "test"), error => {
+      assert(error instanceof Error);
+      assert.match(error.message, expected);
+      assert.doesNotMatch(error.message, technical);
+      return true;
+    });
+    fetch.mock.restore();
+  }
+});
+
+test("The caller's own cancellation is still a cancellation", async context => {
+  const stop = new AbortController();
+  context.mock.method(globalThis, "fetch", async () => { stop.abort(); throw stop.signal.reason; });
+  await assert.rejects(ownerRequest({ action: "sync" }, "test", stop.signal), error => error === stop.signal.reason);
+});
+
 test("Sanitize failures inside successful replies and preserve the authorized result", async context => {
   const request = async (action: string, value: object) => {
     const fetch = context.mock.method(globalThis, "fetch", async () => Response.json(value));

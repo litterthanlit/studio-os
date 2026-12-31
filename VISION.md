@@ -12,23 +12,23 @@ This is the experience we’re building toward. See the [README](README.md) for 
 
 ## One afternoon in Studio
 
-You’re working on Solar Wind Breath in a conversation with your coding agent.
+You’re working on the checkout of an app you’re building, in a conversation with your coding agent.
 
-> This feels a little too controlled. I want something more organic, almost alive.
+> This page feels crowded. I want it calmer, without hiding anything people need.
 
-Studio opens alongside the conversation. The right project is already selected. You recognize the artwork in motion. You can start playing while your agent thinks.
+Studio opens alongside the conversation. The right project is already selected. You recognize your own checkout, running. You can scroll it and type in the form while your agent thinks.
 
-Your agent brings back three ideas. In one, particles gather in loose currents. In another, waves of light travel through the field. In the third, each movement of your cursor leaves a wake. You move through each one to feel the difference.
+Your agent brings back three ideas. In one, the order summary folds into a single line. In another, the borders go and each section gets more room. In the third, the form shows one step at a time. You fill in each one to feel the difference.
 
-You pick the wake. Studio offers **Attraction**, **Trail length** and **Decay**. You turn attraction down and stretch the trail until the particles barely follow you. Then you stop moving. For a second the field seems to breathe on its own.
+You pick the extra room. Studio offers **Row spacing**, **Section gap** and **Button roundness**. You open the rows up until the total slips off the screen, then bring them back a little. You round the Pay button. The page stops competing for your attention.
 
-That’s the moment you wanted. You couldn’t have described it ten minutes ago.
+That’s the calm you wanted. You couldn’t have described it ten minutes ago.
 
-You capture it, pull a copy aside and circle a patch of empty space.
+You capture it, pull a copy aside and circle the order summary.
 
-> Let the light from the second idea move through here. Leave the way it follows my hand alone.
+> Use the single line from the first idea here. Leave my spacing alone.
 
-You keep tuning. The next version arrives beside yours. You orbit the scene, scrub back to the same instant and try both versions with the same gesture. You keep the quieter one. Studio shows what will change in the source and lets you check the result in a fresh run.
+You keep tuning. The next version arrives beside yours. You fill in the same form in both, at phone width and then on a laptop. You keep the quieter one. Studio shows that sign-up and settings share the button you rounded, and you choose “only here”. It shows what will change in the source and lets you check the result in a fresh run.
 
 Tomorrow you open the project from another device. The work, the alternatives and the reason you chose this one are there.
 
@@ -93,6 +93,6 @@ Over time, choices, rejections and hand edits can suggest patterns. Ask before t
 
 ## How we’ll know
 
-Prove the feeling first on a moving artwork where delay is obvious. Repeat it on an ordinary product screen where the real test is keeping the layout, behaviour and data intact. Give a designer their own project. Can they open it in seconds, make a meaningful change without help, find something surprising, leave and return to it? Can they keep that exact change in the app they ship?
+Prove it first on an ordinary product screen, where the real test is keeping the layout, behaviour and data intact. Repeat it on a moving artwork, where delay is obvious. Give a designer their own project. Can they open it in seconds, make a meaningful change without help, find something surprising, leave and return to it? Can they keep that exact change in the app they ship?
 
-**The strongest signal is that they come back to play again without being asked.**
+**The strongest signal is that they come back without being asked and finish a second change.**

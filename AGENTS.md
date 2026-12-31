@@ -19,11 +19,11 @@
 
 Give someone a project they know. Ask them to change how it feels. Avoid naming a tool, a file or a sequence of clicks.
 
-- **Artwork.** In Solar Wind Breath, find the live scene, change the glow, move around it without changing the controls, save a moment and reopen it. Can the person explain what was saved?
 - **Product UI.** In an unfamiliar app, ask for a calmer screen. Try three ideas, combine one header with another layout and adjust spacing by hand. Resume from a second authorized host. Check that the selected app, version and hand edits survived.
+- **Artwork.** In Solar Wind Breath, find the live scene, change the glow, move around it without changing the controls, save a moment and reopen it. Can the person explain what was saved?
 - **Trust.** Change the source while an idea is open. The owner's edit must survive. Check the approved version independently and report any behavior the visual check missed.
 
-Record the first request for help, time to first useful change and whether the builder came back voluntarily. Test with ten builders. The provisional signal is four completing a second distinct decision within 14 days. Track implementation reviews separately. Count embedded and full-screen use equally. Separate real host runs from simulations.
+Record the first request for help, time to first useful change and whether the designer came back voluntarily. Test with ten designers. The provisional signal is four completing a second distinct decision within 14 days. Track implementation reviews separately. Count embedded and full-screen use equally. Separate real host runs from simulations.
 
 ## Where to work
 

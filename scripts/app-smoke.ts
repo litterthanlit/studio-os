@@ -87,6 +87,7 @@ async function walkThrough(page: Page, base: string, convexUrl: string): Promise
     console.log(`ok  ${name} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
   };
 
+  const email = `smoke-${Date.now()}@example.test`;
   await step("sign up", async () => {
     await page.goto(`${base}/auth/login?next=/home`);
     const password = page.getByPlaceholder("Password (8+ characters)");
@@ -95,12 +96,31 @@ async function walkThrough(page: Page, base: string, convexUrl: string): Promise
     // and hydration clears text typed before it.
     await password.waitFor();
     await until("An enabled Create account button", 15, async () => {
-      await page.getByPlaceholder("you@example.com").fill(`smoke-${Date.now()}@example.test`);
+      await page.getByPlaceholder("you@example.com").fill(email);
       await password.fill(randomBytes(12).toString("hex"));
       return create.isEnabled();
     });
     await create.click();
     await page.waitForURL(`${base}/home`);
+  });
+
+  await step("say what is wrong when the password is", async () => {
+    const visitor = await page.context().browser()!.newContext();
+    const login = await visitor.newPage();
+    await login.goto(`${base}/auth/login`);
+    const password = login.getByPlaceholder("Password (8+ characters)");
+    const create = login.getByRole("button", { name: "Create account" });
+    await password.waitFor();
+    await until("An enabled Create account button", 15, async () => {
+      await login.getByPlaceholder("you@example.com").fill(email);
+      await password.fill("not the password");
+      return create.isEnabled();
+    });
+    await create.click();
+    await login.getByRole("alert").getByText("Wrong password. This email already has an account.").waitFor();
+    await login.getByRole("button", { name: "Sign in", exact: true }).click();
+    await login.getByRole("alert").getByText("That email and password don’t match.").waitFor();
+    await visitor.close();
   });
 
   await step("create a blank project", async () => {

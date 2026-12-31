@@ -406,6 +406,8 @@ main[data-code] {
 }
 .tune .matter-tray {
   --slab: 22px;
+  /* Radix sets touch-action: none inline. Let a swipe scroll the inspector. */
+  touch-action: pan-y !important;
 }
 /* 32 px to grab, 24 px to look at. */
 .tune .matter-tray::before {

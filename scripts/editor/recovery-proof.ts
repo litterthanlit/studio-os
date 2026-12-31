@@ -248,6 +248,18 @@ async function journey(browser: Browser) {
     const part = (await title.getAttribute("data-studio-part"))!;
     await hostedSession(services, { action: "sync", projectId, designId: design, revision: (await record()).revision,
       steps: [{ path: ["variants", "a", "edits", part, "style", "opacity"], value: 0.75 }] });
+    // Two more tabs closed offline. One changed the weight. One undid
+    // the same 41px edit without it reaching Studio. A local recovery
+    // must not be mistaken for an acknowledgement of that last request.
+    await page.evaluate(({ projectId, design, commit, part }) => {
+      const key = () => "studio:unsaved:" + JSON.stringify(["fixture-owner", projectId, design]) + ":" + crypto.randomUUID();
+      const path = ["variants", "a", "edits", part, "style", "fontWeight"];
+      localStorage.setItem(key(), JSON.stringify([{ commit, revision: 3, steps: [{ path, value: 600 }], before: [{ path }] }]));
+      const size = [...path.slice(0, -1), "fontSize"];
+      localStorage.setItem(key(), JSON.stringify([{ commit, revision: 3, steps: [], before: [],
+        sending: [{ path: size, value: 41 }], after: [{ path: size }] }]));
+    }, { projectId, design, commit, part });
+    assert.equal((await journals()).length, 3);
     failedPage = true;
     connection = "offline";
     await page.reload();
@@ -258,6 +270,7 @@ async function journey(browser: Browser) {
     assert.match(await backup(), /fontSize/, "Retry opening must recover the same pending edits");
     await expectSize(title, 41);
     assert.equal(await title.evaluate(el => getComputedStyle(el).opacity), "0.75");
+    assert.equal(await title.evaluate(el => getComputedStyle(el).fontWeight), "600", "Recover all closed tabs");
     assert.equal(builds, 1, "Reload spawned a sandbox");
     await button("Retry saving").waitFor();
     connection = "online";
@@ -266,6 +279,7 @@ async function journey(browser: Browser) {
     assert.match(JSON.stringify((await record()).doc), /"fontSize":41/);
     assert.deepEqual(await journals(), [], "Acknowledgement removes the typed value");
     assert.match(JSON.stringify((await record()).doc), /"opacity":0.75/);
+    assert.match(JSON.stringify((await record()).doc), /"fontWeight":600/);
     console.log("PASS lost connection, 401, reload mid-input, failed page load, recovery and acknowledgement");
 
     await select();
@@ -395,6 +409,31 @@ async function journey(browser: Browser) {
     assert.deepEqual(component.parse((await record()).doc).captures, [{ ...capture, edits: { [part]: capture.edits[part] } }]);
     check();
     console.log("PASS captured-only conflict, manual copy and explicit reopen preserve matching edits");
+
+    // A full tab store interrupts restoration before old values have been
+    // checked. A later pagehide must not delete either durable copy.
+    await page.evaluate(({ projectId, design, commit }) => {
+      const prefix = "studio:unsaved:" + JSON.stringify(["fixture-owner", projectId, design]) + ":";
+      for (const value of ["First", "Second"]) localStorage.setItem(prefix + crypto.randomUUID(),
+        JSON.stringify([{ commit, steps: [{ path: ["variants", "a", "name"], value }] }]));
+    }, { projectId, design, commit });
+    await page.addInitScript(() => {
+      if (window !== window.top) return;
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key.startsWith("studio:pending:")) throw new DOMException("Full", "QuotaExceededError");
+        set.call(this, key, value);
+      };
+    });
+    const unread = (await journals()).sort();
+    assert.equal(unread.length, 2);
+    for (let reload = 0; reload < 2; reload++) {
+      await page.reload();
+      await page.getByText(/This tab can’t back up edits/).waitFor();
+      assert.deepEqual((await journals()).sort(), unread);
+    }
+    check();
+    console.log("PASS storage failure cannot discard the unsaved edits from closed tabs");
   } catch (error) {
     console.error("Last owner state", (await page.locator("body").innerText()).slice(0, 900), calls.slice(-10));
     throw error;

@@ -20,7 +20,12 @@ async function reserveJournal(ownerId: string, projectId: string, designId: stri
     const keys = Object.keys(localStorage).filter(key => key.startsWith(prefix));
     const own = sessionStorage.getItem(prefix);
     if (own?.startsWith(prefix) && sessionStorage.getItem("studio:pending:" + JSON.stringify([ownerId, projectId, designId]))) keys.unshift(own);
-    for (const key of new Set([...keys, prefix + crypto.randomUUID()])) {
+    const claimed: string[] = [];
+    // Two tabs may both have closed while offline. Recover every abandoned
+    // journal in this visit, so a conflict in one can't hide another.
+    const fresh = prefix + crypto.randomUUID();
+    for (const key of new Set([...keys, fresh])) {
+      if (key === fresh && claimed.length) break;
       if (signal.aborted) return;
       const available = await new Promise<boolean>((resolve, reject) => {
         void navigator.locks.request(key, { ifAvailable: true }, lock => {
@@ -29,8 +34,10 @@ async function reserveJournal(ownerId: string, projectId: string, designId: stri
           return new Promise<void>(release => signal.addEventListener("abort", () => release(), { once: true }));
         }).catch(reject);
       });
-      if (available) return { prefix, key, inherited: !!own && own !== key };
+      if (available) claimed.push(key);
     }
+    const [key, ...others] = claimed;
+    if (key) return { prefix, key, others, inherited: !!own && own !== key };
   } catch { /* Session-only fallback. */ }
 }
 
@@ -47,7 +54,7 @@ export function ownerDraft(
   let blocked = false;
   function report() {
     warn(previous.length ? {
-      message: "Some edits belong to another version. You can copy their unsaved values here.",
+      message: "Some edits couldn’t be restored. You can copy their unsaved values here.",
       pending: JSON.stringify(previous, null, 2),
     } : undefined);
   }
@@ -57,10 +64,16 @@ export function ownerDraft(
     },
     restore(doc, sourceRevision = 1) {
       let raw: string | null;
+      const additional: string[] = [];
       try {
         // A duplicated tab inherits sessionStorage. Only the lock holder may replay it.
         raw = journal && journal.inherited ? null : sessionStorage.getItem(key);
         if (!raw && journal) raw = localStorage.getItem(journal.key);
+        for (const other of journal?.others ?? []) {
+          const value = localStorage.getItem(other);
+          if (value) additional.push(value);
+        }
+        raw ??= additional.shift() ?? null;
         if (raw) {
           sessionStorage.setItem(key, raw);
           if (journal) sessionStorage.setItem(journal.prefix, journal.key);
@@ -68,54 +81,39 @@ export function ownerDraft(
           sessionStorage.removeItem(key);
           sessionStorage.removeItem(journal.prefix);
         }
-      } catch { warn({ message: unavailable }); return doc; }
+      } catch {
+        // A storage error can leave several old journals unread. Closing
+        // this tab must not treat an empty screen as their acknowledgement.
+        blocked = true;
+        warn({ message: unavailable });
+        return doc;
+      }
       if (!raw) return doc;
       last = raw;
       try {
-        const saved: Pending[] = JSON.parse(raw);
-        if (!Array.isArray(saved)) throw new Error();
+        const saved = [raw, ...additional].flatMap(value => {
+          const items: Pending[] = JSON.parse(value);
+          if (!Array.isArray(items)) throw new Error();
+          return items;
+        });
         const matches = (item: Pending) => item.commit === doc.source.commit && !item.unmatched &&
           (item.revision ?? 1) >= sourceRevision;
         previous = saved.filter(item => !matches(item));
+        let local = doc, recovered = false;
+        for (const entry of saved.filter(matches)) {
+          const next = replay(local, doc, entry);
+          if (next) { local = next; recovered = true; }
+          else previous.push({ ...entry, unmatched: true });
+        }
         report();
-        const entry = saved.find(matches);
-        if (!entry) return doc;
-        // Treat storage as untrusted. Never patch source or part metadata.
-        if (!Array.isArray(entry.steps) || ![...entry.steps, ...(entry.before ?? []), ...(entry.sending ?? []), ...(entry.after ?? [])].every(step =>
-          Array.isArray(step.path) && step.path.every(s => typeof s === "string") &&
-          ["variants", "active", "captures", "groups", "suggested"].includes(step.path[0]))) throw new Error();
-        // An Undo can race a save. Only use the second delta when that
-        // exact save landed, otherwise replay against the original base.
-        const current = fields(doc);
-        const landed = entry.sending && entry.after && same(patch(current, entry.sending), current);
-        const steps = landed ? entry.after! : entry.steps;
-        const edits = patch(current, steps);
-        // The authorized document may now include another tab's work.
-        // Compare just the pending fields to their old hand values. A lost
-        // acknowledgement (already equal) and unrelated edits are safe.
-        const expected = entry.before ? patch(current, entry.before) : current;
-        const changed = diff(current, landed ? patch(expected, entry.sending!) : expected);
-        const crossed = changed.length && diff(current, edits).some(step =>
-          changed.some(other => touches(step.path, other.path)));
-        const checked = !crossed && parseDoc({ ...doc, ...edits });
-        // Parsing can silently drop groups with missing or incompatible parts.
-        if (!checked || !hasEditTargets(checked, steps) ||
-            !same(edits.groups ?? {}, checked.groups ?? {}) || !same(edits.suggested ?? {}, checked.suggested ?? {})) {
-          // Keep the incompatible values available, and continue backing up
-          // new work on the current design in a separate entry.
-          previous.push({ ...entry, unmatched: true });
-          report();
-          return doc;
-        }
-        const local = { ...checked, source: doc.source, parts: doc.parts };
-        if (!diff(fields(doc), fields(local)).length) {
-          this.save(doc, doc); // The previous save landed but its reply was lost.
-          return doc;
-        }
+        // Consolidate successful replays and conflicts before releasing any
+        // old copies. A save whose acknowledgement was lost needs no retry.
+        if (journal?.others.length || (recovered && !diff(fields(doc), fields(local)).length))
+          this.save(doc, local, sourceRevision);
         return local;
       } catch {
         blocked = true;
-        warn({ message: "This backup couldn’t be read. Copy the unsaved values and keep this tab open until new work saves.", pending: raw });
+        warn({ message: "This backup couldn’t be read. Copy the unsaved values and keep this tab open until new work saves.", pending: [raw, ...additional].join("\n") });
         return doc;
       }
     },
@@ -128,7 +126,7 @@ export function ownerDraft(
         ...(sent && after?.length && { sending: diff(fields(base), fields(sent)), after }),
       }] : previous;
       const next = saved.length ? JSON.stringify(saved) : null;
-      if (next === last) return;
+      if (next === last && !journal?.others.length) return;
       try {
         if (next) sessionStorage.setItem(key, next);
         else sessionStorage.removeItem(key);
@@ -140,6 +138,8 @@ export function ownerDraft(
             localStorage.removeItem(journal.key);
             sessionStorage.removeItem(journal.prefix);
           }
+          for (const other of journal.others) localStorage.removeItem(other);
+          journal.others = [];
         }
         last = next;
         if (next && !journal && typeof window !== "undefined") warn({ message: unavailable });
@@ -147,4 +147,28 @@ export function ownerDraft(
       } catch { warn({ message: unavailable }); }
     },
   };
+}
+
+/** Storage is untrusted. Never patch source or part metadata. */
+function replay(doc: EditorDoc, server: EditorDoc, entry: Pending): EditorDoc | undefined {
+  if (!Array.isArray(entry.steps) || ![...entry.steps, ...(entry.before ?? []), ...(entry.sending ?? []), ...(entry.after ?? [])].every(step =>
+    Array.isArray(step.path) && step.path.every(s => typeof s === "string") &&
+    ["variants", "active", "captures", "groups", "suggested"].includes(step.path[0]))) throw new Error();
+  // An Undo can race a save. Only use the second delta when that exact
+  // save landed, otherwise replay against the original base.
+  const current = fields(doc);
+  const landed = entry.sending && entry.after && same(patch(fields(server), entry.sending), fields(server));
+  const steps = landed ? entry.after! : entry.steps;
+  const edits = patch(current, steps);
+  // Compare just the pending fields to their old hand values. A lost
+  // acknowledgement (already equal) and unrelated edits are safe.
+  const expected = entry.before ? patch(current, entry.before) : current;
+  const changed = diff(current, landed ? patch(expected, entry.sending!) : expected);
+  const crossed = changed.length && diff(current, edits).some(step =>
+    changed.some(other => touches(step.path, other.path)));
+  const checked = !crossed && parseDoc({ ...doc, ...edits });
+  // Parsing can silently drop groups with missing or incompatible parts.
+  if (checked && hasEditTargets(checked, steps) &&
+      same(edits.groups ?? {}, checked.groups ?? {}) && same(edits.suggested ?? {}, checked.suggested ?? {}))
+    return diff(current, fields(checked)).length ? { ...checked, source: doc.source, parts: doc.parts } : doc;
 }

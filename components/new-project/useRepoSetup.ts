@@ -76,8 +76,8 @@ function watchSave(controller: AbortController, setError: (error: SetupError | n
   };
 }
 
-/** Pictures are optional. Even a storage request that ignores cancellation
- * must release the project for saving or cleanup. */
+/** The picture deadline keeps completed pages. Cancelling the import instead
+ * stops the entire save, including any artboards prepared for the canvas. */
 async function savePictures(
   caller: AbortSignal,
   upload: (signal: AbortSignal) => ReturnType<typeof uploadCapturesAndArtboards>,
@@ -85,16 +85,33 @@ async function savePictures(
   caller.throwIfAborted();
   const deadline = new AbortController();
   const signal = AbortSignal.any([caller, deadline.signal]);
-  const stopped = new Promise<null>(resolve => { signal.onabort = () => resolve(null); });
   const timer = window.setTimeout(() => deadline.abort(), PICTURE_WAIT_MS);
   try {
-    const pictures = await Promise.race([upload(signal), stopped]);
+    const pictures = await upload(signal);
     caller.throwIfAborted();
     return pictures;
   } finally {
     window.clearTimeout(timer);
-    signal.onabort = null;
   }
+}
+
+function showSavedPictures(state: SetupState, saved: ReadonlySet<string | undefined>): SetupState {
+  const captured = state.pages.filter(page => page.status === "captured");
+  const count = captured.filter(page => saved.has(page.path)).length;
+  if (count === captured.length) return state;
+  const updated: SetupState = {
+    ...state,
+    pages: state.pages.map(page => page.status === "captured" && !saved.has(page.path)
+      ? { path: page.path, status: "skipped" } : page),
+    steps: {
+      ...state.steps,
+      capture: { status: count ? "done" : "skipped", count: `${count} of ${captured.length}` },
+    },
+  };
+  // importNotice already explains a canvas without any pictures.
+  if (!count) return updated;
+  const warning = `Studio saved ${count} of ${captured.length} page pictures. Check Details for skipped pages. Open the canvas and use Re-sync to try again.`;
+  return applyWarnings(updated, [...(state.warnings ?? []), warning], state.treeTruncated);
 }
 
 /**
@@ -202,6 +219,7 @@ export function useRepoSetup({
       setState(applyCreating(s));
       const previewUrl = result.previewUrl;
       const db = convexReady ? convex : null;
+      let missingPictures = false;
       const save = watchSave(controller, setError);
       saving.current = save;
       if (signal.aborted) return;
@@ -217,20 +235,20 @@ export function useRepoSetup({
           ? async (convexProjectId) => {
               const pictures = await savePictures(signal, uploadSignal =>
                 uploadCapturesAndArtboards(captured, previewUrl, db, convexProjectId, uploadSignal));
-              if (pictures) return pictures;
-              s = skipCapture({
-                ...s,
-                pages: s.pages.map(page => page.status === "captured" ? { path: page.path, status: "skipped" } : page),
-              });
-              setState(applyCreating(s));
-              return { references: [], artboards: [] };
+              const updated = showSavedPictures(s, new Set(pictures.references.map(ref => ref.title)));
+              if (updated !== s) {
+                missingPictures = true;
+                s = updated;
+                setState(applyCreating(s));
+              }
+              return pictures;
             }
           : undefined,
       });
       if (signal.aborted) return;
       // Never navigate on a delayed reply. Leave the saved canvas ready to open.
       if (save.late) setError(null);
-      if (save.late || importNotice(analysis, s.pages)) holdRef.current = true;
+      if (save.late || missingPictures || importNotice(analysis, s.pages)) holdRef.current = true;
       finish(projectId);
     } catch (err) {
       if (signal.aborted) return;

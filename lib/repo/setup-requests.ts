@@ -310,15 +310,23 @@ export async function uploadCaptures(
         }
       : null;
   const upload = async (page: Extract<CapturedPage, { ok: true }>): Promise<UploadedCapture | null> => {
+    // A storage call may never answer. Drop only the pictures that were
+    // still waiting when cancelled, keeping completed uploads in page order.
+    const { promise: stopped, resolve } = Promise.withResolvers<null>();
+    const stop = () => resolve(null);
+    signal.addEventListener("abort", stop);
     try {
       const blob = dataUrlToBlob(`data:image/jpeg;base64,${page.jpegBase64}`);
-      const asset = transport
-        ? await uploadCanvasImage(blob, transport, { signal })
-        : await uploadCanvasImage(blob, null, { maxSide: LOCAL_CAPTURE_MAX_SIDE, quality: LOCAL_CAPTURE_QUALITY });
-      return { path: page.path, ...asset };
+      const request = transport
+        ? uploadCanvasImage(blob, transport, { signal })
+        : uploadCanvasImage(blob, null, { maxSide: LOCAL_CAPTURE_MAX_SIDE, quality: LOCAL_CAPTURE_QUALITY });
+      const asset = await Promise.race([request, stopped]);
+      return asset ? { path: page.path, ...asset } : null;
     } catch (error) {
       if (!signal.aborted) console.warn("[onboarding] capture upload skipped:", page.path, error);
       return null;
+    } finally {
+      signal.removeEventListener("abort", stop);
     }
   };
   const ok = pages.filter((page): page is Extract<CapturedPage, { ok: true }> => page.ok);

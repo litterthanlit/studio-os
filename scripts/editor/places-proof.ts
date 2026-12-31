@@ -47,15 +47,39 @@ const reach = placesIn(app).reachOf(["src/ui/Button.tsx#Button.button.1"], at);
 const byRoute = new Map(reach.places.map((p) => [p.route ?? p.title, p]));
 assert.deepEqual(reach.of, ["Button"]);
 assert.ok(!byRoute.has("/checkout"), "The screen that is open isn't somewhere else");
-assert.deepEqual([...byRoute.keys()].sort(), ["/account", "/basket", "/help", "/list", "/orders/[id]", "Layout in src/app/about"].sort());
+assert.deepEqual(reach.clear.map((c) => c.route), ["/"], "About inherits a layout that uses Button");
+assert.deepEqual([...byRoute.keys()].sort(), ["/about", "/account", "/basket", "/help", "/list", "/orders/[id]", "Layout in src/app/about"].sort());
 assert.equal(byRoute.get("/basket")!.draw?.file, "src/app/(shop)/basket/page.tsx", "Found through a lazy import and an index file");
 assert.equal(byRoute.get("/help")!.draw?.file, "src/app/help/page.tsx", "Found through a namespace");
 assert.deepEqual(byRoute.get("/account")!.draw, { file: "src/ui/Form.tsx", name: "Form", title: "Form", because: "It loads its data on a server, which Studio doesn’t run here." });
 assert.match(byRoute.get("/orders/[id]")!.why!, /real address, such as \/orders\/\[id\]/);
 assert.match(byRoute.get("/list")!.why!, /server/);
 assert.match(byRoute.get("Layout in src/app/about")!.why!, /wraps other screens/);
-assert.deepEqual(reach.clear.map((c) => c.route), ["/", "/about"]);
+assert.equal(byRoute.get("/about")!.draw, undefined);
+assert.match(byRoute.get("/about")!.why!, /src\/app\/about\/layout\.tsx/);
 assert.equal(byRoute.get("/basket")!.uses[0].name, "Action “Send”");
+
+// Parent folders determine inheritance, including route groups. A sibling with the same prefix is unrelated.
+const nested = placesIn({
+  ...app,
+  "src/app/about/(company)/team/page.tsx": page("<p>Team</p>", ""),
+  "src/app/about-us/page.tsx": page("<p>Story</p>", ""),
+  "src/app/about/news/page.tsx": page("<Button>Subscribe</Button>"),
+}).reachOf(["src/ui/Button.tsx#Button.button.1"], at);
+assert.deepEqual(nested.clear.map((c) => c.route), ["/", "/about-us"]);
+assert.match(nested.places.find((p) => p.route === "/about/team")!.why!, /layout/);
+assert.equal(nested.places.filter((p) => p.route === "/about/news").length, 1, "A screen that also draws Button is listed once");
+
+for (const frame of ["src/app/layout.tsx", "src/app/template.tsx", "src/pages/_app.tsx", "src/pages/_document.tsx"]) {
+  const wrapped = placesIn({
+    "tsconfig.json": app["tsconfig.json"],
+    "src/ui/Button.tsx": app["src/ui/Button.tsx"],
+    [frame]: app["src/app/about/layout.tsx"],
+    "src/app/page.tsx": app["src/app/page.tsx"],
+    "src/pages/legacy.tsx": page("<p>Legacy</p>", ""),
+  }).reachOf(["src/ui/Button.tsx#Button.button.1"]);
+  assert.deepEqual(wrapped.clear.map((c) => c.route), [frame.startsWith("src/app/") ? "/legacy" : "/"], frame);
+}
 
 // A screen's own element is only in that screen, and every other screen is named as clear of it.
 const own = placesIn(app).reachOf(["src/app/(shop)/checkout/page.tsx#Page.main.1"], at);

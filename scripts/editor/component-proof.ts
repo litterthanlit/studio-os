@@ -91,12 +91,16 @@ async function writes(test: "undo" | "late" | "switch" | "during" | "rename") {
     await send({ action: "approve", projectId, designId, change: kept.id, reason: "" });
     const wrote = await send({ action: "write", projectId, designId, change: kept.id }) as Written;
     assert(wrote.ok);
-    const refresh = () => send({ action: "page", projectId, designId, again: true, at: 0 }) as Promise<{ doc: EditorDoc }>;
+    const refresh = async () => {
+      const page = await send({ action: "page", projectId, designId, again: true, at: 0 });
+      const doc = "doc" in page && parseDoc(page.doc);
+      assert(doc, "Reopening returns a valid component document");
+      return doc;
+    };
     const matches = (doc: EditorDoc) => assert.deepEqual([doc.variants[1].edits, doc.captures[0].edits], [edits, edits]);
-    const renamed = await refresh();
-    matches(renamed.doc);
+    matches(await refresh());
     await send({ action: "undo", projectId, designId, receipt: wrote.receipt });
-    matches((await refresh()).doc);
+    matches(await refresh());
     // Same tag, parent and part ID, but Studio did not make this replacement.
     const before = await store.read(designId);
     app.write(app.read().replace(">Team</h1>", ">Someone else</h1>"));

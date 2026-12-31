@@ -180,6 +180,7 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
       await sizeOf(title, edit);
       await button("Keep").click();
       await button("Open it again").click();
+      await button("Run & share newer code").click();
       await frame.getByText(newer.text).waitFor({ timeout: 160_000 });
       await sizeOf(title, edit);
       assert.deepEqual(builds, [file, file, file]);

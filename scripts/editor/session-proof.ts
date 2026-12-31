@@ -1,10 +1,12 @@
 /** Hand edits and agent edits on one saved design. Real rules and Convex functions, no network. */
 import assert from "node:assert/strict";
 import { chatHost, type SyncReply } from "../../lib/editor/chat";
+import { afterWrite, newDoc, NO_LOOK, type BuiltDoc } from "../../lib/editor/document";
 import type { EditorRemote } from "../../lib/editor/host";
+import { serverHost } from "../../lib/editor/local";
 import { fill, matter, strip, type MatterDoc } from "../../lib/editor/matter";
 import { diff, patch, type Json } from "../../lib/editor/patch";
-import { designRequest, designSession, type DesignRequest } from "../../lib/editor/session";
+import { designRequest, designSession, type DesignRecord, type DesignRequest, type DesignStore } from "../../lib/editor/session";
 import { testDesigns } from "./store";
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -34,12 +36,135 @@ function patches() {
   assert.deepEqual(poisoned, { a: 1 });
 }
 
+function resetEdits() {
+  for (const list of ["variants", "captures"]) {
+    const version = (edits: Json) => ({ [list]: [{ id: "a", edits }] });
+    const before = version({ title: { style: { fontSize: 24 } } });
+    const emptied = version({});
+    const reset = diff(before, emptied);
+    const subtitle = { style: { opacity: 0.6 } };
+    const concurrent = version({ title: { style: { fontSize: 24, gap: 8 } }, subtitle });
+    const expected = version({ title: { style: { gap: 8 } }, subtitle });
+    assert.deepEqual(patch(concurrent, reset), expected, "Clearing the last edit preserves new properties and parts");
+    assert.deepEqual(patch(emptied, diff(before, concurrent)), expected, "Either save can land first");
+    assert.deepEqual(patch(before, reset), emptied, "An empty part edit disappears");
+    const words = version({ title: { style: {}, text: "One" } });
+    const styled = version({ title: { style: { gap: 8 }, text: "One" } });
+    assert.deepEqual(patch(before, diff(before, words)), words);
+    assert.deepEqual(patch(version({ title: { style: { gap: 8 } } }), diff(emptied, words)), styled);
+    assert.deepEqual(patch(styled, diff(words, emptied)), version({ title: { style: { gap: 8 } } }));
+    assert.deepEqual(patch(styled, diff(styled, words)), words, "Clearing a style preserves text");
+    assert.deepEqual(patch(words, diff(words, emptied)), emptied);
+  }
+  console.log("PASS clearing the final property leaves concurrent part and style edits intact");
+}
+
+async function largeReset() {
+  const designId = "large-reset", projectId = "test", file = "List.jsx";
+  const ids = Array.from({ length: 81 }, (_, i) => file + "#List.span." + i);
+  const doc = newDoc({ entry: { file, name: "List" }, files: {}, repo: null, commit: null, root: "", look: NO_LOOK },
+    Object.fromEntries(ids.map(id => [id, { name: "Item", tag: "span", file, parent: null, line: 1 }])));
+  const reset = structuredClone(doc);
+  for (const id of ids) doc.variants[0].edits[id] = { style: {
+    fontSize: 24, gap: 8, opacity: 0.6, borderRadius: 4, padding: { left: 3 },
+  } };
+  let record: DesignRecord = { designId, revision: 1, kind: "component", selection: null,
+    hand: {}, agent: {}, notes: [], doc: doc as unknown as Json };
+  const store: DesignStore = {
+    latest: async () => designId, read: async () => record, head: async () => record, async select() {},
+    async write(next) { record = next; return true; },
+  };
+  const sync = (args: object) => designSession(store, designRequest.parse({ action: "sync", designId, projectId, ...args })) as Promise<SyncReply>;
+  const batches: number[] = [];
+  let pending = 0;
+  const host = chatHost<typeof doc>({
+    start: { doc, revision: 1 },
+    document: { designId, title: "List", strip: d => d, fill: d => d, changes: () => [], property: path => path },
+    draft: { restore: d => d, save(base, current) { pending = diff(base as unknown as Json, current as unknown as Json).length; } },
+    link: {
+      tell() {}, ask: async () => false,
+      async sync(args) {
+        batches.push(args.steps?.length ?? 0);
+        const reply = await sync(args);
+        if (batches.length === 1) throw new Error("Lost reply");
+        return reply;
+      },
+    },
+  });
+  try {
+    host.onRemote(update => host.commit(update.onto(host.current()!)));
+    host.commit(reset);
+    await host.retry();
+    assert.equal(batches[0], 400, "Reset must fit the sync request limit");
+    assert.equal(pending, 405, "A lost reply keeps the entire backup");
+    const last = ids.at(-1)!;
+    await sync({ revision: 1, steps: [{ path: ["variants", "a", "edits", last, "style", "fontWeight"], value: 700 }] });
+    await host.retry();
+    assert.equal(pending, 5, "Only acknowledged deletions leave the backup");
+    await host.settle(host.current()!);
+    assert.deepEqual(batches, [400, 400, 5]);
+    assert.equal(pending, 0);
+    assert.deepEqual(host.current()!.variants[0].edits, { [last]: { style: { fontWeight: 700 } } });
+    assert.deepEqual(record.doc, host.current());
+    const restored = structuredClone(doc);
+    restored.variants[0].edits[last].style.fontWeight = 700;
+    host.commit(restored);
+    assert.equal(pending, 405, "Undo restores every property cleared by Reset");
+    await host.settle(restored);
+    assert.deepEqual(batches.slice(3), [400, 5]);
+    assert.equal(pending, 0);
+    assert.deepEqual(record.doc, restored, "Undo reaches the server with the concurrent edit intact");
+    console.log("PASS large reset and Undo fit sync limits and preserve a concurrent edit across a lost reply");
+  } finally { host.close(); }
+}
+
 // Replies are read loosely here, the way an agent would.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Reply = Record<string, any>;
 
+async function localRename() {
+  const file = "Panel.jsx", part = file + "#Panel.h1.1";
+  const fresh = (name: string, hash: string): BuiltDoc => newDoc({
+    repo: null, root: "", entry: { file, name: "default" }, commit: null, files: { [file]: hash }, look: NO_LOOK,
+  }, { [part]: { name, file, tag: "h1", line: 1, parent: null, words: true } });
+  let page = fresh("Title", "a");
+  let stored: string | null = null;
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const originalFetch = globalThis.fetch;
+  try {
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+      getItem: () => stored, setItem: (_: string, value: string) => { stored = value; },
+    } });
+    globalThis.fetch = async () => Response.json({ doc: page, html: "<h1>Preview</h1>" });
+    const host = serverHost("local");
+    const { doc } = await host.load();
+    doc.variants[0].edits = { [part]: { style: {}, text: "New" } };
+    const edits = { [part]: { style: { fontSize: 35 } } };
+    doc.variants.push({ id: "b", name: "Other", edits });
+    doc.captures.push({ id: "c", name: "Backup", at: 1, edits });
+    host.commit(afterWrite(doc, doc, []));
+    for (const [name, before, after] of [["New", "a", "b"], ["Title", "b", "a"]]) {
+      page = { ...fresh(name, after), approvedFiles: { [file]: { before, after } } };
+      await host.load(true);
+      // The next process has no in-memory Write or Undo receipt.
+      page = fresh(name, after);
+      const resumed = (await serverHost("restart").load()).doc;
+      assert.deepEqual([resumed.variants[1].edits, resumed.captures[0].edits], [edits, edits]);
+      assert.equal(resumed.parts[part].name, name);
+    }
+    console.log("PASS local drafts survive restart after an approved rename and Undo");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+}
+
 async function main() {
+  await localRename();
   patches();
+  resetEdits();
+  await largeReset();
   const { store, as, ownerId, otherId, projectId } = await testDesigns();
   const run = async (input: Record<string, unknown>) =>
     designSession(store, designRequest.parse({ projectId, ...input }) as DesignRequest) as Promise<Reply>;

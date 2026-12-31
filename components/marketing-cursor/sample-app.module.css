@@ -1,0 +1,44 @@
+/*
+ * Varna Weather Galaxy, the sample app on the landing page. It is somebody else's app, so it keeps its own dark
+ * look in both themes and does not use Studio's tokens.
+ */
+.app { --header: 72px; position: relative; height: 100%; container-type: inline-size; background: radial-gradient(90% 80% at 50% 38%, #0d0f1c, #050509 75%); color: #f4f4f5; font-size: 14px; line-height: 1.45; font-variant-numeric: tabular-nums; text-align: left; }
+.app p,
+.app span,
+.app strong { color: inherit; }
+.app button:focus-visible,
+.app input:focus-visible { outline: 2px solid #acb5ff; outline-offset: 3px; }
+
+.stage { position: absolute; inset: 0; }
+.canvas { display: block; width: 100%; height: 100%; touch-action: pan-y; }
+.canvas[data-turns="true"] { cursor: grab; }
+.canvas[data-turns="true"]:active { cursor: grabbing; }
+.picture { position: absolute; inset: var(--header) 0 0; width: 100%; height: calc(100% - var(--header) - var(--covered, 0px)); object-fit: contain; }
+
+.top { position: relative; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 24px; padding: 20px 24px; pointer-events: none; }
+.title strong { display: block; font-size: 20px; font-weight: 500; letter-spacing: -0.02em; line-height: 26px; }
+.app .title span { color: #a9a9b4; font-size: 13px; }
+.controls { display: flex; align-items: center; gap: 10px; }
+.controls > * { pointer-events: auto; }
+.year { display: grid; gap: 6px; width: 132px; font-size: 13px; text-align: right; }
+.year input { width: 100%; height: 16px; margin: 0; accent-color: #ffb347; cursor: pointer; }
+.turn { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #ffffff1a; box-shadow: inset 0 0 0 1px #ffffff14; color: #f4f4f5; cursor: pointer; }
+.turn:hover:not(:disabled) { background: #ffffff2b; }
+.turn:disabled { opacity: 0.4; cursor: default; }
+.turn svg { width: 16px; }
+
+.still .picture { inset: 0; height: 100%; object-fit: cover; }
+/* What the agent built slightly wrong, and Studio's boxes around it */
+.mistakes .title strong { font-size: 15px; font-weight: 700; letter-spacing: 0; }
+.mistakes .turn { border-radius: 4px; background: #ff2612; }
+.marked .title strong { width: fit-content; }
+.marked .title strong,
+.marked .turn { outline: 2px solid #8d97ff; outline-offset: 3px; }
+
+@container (max-width: 480px) {
+  .top { padding: 16px; }
+  .stage { --header: 104px; }
+  .title strong { font-size: 17px; line-height: 22px; }
+  .app .title span { display: block; max-width: 130px; font-size: 12px; }
+  .year { width: 92px; }
+}

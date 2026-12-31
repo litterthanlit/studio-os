@@ -6,6 +6,7 @@ import { likelySecretPath } from "../../repo/repo-file-filter";
 import { CloudError, digest } from "../edits";
 import { withoutSecrets } from "../secret-files";
 import type { RenderInput } from "../types";
+import { editorStyles } from "./editor-styles";
 import { appPackage, checkTarball, installArgs, npmEntry, packageName, preparation, prepare, readJson, supported, validPath } from "./plan";
 
 type Files = RenderInput["files"];
@@ -269,14 +270,19 @@ export function prepareEditor(input: Files, root: string, excluded: string[] = [
   const { metadata, workspaces, sources, fingerprint, inScope } = linked
     ? workspace(files, root, [dependency, "react", "react-dom"], linked, skipped)
     : standalone(files, root);
-  // Use exactly the same package boundaries for names as for source bytes.
-  const omitted = [...new Set(skipped.filter(path => validPath(path) && inScope(path)))].sort();
+  const generators = preparation(pkg.scripts, sources, prefix);
+  // A nested app with its own lock may read individual styles before the
+  // build. Keep npm workspace access bound to declared packages.
+  const styles = root && !linked ? editorStyles(files, root, dependency, generators, skipped) : undefined;
+  const sharedFiles = styles?.included ?? [];
+  for (const path of sharedFiles) sources[path] = files[path];
+  const omitted = [...new Set(skipped.filter(path => validPath(path) && (inScope(path) || styles?.requested.has(path))))].sort();
   if (Buffer.byteLength(JSON.stringify(omitted)) > 1_000_000)
     throw new CloudError("Too many possible secret files to list. Choose a smaller app root before building.", 413);
-  const generators = preparation(pkg.scripts, sources, prefix);
   const install = "npm " + installArgs.join(" ");
-  const pin = digest([root, dependency, install, generators, metadata, fingerprint]);
-  return { kind: "component" as const, route: "/", prefix, framework: dependency, sources, workspaces, omitted,
+  const pin = digest([root, dependency, install, generators, metadata, fingerprint,
+    ...sharedFiles.map(path => [path, createHash("sha256").update(sources[path]).digest("hex")])]);
+  return { kind: "component" as const, route: "/", prefix, framework: dependency, sources, workspaces, sharedFiles, omitted,
     metadata, generators, install, pin };
 }
 

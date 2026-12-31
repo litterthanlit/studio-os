@@ -16,9 +16,18 @@ const isKeyed = (v: unknown): v is Item[] =>
   Array.isArray(v) && v.every((x) => isObj(x) && typeof x.id === "string") && new Set(v.map((x) => x.id)).size === v.length;
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const unsafe = (key: string) => key === "__proto__" || key === "constructor" || key === "prototype";
+const inEdits = (path: string[]) => (path[0] === "variants" || path[0] === "captures") && path[2] === "edits";
 
 export function diff(from: Json | undefined, to: Json | undefined, path: string[] = []): Step[] {
   if (same(from, to)) return [];
+  // Reset only the properties visible in this tab, even when the last one
+  // disappears and the editor omits the entire part from its edits map.
+  if (inEdits(path) && isObj(from) && (to === undefined || (isObj(to) && !Object.keys(to).length)))
+    return Object.entries(from).flatMap(([key, value]) => diff(value, undefined, [...path, key]));
+  // The empty style on a text-only edit is implicit. Sending it would replace
+  // a style someone else added while the person was typing.
+  if (inEdits(path) && path.length === 5 && path[4] === "style" && from === undefined && isObj(to) && !Object.keys(to).length)
+    return [];
   // Clearing one of the document's own maps takes out what was in it, not what someone else puts there meanwhile.
   if (to === undefined) return path.length === 1 && isObj(from) ? Object.keys(from).map((key) => ({ path: [...path, key] })) : [{ path }];
   if (isKeyed(from) && isKeyed(to) && from.length + to.length > 0) {
@@ -46,14 +55,16 @@ export function diff(from: Json | undefined, to: Json | undefined, path: string[
 /** Returns a new document. A step inside an item that no longer exists is dropped. */
 export function patch<T>(doc: T, steps: readonly Step[]): T {
   const box: Obj = { doc: structuredClone(doc) as Json };
+  const touched: [parent: Obj, key: string, part: boolean][] = [];
   for (const step of steps) {
     if (step.path.some(unsafe)) continue;
     let at: Json = box;
     const path = ["doc", ...step.path];
     const last = path.pop()!;
-    for (const key of path) {
+    for (const [depth, key] of path.entries()) {
       if (Array.isArray(at)) at = (at as Json[]).find((x) => isObj(x) && x.id === key) ?? null;
       else if (isObj(at)) {
+        if (depth >= 4 && inEdits(step.path)) touched.push([at, key, depth === 4]);
         const next: Json | undefined = at[key];
         at = typeof next === "object" && next !== null ? next : step.value === undefined ? null : (at[key] = {});
       }
@@ -64,6 +75,15 @@ export function patch<T>(doc: T, steps: readonly Step[]): T {
       if (step.value === undefined) delete at[last];
       else at[last] = structuredClone(step.value);
     }
+  }
+  // Remove empty style groups before their parent edits. Text-only edits
+  // always carry a style map, even when the last style was just cleared.
+  for (const [parent, key, part] of touched.reverse()) {
+    const item = parent[key];
+    if (!isObj(item)) continue;
+    if (part && item.text !== undefined) item.style ??= {};
+    else if (part && isObj(item.style) && !Object.keys(item.style).length) delete item.style;
+    if (!Object.keys(item).length) delete parent[key];
   }
   return box.doc as T;
 }

@@ -90,6 +90,30 @@ const waiting = placesIn({ ...shell, "src/app/layout.tsx": shell["src/app/layout
   .reachOf(["src/ui/Header.tsx#Header.header.1"], homePage);
 assert(waiting.places.every((p) => !p.draw), "A layout that isn't drawn can't be compared");
 
+// Named slots and the main page share an address, even when only one draws Button.
+const parallel = {
+  "tsconfig.json": app["tsconfig.json"],
+  "src/ui/Button.tsx": app["src/ui/Button.tsx"],
+  "src/app/shop/layout.tsx": `export default function Layout({ children, side }) { return <>{children}{side}</>; }`,
+  "src/app/shop/page.tsx": page("<p>Shop</p>", ""),
+  "src/app/shop/@side/page.tsx": page("<Button>Basket</Button>"),
+  "src/app/shop/orders/page.tsx": page("<Button>Track</Button>"),
+  "src/app/shop/@side/orders/page.tsx": page("<p>Help</p>", ""),
+  "src/app/shop/returns/page.tsx": page("<p>Returns</p>", ""),
+  "src/app/shop/@side/returns/page.tsx": page("<p>Policy</p>", ""),
+  "src/app/shops/page.tsx": page("<p>Locations</p>", ""),
+};
+const slots = placesIn(parallel).reachOf(["src/ui/Button.tsx#Button.button.1"]);
+assert.deepEqual(slots.places.map((p) => p.route).sort(), ["/shop", "/shop/orders"]);
+assert.deepEqual(slots.clear.map((c) => c.route), ["/shop/returns", "/shops"], "Only routes with no affected slot are clear");
+const slotLayout = placesIn({
+  ...parallel,
+  "src/app/shop/@side/page.tsx": page("<p>Basket</p>", ""),
+  "src/app/shop/@side/layout.tsx": app["src/app/about/layout.tsx"],
+}).reachOf(["src/ui/Button.tsx#Button.button.1"]);
+assert.match(slotLayout.places.find((p) => p.route === "/shop")!.why!, /@side\/layout/);
+assert.deepEqual(slotLayout.clear.map((c) => c.route), ["/shops"]);
+
 // Several entry files can re-export the same component. Follow its uses but keep each route distinct.
 const reexported = placesIn({
   "Button.jsx": `export default function Button() { return <button>Back</button>; }`,
@@ -147,6 +171,104 @@ assert.deepEqual(here.change.unresolved, []);
 assert.equal(here.after["Button.jsx"], files["Button.jsx"].replace("confirmation }", "confirmation, style }").replace(`"rounded-lg"`, `"rounded-lg" style={style}`));
 assert.equal(here.after["app/checkout/page.jsx"], files["app/checkout/page.jsx"].replace("<Button>", "<Button style={{ borderRadius: 16 }}>"));
 assert.deepEqual(Object.keys(here.after).sort(), ["Button.jsx", "app/checkout/page.jsx"]);
+// Loading a parent that renders Button doesn't give the importer access to Button's props.
+for (const importer of [
+  `export const load = () => import("./app/checkout/page");`,
+  `export const load = () => import(/* webpackChunkName: "checkout" */ "./app/checkout/page");`,
+  'export const load = () => import(`./app/checkout/page`);',
+  `import * as Pages from "./app/checkout/page"; export const Screen = Pages.default;`,
+  `export const load = () => import("./kit");`,
+]) {
+  const project = { ...files, "kit.js": `export * from "./Button"; export const label = "Pay";`, "App.jsx": importer };
+  const allowed = kept(project, opened, { [use]: { style: { borderRadius: 16 } } });
+  assert.deepEqual(allowed.after, here.after, importer);
+}
+// A caller that can get Button itself, including through a renamed export, could pass it a style.
+for (const importer of [
+  `export const load = () => import("./Button");`,
+  `export async function render() { const { default: Button } = await import(/* webpackChunkName: "button" */ "./Button"); return createElement(Button, { style: { color: "red" } }); }`,
+  'export async function render() { const { default: Button } = await import(`./Button`); return createElement(Button, { style: { color: "red" } }); }',
+  `export const load = () => import("./actions");`,
+  `export const load = () => import("./namespace");`,
+  `import * as Actions from "./actions"; export const render = () => createElement(Actions.Pay, { style });`,
+  `import * as Kit from "./kit"; export const render = () => createElement(Kit.Pay, { style });`,
+]) {
+  const project = {
+    ...files,
+    "actions.js": `export { default as Pay } from "./Button";`,
+    "kit.js": `export * from "./actions";`,
+    "namespace.js": `export * as Actions from "./actions";`,
+    "App.jsx": importer,
+  };
+  const refused = kept(project, opened, { [use]: { style: { borderRadius: 16 } } });
+  assert.deepEqual(refused.change.edits, [], importer);
+  assert.equal(refused.change.unresolved[0].part, use);
+}
+// Follow each exported namespace in a JSX tag. Pay and Help come from the same namespace.
+const kit = {
+  ...files,
+  "Help.jsx": `export default function Help() { return <aside />; }`,
+  "actions.js": `export { default as Pay } from "./Button"; export { default as Help } from "./Help";`,
+  "namespace.js": `export * as Actions from "./actions";`,
+};
+for (const [imports, tag] of [
+  [`import * as Kit from "../../namespace";`, "Kit.Actions"],
+  [`import { Actions } from "../../namespace";`, "Actions"],
+  [`import * as Kit from "../../barrel";`, "Kit.Actions"],
+]) {
+  const withSignup = (body: string) => kept({
+    ...kit,
+    "barrel.js": `export * from "./namespace";`,
+    "app/signup/page.jsx": `${imports} export default function Signup(props) { return ${body}; }`,
+  }, opened, { [use]: { style: { borderRadius: 16 } } });
+  for (const props of [`style={{ color: "red" }}`, "{...props}"]) {
+    const unsafe = `<${tag}.Pay ${props} />`;
+    const refused = withSignup(unsafe);
+    assert.deepEqual(refused.change.edits, [], unsafe);
+    assert.equal(refused.change.unresolved[0].part, use);
+    const safe = `<${tag}.Help ${props} />`;
+    assert.deepEqual(withSignup(safe).after, here.after, safe);
+  }
+}
+const defaultButton = kept({
+  ...kit,
+  "actions.js": `import Button from "./Button"; export default Button;`,
+  "app/signup/page.jsx": page(`<Kit.Actions.default style={{ color: "red" }} />`, `import * as Kit from "../../namespace";`),
+}, opened, { [use]: { style: { borderRadius: 16 } } });
+assert.deepEqual(defaultButton.change.edits, [], "An imported Button exported as default can still receive a style");
+// Signup isn't open. A style it already passes must not start working when checkout changes.
+const styledSignup = files["app/signup/page.jsx"].replace("<Button>", `<Button style={{ color: "red" }}>`);
+for (const signup of [
+  styledSignup,
+  styledSignup.replace('import Button from "../../Button";', 'const Button = require("../../Button").default;'),
+  files["app/signup/page.jsx"].replace("<Button>", "<Button {...props}>"),
+  files["app/signup/page.jsx"].replace("<Button>Join</Button>", `{createElement(Button, { style: { color: "red" } }, "Join")}`),
+]) {
+  const other = { ...files, "app/signup/page.jsx": signup };
+  const refused = kept(other, opened, { [use]: { style: { borderRadius: 16 } } });
+  assert.deepEqual(refused.change.edits, [], `Checkout must not activate an ignored style in ${signup}`);
+  assert.equal(refused.change.notes.length, 0);
+  assert.equal(refused.change.unresolved[0].part, use);
+  assert.match(refused.change.unresolved[0].why, /style/);
+}
+// Vite can import the same component by a relative path, from the project root or through a configured alias.
+for (const spec of ["/src/Button", "/src/Button.jsx", "/ui/Button"]) {
+  const project = {
+    "jsconfig.json": JSON.stringify({ compilerOptions: { paths: { "/ui/*": ["./src/*"] } } }),
+    "src/Button.jsx": files["Button.jsx"],
+    "ui/Button.jsx": `export default function Unrelated() { return <span />; }`,
+    "src/pages/checkout.jsx": files["app/checkout/page.jsx"].replace("../../Button", "../Button"),
+    "src/pages/signup.jsx": styledSignup.replace("../../Button", spec),
+  };
+  const checkout = "src/pages/checkout.jsx#Checkout.Button.1";
+  const refused = kept(project, ["src/pages/checkout.jsx", "src/Button.jsx"], { [checkout]: { style: { borderRadius: 16 } } });
+  assert.deepEqual(refused.change.edits, [], `Signup already supplies a style through ${spec}`);
+  assert.equal(refused.change.notes.length, 0);
+  assert.equal(refused.change.unresolved[0].part, checkout);
+}
+// A component that already forwards styles needs no shared change.
+const forwarding = { ...files, "app/signup/page.jsx": styledSignup, "Button.jsx": here.after["Button.jsx"] };
+assert.deepEqual(Object.keys(kept(forwarding, opened, { [use]: { style: { borderRadius: 16 } } }).after), ["app/checkout/page.jsx"]);
 // Both at once, where the shared one is a style too.
 const both = kept(files, opened, { [use]: { style: { borderRadius: 16 } }, [root]: { style: { borderRadius: 4 } } }, NO_LOOK);
 assert.match(both.after["Button.jsx"], /className="rounded-lg" style=\{\{ borderRadius: 4, \.\.\.style \}\}>/);

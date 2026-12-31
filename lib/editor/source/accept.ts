@@ -1,5 +1,5 @@
-// What a component does with a look it is given where it is used. One that ignores it can be taught to take a style,
-// in the few lines that say so, and every other use of it stays exactly as it was.
+// What a component does with a look it is given where it is used. Before adding style support,
+// the writer checks that no caller already passes a style this component ignores.
 import { parse, type ParserPlugin } from "@babel/parser";
 import type { Put } from "./css";
 import { readFile, type ReadPart } from "./read";

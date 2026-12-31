@@ -3,8 +3,8 @@
 import { carry, parseDoc, type EditorDoc, type PartId } from "./document";
 import { localHost, type EditorHost, type EditorLoad } from "./host";
 import type { Drawing, Entry, Reach } from "./reach";
-import type { Kept } from "./source/change";
-import type { Done } from "./workshop";
+import type { FileChanges, Kept } from "./source/change";
+import type { Built, Done } from "./workshop";
 
 export type CodeHost = EditorHost<EditorDoc, Kept> & {
   /** Where else these parts show. Missing when the host can't read the rest of the app. */
@@ -14,7 +14,7 @@ export type CodeHost = EditorHost<EditorDoc, Kept> & {
   /** Set when drawing costs something, so the person asks for it. Says what it costs. */
   drawAsked?: string;
   /** Takes back what was written last. */
-  undo?(): Promise<Done>;
+  undo?(receipt: string): Promise<Done>;
 };
 
 export function serverHost(key: string): CodeHost {
@@ -30,22 +30,46 @@ export function serverHost(key: string): CodeHost {
     return it;
   };
   let drafts: EditorHost<EditorDoc | undefined>;
+  let kept: EditorHost<FileChanges | undefined>;
+  let pending: { snapshot: string; confirmation: string } | undefined;
   return {
     kind: "local",
-    async load(): Promise<EditorLoad<EditorDoc>> {
-      const { doc: fresh, html } = (await ask("open")) as { doc: EditorDoc; html: string };
+    async load(_again, without): Promise<EditorLoad<EditorDoc>> {
+      const { doc: fresh, html } = (await ask("open")) as Built;
       const { repo, root, entry } = fresh.source;
-      drafts = localHost(`studio-editor:${[repo, root, entry.file, entry.name].join(":")}`, parseDoc);
+      const storage = `studio-editor:${[repo, root, entry.file, entry.name].join(":")}`;
+      drafts = localHost(storage, parseDoc);
+      kept = localHost(storage + ":keep", raw => raw as FileChanges | undefined);
       const { doc: saved } = await drafts.load();
       if (!saved) return { doc: fresh, revision: 0, html };
-      const { doc, left } = carry(fresh, saved);
+      const { doc: keptFiles } = await kept.load();
+      const { doc, left, conflict, message, values } = carry(fresh, saved, keptFiles);
+      if (conflict) {
+        const snapshot = JSON.stringify([saved, fresh.source, fresh.parts]);
+        if (!pending || pending.confirmation !== without || pending.snapshot !== snapshot) {
+          const confirmation = crypto.randomUUID();
+          pending = { snapshot, confirmation };
+          throw Object.assign(new Error(conflict), { conflict: { message, values, confirmation } });
+        }
+        drafts.commit(doc);
+      }
+      pending = undefined;
+      // Move the baseline forward once the exact patch lands. A later
+      // unrelated change should compare against the code we just recognized.
+      if (!left.length && [fresh.approvedFiles, keptFiles].some(files => Object.entries(files ?? {}).some(([file, change]) =>
+        change && saved.source.files[file] === change.before && fresh.source.files[file] === change.after)))
+        drafts.commit(doc);
       return { doc, revision: 0, html, ...(left.length ? { note: `The code changed. Edits to ${left.join(", ")} no longer have a place in it.` } : {}) };
     },
     commit: (doc) => drafts.commit(doc),
     onRemote: () => () => {},
     select() {},
     ask: async () => false,
-    keep: (doc, lost = []) => ask("keep", { doc, lost }),
+    async keep(doc, lost = []) {
+      const result: Kept = await ask("keep", { doc, lost });
+      if (result.ok && result.keptFiles) kept.commit(result.keptFiles);
+      return result;
+    },
     async approve(id, reason) {
       const it = await ask("approve", { id, reason });
       if (!it.ok) throw new Error(it.why);
@@ -53,7 +77,7 @@ export function serverHost(key: string): CodeHost {
     next: { label: "Write to my files", run: (id) => ask("write", { id }) },
     reach: (parts) => ask("reach", { parts }),
     draw: (places, change) => ask("draw", { places, change }),
-    undo: () => ask("undo"),
+    undo: (receipt) => ask("undo", { receipt }),
     saved: () => drafts?.saved() ?? "",
   };
 }

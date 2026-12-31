@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { parseDoc } from "../document";
+import { parseDoc, same } from "../document";
 import type { Entry } from "../reach";
 import type { Built } from "../workshop";
 import { folderWorkshop } from "./folder";
@@ -16,6 +16,8 @@ const MOST = 8_000_000;
 export async function serveEditor(opening: Opening, page: () => string, { port = 0 } = {}): Promise<Serving> {
   const key = randomBytes(18).toString("base64url");
   const workshop = folderWorkshop({ ...opening, commit: () => opening.commit ?? null });
+  // This server holds one component. The browser owns its draft.
+  const review = { designId: key, revision: 0 };
   let open: Built | undefined;
 
   const actions: Record<string, (body: Record<string, unknown>) => Promise<unknown>> = {
@@ -25,13 +27,16 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
       if (!theirs || !open) return { ok: false, why: "Open the component again." };
       // The page says what was edited. Where that goes comes from the code this server read.
       const { source, parts } = open.doc;
-      return workshop.keep({ ...theirs, source, parts }, Array.isArray(lost) ? lost.filter((l): l is Lost => typeof l?.part === "string" && typeof l.property === "string") : []);
+      // Another tab can reopen this component and reuse IDs for different elements.
+      if (!same(theirs.source, source) || !same(theirs.parts, parts))
+        return { ok: false, why: "The code changed in another tab. Your edits are still here. Reopen the component to review them." };
+      return workshop.keep({ ...theirs, source, parts }, Array.isArray(lost) ? lost.filter((l): l is Lost => typeof l?.part === "string" && typeof l.property === "string") : [], review);
     },
-    approve: ({ id, reason }) => workshop.approve(String(id), String(reason ?? "").slice(0, 2000)),
-    write: ({ id }) => workshop.write(String(id)),
+    approve: ({ id, reason }) => workshop.approve(String(id), String(reason ?? "").slice(0, 2000), review),
+    write: ({ id }) => workshop.write(String(id), review),
     reach: async ({ parts }) => (open ? workshop.reach!(Array.isArray(parts) ? parts.filter((p): p is string => typeof p === "string") : [], open.doc.source.entry) : { of: [], parts: [], places: [], clear: [] }),
     draw: ({ places, change }) => workshop.draw!(entriesIn(places), typeof change === "string" ? change : undefined),
-    undo: () => workshop.undo!(),
+    undo: ({ receipt }) => workshop.undo!(key, String(receipt)),
   };
 
   const server = createServer((request, response) => {

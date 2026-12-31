@@ -86,6 +86,8 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
       <Values props={props} given={given} disabled={busy} />
       <p>Studio runs a private copy of this app. Agents connected to this project can see {route ? "this page" : "this component"}, its code and your edits.</p>
       {!!catalog.workspaces.length && <p>Included workspaces · {catalog.workspaces.join(", ")}</p>}
+      {!!catalog.sharedFiles?.length && <p>Shared styles from outside the {catalog.root} folder · {catalog.sharedFiles.join(", ")}</p>}
+      {!!catalog.prepare.length && <p>Preparation scripts · {catalog.prepare.map(script => "node " + script).join(", ")}</p>}
       {!!catalog.omitted?.length && <div className={styles.omitted}>
         <strong>Left out of the copy</strong>
         <p>These files may contain credentials. Check the rest of the app for secrets before running it.</p>
@@ -93,7 +95,6 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
       </div>}
       <details><summary>What runs</summary><code>{catalog.install}</code>
         {catalog.next && <p>Studio installs its own pinned Vite and fonts separately with the same command. {route ? "It builds this page inside the app’s own layouts." : "It builds just this component, inside the app’s own providers."} The Next.js server, other routes and sign-in services stay off.</p>}
-        {catalog.prepare.map(script => <code key={script}>node {script}</code>)}
         <code>vite build</code>
         <p>Studio turns off network access before adding the app files and running {catalog.prepare.length ? "the app’s own scripts and Vite" : "Vite"}. Keep rebuilds a copy for review. Your repository stays unchanged.</p>
       </details>

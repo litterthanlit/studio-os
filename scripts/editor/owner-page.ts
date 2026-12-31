@@ -12,7 +12,8 @@ export async function ownerPage(split = false, http = false) {
       createRoot(document.getElementById("root")).render(<Workshop ownerId="fixture-owner" query={location.search.slice(1)} post={post}/>);
     `, resolveDir: process.cwd(), loader: "tsx" },
     platform: "browser", jsx: "automatic", format: split ? "esm" : "iife", splitting: split, write: false, bundle: true,
-    minify: true, define: { "process.env.NODE_ENV": '"production"' },
+    // Shortened class names would clash with the editor's own, such as .b.
+    minifySyntax: true, minifyWhitespace: true, define: { "process.env.NODE_ENV": '"production"' },
     alias: { "@": process.cwd(), "node:crypto": resolve("prototypes/matter-editor/sha256.mjs") },
     outdir: "build/test",
   });

@@ -1,5 +1,6 @@
 // Reads one JSX file into the parts a hand can take hold of, and marks each element with the part that draws it.
 // The file on disk is never touched, and no line moves, so an error still points at the builder's own code.
+import { createHash } from "node:crypto";
 import { parse, type ParserPlugin } from "@babel/parser";
 import type { Part, PartId } from "../document";
 
@@ -42,15 +43,96 @@ const NOT_DRAWN = new Set(["html", "head", "body", "title", "meta", "link", "scr
 const NO_ELEMENT = /(?:Provider|Consumer|Context|Boundary|Portal|Presence|Suspense|Fragment|StrictMode|Profiler|MotionConfig|LazyMotion|Router|Routes?|Outlet)$/;
 const JOINERS = /^(?:cn|cx|clsx|classNames|classnames|twMerge|twJoin)$/;
 
+// A part ID is an address, not proof of what now occupies it. Compare the
+// JSX itself, including expressions, attributes and children. Drop positions,
+// formatting and comments. Never store source text in the design.
+const digest = (text: string) => createHash("sha256").update(text).digest("base64url").slice(0, 22);
+// A layout container can survive a rewrite of its children. Leaves and
+// controls still need their complete JSX, including words and expressions.
+const CONTAINER = /^(?:div|section|article|main|aside|nav|header|footer|form|fieldset|figure|ul|ol|li|table|thead|tbody|tfoot|tr|td|th)$/;
+
+function identify(nodes: Map<ReadPart, Element>, scopes: Map<ReadPart, Node>) {
+  const signatures = new Map<Node, string>();
+  const peers = new Map<string, number>();
+  const openings = new Map<ReadPart, string>();
+  const siblings = new Map<string, number>();
+  const kind = (p: ReadPart) => p.id.slice(0, p.id.lastIndexOf("."));
+  const group = (p: ReadPart) => kind(p) + ":" + p.identity;
+  function signature(node: Node) {
+    const known = signatures.get(node);
+    if (known) return known;
+    const syntax = JSON.stringify(node, (key, value) => {
+      if (key === "loc" || key === "start" || key === "end" || key === "extra" || key.endsWith("Comments")) return;
+      if (key === "children" && Array.isArray(value)) return value.filter(child =>
+        !(child.type === "JSXText" && !child.value.trim()) && child.expression?.type !== "JSXEmptyExpression");
+      if (value?.type === "JSXText") return value.value.trim().replace(/\s+/g, " ");
+      return signatures.get(value) ?? value;
+    });
+    const result = digest(syntax);
+    signatures.set(node, result);
+    return result;
+  }
+  // Children first, so deeply nested JSX is serialized just once.
+  for (const [part, element] of [...nodes].reverse()) {
+    part.identity = signature(element);
+    if (CONTAINER.test(part.tag)) {
+      // Count *all* siblings, including empty boxes that could become populated.
+      const key = JSON.stringify([part.parent ?? kind(part), signature(element.openingElement)]);
+      siblings.set(key, (siblings.get(key) ?? 0) + 1);
+      if (element.children.some(child => child.type === "JSXElement" || child.type === "JSXFragment"))
+        openings.set(part, key);
+    }
+    const key = group(part);
+    peers.set(key, (peers.get(key) ?? 0) + 1);
+  }
+  // Identical elements can trade places inside different rows. For those,
+  // require matching enclosing JSX too, including the number of copies.
+  const parents = new Map<PartId, ReadPart>();
+  for (const part of nodes.keys()) {
+    const count = peers.get(group(part))!;
+    if (count > 1) {
+      // Root fragments have no editable parent. Their binding distinguishes
+      // identical fragments assigned to different fields in the same component.
+      const context = part.parent ? parents.get(part.parent)?.identity : signature(scopes.get(part)!);
+      if (CONTAINER.test(part.tag)) part.repeated = part.identity;
+      part.identity = digest(JSON.stringify([part.identity, count, context]));
+    }
+    const opening = openings.get(part);
+    if (opening && siblings.get(opening) === 1) {
+      // Include the enclosing place. Swapping two addressed rows must not
+      // exchange their otherwise unique child boxes.
+      const parent = part.parent && parents.get(part.parent);
+      const scope = scopes.get(part);
+      const binding = scope?.type === "VariableDeclarator" ? signature(scope.id as Node) : null;
+      // Direct words and data expressions belong to this part. Only discount
+      // the markup of children that draw their own parts.
+      const element = nodes.get(part)!;
+      const children = element.children.filter(child => child.type !== "JSXElement" && child.type !== "JSXFragment");
+      const own = signature({ ...element, children });
+      part.box = digest(JSON.stringify([opening, parent ? parent.box ?? parent.identity : binding, own]));
+    }
+    parents.set(part.id, part);
+  }
+}
+
+/** Local builds and the hosted reread at the pin must save the same evidence. */
+export function designPart(p: ReadPart, tailwind: boolean): Part {
+  return { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent, identity: p.identity,
+    ...(p.box ? { box: p.box } : {}), ...(p.repeated ? { repeated: p.repeated } : {}),
+    ...(p.copy ? { words: true } : {}), ...(tailwind && p.classes.how === "code" ? { made: true } : {}) };
+}
+
 export function readFile(source: string, file: string): ReadFile {
   const plugins: ParserPlugin[] = /\.[cm]?tsx?$/.test(file) ? ["typescript", "jsx"] : ["jsx"];
   const program = (parse(source, { sourceType: "module", plugins }) as unknown as { program: Node }).program;
   const imports = modulesIn(program, file);
   const parts: ReadPart[] = [];
+  const elements = new Map<ReadPart, Element>();
+  const scopes = new Map<ReadPart, Node>();
   const marks: { at: number; text: string }[] = [];
   const count = new Map<string, number>();
 
-  const visit = (node: Node, component: string, parent: PartId | null, root: boolean) => {
+  const visit = (node: Node, component: string, parent: PartId | null, root: boolean, scope: Node) => {
     if (node.type === "JSXElement") {
       const element = node as Element;
       const { openingElement: open } = element;
@@ -64,21 +146,25 @@ export function readFile(source: string, file: string): ReadFile {
         const at = (open.typeParameters ?? open.typeArguments ?? open.name).end;
         const copy = copyOf(element, source);
         parts.push({ id, name: nameOf(element, tag, host, root ? component : "", copy), tag, file, line: node.loc.start.line, parent, use: !host, from: node.start, at: attributeNode(open.attributes, "className")?.end ?? at, classes: classesOf(attribute(open.attributes, "className"), source, imports), inline: inlineOf(attribute(open.attributes, "style")), copy });
+        elements.set(parts[parts.length - 1], element);
+        if (!parent) scopes.set(parts[parts.length - 1], scope);
         marks.push({ at, text: ` ${host ? PART : USE}=${JSON.stringify(id)}` });
         inside = id;
       }
-      for (const a of open.attributes) visit(a, component, inside, false);
+      for (const a of open.attributes) visit(a, component, inside, false, scope);
       // An icon is one part. Its paths are a drawing, not layout.
-      if (tag !== "svg") for (const child of element.children) visit(child, component, inside, !host && root && NO_ELEMENT.test(tag));
+      if (tag !== "svg") for (const child of element.children) visit(child, component, inside, !host && root && NO_ELEMENT.test(tag), scope);
       return;
     }
     const named = componentName(node);
+    const enclosing = named || node.type === "VariableDeclarator" ? node : scope;
     for (const [key, value] of Object.entries(node)) {
       if (key === "loc" || key === "extra" || key.endsWith("Comments") || /^type(?:Annotation|Parameters|Arguments)$/.test(key) || key === "returnType") continue;
-      for (const child of Array.isArray(value) ? value : [value]) if (child && typeof (child as Node).type === "string") visit(child as Node, named ?? component, named ? null : parent, named ? true : root);
+      for (const child of Array.isArray(value) ? value : [value]) if (child && typeof (child as Node).type === "string") visit(child as Node, named ?? component, named ? null : parent, named ? true : root, enclosing);
     }
   };
-  visit(program, "File", null, false);
+  visit(program, "File", null, false, program);
+  identify(elements, scopes);
 
   let marked = "";
   let from = 0;

@@ -61,7 +61,8 @@ export function useGlide(target, step) {
   const [run] = React.useState(() => ({ now: target, goal: target, step }));
   React.useLayoutEffect(() => {
     if (run.step === step && same(run.goal, target)) return;
-    const ease = run.step !== step && !reduced();
+    // Until the page says how tall it is, its place is a guess. The first real one is not a move.
+    const ease = run.step !== null && run.step !== step && !reduced();
     // This render drew where it was. Without motion, nothing else would draw where it is now.
     const behind = run.step !== step || !!run.frame;
     cancelAnimationFrame(run.frame);

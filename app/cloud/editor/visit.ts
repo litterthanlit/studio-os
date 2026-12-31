@@ -51,8 +51,8 @@ export function noteStopped(designId: string) {
 
 const key = (ownerId: string, projectId: string) => "studio:agreed:" + JSON.stringify([ownerId, projectId]);
 /** Everything the owner is shown before the first run. Newer code, or any other change to it, asks again. */
-const scope = ({ repo, root, commit, install, prepare, workspaces, omitted }: Catalog) =>
-  JSON.stringify([repo, root, commit, install, prepare, workspaces, omitted]);
+const scope = ({ repo, root, commit, install, prepare, workspaces, sharedFiles, omitted }: Catalog) =>
+  JSON.stringify([repo, root, commit, install, prepare, workspaces, sharedFiles, omitted]);
 
 export function hasAgreed(ownerId: string, projectId: string, catalog: Catalog) {
   try { return localStorage.getItem(key(ownerId, projectId)) === scope(catalog); } catch { return false; }

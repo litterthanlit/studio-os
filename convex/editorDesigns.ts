@@ -110,10 +110,11 @@ export const head = query({
     }
     const allowed = await authorize(ctx, args);
     const rows = await byUpdated(ctx, args.projectId);
-    const latest = rows.find(row => allowed(row) && (!args.file || args.file === row.component?.file)
+    const matches = rows.filter(row => allowed(row) && (!args.file || args.file === row.component?.file)
       && (!args.name || args.name === row.component?.name)
       && (args.drawn === undefined || args.drawn === (row.component?.drawn ?? "")));
-    return latest ? summary(latest) : null;
+    // Only count designs visible to this caller at the authorized project pin.
+    return matches.length ? { ...summary(matches[0]), ambiguous: matches.length > 1 } : null;
   },
 });
 
@@ -145,12 +146,21 @@ async function insert(ctx: MutationCtx, { projectId, designId }: Key, state: str
   await ctx.db.insert("editorDesignStates", { projectId, designId, state });
 }
 
+// Keep can finish while an edit or reopen is in flight at this revision.
+// Only the owner's Keep supplies these hashes. Merge them inside the transaction.
+function withKeeps(next: object, keptFiles: unknown) {
+  const state = JSON.stringify({ ...next, keptFiles });
+  if (bytes(state) > MAX_STATE) fail("DESIGN_LIMIT");
+  return state;
+}
+
 /** Saves only on top of the revision the caller read. Returns false when another save got there first. */
 export const write = mutation({
   args: { ...mode, designId: v.string(), kind: v.string(), expected: v.number(), revision: v.number(), state: v.string() },
   handler: async (ctx, args) => {
     const row = await headOf(ctx, args);
-    const { kind, revision, state } = args;
+    const { kind, revision } = args;
+    let state = args.state;
     if ((row?.revision ?? 0) !== args.expected) return false;
     if (revision !== args.expected + 1) fail("REVISION_CONFLICT");
     if (!row) {
@@ -164,10 +174,11 @@ export const write = mutation({
     if (!body) fail("DESIGN_MISSING");
     let component = row.component;
     if (component) {
-      const saved = JSON.parse(body.state).doc, next = JSON.parse(state).doc;
-      if (JSON.stringify(saved.source) !== JSON.stringify(next.source) ||
-          JSON.stringify(saved.parts) !== JSON.stringify(next.parts)) fail("LINK_CHANGED");
-      component = { ...component, edited: isEdited(next) };
+      const saved = JSON.parse(body.state), next = JSON.parse(state);
+      if (JSON.stringify(saved.doc.source) !== JSON.stringify(next.doc.source) ||
+          JSON.stringify(saved.doc.parts) !== JSON.stringify(next.doc.parts)) fail("LINK_CHANGED");
+      state = withKeeps(next, saved.keptFiles);
+      component = { ...component, edited: isEdited(next.doc) };
     }
     await ctx.db.patch(row._id, { revision, updatedAt: Date.now(), ...(component ? { component } : {}) });
     await ctx.db.patch(body._id, { state });
@@ -244,13 +255,13 @@ export const reopen = mutation({
     if (!row?.component || !body) fail("DESIGN_MISSING");
     if (row.component.file !== component.file || row.component.name !== component.name || row.component.drawn !== component.drawn) fail("FORBIDDEN");
     if (row.revision !== args.expected) return false;
-    if (bytes(args.state) > MAX_STATE) fail("DESIGN_LIMIT");
+    const state = withKeeps(JSON.parse(args.state), JSON.parse(body.state).keptFiles);
     const { page, kept } = row.component;
     for (const old of [page, ...(kept ? [kept.page] : [])])
       for (const part of await pageRows(ctx, args, old).take(MAX_PIECES + 1)) await ctx.db.delete(part._id);
     await savePage(ctx, args, args.page, args.packed);
-    await ctx.db.patch(row._id, { component: { ...component, edited: isEdited(JSON.parse(args.state).doc) }, revision: row.revision + 1, updatedAt: Date.now() });
-    await ctx.db.patch(body._id, { state: args.state });
+    await ctx.db.patch(row._id, { component: { ...component, edited: isEdited(JSON.parse(state).doc) }, revision: row.revision + 1, updatedAt: Date.now() });
+    await ctx.db.patch(body._id, { state });
     return true;
   },
 });
@@ -266,6 +277,15 @@ export const keep = mutation({
     if (row.revision !== revision) fail("REVISION_CONFLICT");
     if (!sameLink(row.component, (await authorizeCloud(ctx, args)).pinned)) fail("LINK_CHANGED");
     if (bytes(args.change) > MAX_STATE) fail("DESIGN_LIMIT");
+    // The preview expires on the next edit. The proof of which exact file
+    // Keep produced must survive, even when a different version is edited.
+    const { keptFiles } = JSON.parse(args.change);
+    if (keptFiles) {
+      const body = await stateOf(ctx, args);
+      if (!body) fail("DESIGN_MISSING");
+      const state = withKeeps(JSON.parse(body.state), keptFiles);
+      await ctx.db.patch(body._id, { state });
+    }
     if (row.component.kept) {
       const old = await pageRows(ctx, args, row.component.kept.page).take(MAX_PIECES + 1);
       for (const part of old) await ctx.db.delete(part._id);

@@ -92,6 +92,9 @@ async function main() {
       file: "src/ui/HarvestCard.jsx", name: "HarvestCard", selector: "h2", text: "Spring harvest",
       font: "Inter", size: 24, edit: 32, change: { file: "src/ui/HarvestCard.module.css", before: "font-size: 24px", after: "font-size: 32px" },
       async inspect(frame) {
+        // JSX in .js from the app and a linked package, both without a React import.
+        assert.equal(await frame.locator("p > span").textContent(), "Fresh leaves, a delicate sweetness and a hint of citrus.");
+        assert.equal(await frame.locator("h2 > span").textContent(), "Spring harvest");
         assert.equal(await frame.locator("output").textContent(), "/");
         // crypto-js uses a browser-disabled require("crypto") in its CommonJS core.
         assert.equal(await frame.locator("output").getAttribute("data-digest"), "900150983cd24fb0d6963f7d28e17f72");

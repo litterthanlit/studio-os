@@ -149,7 +149,10 @@ async function prove({ checkout, example, framework, mark }: Case): Promise<Reco
         const { linkedRepo } = (await ctx.db.get(projectId))!;
         await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: newer.commit } });
       });
-      const again = await send<{ doc: EditorDoc; conflict?: { message: string } }>({ action: "page", designId, again: true });
+      const request = { action: "page", designId, again: true };
+      const { consent } = await send<{ consent: { commit: string; confirmation: string } }>(request);
+      assert.equal(consent.commit, newer.commit);
+      const again = await send<{ doc: EditorDoc; conflict?: { message: string } }>({ ...request, shared: consent.confirmation });
       assert(!again.conflict, again.conflict?.message);
       assert.equal(again.doc.source.commit, newer.commit);
       assert.deepEqual(Object.values(again.doc.variants[0].edits), [{ style: { fontSize: edit } }]);

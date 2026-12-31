@@ -313,6 +313,11 @@ export function nextApp(folder: string, packages: string[] = [], { file: wanted 
         return data ? before + quote + data + quote : all;
       });
       if (around.layouts.includes(id)) result = inBody(result);
+      // Next accepts JSX in JavaScript. Compile it here, as Vite does for .jsx.
+      // Left to Rolldown, a tsconfig with "jsx": "preserve" would keep the JSX.
+      if (id.endsWith(".js") && folders.some(dir => id.startsWith(dir + sep)))
+        return import("vite").then(({ transformWithOxc }) => transformWithOxc(result, id, { lang: "jsx", jsx: { runtime: "automatic" } }))
+          .then(({ code }) => ({ code, map: null }));
       if (result !== code) return { code: result, map: null };
     },
   };

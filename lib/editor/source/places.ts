@@ -14,7 +14,7 @@ export const readable = (file: string) => /(?:\.[cm]?[jt]sx?|(?:^|\/)[jt]sconfig
 type Node = { type: string; start: number; end: number; [key: string]: unknown };
 /** A file and one name declared at the top of it. */
 type Top = { file: string; name: string };
-type Link = { to: { file: string; name: string }; part?: ReadPart };
+type Link = { to: Top & { members?: string[] }; part?: ReadPart; spread?: boolean };
 type Module = {
   file: string;
   parts: ReadPart[];
@@ -61,10 +61,11 @@ function resolver(files: Sources) {
   }
   // The name most starters give their own folder, for a config that gets it from somewhere else.
   if (!aliases.length) aliases.push(["@/", "", ["*", "src/*"]]);
+  const fileAt = (path: string | undefined) => has(path) ?? has(path?.replace(/\.[cm]?js$/, ""));
   return (from: string, spec: string) => {
     if (spec.startsWith(".")) {
       const at = from.split("/").slice(0, -1).join("/");
-      return has(join(at, spec)) ?? has(join(at, spec)?.replace(/\.[cm]?js$/, ""));
+      return fileAt(join(at, spec));
     }
     for (const [head, tail, to] of aliases) {
       if (!spec.startsWith(head) || !spec.endsWith(tail)) continue;
@@ -74,11 +75,14 @@ function resolver(files: Sources) {
         if (found) return found;
       }
     }
+    // Vite resolves a leading slash from the project root after applying aliases.
+    if (spec.startsWith("/") && !spec.startsWith("//")) return fileAt(join("", spec));
     return base === undefined ? undefined : has(join(base, spec));
   };
 }
 
-const SPECS = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["']([^"'\n]+)["']/g;
+// A bundler comment can precede the path. The parser below rules out interpolation.
+const SPECS = /(?:\bfrom\s*|\b(?:import|require)\s*\(\s*|\bimport\s+)(?:\/\*(?:[^*]|\*(?!\/))*\*\/\s*)*["'`]([^"'`\n]+)["'`]/g;
 
 function moduleOf(file: string, source: string, resolve: (from: string, spec: string) => string | undefined): Module {
   const plugins: ParserPlugin[] = /\.[cm]?tsx?$/.test(file) ? (/x$/.test(file) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx"];
@@ -103,7 +107,7 @@ function moduleOf(file: string, source: string, resolve: (from: string, spec: st
     else if (it.type === "ExportNamedDeclaration") {
       for (const name of declare(node(it.declaration))) exports.set(name, { local: name });
       for (const s of nodes(it.specifiers)) if (!it.source) exports.set(nameOf(s.exported), { local: nameOf(s.local) });
-      else if (from) exports.set(nameOf(s.exported), { file: from, name: nameOf(s.local) });
+      else if (from) exports.set(nameOf(s.exported), { file: from, name: s.type === "ExportNamespaceSpecifier" ? EVERY : nameOf(s.local) });
     } else if (it.type === "ExportDefaultDeclaration") {
       const [name] = declare(node(it.declaration));
       if (!name) tops.push({ name: "default", it: node(it.declaration)! });
@@ -124,10 +128,17 @@ function moduleOf(file: string, source: string, resolve: (from: string, spec: st
       if (it.type === "JSXElement") {
         const open = it.openingElement as Node;
         let tag = open.name as Node;
-        const member = tag.type === "JSXMemberExpression" ? nameOf(tag.property) : undefined;
-        while (tag.type === "JSXMemberExpression") tag = tag.object as Node;
+        const members: string[] = [];
+        while (tag.type === "JSXMemberExpression") {
+          members.unshift(nameOf(tag.property));
+          tag = tag.object as Node;
+        }
         const to = target(nameOf(tag));
-        if (to && (member || /^[A-Z_$]/.test(nameOf(tag)))) links.push({ to: to.name === EVERY && member ? { ...to, name: member } : to, part: opens.get(it.start) });
+        if (to && (members.length || /^[A-Z_$]/.test(nameOf(tag)))) links.push({
+          to: members.length ? { ...to, members } : to,
+          part: opens.get(it.start),
+          spread: nodes(open.attributes).some((a) => a.type === "JSXSpreadAttribute"),
+        });
         for (const child of [...nodes(open.attributes), ...nodes(it.children)]) visit(child);
         return;
       }
@@ -136,9 +147,11 @@ function moduleOf(file: string, source: string, resolve: (from: string, spec: st
         if (to) links.push({ to });
         return;
       }
-      if (it.type === "ImportExpression" || (it.type === "CallExpression" && node(it.callee)?.type === "Import")) {
+      if (it.type === "ImportExpression" || (it.type === "CallExpression" && (node(it.callee)?.type === "Import" || nameOf(it.callee) === "require"))) {
         const spec = node(it.source) ?? nodes(it.arguments)[0];
-        const to = spec?.type === "StringLiteral" ? resolve(file, nameOf(spec)) : undefined;
+        const path = spec?.type === "StringLiteral" ? nameOf(spec)
+          : spec?.type === "TemplateLiteral" && !nodes(spec.expressions).length ? source.slice(spec.start + 1, spec.end - 1) : undefined;
+        const to = path && resolve(file, path);
         if (to) links.push({ to: { file: to, name: EVERY } });
       }
       for (const [key, value] of Object.entries(it)) {
@@ -192,17 +205,37 @@ export function placesIn(files: Sources, framed = false) {
     const to = resolve(file, spec);
     if (to) importers.set(to, (importers.get(to) ?? new Set()).add(file));
   }
+  /** Which files could lead here, before any of them is read closely. */
+  const nearby = (files: string[]) => {
+    const near = new Set(files);
+    for (const file of near) for (const by of importers.get(file) ?? []) near.add(by);
+    return near;
+  };
   /** Follows a name through files that only pass it on. */
-  const found = ({ file, name }: { file: string; name: string }, seen = new Set<string>()): Top[] => {
+  const found = ({ file, name, members = [] }: Link["to"], seen = new Set<string>()): Top[] => {
+    // In <Kit.Actions.Pay />, each namespace selects just its next member.
+    if (name === EVERY && members.length) return found({ file, name: members[0], members: members.slice(1) }, seen);
     if (name.startsWith("=")) return [{ file, name: name.slice(1) }];
-    if (seen.has(`${file}#${name}`)) return [];
-    seen.add(`${file}#${name}`);
+    const key = `${file}#${name}#${members.join(".")}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
     const it = read(file);
     if (!it) return [];
-    if (name === EVERY) return [...it.exports.keys()].flatMap((n) => found({ file, name: n }, seen));
+    if (name === EVERY) {
+      // A namespace also exposes named exports passed on by export *, but not their defaults.
+      const names = new Set(it.exports.keys());
+      const stars = new Set(it.stars);
+      for (const star of stars) {
+        const source = read(star);
+        if (!source) continue;
+        for (const n of source.exports.keys()) if (n !== "default") names.add(n);
+        for (const next of source.stars) stars.add(next);
+      }
+      return [...names].flatMap((n) => found({ file, name: n }, seen));
+    }
     const at = it.exports.get(name);
-    if (at) return "local" in at ? [{ file, name: at.local }] : found(at, seen);
-    return name === "default" ? [] : it.stars.flatMap((star) => found({ file: star, name }, seen));
+    if (at) return "local" in at ? [{ file, name: at.local }] : found({ ...at, members }, seen);
+    return name === "default" ? [] : it.stars.flatMap((star) => found({ file: star, name, members }, seen));
   };
   const topOf = (part: PartId): Top | undefined => {
     const file = part.slice(0, part.indexOf("#"));
@@ -214,6 +247,20 @@ export function placesIn(files: Sources, framed = false) {
   /** The component a use draws, when the app made it. */
   const usedBy = (part: PartId): Top | undefined => {
     for (const top of read(part.slice(0, part.indexOf("#")))?.tops ?? []) for (const link of top.links) if (link.part?.id === part) return found(link.to)[0];
+  };
+  /** Forwarding an ignored style is safe only when every use is known to omit it. */
+  const canForwardStyle = (component: Top) => {
+    const near = nearby([component.file]);
+    for (const file of near) {
+      const it = read(file);
+      if (!it) return false;
+      for (const top of it.tops) for (const { to, part, spread } of top.links) {
+        if (!near.has(to.file) || (part?.inline.how === "none" && !spread)) continue;
+        // A spread or a use outside JSX can supply a style that isn't visible here.
+        if (found(to).some((used) => id(used) === id(component))) return false;
+      }
+    }
+    return true;
   };
   const exportOf = ({ file, name }: Top) => {
     const names = [...(read(file)?.exports ?? [])].filter(([, at]) => "local" in at && at.local === name).map(([as]) => as);
@@ -242,9 +289,7 @@ export function placesIn(files: Sources, framed = false) {
   function reachOf(parts: PartId[], here?: { file: string; name: string }): Reach {
     const seeds = new Map<string, Top>();
     for (const part of parts) for (const top of [topOf(part), usedBy(part)]) if (top) seeds.set(id(top), top);
-    // Which files could lead here, before any of them is read closely.
-    const near = new Set([...seeds.values()].map((s) => s.file));
-    for (const file of near) for (const by of importers.get(file) ?? []) near.add(by);
+    const near = nearby([...seeds.values()].map((s) => s.file));
 
     const users = new Map<string, { by: Top; part?: ReadPart }[]>();
     for (const file of near) for (const top of read(file)?.tops ?? []) for (const { to, part } of top.links) {
@@ -321,7 +366,7 @@ export function placesIn(files: Sources, framed = false) {
     }
     // Next applies parent layouts even when the page never imports them. Match folders,
     // including route groups, before labelling a screen clear.
-    const clear: Pick<Screen, "title" | "route">[] = [];
+    const clear = new Map<string, Pick<Screen, "title" | "route">>();
     for (const file of code) {
       const screen = shown.has(file) || file === here?.file ? undefined : screenAt(file);
       if (!screen) continue;
@@ -331,7 +376,7 @@ export function placesIn(files: Sources, framed = false) {
         const [top] = found({ file, name: "default" });
         const why = top ? whyNot(top, screen) : "Studio couldn’t read this screen.";
         places.push({ ...screen, id: keyOf({ file, name: "default" }), uses: inherited.flatMap((p) => p.uses), ...(why ? { why } : { draw: { file, name: "default", title: screen.title } }) });
-      } else if (!inherited.length) clear.push({ title: screen.title, route: screen.route });
+      } else if (!inherited.length) clear.set(screen.route, { title: screen.title, route: screen.route });
       else places.push({
         ...screen, id: keyOf({ file, name: "default" }), uses: inherited.flatMap((p) => p.uses),
         why: `Studio can’t check what wraps this screen in ${list(inherited.map((p) => p.file))}.`,
@@ -340,6 +385,9 @@ export function placesIn(files: Sources, framed = false) {
     // The pages a layout holds say it all. The layout itself isn't one more place.
     for (const { folder, place, drawn } of wrappers)
       if (drawn && code.some((file) => file.startsWith(folder) && screenAt(file))) places.splice(places.indexOf(place), 1);
+    // A page and its parallel slots share one URL. An affected or unchecked slot
+    // rules out a clear result for the whole route, regardless of file order.
+    for (const place of places) if (place.route) clear.delete(place.route);
     // Used by something no screen leads to, or in an app without screens as files: the nearest thing that draws by itself.
     for (const seed of seeds.keys()) for (const { by } of users.get(seed) ?? []) {
       if (seeds.has(id(by)) || covered.has(id(by))) continue;
@@ -366,7 +414,7 @@ export function placesIn(files: Sources, framed = false) {
       }),
       of: [...new Set([...seeds].filter(([key, { file }]) => !places.length || (spread.size ? spread.has(key) : users.has(key)) || (!!elsewhere.length && FRAME.test(file))).map(([, s]) => titled(s.file, s.name)))],
       places: elsewhere.sort((a, b) => Number(!!a.why) - Number(!!b.why) || a.title.localeCompare(b.title)),
-      clear: clear.sort((a, b) => a.route.localeCompare(b.route)),
+      clear: [...clear.values()].sort((a, b) => a.route.localeCompare(b.route)),
     };
   }
 
@@ -382,6 +430,6 @@ export function placesIn(files: Sources, framed = false) {
     const top = page && read(page.file)?.tops.find((t) => t.name === page.name);
     return (top?.links ?? []).flatMap(({ to, part }) => (part ? found(to) : [])).flatMap((it) => { const name = exportOf(it); return name ? [{ file: it.file, name }] : []; });
   };
-  return { reachOf, usedBy, topOf, sharesRule, drawnIn };
+  return { reachOf, usedBy, topOf, sharesRule, canForwardStyle, drawnIn };
 }
 export type Places = ReturnType<typeof placesIn>;

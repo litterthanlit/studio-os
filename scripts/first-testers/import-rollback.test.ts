@@ -170,6 +170,25 @@ for (const failure of ["Cancel", "dropped reply", "normal reply"]) {
   });
 }
 
+test("a rejected first canvas save leaves the reservation private", async t => {
+  const { owner, run, expire } = await setup(t);
+  let conflicted = false;
+  await run(async (name, projectId) => {
+    if (name !== "githubRepos:saveProjectRepoBootstrap") return;
+    const stored = await owner.query(api.projects.loadCanvas, { projectId });
+    assert(stored);
+    await assert.rejects(owner.mutation(api.projects.saveCanvas, {
+      projectId, state: JSON.stringify({ changed: true }), expectedRevision: stored.revision + 1,
+    }), /CANVAS_REVISION_CONFLICT/);
+    assert.deepEqual(await owner.query(api.projects.listMine, {}), []);
+    assert.equal(await owner.query(api.projects.getBySlug, { slug }), null);
+    conflicted = true;
+  });
+  assert(conflicted);
+  await expire();
+  assert.equal((await owner.query(api.projects.listMine, {})).length, 1);
+});
+
 test("unfinished projects stay private to setup until the first canvas is saved", async t => {
   const { owner, run, db } = await setup(t);
   const controller = new AbortController();

@@ -684,9 +684,9 @@ export const saveCanvas = mutation({
   handler: async (ctx, args) => {
     const { project } = await canWriteProject(ctx, args.projectId);
     const writer = parseCanvasWriter(args.writer) ?? "user";
-    const saved = await persistCanvasState(ctx, project, args, writer);
+    // Both changes commit together. A rejected save rolls back publication.
     if (project.preparingImport) await ctx.db.patch(project._id, { preparingImport: undefined });
-    return saved;
+    return await persistCanvasState(ctx, project, args, writer);
   },
 });
 

@@ -139,6 +139,9 @@ jobs:
         run: npm --prefix prototypes/matter-editor run test:linked
       - name: Design editor inside a simulated chat
         run: npm run test:editor
+      - name: Editor journey through interrupted saves, Keep, changed code and Undo
+        timeout-minutes: 4
+        run: npm run test:editor:journey
       - name: Hosted component editor with simulated sandbox and Linux permission checks
         env:
           STUDIO_EDITOR_TEST_SUDO: "1"

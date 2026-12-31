@@ -244,7 +244,11 @@ async function journey(browser: Browser) {
     failedPage = true;
     connection = "offline";
     await page.reload();
+    await button("Retry opening").waitFor();
+    assert.match(await backup(), /fontSize/);
     await button("Retry opening").click();
+    await title.waitFor();
+    assert.match(await backup(), /fontSize/, "Retry opening must recover the same pending edits");
     await expectSize(title, 41);
     assert.equal(await title.evaluate(el => getComputedStyle(el).opacity), "0.75");
     assert.equal(builds, 1, "Reload spawned a sandbox");

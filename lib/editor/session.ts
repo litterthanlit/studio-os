@@ -5,7 +5,7 @@ import { afterWrite, carry, same, type EditorDoc } from "./document";
 import { MAX_PART, opSchema, type DocumentKind } from "./kind";
 import { matter } from "./matter";
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
-import { SOURCE_CHANGED, type EditorSelection } from "./host";
+import { HAND_CHANGED, SOURCE_CHANGED, type EditorSelection } from "./host";
 import type { FileChanges, Kept } from "./source/change";
 import type { PagePiece, Pages, Workshop } from "./workshop";
 
@@ -191,6 +191,13 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     const covering = steps.filter((step) => step.value !== undefined).flatMap((step) => kind.hiding(step.path))
       .filter((path) => recent.some((theirs) => touches(path, theirs))).map((path) => ({ path }));
     const doc = steps.length ? checked(kind, patch(current.doc, [...covering, ...steps] as Step[]), current.doc) : current.doc;
+    // A replay of an acknowledged write is harmless. A different value
+    // from a stale tab must not overwrite a hand edit it never saw.
+    if (steps.length && current.kind === "component" && input.revision < current.revision) {
+      const newer = since(current.hand, input.revision);
+      if (diff(current.doc, doc).some(step => newer.some(path => touches(path, step.path))))
+        throw new DesignError(HAND_CHANGED, 409);
+    }
     if (steps.length && current.kind === "component" && !hasEditTargets(doc as EditorDoc, steps as Step[]))
       throw new DesignError("The code or version changed. Reload to review your unsaved edits.", 409);
     return {

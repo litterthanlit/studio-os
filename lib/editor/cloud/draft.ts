@@ -1,21 +1,46 @@
 import type { ChatDraft } from "../chat";
 import { hasEditTargets } from "../component";
 import { parseDoc, same, type EditorDoc } from "../document";
-import { diff, patch, type Step } from "../patch";
+import { diff, patch, touches, type Step } from "../patch";
 
 export type DraftWarning = { message: string; pending?: string };
-type Pending = { commit: string | null; revision?: number; steps: Step[]; unmatched?: true };
+type Pending = { commit: string | null; revision?: number; steps: Step[]; before?: Step[]; sending?: Step[]; after?: Step[]; unmatched?: true };
 const fields = ({ variants, active, captures, groups, suggested }: EditorDoc) => ({
   variants, active, captures, ...(groups && { groups }), ...(suggested && { suggested }),
 });
 const unavailable = "This tab can’t back up edits. Keep it open until Studio saves them.";
 
-/** Transient, per-tab hand edits only. Never persist the complete design,
+/** Reserve an independent journal until the tab closes. A new tab may
+ * recover an abandoned journal, but must never read a live tab's edits.
+ * Keep the session copy for browsers without Web Locks or durable storage. */
+async function reserveJournal(ownerId: string, projectId: string, designId: string, signal: AbortSignal) {
+  const prefix = "studio:unsaved:" + JSON.stringify([ownerId, projectId, designId]) + ":";
+  try {
+    if (!navigator.locks) return;
+    const keys = Object.keys(localStorage).filter(key => key.startsWith(prefix));
+    const own = sessionStorage.getItem(prefix);
+    if (own?.startsWith(prefix) && sessionStorage.getItem("studio:pending:" + JSON.stringify([ownerId, projectId, designId]))) keys.unshift(own);
+    for (const key of new Set([...keys, prefix + crypto.randomUUID()])) {
+      if (signal.aborted) return;
+      const available = await new Promise<boolean>((resolve, reject) => {
+        void navigator.locks.request(key, { ifAvailable: true }, lock => {
+          resolve(!!lock);
+          if (!lock || signal.aborted) return;
+          return new Promise<void>(release => signal.addEventListener("abort", () => release(), { once: true }));
+        }).catch(reject);
+      });
+      if (available) return { prefix, key, inherited: !!own && own !== key };
+    }
+  } catch { /* Session-only fallback. */ }
+}
+
+/** Per-tab hand edits only. Never persist the complete design,
  * component HTML, original source, props, access token or install credentials.
  * The authorized page and its part table always come from the server. */
 export function ownerDraft(
   ownerId: string, projectId: string, designId: string, warn: (warning?: DraftWarning) => void,
-): ChatDraft<EditorDoc> {
+): ChatDraft<EditorDoc> & { reserve(signal: AbortSignal): Promise<void> } {
+  let journal: Awaited<ReturnType<typeof reserveJournal>>;
   const key = "studio:pending:" + JSON.stringify([ownerId, projectId, designId]);
   let previous: Pending[] = [];
   let last: string | null = null;
@@ -27,10 +52,23 @@ export function ownerDraft(
     } : undefined);
   }
   return {
+    async reserve(signal) {
+      journal = await reserveJournal(ownerId, projectId, designId, signal);
+    },
     restore(doc, sourceRevision = 1) {
       let raw: string | null;
-      try { raw = sessionStorage.getItem(key); }
-      catch { warn({ message: unavailable }); return doc; }
+      try {
+        // A duplicated tab inherits sessionStorage. Only the lock holder may replay it.
+        raw = journal && journal.inherited ? null : sessionStorage.getItem(key);
+        if (!raw && journal) raw = localStorage.getItem(journal.key);
+        if (raw) {
+          sessionStorage.setItem(key, raw);
+          if (journal) sessionStorage.setItem(journal.prefix, journal.key);
+        } else if (journal?.inherited) {
+          sessionStorage.removeItem(key);
+          sessionStorage.removeItem(journal.prefix);
+        }
+      } catch { warn({ message: unavailable }); return doc; }
       if (!raw) return doc;
       last = raw;
       try {
@@ -43,13 +81,25 @@ export function ownerDraft(
         const entry = saved.find(matches);
         if (!entry) return doc;
         // Treat storage as untrusted. Never patch source or part metadata.
-        if (!Array.isArray(entry.steps) || !entry.steps.every(step =>
+        if (!Array.isArray(entry.steps) || ![...entry.steps, ...(entry.before ?? []), ...(entry.sending ?? []), ...(entry.after ?? [])].every(step =>
           Array.isArray(step.path) && step.path.every(s => typeof s === "string") &&
           ["variants", "active", "captures", "groups", "suggested"].includes(step.path[0]))) throw new Error();
-        const edits = patch(fields(doc), entry.steps);
-        const checked = parseDoc({ ...doc, ...edits });
+        // An Undo can race a save. Only use the second delta when that
+        // exact save landed, otherwise replay against the original base.
+        const current = fields(doc);
+        const landed = entry.sending && entry.after && same(patch(current, entry.sending), current);
+        const steps = landed ? entry.after! : entry.steps;
+        const edits = patch(current, steps);
+        // The authorized document may now include another tab's work.
+        // Compare just the pending fields to their old hand values. A lost
+        // acknowledgement (already equal) and unrelated edits are safe.
+        const expected = entry.before ? patch(current, entry.before) : current;
+        const changed = diff(current, landed ? patch(expected, entry.sending!) : expected);
+        const crossed = changed.length && diff(current, edits).some(step =>
+          changed.some(other => touches(step.path, other.path)));
+        const checked = !crossed && parseDoc({ ...doc, ...edits });
         // Parsing can silently drop groups with missing or incompatible parts.
-        if (!checked || !hasEditTargets(checked, entry.steps) ||
+        if (!checked || !hasEditTargets(checked, steps) ||
             !same(edits.groups ?? {}, checked.groups ?? {}) || !same(edits.suggested ?? {}, checked.suggested ?? {})) {
           // Keep the incompatible values available, and continue backing up
           // new work on the current design in a separate entry.
@@ -69,17 +119,31 @@ export function ownerDraft(
         return doc;
       }
     },
-    save(base, current, revision) {
+    save(base, current, revision, sent) {
       if (blocked) return;
       const steps = diff(fields(base), fields(current));
-      const saved = steps.length ? [...previous, { commit: base.source.commit, revision, steps }] : previous;
+      const after = sent && diff(fields(sent), fields(current));
+      const saved = steps.length || after?.length ? [...previous, {
+        commit: base.source.commit, revision, steps, before: diff(fields(current), fields(base)),
+        ...(sent && after?.length && { sending: diff(fields(base), fields(sent)), after }),
+      }] : previous;
       const next = saved.length ? JSON.stringify(saved) : null;
       if (next === last) return;
       try {
         if (next) sessionStorage.setItem(key, next);
         else sessionStorage.removeItem(key);
+        if (journal) {
+          if (next) {
+            sessionStorage.setItem(journal.prefix, journal.key);
+            localStorage.setItem(journal.key, next);
+          } else {
+            localStorage.removeItem(journal.key);
+            sessionStorage.removeItem(journal.prefix);
+          }
+        }
         last = next;
-        report();
+        if (next && !journal && typeof window !== "undefined") warn({ message: unavailable });
+        else report();
       } catch { warn({ message: unavailable }); }
     },
   };

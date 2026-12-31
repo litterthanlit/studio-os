@@ -1,5 +1,7 @@
 /** Hand edits and agent edits on one saved design. Real rules and Convex functions, no network. */
 import assert from "node:assert/strict";
+import { openFrame } from "../../lib/editor/frame";
+import { PROTOCOL, type ToPage } from "../../lib/editor/page/protocol";
 import { chatHost, type SyncReply } from "../../lib/editor/chat";
 import { afterWrite, newDoc, NO_LOOK, type BuiltDoc } from "../../lib/editor/document";
 import type { EditorRemote } from "../../lib/editor/host";
@@ -14,6 +16,35 @@ const until = async (what: string, ready: () => unknown) => {
   for (let i = 0; i < 200; i++) { if (ready()) return; await wait(20); }
   assert.fail("Timed out: " + what);
 };
+
+/** A drag draws one picture per frame, whether the page is quick to answer or slow. */
+async function pacing() {
+  const view = new EventTarget(), contentWindow = {};
+  const got: Extract<ToPage, { type: "show" }>[] = [];
+  let page!: MessagePort;
+  const live = openFrame({ contentWindow, setAttribute() {}, ownerDocument: { defaultView: view, head: { querySelector: () => true } } } as unknown as HTMLIFrameElement,
+    "", () => {}, (_, __, [port]) => { page = port; });
+  view.dispatchEvent(Object.assign(new Event("message"), { source: contentWindow, data: { studio: "editable", protocol: PROTOCOL } }));
+  page.onmessage = ({ data }) => { if (data.type === "show") got.push(data); };
+  page.postMessage({ type: "ready", protocol: PROTOCOL });
+  await wait(30);
+  const drag = (n: number) => live.show([{ part: "p" + n, css: {}, states: [] }], true);
+  const last = () => got.at(-1)?.shown[0]?.part;
+  try {
+    drag(0); drag(1); drag(2);
+    await wait(8);
+    assert.deepEqual([got.length, last()], [1, "p0"], "A second edit in the same frame waits for the answer");
+    page.postMessage({ type: "drawn", seq: got[0]!.seq });
+    await until("the newest edit follows the answer", () => got.length === 2);
+    assert.equal(last(), "p2", "The edit between them is never drawn");
+
+    // This page never answers again. The drag goes on, and stops at three.
+    for (let n = 3; n < 30; n++) { drag(n); await wait(8); }
+    assert.equal(got.length, 4, "No more than three edits wait for a slow page");
+    page.postMessage({ type: "drawn", seq: got[1]!.seq });
+    await until("the last edit is drawn", () => last() === "p29");
+  } finally { live.close(); page.close(); }
+}
 
 function patches() {
   let seed = 7;
@@ -162,6 +193,7 @@ async function localRename() {
 
 async function main() {
   await localRename();
+  await pacing();
   patches();
   resetEdits();
   await largeReset();

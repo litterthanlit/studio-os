@@ -59,6 +59,10 @@ export function pageRoute(file: string) {
   return "/" + parts.join("/");
 }
 
+/** The path a saved design draws whole. A page's file can export smaller parts, and work on one of those isn't the page. */
+export const savedRoute = ({ file, name, route }: { file: string; name: string; route?: string }) =>
+  route ?? (name === "default" ? pageRoute(file) : undefined);
+
 /** What people call that page. */
 export function pageName(file: string) {
   const route = pageRoute(file);

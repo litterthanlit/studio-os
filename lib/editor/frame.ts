@@ -40,6 +40,13 @@ function keepFramesHere(document: Document) {
   document.head.append(rule);
 }
 
+/**
+ * A page that answers within a frame is waited for, so each picture gets its own frame. A slower one gets the next edit
+ * before it has answered, and never more than this many, so a drag can't queue up.
+ */
+const FRAME = 20;
+const AHEAD = 3;
+
 type Hand = (frame: HTMLIFrameElement, message: object, ports: MessagePort[]) => void;
 /**
  * Runs the page in `frame` on an origin of its own. It can run its scripts and nothing else. The page only takes its
@@ -54,7 +61,9 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   let watches = false;
   let watching: PartId[] = [];
   let seq = 0;
-  let drawing = false;
+  let unanswered = 0;
+  let sent = 0;
+  let soon: ReturnType<typeof setTimeout> | undefined;
   let next: { shown: Shown[]; live: boolean } | undefined;
   const waiting: ToPage[] = [];
   const asked = new Map<number, (path: Path) => void>();
@@ -62,8 +71,12 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   const scanning = new Map<number, (scan: Scan) => void>();
   const send = (message: ToPage) => void (ready ? port.postMessage(message) : waiting.push(message));
   const flush = () => {
-    if (drawing || !next || !ready) return;
-    drawing = true;
+    clearTimeout(soon);
+    if (!next || !ready || unanswered >= AHEAD) return;
+    const wait = unanswered ? sent + FRAME - performance.now() : 0;
+    if (wait > 0) return void (soon = setTimeout(flush, wait));
+    sent = performance.now();
+    unanswered += 1;
     port.postMessage({ type: "show", seq: ++seq, ...next } satisfies ToPage);
     next = undefined;
   };
@@ -77,7 +90,7 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
       if (watches && watching.length) port.postMessage({ type: "watch", parts: watching } satisfies ToPage);
       for (const message of waiting.splice(0)) port.postMessage(message);
     } else if (data.type === "drawn") {
-      drawing = false;
+      unanswered = Math.max(0, unanswered - 1);
       flush();
     } else if (data.type === "at") {
       asked.get(data.seq)?.(data.path);
@@ -135,6 +148,7 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
     },
     close() {
       clearTimeout(late);
+      clearTimeout(soon);
       view.removeEventListener("message", greet);
       port.close();
       for (const resolve of asked.values()) resolve([]);

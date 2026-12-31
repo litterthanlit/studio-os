@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { ConvexHttpClient } from "convex/browser";
 import { NextRequest } from "next/server";
-import type { Page } from "playwright";
+import type { Page, Route } from "playwright";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { api } from "../../convex/_generated/api";
@@ -60,6 +60,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
   ]);
   const built: string[] = [];
   let tip = commit;
+  let searches = 0;
   let hold: Promise<void> | undefined, reading: Promise<void> | undefined, recalling: Promise<void> | undefined;
   const endpoint = base + "/api/cloud/editor";
   await page.unrouteAll();
@@ -67,6 +68,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     const req = route.request();
     const { action, again } = req.postDataJSON();
     if (action === "recent") await recalling;
+    if (action === "catalog") searches += 1;
     if (!again && !["catalog", "build", "reach"].includes(action)) return route.continue();
     await (action === "build" ? hold : action === "catalog" ? reading : undefined);
     const response = await editorRoute(new NextRequest(req.url(), {
@@ -176,20 +178,50 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await shot("canvas-edited");
     assert.match((await editLink.getAttribute("href"))!, /route=%2Fpricing/, "The screen they left is selected");
 
-    // The same page comes back with its edits, without a build.
+    // Newer work on a part of that file, or on a page that could answer the same path, isn't this page.
+    const others = async (route: Route) => {
+      if (route.request().postDataJSON()?.action !== "recent") return route.fallback();
+      const response = await route.fetch();
+      const { recent } = await response.json();
+      const newer = { edited: false, updatedAt: Date.now() };
+      await route.fulfill({ response, json: { recent: [{ ...newer, file: "app/pricing/page.tsx", name: "Plans", designId: "a-part" },
+        { ...newer, file: "app/[slug]/page.tsx", name: "default", designId: "another-page" }, ...recent] } });
+    };
+    await page.route("**/api/cloud/editor", others);
+    await page.reload();
+    await page.getByText("Edited in Studio, not in your code yet").first().waitFor();
+    assert.equal(new URL(base + await editLink.getAttribute("href")).searchParams.get("designId"), design);
+    await screen("/wholesale").click();
+    await page.waitForFunction(() => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes("wholesale"));
+    assert(!(await editLink.getAttribute("href"))!.includes("designId"), "Another page's work never opens in its place");
+    await screen("/pricing").click();
+    await page.waitForFunction(() => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes("pricing"));
+    await page.unroute("**/api/cloud/editor", others);
+
+    // The same page comes back with its edits, without a build and without looking for it in the code again.
+    searches = 0;
     await editLink.click();
     await page.waitForURL(reopened);
     await heading.waitFor();
     for (let i = 0; i < 100 && await heading.evaluate(el => getComputedStyle(el).fontSize) !== "80px"; i++) await page.waitForTimeout(30);
     assert.equal(await heading.evaluate(el => getComputedStyle(el).fontSize), "80px");
     assert.equal(built.length, 1);
+    assert.equal(searches, 0, "Saved work opens straight from its screen");
     console.log("ok  canvas screen → Edit → its own page → edit → back to that screen → reopened with the edit");
 
     // Everything the owner allowed is the same, so another page opens on a double-click with nothing to confirm.
+    // The pictures are there before the project is, and a double-click in between still counts.
+    let late = 1500;
+    await page.routeWebSocket(url => url.host === new URL(convexUrl).host, socket => {
+      const server = socket.connectToServer();
+      server.onMessage(message => { setTimeout(() => socket.send(message), late); });
+    });
     await page.getByRole("link", { name: "Back to canvas" }).click();
     await screen("/wholesale").waitFor();
+    assert.equal(await editLink.count(), 0, "The project is still on its way");
     await screen("/wholesale").dblclick();
     await heading.waitFor();
+    late = 0;
     assert.equal(await heading.innerText(), "Tea for your counter");
     assert.equal(built.length, 2);
     await page.waitForTimeout(500);
@@ -208,6 +240,14 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await typed.waitFor();
     await page.keyboard.type("Tea to take home");
     await heading.getByText("Tea to take home").waitFor();
+    // The page still scrolls while the words are open.
+    const down = async () => (await page.locator(".object").boundingBox())!.y;
+    const unscrolled = await down();
+    await page.mouse.wheel(0, 40);
+    for (let i = 0; i < 50 && await down() === unscrolled; i++) await page.waitForTimeout(30);
+    assert(await down() < unscrolled, "The page scrolls while its words are being typed over");
+    assert.equal(await typed.inputValue(), "Tea to take home");
+    await page.mouse.wheel(0, -40);
     await typed.press("Enter");
 
     // Undoing everything leaves nothing to continue.

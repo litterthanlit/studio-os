@@ -60,7 +60,15 @@ export const CanvasReference = React.memo(function CanvasReference({
   const [isHovered, setIsHovered] = React.useState(false);
   const roles = item.roles ?? [];
   const isScreen = isCapturedPageReference(item);
-  const editLink = React.useRef<HTMLAnchorElement>(null);
+  // The Edit link needs the project, which can arrive after the pictures. A double-click before that waits for it.
+  const link = React.useRef<HTMLAnchorElement>(null);
+  const opening = React.useRef(false);
+  const editLink = React.useCallback((node: HTMLAnchorElement | null) => {
+    link.current = node;
+    if (!node || !opening.current) return;
+    opening.current = false;
+    queueMicrotask(() => node.click());
+  }, []);
   // A screen is the app itself. What to borrow from it is a second thought, unless it was already asked for.
   const [borrowing, setBorrowing] = React.useState(false);
   const showRoles = !isScreen || borrowing || xray || roles.length > 0;
@@ -168,6 +176,7 @@ export const CanvasReference = React.memo(function CanvasReference({
         onPointerDown={(e) => onPointerDown?.(e, item.id, item.x, item.y)}
         onClick={(e) => {
           e.stopPropagation();
+          opening.current = false;
           dispatch({
             type: "SELECT_ITEM",
             itemId: item.id,
@@ -175,7 +184,10 @@ export const CanvasReference = React.memo(function CanvasReference({
           });
         }}
         // The first click selects the screen, which brings its Edit link.
-        onDoubleClick={() => editLink.current?.click()}
+        onDoubleClick={() => {
+          if (link.current) link.current.click();
+          else opening.current = true;
+        }}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img

@@ -14,7 +14,7 @@ import { useCanvas } from "@/lib/canvas/canvas-context";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
 import { liveRoute, screenLaunch, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
 import { editorPath } from "@/lib/editor/cloud/link";
-import { editable, pageFor, pageRoute } from "@/lib/editor/cloud/pages";
+import { editable, pageFor, savedRoute } from "@/lib/editor/cloud/pages";
 import type { Recent as SavedDesign } from "@/lib/editor/cloud/session";
 import { cn } from "@/lib/utils";
 import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
@@ -37,7 +37,7 @@ type Bridge = {
   start: (launch: Launch) => void;
   focus: () => void;
   /** The address of a screen in the component editor. Unset when this Studio can't build components. */
-  editPath?: (route: string, itemId: string) => string;
+  editPath?: (route: string, itemId: string, designId?: string) => string;
   leave: () => void;
   /** Pages with work saved in the editor, by path. */
   saved: { route: string; edited: boolean; designId: string; updatedAt: number }[];
@@ -243,7 +243,7 @@ function BridgeProvider({ id, canvas, name, token, children }: { id: string; can
         focus,
         saved,
         page,
-        editPath: canvas ? (route, item) => editorPath(id, { route, canvas, item }) : undefined,
+        editPath: canvas ? (route, item, designId) => editorPath(id, { route, canvas, item, ...(designId ? { designId } : {}) }) : undefined,
         leave() { flushLocalDraft?.(); },
         start(request) {
           flushLocalDraft?.();
@@ -326,7 +326,10 @@ function useSavedPages(id: string, token: string) {
     if (!id || !token) return;
     const controller = new AbortController();
     const look = () => void ownerRequest({ action: "recent", projectId: id }, token, controller.signal).then(({ recent }: { recent: SavedDesign[] }) =>
-      setSaved(recent.flatMap(({ file, edited, designId, updatedAt, route = pageRoute(file) }) => route ? [{ route, edited: !!edited, designId, updatedAt }] : []))).catch(() => {});
+      setSaved(recent.flatMap((it) => {
+        const route = savedRoute(it);
+        return route ? [{ route, edited: !!it.edited, designId: it.designId, updatedAt: it.updatedAt }] : [];
+      }))).catch(() => {});
     look();
     // Back in the browser can bring this page back without loading it again.
     const again = (event: PageTransitionEvent) => { if (event.persisted) look(); };
@@ -360,8 +363,11 @@ export function EditScreen({ item, className, ref }: { item: CanvasItem; classNa
   const route = screenRoute(item);
   const edited = useEdited(item);
   if (!live?.editPath || !route) return null;
+  // Saved work opens by its own id, so the editor needn't read the repository to find it. Only the repository can tell
+  // whether /orders/new has a page of its own or is drawn by a saved /orders/[id], so the editor looks for that one.
+  const designId = live.saved.find((it) => it.route === route)?.designId;
   // Load the editor as a document so its frame-src policy is in effect.
-  return <a ref={ref} href={live.editPath(route, item.id)} data-testid="edit-selected-screen" aria-label={(edited ? "Continue editing " : "Edit ") + route}
+  return <a ref={ref} href={live.editPath(route, item.id, designId)} data-testid="edit-selected-screen" aria-label={(edited ? "Continue editing " : "Edit ") + route}
     onClick={() => {
       live.leave();
       pressEdit(live.projectId, route);

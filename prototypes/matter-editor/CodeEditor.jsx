@@ -308,6 +308,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   const [asked, setAsked] = state(false);
   const fromList = ref(false);
   const typing = ref(false);
+  const quiet = ref(0);
 
   const mobile = W < 560;
   const snug = !mobile && W < 820;
@@ -514,6 +515,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
       if (fromList.current && message.part === spot?.part) find(message);
     }
     else if (message.type === "gone") setSeen(null);
+    else if (message.type === "pan") touch.pan(message.x, message.y);
     else if (message.type === "problem") setFrameProblem(message.message);
     else if (message.type === "ready") setFrameProblem("");
   };
@@ -527,7 +529,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     return opening.current ? undefined : found?.filter((s) => Object.hasOwn(current.current.parts, s.part));
   };
   const over = async (e) => {
-    if (asking.current || drag.current) return;
+    if (asking.current || drag.current || e.pointerType === "touch") return;
     asking.current = true;
     const found = await under(e);
     asking.current = false;
@@ -537,8 +539,13 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   const click = async (e, deeper) => {
     const found = await under(e);
     if (!found) return;
-    const next = pick(found, doc.parts, spot, deeper);
-    typing.current = !!deeper;
+    // Two clicks on words mean those words, whatever is chosen now.
+    const words = deeper && found.filter((s) => !s.lent).slice(0, 3).find((s) => doc.parts[s.part].words);
+    // Words that come from data are chosen too, so the panel can say why nobody can type over them.
+    const said = deeper && !words && found.find((s) => !s.lent);
+    const next = words || (said?.says && said) || pick(found, doc.parts, spot, deeper);
+    typing.current = !!words;
+    if (deeper) quiet.current = Date.now();
     setHover(null);
     select(next, found);
     if (single) list(false);
@@ -713,6 +720,73 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     el?.addEventListener("wheel", wheel, { passive: false });
     return () => el?.removeEventListener("wheel", wheel);
   }, [compare, wheel]);
+  // One finger moves the page and two bring it closer. A tap still chooses, and a handle keeps its own drag.
+  const fingers = ref(new Map());
+  const swiped = ref(false);
+  const flick = ref(0);
+  const touch = useStable({
+    pan: (x, y) => !first.current && panTo(offset[0] + x, offset[1] + y),
+    down: (e) => {
+      cancelAnimationFrame(flick.current);
+      if (e.pointerType !== "touch" || first.current) return;
+      if (!fingers.current.size) {
+        swiped.current = false;
+        if (e.target !== e.currentTarget && !e.target.closest(".code-hit, .code-hover, .code-copy, .group-mark")) return;
+      }
+      fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY, at: e.timeStamp, vy: 0 });
+      if (fingers.current.size > 1) swiped.current = true;
+    },
+    move: (e) => {
+      const all = fingers.current;
+      const was = all.get(e.pointerId);
+      if (!was) return;
+      const [x, y] = [e.clientX - was.x, e.clientY - was.y];
+      if (!swiped.current && Math.hypot(x, y) < 8) return;
+      if (!swiped.current) setHover(null);
+      swiped.current = true;
+      if (all.size === 1) panTo(offset[0] + x, offset[1] + y);
+      else {
+        const other = [...all].find(([id]) => id !== e.pointerId)[1];
+        const apart = (at) => Math.max(24, Math.hypot(at.x - other.x, at.y - other.y));
+        panTo(offset[0] + x / 2, offset[1] + y / 2, clamp((zoom * apart({ x: e.clientX, y: e.clientY })) / apart(was), 0.5, 3));
+      }
+      all.set(e.pointerId, { x: e.clientX, y: e.clientY, at: e.timeStamp, vy: 0.6 * (y / Math.max(1, e.timeStamp - was.at)) + 0.4 * was.vy });
+    },
+    up: (e) => {
+      const last = fingers.current.get(e.pointerId);
+      if (!last || !fingers.current.delete(e.pointerId) || fingers.current.size) return;
+      if (e.type === "pointercancel" || e.timeStamp - last.at > 60 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      // It glides on a little, as a page does.
+      let [speed, then] = [last.vy, performance.now()];
+      const glide = (now) => {
+        const passed = Math.min(32, now - then);
+        then = now;
+        speed *= Math.exp(-passed / 325);
+        if (Math.abs(speed) < 0.03 || gone.current) return;
+        touch.pan(0, speed * passed);
+        flick.current = requestAnimationFrame(glide);
+      };
+      flick.current = requestAnimationFrame(glide);
+    },
+    // The click that ends a swipe chooses nothing.
+    tap: (e) => {
+      if (!swiped.current) return;
+      swiped.current = false;
+      e.stopPropagation();
+    },
+  });
+  // On a phone the controls come up over the lower half, so what was tapped moves out from under them.
+  const tapped = mobile && panelOn && spot && seen?.part === spot.part ? spot.part + spot.copy : "";
+  effect(() => {
+    if (!tapped || fingers.current.size) return;
+    const [from, to] = [middle - room / 2, middle + room / 2];
+    const { y, h } = seen.boxes[seen.copy];
+    const at = middle + offset[1] - Math.min(tall, room) / 2 + y * factor;
+    const by = at < from ? from - at : at + h * factor > to ? Math.max(from - at, to - at - h * factor) : 0;
+    if (!by) return;
+    step();
+    panTo(offset[0], offset[1] + by);
+  }, [tapped]);
   const place = (box, by = 0) => ({
     left: G.X - (pageWidth * G.factor) / 2 + box.x * G.factor - by,
     top: G.top + box.y * G.factor - by,
@@ -1026,6 +1100,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
         return;
       }
       if (e.repeat) return;
+      // Someone who types right after two clicks expects to write, not to press shortcuts.
+      if (Date.now() - quiet.current < 1500) return void (quiet.current = Date.now());
       if (k === "o") hold(true);
       if (k === "e") choose("edit");
       if (k === "i") choose("play");
@@ -1200,7 +1276,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
         (mobile ? "mobile" : snug ? "wide snug" : "wide") +
         (dark ? " dark" : " light") +
         (compare ? " comparing" : "") +
-        (panelOn ? " opened" : "")
+        (panelOn ? " opened" : "") +
+        (!compare && G.top < (mobile ? 118 : 72) ? " under-bar" : "")
       }
       data-mode={mode}
       data-code=""
@@ -1295,7 +1372,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
           </div>
         </section>
       ) : (
-        <div className="space" ref={stage} onClick={(e) => edit && e.target === e.currentTarget && spot && select(null, NONE)}>
+        <div className="space" ref={stage} onPointerDown={touch.down} onPointerMove={touch.move} onPointerUp={touch.up} onPointerCancel={touch.up}
+          onClickCapture={touch.tap} onClick={(e) => edit && e.target === e.currentTarget && spot && select(null, NONE)}>
           <div
             className="object"
             style={{
@@ -1510,6 +1588,9 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
                     write={(set, typing) => change({ op: "style", part: spot.part, set }, typing ? "drag" : "add")} />
                 )}
                 {panelFailed && <B className="full soft" i={RotateCcw} onClick={fetchPanel}>Load the controls again</B>}
+                {!words && childless && !part.words && seen.text && !(scopes && doc.parts[scopes.use.part].words) && (
+                  <p className="hint">These words are filled in while the app runs, so you can’t type over them here. Change them where the app gets them.</p>
+                )}
                 {words && (
                   <input
                     className="field code-words"

@@ -139,7 +139,7 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
     // A file this long is generated. Reading it would hold up the list for everyone else.
     if (!read.has(it.file)) read.set(it.file, bytes.length > 200_000 ? () => ({ props: [] }) : inspectComponents(Buffer.from(bytes).toString(), it.file));
     const { props, issue } = read.get(it.file)!(it.name);
-    return { ...it, props, ...(plan.framework === "next" && issue ? { problem: issues[issue] } : {}), ...(pieces.get(it.pin)?.length ? { parts: pieces.get(it.pin) } : {}) };
+    return { ...it, props, ...(plan.framework === "next" && issue ? { problem: it.route && (issue === "async" || issue === "server") ? "This page gets its content from your server, so Studio can’t open it yet." : issues[issue] } : {}), ...(pieces.get(it.pin)?.length ? { parts: pieces.get(it.pin) } : {}) };
   });
   return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install,
     prepare: plan.generators, workspaces: plan.workspaces, omitted: plan.omitted, next: plan.framework === "next" };
@@ -216,7 +216,7 @@ async function reopen(services: WorkshopServices, designId: string, link: CloudL
 }
 
 /** The app's own code at the pin, read and never run. A file this long is generated. */
-function appIn(files: Files, root: string) {
+function appIn(files: Files, root: string, next: boolean) {
   const prefix = root ? root + "/" : "";
   const sources: Sources = {};
   for (const [path, bytes] of Object.entries(files)) {
@@ -224,7 +224,7 @@ function appIn(files: Files, root: string) {
     if (path.startsWith(prefix) && readable(file) && bytes.length <= 200_000 && !/(?:^|\/)(?:node_modules|dist|coverage|public|out|build)\//.test(file))
       sources[file] = Buffer.from(bytes).toString();
   }
-  return placesIn(sources);
+  return placesIn(sources, next);
 }
 
 /** At a time. Each is a build in a sandbox of its own, and counts as one start. */
@@ -237,8 +237,9 @@ async function elsewhere(services: WorkshopServices, input: Extract<DesignReques
   const link = await store.link();
   if (source.commit !== link.baseSha || source.root !== link.rootPath || source.repo !== link.repoKey)
     throw new DesignError("The project moved to newer code since you opened this. Open it again first.", 409);
-  const { files, plan: { omitted } } = await ownerSource(services, link);
-  if (input.action === "reach") return appIn(files, link.rootPath).reachOf(input.parts, source.entry);
+  const { files, plan } = await ownerSource(services, link);
+  const { omitted } = plan;
+  if (input.action === "reach") return appIn(files, link.rootPath, plan.framework === "next").reachOf(input.parts, source.entry);
   let code = files;
   if (input.change !== undefined) {
     // The exact edits Studio saved at Keep. The panel only names them.
@@ -286,8 +287,9 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   if (doc.source.commit !== link.baseSha || doc.source.root !== link.rootPath || doc.source.repo !== link.repoKey)
     return { kept: { ok: false, why: "The project moved to newer code since you opened this. Your edits are saved. Open it again to put them on the new code." } };
   // Start with untouched GitHub bytes, never a diff or file supplied by the panel.
-  const { files, plan: { omitted } } = await ownerSource(services, link);
-  const change = changeFor(doc, files, lost, appIn(files, link.rootPath));
+  const { files, plan } = await ownerSource(services, link);
+  const { omitted } = plan;
+  const change = changeFor(doc, files, lost, appIn(files, link.rootPath, plan.framework === "next"));
   if (!change.ok) return { kept: change };
   if (!change.edits.length) return { kept: { ok: false, why: "No editable source changes to keep yet." } };
   const draft = await store.draft(designId);

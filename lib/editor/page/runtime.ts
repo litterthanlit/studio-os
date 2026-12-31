@@ -263,12 +263,13 @@ export function start(hosted = false, fontFallback = false) {
     return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
   };
   function at(x: number, y: number) {
-    const path: (Spot & { box: Box; lent?: true })[] = [];
+    const path: (Spot & { box: Box; lent?: true; says?: true })[] = [];
     const under = document.elementsFromPoint(x - scrollX, y - scrollY)[0];
     for (let e: Element | null = under ?? null; e; e = e.parentElement)
       for (const name of [PART, USE, LENT]) {
         const part = e.getAttribute(name);
-        if (part) path.push({ part, copy: every(part).indexOf(e as HTMLElement), box: boxOf(e), ...(name === LENT ? { lent: true as const } : {}) });
+        if (part) path.push({ part, copy: every(part).indexOf(e as HTMLElement), box: boxOf(e), ...(name === LENT ? { lent: true as const } : {}),
+          ...([...e.childNodes].some((n) => n.nodeType === 3 && (n as Text).data.trim()) ? { says: true as const } : {}) });
       }
     return path;
   }
@@ -515,6 +516,28 @@ export function start(hosted = false, fontFallback = false) {
       look();
     }
   }
+
+  /** Moves the page around, unless something in the app takes the scroll for itself. */
+  function pan(e: Event, x: number, y: number) {
+    if (e.defaultPrevented) return;
+    for (let n = e.target instanceof Element ? e.target : null; n && n !== document.body; n = n.parentElement) {
+      const room = n.scrollHeight - n.clientHeight;
+      if (room > 1 && /auto|scroll/.test(getComputedStyle(n).overflowY) && (y < 0 ? n.scrollTop < room - 1 : n.scrollTop > 0)) return;
+    }
+    say({ type: "pan", x, y });
+  }
+  addEventListener("wheel", (e) => {
+    const line = e.deltaMode === 1 ? 16 : 1;
+    if (!e.ctrlKey) pan(e, -e.deltaX * line, -e.deltaY * line);
+  }, { passive: true });
+  let finger: Touch | null = null;
+  addEventListener("touchstart", (e) => void (finger = e.touches.length === 1 ? e.touches[0] : null), { passive: true });
+  addEventListener("touchmove", (e) => {
+    const now = e.touches[0];
+    // The frame moves along under the finger, so only its place on the screen counts.
+    if (finger && e.touches.length === 1) pan(e, now.screenX - finger.screenX, now.screenY - finger.screenY);
+    finger = e.touches.length === 1 ? now : null;
+  }, { passive: true });
 
   document.head.append(sheet, forced);
   const problem = (message: string) => {

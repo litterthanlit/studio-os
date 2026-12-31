@@ -212,7 +212,7 @@
 .picture img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .pages button:hover .picture { box-shadow: 0 0 0 2px var(--ink); }
 .missing { display: flex; gap: 8px; }
-.missing[data-parts] { color: var(--ink); }
+.box p.missing[data-parts] { color: var(--ink); }
 .missing svg { margin-top: 3px; }
 .closed { margin: 0 0 12px; padding: 0; list-style: none; }
 .closed li { padding: 8px 0; color: var(--ink); }

@@ -70,6 +70,24 @@ assert.deepEqual(nested.clear.map((c) => c.route), ["/", "/about-us"]);
 assert.match(nested.places.find((p) => p.route === "/about/team")!.why!, /layout/);
 assert.equal(nested.places.filter((p) => p.route === "/about/news").length, 1, "A screen that also draws Button is listed once");
 
+// Where a page is drawn inside its layouts, a change to one is shown on every page it holds.
+const shell = {
+  "src/ui/Header.tsx": `export default function Header() { return <header>Shop</header>; }`,
+  "src/ui/Hero.tsx": `export default function Hero() { return <h1>Spring</h1>; }`,
+  "src/app/layout.tsx": `import Header from "../ui/Header";\nexport default function Layout({ children }) { return <html><body><Header />{children}</body></html>; }`,
+  "src/app/page.tsx": `import Hero from "../ui/Hero";\nexport default function Home() { return <Hero />; }`,
+  "src/app/menu/page.tsx": `export default function Menu() { return <p>Tea</p>; }`,
+  "src/app/orders/page.tsx": `export default async function Orders() { return <p>Orders</p>; }`,
+};
+const homePage = { file: "src/app/page.tsx", name: "default" };
+const everyPage = placesIn(shell, true).reachOf(["src/ui/Hero.tsx#Hero.h1.1", "src/ui/Header.tsx#Header.header.1"], homePage);
+assert.deepEqual(everyPage.clear, [], "Every page has the header");
+assert.deepEqual(everyPage.places.map((p) => [p.title, p.draw?.file]), [["Menu", "src/app/menu/page.tsx"], ["Orders", undefined]]);
+assert.deepEqual(everyPage.of, ["Header"], "The hero stays on Home");
+const waiting = placesIn({ ...shell, "src/app/layout.tsx": shell["src/app/layout.tsx"].replace("default function", "default async function") }, true)
+  .reachOf(["src/ui/Header.tsx#Header.header.1"], homePage);
+assert(waiting.places.every((p) => !p.draw), "A layout that isn't drawn can't be compared");
+
 // Several entry files can re-export the same component. Follow its uses but keep each route distinct.
 const reexported = placesIn({
   "Button.jsx": `export default function Button() { return <button>Back</button>; }`,

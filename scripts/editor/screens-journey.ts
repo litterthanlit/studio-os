@@ -174,6 +174,15 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await heading.getByText("Tea by the kilo").waitFor();
     await typed.press("Enter");
 
+    // Two clicks reach the words from anywhere, so what someone types is never taken for a shortcut.
+    await page.getByRole("treeitem").first().click();
+    await typed.waitFor({ state: "detached" });
+    await selectInArtboard(page, heading, 2);
+    await typed.waitFor();
+    await page.keyboard.type("Tea to take home");
+    await heading.getByText("Tea to take home").waitFor();
+    await typed.press("Enter");
+
     // Choosing from the editor: pages by their picture, parts by name.
     const read = Promise.withResolvers<void>();
     reading = read.promise;
@@ -202,6 +211,39 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await heading.waitFor();
     assert.equal(built.length, 2, "A page with saved work reopens it");
     console.log("ok  second page without asking again, pages chosen by picture, saved work reopened");
+
+    // By finger, a swipe moves the page and a tap chooses, both while editing and while using the app.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(600);
+    const fingers = await page.context().newCDPSession(page);
+    const touch = (type: string, touchPoints: { x: number; y: number }[]) => fingers.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints });
+    const top = async () => (await page.locator(".object").boundingBox())!.y;
+    const swipe = async (from: number, to: number) => {
+      const before = await top();
+      await touch("touchStart", [{ x: 300, y: from }]);
+      for (let i = 1; i <= 8; i++) {
+        await touch("touchMove", [{ x: 300, y: from + (to - from) * i / 8 }]);
+        await page.waitForTimeout(16);
+      }
+      // Held still before letting go, so it doesn't glide on.
+      await page.waitForTimeout(100);
+      await touch("touchEnd", []);
+      await page.waitForTimeout(100);
+      return await top() - before;
+    };
+    const near = (moved: number, asked: number) => assert(Math.abs(moved - asked) <= 12, `Swiped ${asked} px and the page moved ${moved}`);
+    const modes = page.getByLabel("Mode", { exact: true });
+    near(await swipe(380, 260), -120);
+    near(await swipe(260, 380), 120);
+    assert.equal(await page.getByLabel("Type size value", { exact: true }).count(), 0, "A swipe chooses nothing");
+    await modes.getByText("Use the app", { exact: true }).click();
+    near(await swipe(380, 260), -120);
+    await modes.getByText("Edit", { exact: true }).click();
+    await page.waitForTimeout(300);
+    await shot("page-phone");
+    await fingers.detach();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    console.log("ok  the page follows a finger on a phone");
 
     // A link alone never runs code, even for something the owner has allowed.
     const link = base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/" });

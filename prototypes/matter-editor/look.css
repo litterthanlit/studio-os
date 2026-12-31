@@ -722,3 +722,24 @@ main[data-code] {
   color: var(--secondary);
   line-height: 1.5;
 }
+
+/* A page that is scrolled goes under the bar, so the bar stays readable on top of any color. */
+.wide header::before,
+.mobiletools::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -20px -20px auto;
+  height: 88px;
+  background: linear-gradient(var(--canvas) 72%, transparent);
+  opacity: 0;
+  transition: opacity 0.16s;
+  pointer-events: none;
+}
+.mobiletools::before {
+  inset: -80px -9px auto;
+  height: 148px;
+}
+.under-bar :is(header, .mobiletools)::before {
+  opacity: 1;
+}

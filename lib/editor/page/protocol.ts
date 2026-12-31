@@ -35,8 +35,11 @@ export type FromPage =
   | { type: "drawn"; seq: number }
   | { type: "size"; width: number; height: number }
   /** From the innermost part outwards. A component's use comes right after the element it draws. One is `lent` when the
-   *  component drops what it is given where it is used, so only Studio knows the two belong together. */
-  | { type: "at"; seq: number; path: (Spot & { box: Box; lent?: true })[] }
+   *  component drops what it is given where it is used, so only Studio knows the two belong together. `says` marks one
+   *  with words of its own. */
+  | { type: "at"; seq: number; path: (Spot & { box: Box; lent?: true; says?: true })[] }
+  /** Someone scrolls or swipes inside an app that is taller than the screen. Its frame shows all of it, so Studio has to move it. */
+  | { type: "pan"; x: number; y: number }
   /** A part that isn't on screen is left out. */
   | { type: "read"; seq: number; values: Record<PartId, Record<string, string>> }
   /** Where the selected part's copies are, and how the browser draws the selected one. Comes again whenever
@@ -77,6 +80,7 @@ export function fromPage(it: unknown): FromPage | undefined {
       && short(it.text, 100_000) && plain(it.drives) && typeof it.drives.size === "boolean" && typeof it.drives.ink === "boolean"
       && (it.reads === undefined || (plain(it.reads) && isHex(it.reads.ink) && isHex(it.reads.on))),
     gone: () => short(it.part),
+    pan: () => Number.isFinite(it.x) && Number.isFinite(it.y),
     scan: () => count(it.seq) && list(it.marks, isMark) && typeof it.more === "boolean",
     watched: () => table(it.boxes, (v) => list(v, isBox)),
     problem: () => short(it.message, 10_000),

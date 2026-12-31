@@ -171,8 +171,9 @@ const FRAME = /^(?:src\/)?(?:app\/(?:.*\/)?(layout|template|loading|error|not-fo
 const list = (all: string[]) => (all.length < 2 ? (all[0] ?? "") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
 const titled = (file: string, name: string) => spaced(name === "default" ? file.split("/").pop()!.replace(/\.\w+$/, "").replace(/^./, (c) => c.toUpperCase()) : name);
 
-/** Reads the app and answers for any set of parts. Keep one while the files stay the same. */
-export function placesIn(files: Sources) {
+/** Reads the app and answers for any set of parts. Keep one while the files stay the same.
+ *  `framed` says that a page is drawn inside its own layouts, so a change to one can be shown on every page it holds. */
+export function placesIn(files: Sources, framed = false) {
   const resolve = resolver(files);
   const modules = new Map<string, Module | null>();
   const read = (file: string) => {
@@ -307,7 +308,7 @@ export function placesIn(files: Sources) {
         else add({ ...base, ...(piece ? { draw: { file: piece.file, name: exportOf(piece)!, title: titled(piece.file, piece.name), because: why } } : { why }) }, key);
       }
     }
-    const wrappers: { folder: string; place: Place }[] = [];
+    const wrappers: { folder: string; place: Place; drawn: boolean }[] = [];
     for (const file of near) {
       const frame = FRAME.exec(file);
       const top = frame && reachedDefault(file);
@@ -316,7 +317,7 @@ export function placesIn(files: Sources) {
       const folder = file.slice(0, file.lastIndexOf("/"));
       const wraps = /^(layout|template|_app|_document)$/.test(kind);
       const place = add({ title: `${words(kind.replace("_", ""))} in ${folder}`, file, why: wraps ? "It wraps other screens, and Studio can’t draw what goes around a screen yet." : "The app only shows it in a certain moment, such as while loading." }, id(top));
-      if (wraps) wrappers.push({ folder: folder + "/", place });
+      if (wraps) wrappers.push({ folder: folder + "/", place, drawn: framed && /^(?:layout|_app)$/.test(kind) && !inspectComponents(files[file], file)("default").issue });
     }
     // Next applies parent layouts even when the page never imports them. Match folders,
     // including route groups, before labelling a screen clear.
@@ -324,13 +325,21 @@ export function placesIn(files: Sources) {
     for (const file of code) {
       const screen = shown.has(file) || file === here?.file ? undefined : screenAt(file);
       if (!screen) continue;
-      const inherited = wrappers.filter(({ folder }) => file.startsWith(folder)).map(({ place }) => place);
-      if (!inherited.length) clear.push({ title: screen.title, route: screen.route });
+      const holding = wrappers.filter(({ folder }) => file.startsWith(folder));
+      const inherited = holding.map(({ place }) => place);
+      if (inherited.length && holding.every((it) => it.drawn)) {
+        const [top] = found({ file, name: "default" });
+        const why = top ? whyNot(top, screen) : "Studio couldn’t read this screen.";
+        places.push({ ...screen, id: keyOf({ file, name: "default" }), uses: inherited.flatMap((p) => p.uses), ...(why ? { why } : { draw: { file, name: "default", title: screen.title } }) });
+      } else if (!inherited.length) clear.push({ title: screen.title, route: screen.route });
       else places.push({
         ...screen, id: keyOf({ file, name: "default" }), uses: inherited.flatMap((p) => p.uses),
         why: `Studio can’t check what wraps this screen in ${list(inherited.map((p) => p.file))}.`,
       });
     }
+    // The pages a layout holds say it all. The layout itself isn't one more place.
+    for (const { folder, place, drawn } of wrappers)
+      if (drawn && code.some((file) => file.startsWith(folder) && screenAt(file))) places.splice(places.indexOf(place), 1);
     // Used by something no screen leads to, or in an app without screens as files: the nearest thing that draws by itself.
     for (const seed of seeds.keys()) for (const { by } of users.get(seed) ?? []) {
       if (seeds.has(id(by)) || covered.has(id(by))) continue;
@@ -347,13 +356,16 @@ export function placesIn(files: Sources) {
       add({ title, file, ...(drawn ? { draw: { file, name: exportOf({ file, name })!, title } } : { why: whyNot({ file, name }) }) }, drawn ?? id(by));
     }
     const current = here && keyOf(here);
+    const elsewhere = places.filter((p) => !p.draw || keyOf(p.draw) !== current);
+    // An edit that stays on this page isn't in those other places, even when it was made along with one that is.
+    const spread = new Set(elsewhere.flatMap((p) => p.uses).flatMap(({ part }) => { const top = usedBy(part); return top ? [id(top)] : []; }));
     return {
       parts: [...seeds.values()].flatMap(({ file, name }) => {
         const top = read(file)!.tops.find((t) => t.name === name)!;
         return read(file)!.parts.filter((p) => !p.use && top.start <= p.at && p.at <= top.end).map((p) => p.id);
       }),
-      of: [...new Set([...seeds].filter(([key]) => !places.length || users.has(key)).map(([, s]) => titled(s.file, s.name)))],
-      places: places.filter((p) => !p.draw || keyOf(p.draw) !== current).sort((a, b) => Number(!!a.why) - Number(!!b.why) || a.title.localeCompare(b.title)),
+      of: [...new Set([...seeds].filter(([key, { file }]) => !places.length || (spread.size ? spread.has(key) : users.has(key)) || (!!elsewhere.length && FRAME.test(file))).map(([, s]) => titled(s.file, s.name)))],
+      places: elsewhere.sort((a, b) => Number(!!a.why) - Number(!!b.why) || a.title.localeCompare(b.title)),
       clear: clear.sort((a, b) => a.route.localeCompare(b.route)),
     };
   }

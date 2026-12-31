@@ -252,11 +252,11 @@ async function journey(browser: Browser) {
     // the same 41px edit without it reaching Studio. A local recovery
     // must not be mistaken for an acknowledgement of that last request.
     await page.evaluate(({ projectId, design, commit, part }) => {
-      const key = () => "studio:unsaved:" + JSON.stringify(["fixture-owner", projectId, design]) + ":" + crypto.randomUUID();
+      const prefix = "studio:unsaved:" + JSON.stringify(["fixture-owner", projectId, design]) + ":";
       const path = ["variants", "a", "edits", part, "style", "fontWeight"];
-      localStorage.setItem(key(), JSON.stringify([{ commit, revision: 3, steps: [{ path, value: 600 }], before: [{ path }] }]));
+      localStorage.setItem(prefix + crypto.randomUUID(), JSON.stringify([{ commit, revision: 3, steps: [{ path, value: 600 }], before: [{ path }] }]));
       const size = [...path.slice(0, -1), "fontSize"];
-      localStorage.setItem(key(), JSON.stringify([{ commit, revision: 3, steps: [], before: [],
+      localStorage.setItem(prefix + crypto.randomUUID(), JSON.stringify([{ commit, revision: 3, steps: [], before: [],
         sending: [{ path: size, value: 41 }], after: [{ path: size }] }]));
     }, { projectId, design, commit, part });
     assert.equal((await journals()).length, 3);

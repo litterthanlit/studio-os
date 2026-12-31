@@ -51,7 +51,8 @@ async function setup(t: TestContext) {
     Reflect.deleteProperty(globalThis, "localStorage");
   });
   const expire = () => db.finishAllScheduledFunctions(() => t.mock.timers.tick(30 * 60 * 1000));
-  const run = (after: (name: string, id: Id<"projects">) => Promise<void>, signal?: AbortSignal, beforeSave?: () => void) => {
+  const run = (after: (name: string, id: Id<"projects">) => Promise<void>, signal?: AbortSignal, beforeSave?: () => void,
+    options: { failIfRepoExists?: boolean; onPublished?: (id: Id<"projects">) => void; onRecovered?: () => void } = {}) => {
     const client = {
       async query(fn: FunctionReference<"query">, args: Record<string, unknown>) {
         const result = await owner.query(fn, args);
@@ -69,7 +70,7 @@ async function setup(t: TestContext) {
       },
     };
     return createProjectFromAnalysis(ownerInput, {
-      convex: client as never, name: "Travel", expectedOwnerId: user, signal, failIfRepoExists: true,
+      convex: client as never, name: "Travel", expectedOwnerId: user, signal, failIfRepoExists: true, ...options,
     });
   };
   return { db, owner, run, expire };
@@ -97,8 +98,8 @@ for (const failure of ["Cancel", "dropped reply", "normal reply"]) {
       if (failure === "Cancel") controller.abort();
       if (failure === "dropped reply") throw Error("Reply lost");
     }, controller.signal);
-    if (failure === "normal reply") await pending;
-    else await assert.rejects(pending, failure === "Cancel" ? /aborted/ : /Reply lost/);
+    if (failure === "Cancel") await assert.rejects(pending, /aborted/);
+    else assert.deepEqual(await pending, { projectId: slug }, "A committed save survives a lost reply");
     assert(edited);
     await expire();
     const row = await owner.query(api.projects.getBySlug, { slug });
@@ -182,4 +183,48 @@ test("a local folder is not published during capture and cannot clean up another
   assert.equal(loadSavedUnifiedCanvas(slug)?.prompt.value, note);
   assert.equal(getProjectById(slug)?.name, "Other tab");
   assert.equal(exposed, false);
+});
+
+for (const loseCleanup of [false, true]) {
+  test("a lost save reply recovers the exact copy, even with a missing cleanup reply · " + loseCleanup, async t => {
+    const { owner, run, expire } = await setup(t);
+    const opened: string[] = [];
+    let recovered = 0, writes = 0, submissions = 0;
+    const start = () => run(async name => {
+      if (name === "projects:upsertBySlug") submissions++;
+      if (name === "projects:saveCanvas" && ++writes === 1) throw Error("Reply lost");
+      if (name === "projects:deleteProject" && loseCleanup) throw Error("Cleanup reply lost");
+    }, undefined, undefined, {
+      failIfRepoExists: false,
+      onPublished: id => opened.push(id),
+      onRecovered: () => { recovered++; },
+    });
+    // Model clicking Try again only when the first attempt reported failure.
+    const result = await start().catch(() => start());
+    await expire();
+    const projects = await owner.query(api.projects.listMine, {});
+    assert.equal(submissions, 1, "The original copy is already saved");
+    assert.equal(writes, 1);
+    assert.equal(projects.length, 1);
+    assert.deepEqual(opened, [projects[0]._id]);
+    assert.deepEqual(result, { projectId: slug });
+    assert.equal(recovered, 1, "A recovered project waits for an explicit Open");
+  });
+}
+
+test("a replacement under the old slug is never reported as a successful import", async t => {
+  const { owner, run, expire } = await setup(t);
+  const opened: string[] = [];
+  let replacement;
+  const result = run(async (name, projectId) => {
+    if (name !== "projects:saveCanvas") return;
+    await owner.mutation(api.projects.deleteProject, { projectId });
+    replacement = await owner.mutation(api.projects.upsertBySlug, { name: "New project", slug });
+    throw Error("Reply lost");
+  }, undefined, undefined, { onPublished: id => opened.push(id) });
+  await assert.rejects(result, /Reply lost/);
+  await expire();
+  assert(replacement);
+  assert.deepEqual(opened, []);
+  assert.equal((await owner.query(api.projects.getBySlug, { slug }))?._id, replacement);
 });

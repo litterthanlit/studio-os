@@ -222,7 +222,7 @@ export function placesIn(files: Sources) {
   /** Why this one can't be drawn by itself. */
   const reasons = new Map<string, string | undefined>();
   const whyNot = (top: Top, screen?: Screen) => {
-    const key = id(top);
+    const key = screen ? keyOf({ file: screen.file, name: "default" }) : id(top);
     if (reasons.has(key)) return reasons.get(key);
     const name = exportOf(top);
     let why: string | undefined;
@@ -282,19 +282,25 @@ export function placesIn(files: Sources) {
       }
     };
     const add = (place: Omit<Place, "id" | "uses">, key: string) => {
-      const added = { id: place.draw && !place.route ? keyOf(place.draw) : id(reached.get(key)!.top), uses: usesUnder(key), ...place };
+      const entry = place.file === reached.get(key)!.top.file ? key : keyOf({ file: place.file, name: "default" });
+      const added = { id: place.draw && !place.route ? keyOf(place.draw) : entry, uses: usesUnder(key), ...place };
       places.push(added);
       cover(key);
       return added;
     };
+    // A Next entry can re-export its default. Follow the declaration for uses and props,
+    // but keep the entry file for its route, layout scope and identity.
+    const reachedDefault = (file: string) => found({ file, name: "default" }).find((top) => reached.has(id(top)));
     const shown = new Set<string>();
-    for (const [key, { top }] of reached) {
-      const screen = screenAt(top.file);
-      if (!screen || exportOf(top) !== "default") continue;
-      shown.add(top.file);
+    for (const file of near) {
+      const screen = screenAt(file);
+      const top = screen && reachedDefault(file);
+      if (!screen || !top) continue;
+      const key = id(top);
+      shown.add(file);
       const why = whyNot(top, screen);
-      const base = { title: screen.title, route: screen.route, file: top.file };
-      if (!why) add({ ...base, draw: { file: top.file, name: "default", title: screen.title } }, key);
+      const base = { title: screen.title, route: screen.route, file };
+      if (!why) add({ ...base, draw: { file, name: "default", title: screen.title } }, key);
       else {
         const piece = chain(key).slice(1).find((t) => !whyNot(t));
         if (piece && here && keyOf({ file: piece.file, name: exportOf(piece)! }) === keyOf(here)) add({ ...base, why: `${why} The piece of it that changes is the one you have open.` }, key);
@@ -302,13 +308,14 @@ export function placesIn(files: Sources) {
       }
     }
     const wrappers: { folder: string; place: Place }[] = [];
-    for (const [key, { top }] of reached) {
-      const frame = FRAME.exec(top.file);
-      if (!frame || exportOf(top) !== "default") continue;
+    for (const file of near) {
+      const frame = FRAME.exec(file);
+      const top = frame && reachedDefault(file);
+      if (!frame || !top) continue;
       const kind = frame[1] ?? frame[2];
-      const folder = top.file.slice(0, top.file.lastIndexOf("/"));
+      const folder = file.slice(0, file.lastIndexOf("/"));
       const wraps = /^(layout|template|_app|_document)$/.test(kind);
-      const place = add({ title: `${words(kind.replace("_", ""))} in ${folder}`, file: top.file, why: wraps ? "It wraps other screens, and Studio can’t draw what goes around a screen yet." : "The app only shows it in a certain moment, such as while loading." }, key);
+      const place = add({ title: `${words(kind.replace("_", ""))} in ${folder}`, file, why: wraps ? "It wraps other screens, and Studio can’t draw what goes around a screen yet." : "The app only shows it in a certain moment, such as while loading." }, id(top));
       if (wraps) wrappers.push({ folder: folder + "/", place });
     }
     // Next applies parent layouts even when the page never imports them. Match folders,

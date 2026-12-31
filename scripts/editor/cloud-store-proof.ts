@@ -30,8 +30,13 @@ async function checkRebuild(owner: DesignStore, agent: DesignStore, projectId: s
   const poll = await designSession(owner, { action: "sync", projectId, designId, revision: revision - 1 }) as SyncReply;
   assert.deepEqual(poll.doc, before.doc);
   await hand(revision, 21);
+  const updated = (await owner.read(designId))!;
+  await hand(revision, 21); // A lost response can be retried.
+  assert.equal((await owner.read(designId))!.revision, updated.revision);
+  await assert.rejects(hand(revision, 42), /another tab/i, "A stale tab must not silently overwrite the same property");
+  assert.deepEqual(await owner.read(designId), updated);
   await edit(revision, 12);
-  await hand(revision, 26);
+  await hand(updated.revision, 26); // Saw 21, but the concurrent agent gap is still unseen.
   const saved = (await owner.read(designId))!;
   assert.deepEqual(component.parse(saved.doc).variants[0].edits.notice.style, { fontSize: 26, gap: 12 });
   await assert.rejects(edit(revision - 1, 13), { status: 409 });
@@ -257,6 +262,12 @@ async function groupRecovery() {
   const grouped = group(doc, ["title", "subtitle"], "Heading", "heading");
   let host = open();
   try {
+    const left = applyOps(doc, { op: "text", part: "title", text: "Offline tab" }).doc;
+    const right = applyOps(doc, { op: "text", part: "title", text: "Already saved" }).doc;
+    draft().save(doc, left, 1);
+    assert.deepEqual(draft().restore(right), right, "Reload cannot bypass a same-field conflict");
+    assert.match(warning?.pending ?? "", /Offline tab/);
+    storage.clear();
     host.commit(grouped);
     await host.retry();
     host.close();

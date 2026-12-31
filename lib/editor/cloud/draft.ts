@@ -1,10 +1,10 @@
 import type { ChatDraft } from "../chat";
 import { hasEditTargets } from "../component";
 import { parseDoc, same, type EditorDoc } from "../document";
-import { diff, patch, type Step } from "../patch";
+import { diff, patch, touches, type Step } from "../patch";
 
 export type DraftWarning = { message: string; pending?: string };
-type Pending = { commit: string | null; revision?: number; steps: Step[]; unmatched?: true };
+type Pending = { commit: string | null; revision?: number; steps: Step[]; before?: Step[]; unmatched?: true };
 const fields = ({ variants, active, captures, groups, suggested }: EditorDoc) => ({
   variants, active, captures, ...(groups && { groups }), ...(suggested && { suggested }),
 });
@@ -79,11 +79,17 @@ export function ownerDraft(
         const entry = saved.find(matches);
         if (!entry) return doc;
         // Treat storage as untrusted. Never patch source or part metadata.
-        if (!Array.isArray(entry.steps) || !entry.steps.every(step =>
+        if (!Array.isArray(entry.steps) || ![...entry.steps, ...entry.before ?? []].every(step =>
           Array.isArray(step.path) && step.path.every(s => typeof s === "string") &&
           ["variants", "active", "captures", "groups", "suggested"].includes(step.path[0]))) throw new Error();
         const edits = patch(fields(doc), entry.steps);
-        const checked = parseDoc({ ...doc, ...edits });
+        // The authorized document may now include another tab's work.
+        // Compare just the pending fields to their old hand values. A lost
+        // acknowledgement (already equal) and unrelated edits are safe.
+        const changed = entry.before ? diff(fields(doc), patch(fields(doc), entry.before)) : [];
+        const crossed = changed.length && diff(fields(doc), edits).some(step =>
+          changed.some(other => touches(step.path, other.path)));
+        const checked = !crossed && parseDoc({ ...doc, ...edits });
         // Parsing can silently drop groups with missing or incompatible parts.
         if (!checked || !hasEditTargets(checked, entry.steps) ||
             !same(edits.groups ?? {}, checked.groups ?? {}) || !same(edits.suggested ?? {}, checked.suggested ?? {})) {
@@ -108,7 +114,9 @@ export function ownerDraft(
     save(base, current, revision) {
       if (blocked) return;
       const steps = diff(fields(base), fields(current));
-      const saved = steps.length ? [...previous, { commit: base.source.commit, revision, steps }] : previous;
+      const saved = steps.length ? [...previous, {
+        commit: base.source.commit, revision, steps, before: diff(fields(current), fields(base)),
+      }] : previous;
       const next = saved.length ? JSON.stringify(saved) : null;
       if (next === last) return;
       try {

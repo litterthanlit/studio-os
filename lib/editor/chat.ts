@@ -1,5 +1,5 @@
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
-import { SOURCE_CHANGED, type EditorHost, type EditorRemote, type EditorSelection } from "./host";
+import { HAND_CHANGED, SOURCE_CHANGED, type EditorHost, type EditorRemote, type EditorSelection } from "./host";
 
 /**
  * Holds one design for an editor that runs inside a conversation. The screen
@@ -93,6 +93,7 @@ export function chatHost<Doc>(
   let resume: (() => void) | undefined;
   let deferredTell = false;
   let status: ChatStatus = "saved";
+  let conflict = SOURCE_CHANGED;
   let seen = new Set(base ? kind.changes(base) : []);
   const remotes = new Set<(update: EditorRemote<Doc>) => void>();
   const statuses = new Set<(status: ChatStatus) => void>();
@@ -139,7 +140,8 @@ export function chatHost<Doc>(
       reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...pick });
     } catch (error) {
       if (closed || from !== starts) return;
-      if (error instanceof Error && error.message === SOURCE_CHANGED) {
+      if (error instanceof Error && [SOURCE_CHANGED, HAND_CHANGED].includes(error.message)) {
+        conflict = error.message;
         setStatus("conflict");
         return;
       }
@@ -317,7 +319,7 @@ export function chatHost<Doc>(
       // A save that is already on its way may not have this in it.
       for (let i = 0; i < 4 && (i === 0 || pending() || held); i++) {
         await sync();
-        if (status === "conflict") throw new Error(SOURCE_CHANGED);
+        if (status === "conflict") throw new Error(conflict);
         if (failures) break;
       }
       if (pending() || held || failures) throw new Error("This isn’t saved yet. Try again in a moment.");
@@ -346,7 +348,7 @@ export function chatHost<Doc>(
       plan(dirty ? 0 : undefined);
     },
     mention(line) { mentioned = line; tell(); },
-    saved: () => status === "conflict" ? SOURCE_CHANGED : status === "offline" ? "Not saved yet. Studio keeps trying." : "Work is saved to your Studio project.",
+    saved: () => status === "conflict" ? conflict : status === "offline" ? "Not saved yet. Studio keeps trying." : "Work is saved to your Studio project.",
     wake,
     close() {
       leavePage();

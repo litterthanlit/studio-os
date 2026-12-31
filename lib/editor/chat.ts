@@ -6,7 +6,7 @@ import { HAND_CHANGED, SOURCE_CHANGED, type EditorHost, type EditorRemote, type 
  * always changes first. Saving, retrying and picking up the agent's edits
  * happen here, one request at a time.
  */
-export type SyncReply = { revision: number; sourceRevision?: number; doc?: Json; note?: string };
+export type SyncReply = { revision: number; sourceRevision?: number; doc?: Json; note?: string; hand?: string[][] };
 export type ChatLink = {
   sync(args: { revision: number; steps?: Step[]; selection?: EditorSelection | null }): Promise<SyncReply>;
   /** What the agent should know the next time the person writes. */
@@ -210,7 +210,21 @@ export function chatHost<Doc>(
           return now;
         }
         const hand = diff(sent as Json, screen).flatMap((step) => reach(sent as Json, step)).map(kind.property);
-        const incoming = diff(sent as Json, theirs as Json).filter((step) =>
+        const remote = diff(sent as Json, theirs as Json);
+        // A poll can start just before a drag and return after it. Don't
+        // advance our revision past another tab's conflicting hand edit:
+        // doing so would turn a stale write into an apparently current one.
+        if (hand.length && reply.hand?.length && diff(screen, theirs as Json).some(({ path }) =>
+          hand.some(local => touches(local, path)) && reply.hand!.some(other => touches(other, path)) &&
+          remote.some(change => touches(change.path, path)))) {
+          held = undefined;
+          mine = now;
+          backup();
+          conflict = HAND_CHANGED;
+          setStatus("conflict");
+          return now;
+        }
+        const incoming = remote.filter((step) =>
           !reach(sent as Json, step).map(kind.property).some((path) => hand.some((mine) => touches(mine, path))));
         const next = patch(screen, incoming) as Doc;
         revision = reply.revision;

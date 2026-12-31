@@ -90,6 +90,44 @@ function resetEdits() {
   console.log("PASS clearing the final property leaves concurrent part and style edits intact");
 }
 
+/** Another tab's save reaches this one after the person started editing a stale page. */
+async function lateHandEdit() {
+  for (const [otherSize, byHand] of [[37, true], [36, true], [37, false]] as const) {
+    const doc = { size: 32, gap: 8 };
+    const local = { ...doc, size: 36 };
+    const poll = Promise.withResolvers<SyncReply>();
+    let writes = 0;
+    const host = chatHost({
+      start: { doc, revision: 1 },
+      document: { designId: "test", title: "Test", strip: d => d, fill: d => d, changes: () => [], property: path => path },
+      link: {
+        tell() {}, ask: async () => false,
+        async sync(args) {
+          if (args.steps) writes++;
+          return args.revision === 1 ? poll.promise : { revision: args.revision + (args.steps ? 1 : 0) };
+        },
+      },
+    });
+    try {
+      host.onRemote(update => host.commit(update.onto(host.current()!)));
+      const request = host.retry();
+      host.commit(local);
+      poll.resolve({ revision: 2, doc: { size: otherSize, gap: 10 }, ...(byHand && { hand: [["size"], ["gap"]] }) });
+      await request;
+      if (byHand && otherSize !== local.size) {
+        await assert.rejects(host.settle(host.current()!), /another tab/i);
+        assert.deepEqual(host.current(), local, "The unsaved hand edit stays on screen");
+        assert.equal(writes, 0, "A late poll must not silently authorize overwriting another tab's edit");
+      } else {
+        await host.settle(host.current()!);
+        assert.deepEqual(host.current(), { size: 36, gap: 10 }, "Merge unrelated edits and keep the hand edit over the agent's");
+        assert.equal(writes, byHand ? 0 : 1);
+      }
+    } finally { host.close(); }
+  }
+  console.log("PASS a late poll cannot hide a concurrent hand edit, matching values still converge");
+}
+
 async function largeReset() {
   const designId = "large-reset", projectId = "test", file = "List.jsx";
   const ids = Array.from({ length: 81 }, (_, i) => file + "#List.span." + i);
@@ -211,6 +249,7 @@ async function main() {
   await pacing();
   patches();
   resetEdits();
+  await lateHandEdit();
   await largeReset();
   const { store, as, ownerId, otherId, projectId } = await testDesigns();
   const run = async (input: Record<string, unknown>) =>

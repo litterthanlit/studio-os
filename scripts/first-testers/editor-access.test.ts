@@ -55,6 +55,7 @@ type Drawing = { places: { name: string; file: string }[]; change?: string };
 async function savedScreen(page: Page, options: {
   edited?: boolean;
   collapsed?: boolean;
+  baseline?: string;
   shared?: boolean;
   screens?: (parts: string[]) => string[];
   reach?: (parts: string[]) => Promise<void>;
@@ -93,7 +94,7 @@ async function savedScreen(page: Page, options: {
     if (action === "draw" && options.draw) {
       const request = body as Drawing;
       const why = await options.draw(request);
-      const built = request.change ? screen("Tea plans") : html;
+      const built = request.change ? screen("Tea plans") : options.baseline ?? html;
       return { drawn: request.places.slice(0, 4).map(() => why
         ? { ok: false, why }
         : { ok: true, page: "", text: gzipSync(built).toString("base64") }) };
@@ -134,6 +135,28 @@ test("Keep marks a text-only edit unchecked when the heading only appears after 
   const copy = await review.innerText();
   assert.match(copy, /Not checked\s+Card\s+It isn’t on screen when this opens, so look at it yourself\./);
   assert.doesNotMatch(copy, /Built and compared with what you made|Compared at|Doesn’t match your edit/);
+  check();
+});
+
+test("four unchanged previews cannot speak for an unchecked fifth screen", async t => {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  const attempts: string[][] = [];
+  const names = ["Shop", "Menu", "Pricing", "Support", "Billing"];
+  const { button, check } = await savedScreen(page, {
+    edited: true, screens: () => names, baseline: screen("Tea plans"),
+    draw: async ({ places }) => { attempts.push(places.map(p => p.name)); },
+  });
+  await page.getByRole("treeitem").last().click();
+  await button("Show before and after").click();
+  const panel = page.getByRole("region", { name: "What else changes?" });
+  await panel.getByText("Studio only draws the first 4 places here.", { exact: false }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll(".else-place .else-says").length === 4);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const status = await panel.getByRole("status").innerText();
+  assert.match(status, /5 other places\. Studio checked 4 places\. None of them change/);
+  assert.match(await panel.innerText(), /Not checked\s+Billing/);
+  assert.deepEqual(attempts, [names]);
   check();
 });
 

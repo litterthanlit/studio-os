@@ -210,8 +210,8 @@ export function WhatElse({ Live, reach: { reach, pages, waits, cost, show, drawi
   const visible = more ? drawable.slice(0, 12) : drawable.slice(0, LIVE);
   const here = isUseId(part);
   const names = of.filter((n) => n !== title);
-  const moving = drawable.filter((p) => changing[p.id]).length;
-  const settled = visible.length > 0 && visible.every((p) => changing[p.id] !== undefined && changing[p.id] !== null);
+  const moving = visible.filter((p) => changing[p.id]).length;
+  const settled = canDraw && !waits && shown.length > 0 && visible.length > 0 && visible.every((p) => changing[p.id] != null);
   return (
     <section className={style ? "else beside" : "else"} style={style} aria-labelledby="what-else">
       <h3 id="what-else">What else changes?</h3>
@@ -227,7 +227,8 @@ export function WhatElse({ Live, reach: { reach, pages, waits, cost, show, drawi
       ) : (
         <p role="status">
           {list(names) || title} {names.length > 1 ? "are" : "is"} also in {plural(places.length, "other place")}.{" "}
-          {!shown.length ? "" : !settled ? "" : moving ? (moving === places.length ? (moving === 1 ? "It changes too." : "All of them change too.") : plural(moving, "place") + (moving === 1 ? " changes" : " change") + " too.") : here ? "None of them change." : "None of them change so far."}
+          {settled && visible.length < places.length && "Studio checked " + plural(visible.length, "place") + ". "}
+          {!settled ? "" : moving ? (moving === places.length ? (moving === 1 ? "It changes too." : "All of them change too.") : plural(moving, "place") + (moving === 1 ? " changes" : " change") + " too.") : visible.length === 1 ? "It stays as it is." : here ? "None of them change." : "None of them change so far."}
         </p>
       )}
       {canDraw && !drawing && (waits ? available.length > 0 : drawable.length < available.length) && (

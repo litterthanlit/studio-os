@@ -1987,6 +1987,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                 approved={approved}
                 why={why}
                 reason={host.approve ? reason : undefined}
+                here={rows?.[0]}
                 places={<PlacesReview Live={Live} rows={rows} check={later} cost={host.drawAsked} width={pageWidth} theme={scheme} />}
               >
                 <B onClick={() => show("")}>Keep editing</B>
@@ -2074,7 +2075,7 @@ export const Version = React.memo(function Version({ edits, ...rest }) {
   return <Small shown={shown} {...rest} />;
 });
 
-function Review({ kept, parts, html, width, theme, showcode, code, approved, why, reason, places, children }) {
+function Review({ kept, parts, html, width, theme, showcode, code, approved, why, reason, here, places, children }) {
   const { change, checked, unresolved } = kept;
   const files = new Set(change.edits.map((e) => e.path)).size;
   const no = new Set(unresolved.map((u) => u.part + " " + u.field));
@@ -2166,11 +2167,11 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
       <p className="minor">
         {approved
           ? "Approved. Your code hasn’t changed yet, and nothing was published."
-          : checked
-            ? checked.unseen.length
-              ? "Built and compared with what you made. " + plural(checked.unseen.length, "part") + " only shows after a click, so look at it yourself."
-              : "Built and compared with what you made. Hover and pressed looks aren’t compared."
-            : "This hasn’t been built yet."}
+          : !checked ? "This hasn’t been built yet."
+          : here && !here.state ? "Built. Checking this screen…"
+          : here?.state === "unchecked" ? "Built. Check your edit in the app before using this change."
+          : checked.unseen.length ? "Studio couldn’t compare " + plural(checked.unseen.length, "part") + ". Check the change in your app."
+          : "Built and compared with what you made. Hover and pressed looks aren’t compared."}
       </p>
       <div className="foot">{children}</div>
     </>

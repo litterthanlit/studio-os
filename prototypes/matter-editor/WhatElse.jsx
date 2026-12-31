@@ -350,14 +350,14 @@ export function PlacesReview({ Live, rows, width, theme, check, cost }) {
       {part("Doesn’t match your edit", group(["differs"]))}
       {part("Changes too", group(["changes"]))}
       {part("Stays as it is", group(["same"]))}
-      {part("Not checked", group(["unchecked"]))}
+      {part("Not checked", rows.filter((r) => r.state === "unchecked"))}
       {check && (
         <>
           <B className="soft full" i={Eye} onClick={check}>Check these places</B>
           <p className="minor">Studio may build two previews per screen, before and after. {cost}</p>
         </>
       )}
-      <p className="minor">Compared at {width} px wide, just after each screen opens.</p>
+      {rows.some((r) => r.state && r.state !== "unchecked") && <p className="minor">Compared at {width} px wide, just after each screen opens.</p>}
     </section>
   );
 }

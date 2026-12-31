@@ -13,6 +13,8 @@ export type Part = {
   file: string;
   line: number;
   parent: PartId | null;
+  /** Signature of the JSX at this address, absent on older designs. */
+  identity?: string;
   /** Its words are written out in the code. */
   words?: true;
   /** Its classes are put together while the app runs, so a style can't be written there. */
@@ -201,7 +203,9 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
   const parts: EditorDoc["parts"] = {};
   for (const [id, p] of Object.entries(raw.parts)) {
     if (!plain(p) || typeof p.name !== "string" || typeof p.tag !== "string" || typeof p.file !== "string" || typeof p.line !== "number" || !maybe(p.parent)) return;
-    parts[id] = { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent as string | null, ...(p.words === true ? { words: true } : {}), ...(p.made === true ? { made: true } : {}) };
+    parts[id] = { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent as string | null,
+      ...(typeof p.identity === "string" && /^[\w-]{22}$/.test(p.identity) ? { identity: p.identity } : {}),
+      ...(p.words === true ? { words: true } : {}), ...(p.made === true ? { made: true } : {}) };
   }
   const clean = (edits: unknown): Edits => {
     let next: Edits = {};
@@ -240,7 +244,11 @@ export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc) {
   const stays = (id: PartId) => {
     const [was, now] = [has(saved.parts, id) ? saved.parts[id] : undefined, has(fresh.parts, id) ? fresh.parts[id] : undefined];
     if (!was || !now || was.file !== now.file || was.tag !== now.tag || was.parent !== now.parent) return false;
-    if (titleOf(was) === titleOf(now)) return true;
+    if (titleOf(was) === titleOf(now)) {
+      // A legacy design can establish continuity only for an unchanged file.
+      const hash = saved.source.files[was.file];
+      if (was.identity && now.identity ? was.identity === now.identity : hash && hash === fresh.source.files[now.file]) return true;
+    }
     // changeFor checks that the JSX part IDs and order are identical. A
     // different name is safe only across the exact write or its inverse.
     const patch = approvedFiles?.[was.file];

@@ -9,7 +9,7 @@ import { lookOf } from "./css";
 import { nextApp } from "./next";
 import { ComponentIssue } from "./issues";
 import { inspectComponents } from "./props";
-import { readFile, type ReadPart } from "./read";
+import { designPart, readFile, type ReadPart } from "./read";
 import { hashOf } from "./write";
 import { writePage, type PageParts } from "../lock";
 import { componentsIn } from "./exports";
@@ -167,7 +167,7 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
     used.flatMap(p => p.classes.how === "written" ? p.classes.words.flatMap(w => w.text.split(/\s+/)) : []));
   const known = Object.fromEntries(Object.entries(files).filter(([f]) => usedFiles.has(f) ||
     (adapter ? f.endsWith(".module.css") : f.endsWith(".css") && !look.tailwind)));
-  const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent, ...(p.copy ? { words: true } : {}), ...(look.tailwind && p.classes.how === "code" ? { made: true } : {}) }]));
+  const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, designPart(p, look.tailwind)]));
   const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look, ...(example !== undefined ? { drawn: { example } } : Object.keys(props).length ? { drawn: { props } } : {}) }, table);
   const { html, body, scripts } = page;
   return { doc, page: { html, body, scripts, styles: [adapter ? adapter.css(styles) : styles], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start(${!!runtime || !!adapter},${!!adapter?.fontFallback});`, main: script } };

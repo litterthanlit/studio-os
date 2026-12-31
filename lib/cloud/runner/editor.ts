@@ -3,7 +3,7 @@ import { z } from "zod";
 import { newDoc, type Part } from "../../editor/document";
 import { componentsIn } from "../../editor/source/exports";
 import { issues } from "../../editor/source/issues";
-import { readFile as readParts } from "../../editor/source/read";
+import { designPart, readFile as readParts } from "../../editor/source/read";
 import { writePage, type PageParts } from "../../editor/lock";
 import type { Built, Wanted } from "../../editor/workshop";
 import type { InstallStore } from "../../editor/cloud/install";
@@ -66,9 +66,7 @@ function checked(input: EditorBuildInput, entry: { file: string; name: string },
     if (file.endsWith(".css")) continue;
     for (const p of readParts(Buffer.from(bytes).toString("utf8"), file).parts) {
       if (doc.parts[p.id]?.file !== file) continue;
-      parts[p.id] = { name: p.name, tag: p.tag, file, line: p.line, parent: p.parent,
-        ...(p.copy ? { words: true } : {}),
-        ...(source.look.tailwind && p.classes.how === "code" ? { made: true } : {}) };
+      parts[p.id] = designPart(p, source.look.tailwind);
     }
   }
   if (!Object.keys(parts).length || Object.keys(parts).length !== Object.keys(doc.parts).length) throw mismatch();

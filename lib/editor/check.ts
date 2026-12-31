@@ -10,7 +10,7 @@ import type { Change, Lost, Unresolved } from "./source/change";
 export type Checked = {
   /** New values that lost to another rule in the code. */
   lost: Lost[];
-  /** Parts that only show after someone uses the component, so this couldn't look at them. */
+  /** Parts missing on first paint or beyond the scan limit. */
   unseen: PartId[];
   /** What the code gave each edited property before, and the words it had. */
   before: Record<PartId, { css: Record<string, string>; text?: string }>;
@@ -27,10 +27,13 @@ export function written(doc: EditorDoc, unresolved: Unresolved[]): Shown[] {
   }));
 }
 
+const visible = (marks: Scan["marks"], part: PartId) => marks.some((m) => m.part === part && m.box.w && m.box.h);
+
 export async function checkChange(doc: EditorDoc, change: Change, before: string, after: string, width: number): Promise<Checked> {
-  const shown = written(doc, change.unresolved).filter((s) => Object.keys(s.css).length);
+  const edits = written(doc, change.unresolved);
+  const shown = edits.filter((s) => Object.keys(s.css).length);
   const ask = Object.fromEntries(shown.map((s) => [s.part, Object.keys(s.css).flatMap(longhands)]));
-  const worded = shownIn(doc).filter((s) => s.text !== undefined).map((s) => s.part);
+  const worded = edits.filter((s) => s.text !== undefined).map((s) => s.part);
   const [[old, was], now] = await Promise.all([
     onPage(before, width, async (live) => {
       // Nothing is drawn over a page that just opened. A second `show` would wait for the first, and the read would overtake it.
@@ -42,16 +45,16 @@ export async function checkChange(doc: EditorDoc, change: Change, before: string
     onPage(after, width, (live) => live.read(ask)),
   ]);
   const lost: Checked["lost"] = [];
-  const unseen: PartId[] = [];
+  const unseen = new Set(worded.filter((part) => !visible(old.marks, part)));
   for (const [part, properties] of Object.entries(ask)) {
-    if (!was[part] || !now[part]) unseen.push(part);
+    if (!was[part] || !now[part]) unseen.add(part);
     else for (const property of properties) if (was[part][property] !== now[part][property]) lost.push({ part, property });
   }
   const start = Object.fromEntries([...new Set([...Object.keys(ask), ...worded])].map((part) => {
     const text = worded.includes(part) ? old.marks.find((m) => m.part === part)?.text : undefined;
     return [part, { css: old.css[part] ?? {}, ...(text ? { text } : {}) }];
   }));
-  return { lost, unseen, before: start };
+  return { lost, unseen: [...unseen], before: start };
 }
 
 /** What one edited line was before, as a person reads it. Undefined when nobody could look. */
@@ -115,7 +118,7 @@ export type Verdict = {
 export const EMPTY = "It drew nothing here. It may need a sign-in, data or a value.";
 
 /** The edits drawn over the page as it is, next to the page built from the changed code. They have to agree, all over. */
-export async function checkPlace({ before, after, shown = [], parts = [], width }: { before: string; after: string; shown?: Shown[]; parts?: PartId[]; width: number }): Promise<Verdict> {
+export async function checkPlace({ before, after, shown = [], parts = [], here, width }: { before: string; after: string; shown?: Shown[]; parts?: PartId[]; here?: boolean; width: number }): Promise<Verdict> {
   try {
     const [[was, wanted], now] = await Promise.all([
       onPage(before, width, async (live) => [await still(live), await live.scan(shown)] as const),
@@ -129,9 +132,15 @@ export async function checkPlace({ before, after, shown = [], parts = [], width 
     const changes = real(differences(was.marks, now.marks));
     const seen = !parts.length || was.marks.some((m) => parts.includes(m.part) && m.box.w && m.box.h);
     const limit = was.more || now.more ? "Only the first 1,500 elements were compared." : "";
-    if (!changes.length && !seen) return { state: "unchecked", words: limit
-      ? limit + " Open this screen to check the rest."
-      : "It isn’t on screen when this opens, so look at it yourself." };
+    // All edited words belong on the current screen. A different screen
+    // can share the card without sharing its heading.
+    const missing = here ? shown.flatMap(({ part, text }) =>
+      text === undefined || (visible(was.marks, part) && visible(now.marks, part))
+        ? [] : [text ? `“${text.length > 80 ? text.slice(0, 80) + "…" : text}”` : "deleted words"]) : [];
+    if (missing.length || (!changes.length && !seen)) {
+      const why = limit ? limit + " Open this screen to check the rest." : "It isn’t on screen when this opens, so look at it yourself.";
+      return { state: "unchecked", words: why + (missing.length ? " Studio couldn’t compare " + missing.join(", ") + "." : "") };
+    }
     const more = limit ? " " + limit : loose ? " This screen keeps moving, so positions weren’t compared." : "";
     return { state: changes.length ? "changes" : "same", words: sentence(changes) + more };
   } catch (error) {

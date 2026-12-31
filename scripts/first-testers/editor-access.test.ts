@@ -156,6 +156,40 @@ test("Keep identifies the scan limit when a visible text-only edit falls beyond 
   check();
 });
 
+for (const layout of ["collapsed", "long", undefined] as const) {
+  test("a visible opacity change cannot mask a missing text comparison, " + (layout ?? "both visible"), async t => {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    const { title, button, check } = await savedScreen(page, { layout });
+    await page.getByRole("treeitem").last().click();
+    const words = page.getByRole("textbox", { name: "Words", exact: true });
+    await words.fill("Tea plans");
+    await words.press("Tab");
+    await title.filter({ hasText: "Tea plans" }).waitFor();
+    await page.getByRole("treeitem", { name: "Card" }).click();
+    const opacity = page.getByRole("textbox", { name: "Opacity value" });
+    await opacity.fill("80");
+    await opacity.press("Tab");
+    await button("Keep").click();
+    const review = page.getByRole("dialog");
+    const results = review.locator('.else-review[aria-busy="false"]');
+    await results.waitFor({ timeout: 40_000 });
+    const copy = await review.innerText();
+    assert.match(copy, /Opacity/);
+    assert.doesNotMatch(copy, /Not in this change|Doesn’t match your edit/);
+    if (layout) {
+      const notice = await results.innerText();
+      assert.match(notice, /Not checked\s+Card[\s\S]*Tea plans/);
+      assert.match(notice, layout === "long" ? /1,500 elements/ : /isn’t on screen/);
+      assert.doesNotMatch(copy, /Built and compared with what you made/);
+    } else {
+      assert.doesNotMatch(copy, /Not checked/);
+      assert.match(copy, /Built and compared with what you made/);
+    }
+    check();
+  });
+}
+
 test("four unchanged previews cannot speak for an unchecked fifth screen", async t => {
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
   t.after(() => page.close());

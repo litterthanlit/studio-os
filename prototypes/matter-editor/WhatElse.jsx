@@ -284,7 +284,7 @@ export async function checkPlaces({ host, doc, title, change, unresolved, before
     }
   }
   for (const row of rows) {
-    if (!row.state) Object.assign(row, row.before && row.after ? await checkPlace({ before: row.before, after: row.after, shown, parts, width }) : { state: "unchecked", words: "Studio couldn’t build it." });
+    if (!row.state) Object.assign(row, row.before && row.after ? await checkPlace({ before: row.before, after: row.after, here: row.here, shown, parts, width }) : { state: "unchecked", words: "Studio couldn’t build it." });
     tell(rows.map((r) => ({ ...r })));
   }
   return rows;

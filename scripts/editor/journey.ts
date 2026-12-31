@@ -150,6 +150,8 @@ async function journey(browser: Browser, app: ScreenCase) {
     assert.equal(await second.title.getAttribute("data-studio-part"), part);
     const settled = () => second.page.waitForFunction(() => !Object.keys(sessionStorage).some(k => k.startsWith("studio:pending:")));
     await settled();
+    assert.deepEqual(await second.page.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)]
+      .filter(key => key.startsWith("studio:unsaved:"))), [], "Acknowledgement removes both the journal and its pointer");
     const edited = await record();
     const doc = component.parse(edited.doc);
     assert.deepEqual(Object.keys(doc.variants[0].edits), [part]);

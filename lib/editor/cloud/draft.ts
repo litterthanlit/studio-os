@@ -29,10 +29,7 @@ async function reserveJournal(ownerId: string, projectId: string, designId: stri
           return new Promise<void>(release => signal.addEventListener("abort", () => release(), { once: true }));
         }).catch(reject);
       });
-      if (available) {
-        sessionStorage.setItem(prefix, key);
-        return { key, inherited: !!own && own !== key };
-      }
+      if (available) return { prefix, key, inherited: !!own && own !== key };
     }
   } catch { /* Session-only fallback. */ }
 }
@@ -64,8 +61,13 @@ export function ownerDraft(
         // A duplicated tab inherits sessionStorage. Only the lock holder may replay it.
         raw = journal && journal.inherited ? null : sessionStorage.getItem(key);
         if (!raw && journal) raw = localStorage.getItem(journal.key);
-        if (raw) sessionStorage.setItem(key, raw);
-        else if (journal?.inherited) sessionStorage.removeItem(key);
+        if (raw) {
+          sessionStorage.setItem(key, raw);
+          if (journal) sessionStorage.setItem(journal.prefix, journal.key);
+        } else if (journal?.inherited) {
+          sessionStorage.removeItem(key);
+          sessionStorage.removeItem(journal.prefix);
+        }
       } catch { warn({ message: unavailable }); return doc; }
       if (!raw) return doc;
       last = raw;
@@ -131,8 +133,13 @@ export function ownerDraft(
         if (next) sessionStorage.setItem(key, next);
         else sessionStorage.removeItem(key);
         if (journal) {
-          if (next) localStorage.setItem(journal.key, next);
-          else localStorage.removeItem(journal.key);
+          if (next) {
+            sessionStorage.setItem(journal.prefix, journal.key);
+            localStorage.setItem(journal.key, next);
+          } else {
+            localStorage.removeItem(journal.key);
+            sessionStorage.removeItem(journal.prefix);
+          }
         }
         last = next;
         if (next && !journal && typeof window !== "undefined") warn({ message: unavailable });

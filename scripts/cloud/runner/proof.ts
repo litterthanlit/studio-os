@@ -7,7 +7,7 @@ import { unpack } from "../../../lib/cloud/github";
 import type { Sandbox } from "@vercel/sandbox";
 import { applyEdits, editable, exactEdits } from "../../../lib/cloud/edits";
 import { preparePlan } from "../../../lib/cloud/runner";
-import { previewRuntime } from "../../../lib/cloud/runner/plan";
+import { previewRuntime } from "../../../lib/cloud/runner/preview";
 import { screenLaunch, screenRoute } from "../../../lib/cloud/canvas";
 import { cloudSession, type CloudServices } from "../../../lib/cloud/session";
 import type { CloudRecord } from "../../../lib/cloud/store";
@@ -169,10 +169,10 @@ async function nestedApp(input: RenderInput, fixture: CloudFrame) {
     assert.throws(() => changed("ui/package.json", JSON.stringify(pkg)), /preparation/);
   }
   lock.packages[child].resolved = "https://example.invalid/";
-  assert.throws(() => changed("ui/package-lock.json", JSON.stringify(lock)), /tarballs/);
+  assert.throws(() => changed("ui/package-lock.json", JSON.stringify(lock)), /public npm registry/);
   delete lock.packages[child].resolved;
   delete lock.packages["node_modules/vite"].bundleDependencies;
-  assert.throws(() => changed("ui/package-lock.json", JSON.stringify(lock)), /tarballs/);
+  assert.throws(() => changed("ui/package-lock.json", JSON.stringify(lock)), /public npm registry/);
   await transport({ ...input, files, rootPath: root }, fixture);
 }
 
@@ -380,7 +380,7 @@ async function main() {
   const lock = Buffer.from(original.files["package-lock.json"])
     .toString()
     .replace("registry.npmjs.org", "example.invalid");
-  assert.throws(() => preparePlan({ ...files, "package-lock.json": Buffer.from(lock) }, ""), /tarballs/);
+  assert.throws(() => preparePlan({ ...files, "package-lock.json": Buffer.from(lock) }, ""), /public npm registry/);
   assert.throws(() => preparePlan(files, "../"));
   let simulated = false;
   await assert.rejects(

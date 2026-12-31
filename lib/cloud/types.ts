@@ -212,6 +212,8 @@ export type CloudResponse = {
 export type SessionFilters = { route?: string; captureName?: string };
 export type CloudAction =
   | { action: "open"; taskId: string; intent: string; route?: string; legacyCapture?: true; visual?: boolean; explicit?: boolean }
+  /** Can Play start this version of the app? Reads the pinned source and runs nothing. */
+  | { action: "check"; taskId: string }
   | { action: "discover"; taskId: string; resume?: boolean; pointed?: { route?: string; pinNumber?: number } }
     & SessionFilters
   | { action: "note"; text: string }

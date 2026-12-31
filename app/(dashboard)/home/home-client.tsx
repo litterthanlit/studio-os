@@ -11,6 +11,7 @@ import {
   IconPlus,
   IconSearch,
 } from "@/app/canvas-v1/components/EditorIcons";
+import { ProjectPlay } from "./ProjectPlay";
 import { useNewProjectModal } from "@/components/new-project-modal";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 import {
@@ -905,10 +906,10 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                     </button>
                   </div>
 
-                  <div className="mt-1 flex items-center gap-1">
+                  <div className="mt-1 flex flex-wrap items-center gap-1">
                     <Link
                       href={targetHref}
-                      className="block min-w-0 flex-1 rounded-panel px-2 pb-2 pt-3 focus-visible:outline-none"
+                      className="block min-w-0 flex-1 basis-0 rounded-panel px-2 pb-2 pt-3 focus-visible:outline-none"
                     >
                       <div className="truncate text-[14px] font-medium leading-tight text-shell-text">
                         {project.name}
@@ -918,14 +919,8 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                       </div>
                     </Link>
                     {cloudEnabled && signedIn && project.source === "convex" && (project.cloudEligible || project.linkedRepo?.source === "github") && project.convexProjectId && (
-                      <Link
-                        href={`/cloud?projectId=${encodeURIComponent(project.convexProjectId)}`}
-                        prefetch={false}
-                        aria-label={project.cloudEligible ? `Open ${project.name} in the live editor` : `Set up Play for ${project.name}`}
-                        className="shell-focus inline-flex h-11 shrink-0 items-center gap-1 rounded-panel bg-shell-input px-3 text-[13px] font-medium text-shell-text sm:h-8"
-                      >
-                        {project.cloudEligible ? "Play" : "Set up Play"} <ChevronRight size={14} />
-                      </Link>
+                      <ProjectPlay projectId={project.convexProjectId} name={project.name}
+                        version={project.cloudEligible ? project.linkedRepo?.lastSyncedRef : undefined} />
                     )}
                   </div>
                   {editorEnabled && signedIn && project.source === "convex" && project.cloudEligible && project.convexProjectId && (

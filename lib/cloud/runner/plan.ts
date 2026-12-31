@@ -4,8 +4,6 @@ import type { Node } from "@babel/types";
 import { z } from "zod";
 import { CloudError, digest } from "../edits";
 import type { RenderInput } from "../types";
-import { prepareScene } from "./scene";
-import { staticEntry, staticPreview } from "./static";
 import { sharedImports } from "./shared";
 
 export type LaunchPlan = { command: string; install: string; digest: string; basePath?: string; editablePaths?: string[]; fixedFrame?: true };
@@ -185,19 +183,24 @@ export function preparation(
   });
 }
 
+/** 422 means that this version of the app can't run here. Trying again won't help. */
+export const cannotRun = (reason: string) => new CloudError(reason, 422);
+
 export function appPackage(pkgBytes: Uint8Array | undefined) {
   const pkg = manifest.safeParse(readJson(pkgBytes));
-  if (!pkg.success || !supported(pkg.data))
-    throw new CloudError("Select an app with a dev script and public npm dependencies.");
+  if (!pkg.success)
+    throw cannotRun("Studio found no app to start in this folder. Import the folder whose package.json has a dev script.");
+  if (!supported(pkg.data))
+    throw cannotRun("This app installs a package that isn’t on the public npm registry. Studio can only install public ones.");
   const dev = pkg.data.scripts.dev.trim();
   const next = /^next dev( --(turbo|turbopack|webpack))?$/.test(dev);
   const dependency = next ? "next" : "vite";
-  if (
-    (!next && !viteDev.test(dev)) ||
-    !(pkg.data.dependencies?.[dependency] || pkg.data.devDependencies?.[dependency])
-  ) {
-    throw new CloudError("Choose a Vite or Next.js app with a standard dev script.");
+  if (!next && !viteDev.test(dev)) {
+    throw cannotRun("Studio can start apps whose dev script is plain “vite” or “next dev”. This one runs “" +
+      (dev.length > 60 ? dev.slice(0, 59) + "…" : dev) + "”.");
   }
+  if (!pkg.data.dependencies?.[dependency] && !pkg.data.devDependencies?.[dependency])
+    throw cannotRun("Add " + (next ? "Next.js" : "Vite") + " to this app’s package.json, then re-sync.");
   return { pkg: pkg.data, dev, next, dependency };
 }
 
@@ -233,8 +236,17 @@ export function checkTarball(path: string, dep: z.infer<typeof npmEntry>, parent
       ([bin, file]) => !/^[a-zA-Z0-9_-][\w.-]*$/.test(bin) || !validPath(file.replace(/^\.\//, "")),
     )
   ) {
-    throw new CloudError("The lockfile needs public npm tarballs with exact SHA-512 integrity.");
+    throw cannotRun("The package-lock.json has a package from outside the public npm registry, or one without a SHA-512 checksum. Studio can’t check what it would install.");
   }
+}
+
+function lockProblem(lock: { lockfileVersion?: unknown; packages?: Record<string, { link?: unknown }> } | null) {
+  if (!lock) return "Studio needs a package-lock.json to install this app. Run npm install, commit the file and re-sync.";
+  if (lock.lockfileVersion !== 3)
+    return "The package-lock.json is in an older format. Run npm install --lockfile-version 3, commit the file and re-sync.";
+  if (Object.values(lock.packages ?? {}).some(entry => entry?.link))
+    return "This app installs another folder of the repository. Studio can open it once the top package.json lists both folders under workspaces.";
+  return "Studio couldn’t read this package-lock.json. Run npm install, commit the file and re-sync.";
 }
 
 /** Only an app with its own complete public npm lock is eligible. No shell or install hooks. */
@@ -243,7 +255,8 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
   const prefix = rootPath ? rootPath + "/" : "";
   const pkgBytes = files[prefix + "package.json"];
   const lockBytes = files[prefix + "package-lock.json"];
-  const { pkg, dev, next, dependency } = appPackage(pkgBytes);
+  const app = appPackage(pkgBytes);
+  const { pkg, dependency } = app;
   const lock = lockSchema.safeParse(readJson(lockBytes));
   if (
     !lock.success ||
@@ -251,19 +264,40 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
     !lock.data.packages["node_modules/" + dependency] ||
     Object.keys(lock.data.packages).length > 4096
   ) {
-    throw new CloudError("Select an app with its own npm v3 lockfile and no workspace links.");
+    throw cannotRun(lockProblem(readJson(lockBytes)));
   }
   for (const [path, dep] of Object.entries(lock.data.packages)) {
-    if (!supported(dep)) throw new CloudError("Only public npm dependencies are supported.");
+    if (!supported(dep)) throw cannotRun("This app installs a package that isn’t on the public npm registry. Studio can only install public ones.");
     if (!path) {
       if (dep.inBundle) throw new CloudError("Invalid bundled root.");
       continue;
     }
     checkTarball(path, dep, lock.data.packages[path.slice(0, path.lastIndexOf("/node_modules/"))]);
   }
+  // Only stripped dependency metadata is needed by npm. Keep all source and configuration
+  // outside the VM until the registry rule is revoked.
+  const { dependencies, devDependencies, optionalDependencies } = pkg;
+  return {
+    ...startup(files, rootPath, app, "node_modules/" + dependency, [], [
+      Buffer.from(pkgBytes).toString("base64"),
+      Buffer.from(lockBytes).toString("base64"),
+    ]),
+    lock: lock.data,
+    pkg: { dependencies, devDependencies, optionalDependencies },
+  };
+}
+
+/** Everything after the dependency checks, shared by an app with its own lock
+ * and one in a workspace. `tool` is where npm puts Vite or Next.js, from the
+ * app folder. `pins` are the reviewed manifests that the consent covers. */
+export function startup(
+  files: RenderInput["files"], rootPath: string, { pkg, dev, next, dependency }: ReturnType<typeof appPackage>,
+  tool: string, notes: string[], pins: string[],
+) {
+  const prefix = rootPath ? rootPath + "/" : "";
   const args = next
-    ? ["node_modules/next/dist/bin/next", ...dev.split(" ").slice(1), "--hostname", "127.0.0.1"]
-    : ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--strictPort"];
+    ? [tool + "/dist/bin/next", ...dev.split(" ").slice(1), "--hostname", "127.0.0.1"]
+    : [tool + "/bin/vite.js", "--host", "127.0.0.1", "--strictPort"];
   args.push("--port", String(port));
   const generators = preparation(pkg.scripts, files, prefix);
   const styles = sharedStyles(files, rootPath);
@@ -278,6 +312,7 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
     /\b(?:InstancedBufferGeometry|InstancedMesh|drawElementsInstanced|drawArraysInstanced)\b/.test(Buffer.from(bytes).toString()),
   );
   const command = [
+    ...notes,
     ...(stepped ? ["Start with reduced motion and a fixed animation frame for 3D."] : []),
     ...(styles.length ? ["Shared styles from repository: " + styles.join(", ")] : []),
     ...(modules.length ? ["Shared imports from repository: " + modules.join(", ")] : []),
@@ -305,13 +340,9 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
       command,
       install,
       configs,
-      Buffer.from(pkgBytes).toString("base64"),
-      Buffer.from(lockBytes).toString("base64"),
+      ...pins,
     ]),
   };
-  // Only stripped dependency metadata is needed by npm. Keep all source and configuration
-  // outside the VM until the registry rule is revoked.
-  const { dependencies, devDependencies, optionalDependencies } = pkg;
   return {
     plan,
     basePath: appBase(files, prefix, next),
@@ -320,33 +351,7 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
     modules,
     args,
     prefix,
-    lock: lock.data,
-    pkg: { dependencies, devDependencies, optionalDependencies },
+    framework: dependency,
+    tool,
   };
-}
-
-// Special entries are opt-in. A file named index.html or a repository with
-// a shader engine must never change how a normal route starts.
-export function previewRuntime(files: RenderInput["files"], rootPath: string, route: string) {
-  if (rootPath && !validPath(rootPath)) throw new CloudError("Choose a valid app root.");
-  const path = staticEntry(rootPath, route);
-  if (path) return { kind: "static" as const, path, ...staticPreview(files, path), route: "/" };
-  if (route.startsWith("/_studio/scene/")) {
-    const name = route.slice("/_studio/scene/".length);
-    const prepared = prepareScene(files, rootPath);
-    if (!prepared || (name && !prepared.presets.includes(name)))
-      throw new CloudError("Choose a supported gradient preset from this workspace.");
-    return { kind: "scene" as const, ...prepared, route: "/" + name };
-  }
-  // Keep the session and capture app-relative. Only the server URL needs the mount point.
-  if (!route.startsWith("/") || route.startsWith("//")) throw new CloudError("Choose a local app route.");
-  const app = prepare(files, rootPath);
-  return { kind: "app" as const, ...app, route: app.basePath + route };
-}
-
-export function preparePlan(files: RenderInput["files"], rootPath: string, route = "/"): LaunchPlan {
-  const runtime = previewRuntime(files, rootPath, route);
-  if (runtime.kind === "scene") return { ...runtime.plan, editablePaths: runtime.scene.paths };
-  if (runtime.kind === "static") return { ...runtime.plan, editablePaths: [runtime.path] };
-  return runtime.basePath ? { ...runtime.plan, basePath: runtime.basePath } : runtime.plan;
 }

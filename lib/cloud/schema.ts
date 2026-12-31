@@ -90,6 +90,7 @@ const schema = z.discriminatedUnion("action", [
     route, captureName: z.string().trim().min(1).max(64).optional(),
     pointed: z.strictObject({ route, pinNumber: z.number().int().positive().optional() }).optional(),
   }),
+  z.strictObject({ ...base, action: z.literal("check"), taskId: id }),
   z.strictObject({ ...base, action: z.literal("status"), observedError: z.boolean().optional() }),
   z.strictObject({ ...base, action: z.literal("resume"), pinId: id.optional() }),
   z.strictObject({ ...base, action: z.enum(["plan", "render", "review_context", "keep", "undo", "redo", "dismiss", "cancel"]) }),

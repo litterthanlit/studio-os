@@ -268,6 +268,15 @@ async function groupRecovery() {
     assert.deepEqual(draft().restore(right), right, "Reload cannot bypass a same-field conflict");
     assert.match(warning?.pending ?? "", /Offline tab/);
     storage.clear();
+    host.commit(left);
+    const sending = host.retry();
+    host.commit(doc); // Undo before the save returns.
+    host.close();
+    await sending;
+    assert.deepEqual(draft().restore(left), doc, "Undo cannot disappear if the first write landed before close");
+    assert.deepEqual(draft().restore(doc), doc, "Undo is a no-op if the first write never landed");
+    storage.clear();
+    host = open();
     host.commit(grouped);
     await host.retry();
     host.close();

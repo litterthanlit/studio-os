@@ -4,7 +4,7 @@ import { parseDoc, same, type EditorDoc } from "../document";
 import { diff, patch, touches, type Step } from "../patch";
 
 export type DraftWarning = { message: string; pending?: string };
-type Pending = { commit: string | null; revision?: number; steps: Step[]; before?: Step[]; unmatched?: true };
+type Pending = { commit: string | null; revision?: number; steps: Step[]; before?: Step[]; sending?: Step[]; after?: Step[]; unmatched?: true };
 const fields = ({ variants, active, captures, groups, suggested }: EditorDoc) => ({
   variants, active, captures, ...(groups && { groups }), ...(suggested && { suggested }),
 });
@@ -79,19 +79,25 @@ export function ownerDraft(
         const entry = saved.find(matches);
         if (!entry) return doc;
         // Treat storage as untrusted. Never patch source or part metadata.
-        if (!Array.isArray(entry.steps) || ![...entry.steps, ...entry.before ?? []].every(step =>
+        if (!Array.isArray(entry.steps) || ![...entry.steps, ...(entry.before ?? []), ...(entry.sending ?? []), ...(entry.after ?? [])].every(step =>
           Array.isArray(step.path) && step.path.every(s => typeof s === "string") &&
           ["variants", "active", "captures", "groups", "suggested"].includes(step.path[0]))) throw new Error();
-        const edits = patch(fields(doc), entry.steps);
+        // An Undo can race a save. Only use the second delta when that
+        // exact save landed, otherwise replay against the original base.
+        const current = fields(doc);
+        const landed = entry.sending && entry.after && same(patch(current, entry.sending), current);
+        const steps = landed ? entry.after! : entry.steps;
+        const edits = patch(current, steps);
         // The authorized document may now include another tab's work.
         // Compare just the pending fields to their old hand values. A lost
         // acknowledgement (already equal) and unrelated edits are safe.
-        const changed = entry.before ? diff(fields(doc), patch(fields(doc), entry.before)) : [];
-        const crossed = changed.length && diff(fields(doc), edits).some(step =>
+        const expected = entry.before ? patch(current, entry.before) : current;
+        const changed = diff(current, landed ? patch(expected, entry.sending!) : expected);
+        const crossed = changed.length && diff(current, edits).some(step =>
           changed.some(other => touches(step.path, other.path)));
         const checked = !crossed && parseDoc({ ...doc, ...edits });
         // Parsing can silently drop groups with missing or incompatible parts.
-        if (!checked || !hasEditTargets(checked, entry.steps) ||
+        if (!checked || !hasEditTargets(checked, steps) ||
             !same(edits.groups ?? {}, checked.groups ?? {}) || !same(edits.suggested ?? {}, checked.suggested ?? {})) {
           // Keep the incompatible values available, and continue backing up
           // new work on the current design in a separate entry.
@@ -111,11 +117,13 @@ export function ownerDraft(
         return doc;
       }
     },
-    save(base, current, revision) {
+    save(base, current, revision, sent) {
       if (blocked) return;
       const steps = diff(fields(base), fields(current));
-      const saved = steps.length ? [...previous, {
+      const after = sent && diff(fields(sent), fields(current));
+      const saved = steps.length || after?.length ? [...previous, {
         commit: base.source.commit, revision, steps, before: diff(fields(current), fields(base)),
+        ...(sent && after?.length && { sending: diff(fields(base), fields(sent)), after }),
       }] : previous;
       const next = saved.length ? JSON.stringify(saved) : null;
       if (next === last) return;

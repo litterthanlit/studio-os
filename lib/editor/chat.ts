@@ -25,7 +25,7 @@ export type ChatDocument<Doc> = {
 export type ChatStatus = "saved" | "saving" | "offline" | "conflict";
 export type ChatDraft<Doc> = {
   restore(doc: Doc, sourceRevision?: number): Doc;
-  save(base: Doc, current: Doc, revision?: number): void;
+  save(base: Doc, current: Doc, revision?: number, sent?: Doc): void;
 };
 export type ChatHost<Doc> = EditorHost<Doc> & {
   /** What is on screen. Cards outside the editor use it. */
@@ -75,6 +75,7 @@ export function chatHost<Doc>(
   let base = start && kind.strip(start.doc);
   let mine = start && kind.fill(start.doc);
   let live: Doc | undefined;
+  let unconfirmed: Doc | undefined;
   let deferredSave = false;
   let selection: EditorSelection | null = null;
   let selectionSent = true;
@@ -108,7 +109,7 @@ export function chatHost<Doc>(
     if (!draft || !base || !mine || closed) return;
     if (!leaving && pointers.size) { deferredSave = true; return; }
     deferredSave = false;
-    draft.save(base, kind.strip(leaving && live ? live : mine), revision);
+    draft.save(base, kind.strip(leaving && live ? live : mine), revision, unconfirmed);
   }
   const leavePage = () => backup(true);
 
@@ -129,9 +130,13 @@ export function chatHost<Doc>(
   async function round() {
     const from = starts;
     const waiting = steps();
-    const change = syncBatch(waiting);
+    // If Undo overtook a request whose reply was lost, find out which
+    // baseline actually landed before sending the next edit.
+    const checking = unconfirmed && mine && !same(unconfirmed, kind.strip(mine));
+    const change = checking ? [] : syncBatch(waiting);
     // Acknowledge only what went over the wire, leaving later batches pending.
-    const sent = change.length < waiting.length && base ? patch(base, change) : mine && kind.strip(mine);
+    let sent = checking ? base : change.length < waiting.length && base ? patch(base, change) : mine && kind.strip(mine);
+    if (change.length && draft) unconfirmed = sent;
     const pick = selectionSent ? undefined : { selection };
     if (change.length) setStatus(failures ? "offline" : "saving");
     selectionSent = true;
@@ -163,10 +168,12 @@ export function chatHost<Doc>(
       setStatus("conflict");
       return;
     }
+    if (checking && unconfirmed && reply.doc && same(reply.doc, unconfirmed)) sent = unconfirmed;
+    unconfirmed = undefined;
     if (reply.doc === undefined || (sent && same(reply.doc, sent))) {
       revision = reply.revision;
       base = sent;
-      if (change.length) backup();
+      if (change.length || checking) backup();
       if (!steps().length) setStatus("saved");
       if (change.length || pick) tell();
       return;
@@ -335,6 +342,7 @@ export function chatHost<Doc>(
         throw new Error(SOURCE_CHANGED);
       }
       starts++;
+      unconfirmed = undefined;
       revision = at;
       base = kind.strip(doc);
       const next = local ? (local.length ? patch(doc, local) : doc) : draft?.restore(doc, sourceRevision) ?? doc;

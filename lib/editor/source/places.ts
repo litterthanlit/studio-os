@@ -282,8 +282,10 @@ export function placesIn(files: Sources) {
       }
     };
     const add = (place: Omit<Place, "id" | "uses">, key: string) => {
-      places.push({ id: place.draw && !place.route ? keyOf(place.draw) : id(reached.get(key)!.top), uses: usesUnder(key), ...place });
+      const added = { id: place.draw && !place.route ? keyOf(place.draw) : id(reached.get(key)!.top), uses: usesUnder(key), ...place };
+      places.push(added);
       cover(key);
+      return added;
     };
     const shown = new Set<string>();
     for (const [key, { top }] of reached) {
@@ -299,11 +301,28 @@ export function placesIn(files: Sources) {
         else add({ ...base, ...(piece ? { draw: { file: piece.file, name: exportOf(piece)!, title: titled(piece.file, piece.name), because: why } } : { why }) }, key);
       }
     }
+    const wrappers: { folder: string; place: Place }[] = [];
     for (const [key, { top }] of reached) {
       const frame = FRAME.exec(top.file);
       if (!frame || exportOf(top) !== "default") continue;
       const kind = frame[1] ?? frame[2];
-      add({ title: `${words(kind.replace("_", ""))} in ${top.file.split("/").slice(0, -1).join("/")}`, file: top.file, why: /layout|template|app/.test(kind) ? "It wraps other screens, and Studio can’t draw what goes around a screen yet." : "The app only shows it in a certain moment, such as while loading." }, key);
+      const folder = top.file.slice(0, top.file.lastIndexOf("/"));
+      const wraps = /^(layout|template|_app|_document)$/.test(kind);
+      const place = add({ title: `${words(kind.replace("_", ""))} in ${folder}`, file: top.file, why: wraps ? "It wraps other screens, and Studio can’t draw what goes around a screen yet." : "The app only shows it in a certain moment, such as while loading." }, key);
+      if (wraps) wrappers.push({ folder: folder + "/", place });
+    }
+    // Next applies parent layouts even when the page never imports them. Match folders,
+    // including route groups, before labelling a screen clear.
+    const clear: Pick<Screen, "title" | "route">[] = [];
+    for (const file of code) {
+      const screen = shown.has(file) || file === here?.file ? undefined : screenAt(file);
+      if (!screen) continue;
+      const inherited = wrappers.filter(({ folder }) => file.startsWith(folder)).map(({ place }) => place);
+      if (!inherited.length) clear.push({ title: screen.title, route: screen.route });
+      else places.push({
+        ...screen, id: keyOf({ file, name: "default" }), uses: inherited.flatMap((p) => p.uses),
+        why: `Studio can’t check what wraps this screen in ${list(inherited.map((p) => p.file))}.`,
+      });
     }
     // Used by something no screen leads to, or in an app without screens as files: the nearest thing that draws by itself.
     for (const seed of seeds.keys()) for (const { by } of users.get(seed) ?? []) {
@@ -328,10 +347,7 @@ export function placesIn(files: Sources) {
       }),
       of: [...new Set([...seeds].filter(([key]) => !places.length || users.has(key)).map(([, s]) => titled(s.file, s.name)))],
       places: places.filter((p) => !p.draw || keyOf(p.draw) !== current).sort((a, b) => Number(!!a.why) - Number(!!b.why) || a.title.localeCompare(b.title)),
-      clear: code.flatMap((file) => {
-        const screen = shown.has(file) || file === here?.file ? undefined : screenAt(file);
-        return screen ? [{ title: screen.title, route: screen.route }] : [];
-      }).sort((a, b) => a.route.localeCompare(b.route)),
+      clear: clear.sort((a, b) => a.route.localeCompare(b.route)),
     };
   }
 

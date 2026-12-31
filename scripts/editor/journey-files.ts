@@ -43,13 +43,13 @@ async function filesJourney() {
     assert.equal(read(), original);
     // The write lands, but the build that would normally show it fails.
     await page.route("**/open", req => req.abort(), { times: 1 });
-    await button("Write to my files").click();
+    await button("Write to my files").evaluate(el => { (el as HTMLElement).click(); (el as HTMLElement).click(); });
     await page.getByText(/Lost the connection/).first().waitFor();
     assert.equal(writes, 1);
     assert.equal(read(), original.replace("<h1>", "<h1 style={{ fontSize: 43 }}>"));
     const undo = button("Undo this change");
     assert.equal(await undo.count(), 1, "The receipt must survive a failed post-write build");
-    await undo.click();
+    await undo.evaluate(el => { (el as HTMLElement).click(); (el as HTMLElement).click(); });
     await page.getByText(/Taken back in src/).waitFor();
     await expectSize(title, 52);
     assert.equal(undos, 1);

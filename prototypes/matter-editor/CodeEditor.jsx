@@ -308,6 +308,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const [trouble, setTrouble] = state(opened.conflict ?? "");
   const conflict = typeof trouble === "object" ? trouble : null;
   const keeping = ref(false);
+  const writing = ref(false);
   const [frameProblem, setFrameProblem] = state("");
   const [frameRun, restartFrame] = state(0);
   const [blank, setBlank] = state(false);
@@ -1036,7 +1037,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     }
   };
   const goOn = async () => {
-    if (!approved || kept.doc !== current.current) return;
+    if (writing.current || !approved || kept.doc !== current.current) return;
+    writing.current = true;
     setBusy(host.next.label);
     try {
       const it = await host.next.run(kept.change.id, kept.checked?.lost);
@@ -1058,6 +1060,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     } catch (error) {
       note(error.message);
     } finally {
+      writing.current = false;
       setBusy("");
     }
   };
@@ -1078,6 +1081,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     setWrote({ what, said, receipt, back: want === "before", rows: was });
   };
   const takeBack = async () => {
+    if (writing.current) return;
+    writing.current = true;
     setBusy("Taking it back");
     try {
       const it = await host.undo(wrote.receipt);
@@ -1089,6 +1094,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     } catch (error) {
       note(error.message);
     } finally {
+      writing.current = false;
       setBusy("");
     }
   };

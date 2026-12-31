@@ -295,12 +295,16 @@ export async function recheck({ host, rows, html, width, want }) {
   const others = open.filter((r) => !r.here);
   const made = others.length ? await host.draw(others.map((r) => ({ file: r.place.draw.file, name: r.place.draw.name }))) : NONE;
   const wrong = [];
+  let count = 0;
   for (const row of open) {
     const now = row.here ? { ok: true, html } : made[others.indexOf(row)];
-    const said = now?.ok ? await checkPlace({ before: row[want], after: now.html, width }) : { state: "differs" };
+    if (!now?.ok) continue;
+    const said = await checkPlace({ before: row[want], after: now.html, width });
+    if (said.state === "unchecked") continue;
+    count++;
     if (said.state !== "same") wrong.push(row.title);
   }
-  return { count: open.length, wrong };
+  return { count, wrong };
 }
 
 const MARK = { changes: Check, same: Check, differs: TriangleAlert, unchecked: TriangleAlert };

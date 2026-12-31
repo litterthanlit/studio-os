@@ -43,7 +43,10 @@ test("a gap drag tracks all watched copies without a page query per flex child",
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(10_000);
-    await page.setContent("<!doctype html><iframe></iframe>");
+    // Give the sealed frame an owner document, as in Studio. Chrome can
+    // terminate when sandboxing srcdoc under a site-less about:blank tab.
+    await page.route("https://studio.invalid/", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><iframe></iframe>" }));
+    await page.goto("https://studio.invalid/");
     await page.addScriptTag({ content: bundle("lib/editor/frame.ts", "bridge") });
     await page.evaluate(({ html, parts }) => {
       const w = window as unknown as Owner;

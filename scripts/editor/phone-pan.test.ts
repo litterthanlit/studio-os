@@ -20,7 +20,10 @@ test("a swipe inside a scaled phone preview stops at the last touch", async () =
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     page.setDefaultTimeout(10_000);
-    await page.setContent('<!doctype html><iframe style="width:390px;height:900px;transform:scale(.913)"></iframe>');
+    // Give the sealed frame an owner document, as in Studio. Chrome can
+    // terminate when sandboxing srcdoc under a site-less about:blank tab.
+    await page.route("https://studio.invalid/", route => route.fulfill({ contentType: "text/html", body: '<!doctype html><iframe style="width:390px;height:900px;transform:scale(.913)"></iframe>' }));
+    await page.goto("https://studio.invalid/");
     await page.addScriptTag({ content: bundle("lib/editor/frame.ts", "bridge") });
     await page.evaluate(html => {
       const w = window as unknown as Owner;

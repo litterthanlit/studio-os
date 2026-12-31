@@ -27,8 +27,11 @@
 - Stage 6 follow-up now binds the lookup and project creation to the person who chose the repository (e09e160d). Account changes or Exit cancel the import (cb471562). A truncated GitHub list no longer routes a missing private URL to public import (eb9cf0f2).
 - First trial follow-up. At 390 px, repository names have room above the badges. Vertical swipes scroll without changing a value. Layers reflects edited text. A saved design waits for the account check to finish before looking up shared parts. The inspector and Keep review agree after a failed lookup recovers.
 
+- Stage 3 and 6 follow-up. Creating a blank project and uploading a folder now check the same account, even after a slow reply. Reading a GitHub project stops after 90 seconds, including the response body. An optional picture stops after 25 seconds. The picker offers safe retry, access or sign-in guidance even if the server responds with a diagnostic.
+- Stage 4 and 5 follow-up. Two clicks on the same shared preview now wait for a single build. Permission applies only to the same code and screens. Studio explains the cost in builds before asking. An unavailable comparison is marked unchecked.
+
 ## Next
-1. Recheck the new modal, the code-usage check in the signed-in test and generated editor. Verify the import and touch checks together. Astra rechecks the owner and shared-part fixes.
+1. Check stalled project creation after a successful read and the phone action bar after resizing. Astra rechecks the owner and shared-part fixes.
 2. Repeat independent desktop and phone trials with the fixes, the six real projects and signed-in timing. Capture the updated pictures.
 3. Full CI on the final SHA. Keep this PR a draft.
 
@@ -73,6 +76,10 @@
 - Local Firefox at 1366 px and WebKitGTK at its minimum 447 px opened the same test app through sign-up, import, consent, type and text edits, rebuilt review and reload. Both reviewed the two changes again, returned focus to Continue editing, reopened and cleared the Edited marker with Undo all. Phone viewport inside the WebKit editor was 390 px. CI tests both engines separately at 390 px.
 - At f386921d, GitHub lint, type check and embedded bundle matched. Verification then caught the dock icon count and the popup close proof. Fixed the icon size and stroke in dfc075fd, keeping the ten tools and checking feedback as the eleventh icon. Restored the tested popup sequence with an abort guard (c13842c4). A further onboarding check found the modal one line too long.
 - At a2a6d6ea the production build passed. Local sign-up timed out under concurrent load. On the same build with fewer jobs, sign-up and the signed-in first-run checks passed. The test verifies focus, reduced motion, WCAG A/AA rules on login, home, the data page and feedback, and a report free of authorization and cookie headers.
+
+- At [1e1d7a44](https://github.com/litterthanlit/studio-os/actions/runs/53033350517) verify, app, cloud, Firefox and WebKit passed. Chromium passed its 53 first-tester checks and caught a misplaced action bar immediately after a desktop-to-phone resize.
+- The signed-in check reproduced a 500 on first use and then a missing lookup on reopen. Both checks returned 200 using the real editor route and fixture GitHub source on the rebuilt 4ad274ec app. All 19 editor accessibility and shared-preview cases passed at c7997798, plus the hosted four-screen proof. Embedded editor rebuilt in 758cd50f at 2,108,020 bytes and 612,547 compressed.
+- At 6afea354 the seven stalled-read and private-error regressions passed with simulated network responses. New coverage checks the request, body, cancellation, optional picture, raw diagnostics, large imports and the request reference. GitHub access, all 36 connection checks, and the first-tester proof passed.
 
 ## Needs Nick
 - After final review, decide on merge and deployment. No settings, keys or deployments changed here.

@@ -360,7 +360,7 @@ export function Picker(props: Props) {
       {busy && <p role="status">Finding components…</p>}
       {error && <div role="alert">
         <p>{error}</p>
-        <StudioButton variant="secondary" aria-label="Try again to load all components" onClick={() => requestCatalog({ ...request })}>Try again</StudioButton>
+        <StudioButton variant="secondary" aria-label="Try again to load all components" onClick={() => route ? requestCatalog({ ...request, route, fromLink: false }) : submit(words)}>Try again</StudioButton>
       </div>}
       {catalog && <>
         <ul className={styles.list}>

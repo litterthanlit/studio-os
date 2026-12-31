@@ -184,7 +184,7 @@ test("nested Vite config and predev read only the named styles after network iso
   };
   const catalog = await hostedSession(services, { action: "catalog", projectId, words: "Checkout" }) as Catalog;
   assert.deepEqual(catalog.sharedFiles, shared);
-  for (const path of shared) assert(catalog.install.includes(path), "What runs must disclose " + path);
+  assert.doesNotMatch(catalog.install, /#|\.css/, "The npm command stays exactly what runs");
   const { name, file, pin: consent } = catalog.candidates[0];
   const request = hostedRequest.parse({ action: "build", projectId, entry: { name, file }, pin: consent });
   source = { ...nested, [shared[0]]: Buffer.from("changed") };

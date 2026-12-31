@@ -9,9 +9,10 @@ import type { EditorDoc } from "@/lib/editor/document";
 import type { EditorLoad } from "@/lib/editor/host";
 import { ownerDraft, type DraftWarning } from "@/lib/editor/cloud/draft";
 import { editorPath, projectAnchor } from "@/lib/editor/cloud/link";
-import type { ReopenConflict } from "@/lib/editor/cloud/session";
+import type { ReopenConflict, SharedConsent } from "@/lib/editor/cloud/session";
 import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
 import { OmittedFiles, Picker } from "./Picker";
+import { SharedStyles } from "./SharedStyles";
 import { signIn } from "./request";
 import styles from "./workshop.module.css";
 
@@ -79,12 +80,33 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
   const [problem, report] = useState("");
   const [warning, warn] = useState<DraftWarning>();
   const [paths, exclude] = useState(omitted);
+  const [asking, ask] = useState<SharedConsent & { answer(agreed: boolean): void }>();
   useEffect(() => {
     let closed = false;
     const controller = new AbortController();
+    // Kept for this tab, so a second choice about lost edits doesn't ask about the same files again.
+    let shared: string | undefined;
+    const agree = (consent: SharedConsent) => new Promise<boolean>(resolve => {
+      const answer = (agreed: boolean) => {
+        controller.signal.removeEventListener("abort", stop);
+        ask(undefined);
+        resolve(agreed);
+      };
+      const stop = () => answer(false);
+      controller.signal.addEventListener("abort", stop);
+      ask({ ...consent, answer });
+    });
     const call = async (action: string, args: object) => {
       try {
-        const reply = await post({ ...args, projectId, designId, action }, controller.signal);
+        const send = () => post({ ...args, ...("again" in args && shared && { shared }), projectId, designId, action }, controller.signal);
+        let reply = await send();
+        // The code can move again while the list is open. Show each new list.
+        while (!closed && action === "page" && "consent" in reply) {
+          const consent = reply.consent as SharedConsent;
+          if (!await agree(consent)) throw new Error("Studio didn’t open the newer code. Your design and edits are unchanged.");
+          shared = consent.confirmation;
+          reply = await send();
+        }
         if (!closed && action === "sync") report("");
         if (!closed && "omitted" in reply && Array.isArray(reply.omitted)) exclude(reply.omitted);
         if (action === "page" && "conflict" in reply) {
@@ -151,6 +173,7 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
         <button onClick={() => exclude([])}>Dismiss</button>
       </details>
     </div>)}
+    {asking && notice !== "account" && <SharedStyles key={asking.confirmation} {...asking} />}
   </div>;
 }
 

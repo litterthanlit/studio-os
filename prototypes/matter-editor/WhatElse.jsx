@@ -13,6 +13,8 @@ const CHECKING = { checking: true, places: NONE, clear: NONE, of: NONE, parts: N
 const plural = (n, one) => n + " " + one + (n === 1 ? "" : "s");
 const list = (all) => (all.length < 2 ? (all[0] ?? "") : all.slice(0, -1).join(", ") + " and " + all.at(-1));
 const isUseId = (id) => /#[^.]+\.[A-Z]/.test(id);
+const requested = (places) => places.slice(0, 12).filter((p) => p.draw);
+const limit = "Studio only draws the first 12 places.";
 const targets = (reach) => JSON.stringify(reach.places.map((p) => p.draw && [p.draw.file, p.draw.name]));
 
 /**
@@ -84,8 +86,16 @@ export function useReach(host, html, source, parts) {
     setAnswer(null);
     retry((n) => n + 1);
   };
-  const show = (it) => ask({ page, targets: targets(it) });
-  return { reach, pages: page.pages, drawing, draw: drawn, reachOf, checkAgain, show, needsConsent, waits: reach && needsConsent(reach) && host.drawAsked };
+  const show = (it) => {
+    // A failed build (including one beyond the batch limit) only counts
+    // for this attempt. Retry on a fresh request, never during a drag.
+    for (const { draw } of requested(it.places)) {
+      const key = keyOf(draw);
+      if (page.pages[key]?.ok === false) delete page.pages[key];
+    }
+    ask({ page, targets: targets(it) });
+  };
+  return { reach, pages: page.pages, drawing, draw: drawn, reachOf, checkAgain, show, needsConsent, waits: reach && needsConsent(reach), cost: host.drawAsked };
 }
 
 /** One part of another screen, close up. The whole screen runs behind it, so it is that screen and not a copy of the part. */
@@ -187,14 +197,15 @@ function PlaceCard({ Live, place, page, shown, width, theme, part, dragging, tel
 }
 
 /** Under the sliders, for the part that is selected. */
-export function WhatElse({ Live, reach: { reach, pages, waits, show, drawing, checkAgain }, part, title, shown, width, theme, dragging, canDraw, style }) {
+export function WhatElse({ Live, reach: { reach, pages, waits, cost, show, drawing, checkAgain }, part, title, shown, width, theme, dragging, canDraw, style }) {
   // The list closes again when it is about something else.
   const [opened, open] = state(null);
   const more = opened === reach;
   const [changing, setChanging] = state({});
   const tell = React.useCallback((id, on) => setChanging((now) => (now[id] === on ? now : { ...now, [id]: on })), []);
   const { places, clear, of } = reach;
-  const drawable = places.filter((p) => p.draw && (!pages[keyOf(p.draw)] || pages[keyOf(p.draw)].ok));
+  const available = requested(places);
+  const drawable = available.filter((p) => pages[keyOf(p.draw)]?.ok !== false);
   const not = places.filter((p) => !drawable.includes(p));
   const visible = more ? drawable.slice(0, 12) : drawable.slice(0, LIVE);
   const here = isUseId(part);
@@ -219,10 +230,10 @@ export function WhatElse({ Live, reach: { reach, pages, waits, show, drawing, ch
           {!shown.length ? "" : !settled ? "" : moving ? (moving === places.length ? (moving === 1 ? "It changes too." : "All of them change too.") : plural(moving, "place") + (moving === 1 ? " changes" : " change") + " too.") : here ? "None of them change." : "None of them change so far."}
         </p>
       )}
-      {waits && !!drawable.length && (
+      {canDraw && !drawing && (waits ? available.length > 0 : drawable.length < available.length) && (
         <>
-          <B className="soft full" i={Eye} onClick={() => show(reach)}>Show before and after</B>
-          <p>{waits} Keep may use another run per screen to check your change.</p>
+          <B className="soft full" i={Eye} onClick={() => show(reach)}>{waits ? "Show before and after" : "Retry unchecked previews"}</B>
+          {cost && <p>{cost} Keep may use another run per screen to check your change.</p>}
         </>
       )}
       {!waits && canDraw && visible.map((p) => (
@@ -238,7 +249,7 @@ export function WhatElse({ Live, reach: { reach, pages, waits, show, drawing, ch
       {!!not.length && (
         <div className="else-not">
           <h4>{ic(TriangleAlert, 15)} Not checked</h4>
-          {not.map((p) => <p key={p.id}><b>{p.title}.</b> {p.why ?? pages[keyOf(p.draw)]?.why}</p>)}
+          {not.map((p) => <p key={p.id}><b>{p.title}.</b> {p.why ?? (p.draw && pages[keyOf(p.draw)]?.why) ?? limit}</p>)}
         </div>
       )}
       {!!places.length && !!clear.length && (
@@ -256,7 +267,7 @@ export async function checkPlaces({ host, doc, title, change, unresolved, before
     { id: "here", title, here: true, before, after: change.html },
     ...reach.places.map((place) => {
       const was = place.draw && pages[keyOf(place.draw)];
-      const why = place.why ?? (was?.ok ? undefined : (was?.why ?? "Studio only draws the first 12 places."));
+      const why = place.why ?? (was?.ok ? undefined : (was?.why ?? limit));
       return { id: place.id, title: place.title, route: place.route, place, before: was?.html, ...(why ? { state: "unchecked", words: why } : {}) };
     }),
   ];

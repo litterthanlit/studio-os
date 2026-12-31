@@ -70,6 +70,22 @@ assert.deepEqual(nested.clear.map((c) => c.route), ["/", "/about-us"]);
 assert.match(nested.places.find((p) => p.route === "/about/team")!.why!, /layout/);
 assert.equal(nested.places.filter((p) => p.route === "/about/news").length, 1, "A screen that also draws Button is listed once");
 
+// Several entry files can re-export the same component. Follow its uses but keep each route distinct.
+const reexported = placesIn({
+  "Button.jsx": `export default function Button() { return <button>Back</button>; }`,
+  "Shell.jsx": `import Button from "./Button"; export default function Shell({ children }) { return <main><Button />{children}</main>; }`,
+  "app/about/layout.jsx": `export { default } from "../../Shell";`,
+  "app/about/page.jsx": page("<p>Us</p>", ""),
+  "app/help/page.jsx": `export { default } from "../../Shell";`,
+  "app/help/[id]/page.jsx": `export { default } from "../../../Shell";`,
+  "app/page.jsx": page("<p>Home</p>", ""),
+}).reachOf(["Button.jsx#Button.button.1"]);
+assert.deepEqual(reexported.clear.map((c) => c.route), ["/"], "Re-exported layouts and pages count too");
+assert.match(reexported.places.find((p) => p.route === "/about")!.why!, /app\/about\/layout\.jsx/);
+assert.equal(reexported.places.find((p) => p.route === "/help")!.draw?.file, "app/help/page.jsx");
+assert.match(reexported.places.find((p) => p.route === "/help/[id]")!.why!, /real address/);
+assert.equal(new Set(reexported.places.map((p) => p.id)).size, 4, "Each entry has a distinct identity");
+
 for (const frame of ["src/app/layout.tsx", "src/app/template.tsx", "src/pages/_app.tsx", "src/pages/_document.tsx"]) {
   const wrapped = placesIn({
     "tsconfig.json": app["tsconfig.json"],

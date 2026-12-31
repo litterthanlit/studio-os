@@ -6,12 +6,39 @@ import { chatHost, type SyncReply } from "../../lib/editor/chat";
 import { component } from "../../lib/editor/component";
 import { ownerDraft, type DraftWarning } from "../../lib/editor/cloud/draft";
 import { cloudStore, designStore } from "../../lib/editor/cloud/store";
-import { newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
+import { applyOps, newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
 import { accept, group, rename, tidied, ungroup } from "../../lib/editor/groups";
-import { designSession, refreshed } from "../../lib/editor/session";
+import { designSession, refreshed, type DesignStore } from "../../lib/editor/session";
 import { unpack, PIECE } from "../../lib/editor/workshop";
 import type { Change } from "../../lib/editor/source/change";
 import { diff } from "../../lib/editor/patch";
+
+async function checkRebuild(owner: DesignStore, agent: DesignStore, projectId: string, designId: string) {
+  const before = (await owner.read(designId))!;
+  const { revision } = before;
+  const hand = (at: number, fontSize: number) => designSession(owner, {
+    action: "sync", projectId, designId, revision: at, selection: { id: "notice", label: "Title" },
+    steps: [{ path: ["variants", "a", "edits", "notice", "style", "fontSize"], value: fontSize }],
+  });
+  const edit = (at: number, gap: number) => designSession(agent, {
+    action: "edit", projectId, designId, revision: at, note: "Roomier", ops: [{ op: "style", part: "notice", set: { gap } }],
+  });
+  const stale = await Promise.allSettled([hand(revision - 1, 24), edit(revision - 1, 8)]);
+  assert.deepEqual(stale.map(it => it.status === "rejected" && it.reason.status), [409, 409],
+    "A reused part ID cannot receive hand or agent edits from the previous source");
+  assert.deepEqual(await owner.read(designId), before, "A rejected edit also leaves the selection alone");
+  const poll = await designSession(owner, { action: "sync", projectId, designId, revision: revision - 1 }) as SyncReply;
+  assert.deepEqual(poll.doc, before.doc);
+  await hand(revision, 21);
+  await edit(revision, 12);
+  await hand(revision, 26);
+  const saved = (await owner.read(designId))!;
+  assert.deepEqual(component.parse(saved.doc).variants[0].edits.notice.style, { fontSize: 26, gap: 12 });
+  await assert.rejects(edit(revision - 1, 13), { status: 409 });
+  await assert.rejects(hand(revision - 1, 28), { status: 409 });
+  await assert.rejects(hand(saved.revision + 1, 28), { status: 409 });
+  assert.deepEqual(await owner.read(designId), saved);
+}
 
 async function proof() {
   const sha = "a".repeat(40);
@@ -171,6 +198,10 @@ async function proof() {
   assert.equal(await agent().latest(), designId);
   console.log("PASS the owner puts saved edits on the new commit, once, and the agent sees it only after that");
   console.log("PASS revoked installation, moved commit and exhausted shared Play quota all fail closed");
+  const replacement = component.parse(newDoc(newer.doc.source, { notice: { ...doc.parts.notice, name: "Delete" } }));
+  assert(await owner().reopen(back, { doc: replacement, html: "<p>Delete</p>" }, moved));
+  await checkRebuild(owner(), agent(), projectId, designId);
+  console.log("PASS stale component writes rejected after rebuild, independent hand and agent edits still merge");
 }
 
 async function groupRecovery() {
@@ -192,6 +223,7 @@ async function groupRecovery() {
   let online = false;
   let warning: DraftWarning | undefined;
   const draft = (user = ownerId) => ownerDraft(user, projectId, designId, issue => { warning = issue; });
+  let requests = 0;
   const open = () => {
     const host = chatHost<EditorDoc>({
       document: { designId, title: "Card", strip: d => d, fill: tidied, property: component.property, changes: component.changes },
@@ -199,6 +231,7 @@ async function groupRecovery() {
       link: {
         tell() {}, ask: async () => false,
         async sync(args) {
+          requests++;
           if (!online) throw new Error("Offline");
           return designSession(store, { projectId, designId, action: "sync", ...args }) as Promise<SyncReply>;
         },
@@ -234,6 +267,30 @@ async function groupRecovery() {
     assert.equal(draft().restore(missing), missing);
     assert.match(warning?.pending ?? "", /Heading/, "An invalid group stays available for review");
     console.log("PASS offline groups, account switch, authorized reload, reconnect, suggestions and missing parts");
+
+    storage.clear();
+    const replacement = component.parse({ ...doc, parts: { ...doc.parts, title: { ...part, name: "Delete" } } });
+    const current = (await store.read(designId))!;
+    assert(await store.reopen(current, { doc: replacement, html: "<p>Delete</p>" }, pin));
+    const fresh = await store.page(designId);
+    const edited = applyOps(doc, { op: "text", part: "title", text: "Old heading" }).doc;
+    for (const duringPoll of [false, true]) {
+      storage.clear();
+      host = open();
+      host.onRemote(update => update.onto(host.current()!));
+      const poll = duringPoll ? host.retry() : undefined;
+      host.commit(edited);
+      await (poll ?? host.retry());
+      assert.deepEqual(host.current(), edited, "Keep unsaved values with their original source");
+      const sent = requests;
+      await assert.rejects(host.settle(edited), /code changed/i);
+      assert.equal(requests, sent, "Do not repeat a save that cannot succeed");
+      host.close();
+      assert.equal(draft().restore(replacement, fresh.sourceRevision), replacement);
+      assert.match(warning?.pending ?? "", /Old heading/, "Offer a copy on reload, even at the same commit");
+      assert.deepEqual((await store.read(designId))!.doc, replacement);
+    }
+    console.log("PASS stale saves and late polls keep pending hand edits recoverable without resubmitting them");
   } finally {
     host.close();
     Reflect.deleteProperty(globalThis, "sessionStorage");

@@ -1,12 +1,12 @@
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
-import type { EditorHost, EditorRemote, EditorSelection } from "./host";
+import { SOURCE_CHANGED, type EditorHost, type EditorRemote, type EditorSelection } from "./host";
 
 /**
  * Holds one design for an editor that runs inside a conversation. The screen
  * always changes first. Saving, retrying and picking up the agent's edits
  * happen here, one request at a time.
  */
-export type SyncReply = { revision: number; doc?: Json; note?: string };
+export type SyncReply = { revision: number; sourceRevision?: number; doc?: Json; note?: string };
 export type ChatLink = {
   sync(args: { revision: number; steps?: Step[]; selection?: EditorSelection | null }): Promise<SyncReply>;
   /** What the agent should know the next time the person writes. */
@@ -22,10 +22,10 @@ export type ChatDocument<Doc> = {
   changes(doc: Doc): string[];
   property(path: string[]): string[];
 };
-export type ChatStatus = "saved" | "saving" | "offline";
+export type ChatStatus = "saved" | "saving" | "offline" | "conflict";
 export type ChatDraft<Doc> = {
-  restore(doc: Doc): Doc;
-  save(base: Doc, current: Doc): void;
+  restore(doc: Doc, sourceRevision?: number): Doc;
+  save(base: Doc, current: Doc, revision?: number): void;
 };
 export type ChatHost<Doc> = EditorHost<Doc> & {
   /** What is on screen. Cards outside the editor use it. */
@@ -37,7 +37,7 @@ export type ChatHost<Doc> = EditorHost<Doc> & {
   /** Saves this and gives the revision it is saved in. Throws when it can't be saved now. */
   settle(doc: Doc): Promise<number>;
   /** Starts from what the server has now, for when it has read the code again. */
-  restart(doc: Doc, revision: number): void;
+  restart(doc: Doc, revision: number, sourceRevision?: number): void;
   /** Something the agent should know from now on, such as that the change was written. */
   mention(line: string): void;
   /** Someone is here, so look for changes often. */
@@ -92,13 +92,13 @@ export function chatHost<Doc>(
     if (!draft || !base || !mine || closed) return;
     if (!leaving && pointers.size) { deferredSave = true; return; }
     deferredSave = false;
-    draft.save(base, kind.strip(leaving && live ? live : mine));
+    draft.save(base, kind.strip(leaving && live ? live : mine), revision);
   }
   const leavePage = () => backup(true);
 
   function plan(delay?: number) {
     clearTimeout(timer);
-    if (closed || held || pointers.size) return;
+    if (closed || held || pointers.size || status === "conflict") return;
     const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
     if (hidden && !pending()) return;
     const wait = failures ? Math.min(30_000, 1_000 * 2 ** failures) : Date.now() - asked < 120_000 ? ANSWER : Date.now() - awake < 600_000 ? EDITING : IDLE;
@@ -106,7 +106,7 @@ export function chatHost<Doc>(
   }
 
   function sync(): Promise<void> {
-    if (closed || held || pointers.size) return Promise.resolve();
+    if (closed || held || pointers.size || status === "conflict") return Promise.resolve();
     return (running ??= round().finally(() => { running = undefined; plan(pending() ? 0 : undefined); }));
   }
 
@@ -120,8 +120,12 @@ export function chatHost<Doc>(
     let reply: SyncReply;
     try {
       reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...pick });
-    } catch {
+    } catch (error) {
       if (closed || from !== starts) return;
+      if (error instanceof Error && error.message === SOURCE_CHANGED) {
+        setStatus("conflict");
+        return;
+      }
       if (pick) selectionSent = false;
       failures = Math.min(failures + 1, 5);
       // One dropped request is normal. Say so only when work is waiting or it happens again.
@@ -133,6 +137,13 @@ export function chatHost<Doc>(
     if (pointers.size && !closed) await new Promise<void>(done => { resume = done; });
     if (closed || from !== starts) return;
     failures = 0;
+    // A read can be in flight while an edit is made on the old page. Never
+    // promote it to a write against a newer element that reused the part ID.
+    const rebuilt = (reply.sourceRevision ?? 0) > revision;
+    if (rebuilt && steps().length) {
+      setStatus("conflict");
+      return;
+    }
     if (reply.doc === undefined || (sent && same(reply.doc, sent))) {
       revision = reply.revision;
       base = sent;
@@ -158,6 +169,13 @@ export function chatHost<Doc>(
       onto(now) {
         // Whatever the person did after this request left stays on top.
         const screen = kind.strip(now) as Json;
+        if (rebuilt && !same(screen, sent)) {
+          held = undefined;
+          mine = now;
+          backup();
+          setStatus("conflict");
+          return now;
+        }
         const hand = diff(sent as Json, screen).flatMap((step) => reach(sent as Json, step)).map(kind.property);
         const incoming = diff(sent as Json, theirs as Json).filter((step) =>
           !reach(sent as Json, step).map(kind.property).some((path) => hand.some((mine) => touches(mine, path))));
@@ -245,6 +263,7 @@ export function chatHost<Doc>(
       live = undefined;
       mine = doc;
       backup();
+      if (status === "conflict") return;
       if (!steps().length) {
         if (!running && !failures) setStatus("saved");
         return;
@@ -281,20 +300,25 @@ export function chatHost<Doc>(
       // A save that is already on its way may not have this in it.
       for (let i = 0; i < 4 && (i === 0 || pending() || held); i++) {
         await sync();
+        if (status === "conflict") throw new Error(SOURCE_CHANGED);
         if (failures) break;
       }
       if (pending() || held || failures) throw new Error("This isn’t saved yet. Try again in a moment.");
       return revision;
     },
-    restart(doc, at) {
+    restart(doc, at, sourceRevision) {
       if (closed) return;
       // Only a freshly authorized load may restore tab data. A later reopen
       // keeps any edits that arrived while its build was running.
       const local = mine ? steps() : undefined;
+      if (local?.length && (sourceRevision ?? 0) > revision) {
+        setStatus("conflict");
+        throw new Error(SOURCE_CHANGED);
+      }
       starts++;
       revision = at;
       base = kind.strip(doc);
-      const next = local ? (local.length ? patch(doc, local) : doc) : draft?.restore(doc) ?? doc;
+      const next = local ? (local.length ? patch(doc, local) : doc) : draft?.restore(doc, sourceRevision) ?? doc;
       mine = kind.fill(next, mine);
       held = undefined;
       seen = new Set(kind.changes(base));
@@ -305,7 +329,7 @@ export function chatHost<Doc>(
       plan(dirty ? 0 : undefined);
     },
     mention(line) { mentioned = line; tell(); },
-    saved: () => status === "offline" ? "Not saved yet. Studio keeps trying." : "Work is saved to your Studio project.",
+    saved: () => status === "conflict" ? SOURCE_CHANGED : status === "offline" ? "Not saved yet. Studio keeps trying." : "Work is saved to your Studio project.",
     wake,
     close() {
       leavePage();

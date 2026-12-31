@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { component, hasEditTargets } from "./component";
-import { afterWrite, carry, type EditorDoc } from "./document";
+import { afterWrite, carry, same, type EditorDoc } from "./document";
 import { MAX_PART, opSchema, type DocumentKind } from "./kind";
 import { matter } from "./matter";
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
-import type { EditorSelection } from "./host";
+import { SOURCE_CHANGED, type EditorSelection } from "./host";
 import type { Kept } from "./source/change";
 import type { PagePiece, Pages, Workshop } from "./workshop";
 
@@ -24,6 +24,8 @@ function checked(kind: DocumentKind<Json>, doc: Json, current: Json) {
 export type DesignHead = { designId: string; kind: KindName; revision: number; selection: EditorSelection | null };
 export type DesignState = {
   doc: Json;
+  /** First revision of this component's current source and part table. */
+  sourceRevision?: number;
   /** A path the person set, as JSON, and the revision it was saved in. */
   hand: Record<string, number>;
   /** The same for the agent, so a hand edit made before seeing it still wins. */
@@ -136,6 +138,8 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
   if (input.action === "edit") {
     const { record, kept, refused, changed } = await save(store, input.designId, (current) => {
       if (input.revision > current.revision) throw new DesignError("That revision doesn’t exist. Use read_open_design again.", 409);
+      if (current.kind === "component" && input.revision < (current.sourceRevision ?? 1))
+        throw new DesignError("The code changed. Use read_open_design again before editing.", 409);
       const kind = kindOf(current.kind);
       const result = kind.applyOps(current.doc, input.ops);
       // Hand edits made after the agent's last read win, property by property.
@@ -160,14 +164,21 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
   }
 
   // The panel. Most calls find nothing new, so they read only the small head row.
-  if (input.selection !== undefined) await store.select(input.designId, input.selection);
   if (!input.steps?.length) {
     const head = await store.head(input.designId);
     if (!head) throw new DesignError("That design no longer exists. Open a new one.", 404);
-    if (head.revision === input.revision) return { designId: head.designId, kind: head.kind, revision: head.revision };
+    if (head.revision === input.revision) {
+      if (input.selection !== undefined) await store.select(input.designId, input.selection);
+      return { designId: head.designId, kind: head.kind, revision: head.revision };
+    }
   }
   const steps = input.steps ?? [];
   const { record, changed } = await save(store, input.designId, (current) => {
+    // Check inside each compare-and-swap attempt. A rebuild can win the race
+    // after our first read and reuse the exact same part IDs.
+    if (steps.length && current.kind === "component" &&
+        (input.revision < (current.sourceRevision ?? 1) || input.revision > current.revision))
+      throw new DesignError(SOURCE_CHANGED, 409);
     const kind = kindOf(current.kind);
     // The person had not seen these, and they would cover what the person just set.
     const recent = since(current.agent, input.revision);
@@ -182,6 +193,8 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
       extra: { refused: [], kept: [] },
     };
   });
+  if (input.selection !== undefined && input.revision >= (record.sourceRevision ?? 1) && input.revision <= record.revision)
+    await store.select(input.designId, input.selection);
   // Send the document only when it holds something this panel has not seen.
   const behind = record.revision - (changed ? 1 : 0) > input.revision;
   const news = record.notes.filter((n) => n.revision > input.revision).at(-1);
@@ -201,6 +214,12 @@ const partsOf = (record: DesignRecord) => {
 };
 
 const isSame = (a: EditorDoc["source"], b: EditorDoc["source"]) => a.entry.file === b.entry.file && a.entry.name === b.entry.name;
+
+/** Rebuilding identical code leaves same-source writers free to merge. */
+export function sourceRevisionFor(record: DesignRecord, fresh: EditorDoc) {
+  const saved = partsOf(record);
+  return same(saved.source, fresh.source) && same(saved.parts, fresh.parts) ? record.sourceRevision : record.revision + 1;
+}
 
 async function openCode(store: DesignStore, input: Extract<DesignRequest, { action: "open" }>, id: () => string, { workshop, pages }: Bench) {
   const asked = input.component;
@@ -240,7 +259,8 @@ async function refresh(store: DesignStore, designId: string, fresh: EditorDoc) {
   const { record } = await save(store, designId, (current) => {
     const moved = carry(fresh, partsOf(current));
     left = moved.left;
-    return { doc: moved.doc as unknown as Json, hand: current.hand, agent: current.agent, notes: current.notes, extra: { refused: [], kept: [] } };
+    return { doc: moved.doc as unknown as Json, sourceRevision: sourceRevisionFor(current, fresh),
+      hand: current.hand, agent: current.agent, notes: current.notes, extra: { refused: [], kept: [] } };
   });
   return { record, left };
 }
@@ -341,7 +361,8 @@ async function save(
   throw new DesignError("The design is changing quickly. Read it again and retry.", 409);
 }
 
-const identity = ({ designId, kind, revision, doc }: DesignRecord) => ({ designId, kind, title: kindOf(kind).title(doc), revision });
+const identity = ({ designId, kind, revision, doc, sourceRevision }: DesignRecord) =>
+  ({ designId, kind, title: kindOf(kind).title(doc), revision, ...(sourceRevision && { sourceRevision }) });
 const snapshot = (record: DesignRecord) => ({
   ...identity(record), doc: record.doc, changed: kindOf(record.kind).changes(record.doc),
 });

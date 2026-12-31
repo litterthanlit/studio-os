@@ -37,7 +37,9 @@ function ProjectNav({ projectId, host, notice, problem }: {
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
   useEffect(() => host?.onStatus(status => {
+    setConflict(status === "conflict");
     if (status === "saved") setError("");
   }), [host]);
   async function save(target?: string) {
@@ -66,7 +68,8 @@ function ProjectNav({ projectId, host, notice, problem }: {
     {notice === "signin" || notice === "account" || problem === signIn ? <span role="alert" className={styles.notice}>
       {notice === "account" ? "Use the account that opened this design." : "Keep this tab open while you sign in."}
       <a href="/auth/login?next=/home" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Sign in</a>
-    </span> : (notice === "retry" || error || problem) && <span role="alert" className={styles.notice}>
+    </span> : conflict ? <span role="alert" className={styles.notice}>{host?.saved()}</span> :
+    (notice === "retry" || error || problem) && <span role="alert" className={styles.notice}>
       {error || (notice === "retry" ? "Studio couldn’t confirm access." : "Not saved yet. " + problem)}
       <button disabled={saving} onClick={() => void save()}>{notice === "retry" ? "Try again" : "Retry saving"}</button>
     </span>}

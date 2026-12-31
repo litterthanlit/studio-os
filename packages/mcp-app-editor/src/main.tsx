@@ -179,7 +179,7 @@ function Card({ host, title, kind, sessionUrl }: { host: Host; title: string; ki
         <div>
           <h1>{title}</h1>
           <p role="status">
-            {status === "offline" ? "Not saved yet. Trying again." : count ? `${count} ${count === 1 ? "change" : "changes"}` : "Original"}
+            {status === "conflict" ? host.saved() : status === "offline" ? "Not saved yet. Trying again." : count ? `${count} ${count === 1 ? "change" : "changes"}` : "Original"}
           </p>
         </div>
         {canOpen ? <button type="button" onClick={() => void open()} disabled={!shown}>Edit</button> :
@@ -234,6 +234,7 @@ function Studio() {
   return (
     <div className="chat-editor" style={inset && { padding: `${inset.top}px ${inset.right}px ${inset.bottom}px ${inset.left}px` }}>
       <Editor host={host} />
+      {status === "conflict" && <p className="chat-offline" role="alert">{host.saved()}</p>}
       {status === "offline" && <p className="chat-offline" role="status">Not saved yet. Trying again.</p>}
     </div>
   );

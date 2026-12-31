@@ -4627,7 +4627,8 @@ async function main() {
     // 22a. Unknown/unexpected setup errors map to retryable state (action: "retry") instead of null dead-end
     const netErr = setupErrorFrom(new TypeError("Failed to fetch"));
     assert.equal(netErr.action, "retry", "network TypeError maps to retryable action");
-    assert.equal(netErr.message, "Failed to fetch");
+    assert.equal(netErr.message, "Studio couldn’t finish reading the project. Check your connection and try again.");
+    assert.doesNotMatch(netErr.message, /fetch|convex/i);
 
     const plainErr = setupErrorFrom(new Error("Unexpected Convex error"));
     assert.equal(plainErr.action, "retry", "plain Error without .action maps to retryable action");

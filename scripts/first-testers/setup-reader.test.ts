@@ -52,8 +52,6 @@ test("a hung picture response releases setup with no invented capture", async t 
     network = init.signal ?? undefined;
     return new Promise(() => {});
   });
-  Object.defineProperty(globalThis, "window", { value: globalThis, configurable: true });
-  t.after(() => { Reflect.deleteProperty(globalThis, "window"); });
   const result = requestCapture("https://example.test", ["/"], new AbortController().signal);
   t.mock.timers.tick(25_000);
   assert.equal(await Promise.race([result, new Promise(resolve => setImmediate(() => resolve("stuck")))]), null);
@@ -84,6 +82,17 @@ test("analysis errors and account storage failures stay useful without displayin
     assert.match(issue.message, /try again/i);
   }
   assert.equal(setupErrorFrom(new Error(LOCAL_PROJECT_SAVE_ERROR)).message, LOCAL_PROJECT_SAVE_ERROR);
+});
+
+test("an oversized import suggests a smaller project without repeating the request", async t => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ error: diagnostics }, { status: 413 }));
+  await assert.rejects(read(), error => {
+    const issue = setupErrorFrom(error);
+    assert.match(issue.message, /smaller repo or a subfolder/);
+    assert.doesNotMatch(issue.message, /PRIVATE/);
+    assert.equal(issue.action, null);
+    return true;
+  });
 });
 
 test("the analysis route keeps its request reference but drops raw service messages", async t => {

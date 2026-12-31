@@ -123,6 +123,10 @@ async function journey(browser: Browser) {
     const omitted = page.getByRole("list", { name: "Files left out" });
     await omitted.waitFor();
     assert.deepEqual(await omitted.getByRole("listitem").allTextContents(), ["config/secrets.json", "public/renamed.json"]);
+    const data = page.getByRole("link", { name: "What Studio reads, runs and stores" });
+    assert.equal(await data.getAttribute("href"), "/project-data");
+    assert.match(await data.evaluate(el => getComputedStyle(el).textDecorationLine), /underline/,
+      "The data policy looks like plain text in the permission question");
     console.log("PASS owner sees the omitted paths before running, without their contents");
     const caption = page.locator('[name="value:caption"]');
     await caption.fill("Private fixture value");

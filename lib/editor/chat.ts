@@ -50,6 +50,20 @@ const ANSWER = 1_500, EDITING = 4_000, IDLE = 15_000;
 const MAX_SYNC_STEPS = 400; // designRequest and app_sync_design
 const same = (a: unknown, b: unknown) => !diff(a as Json, b as Json).length;
 
+/** Reset and Undo can each change hundreds of properties. Send edits on
+ * existing versions first, keeping creation, selection and ordering together. */
+function syncBatch(waiting: Step[]) {
+  if (waiting.length <= MAX_SYNC_STEPS) return waiting;
+  const edits = waiting.filter(({ path }) => (path[0] === "variants" || path[0] === "captures") &&
+    path[2] === "edits" && (path[4] === "style" || path[4] === "text"));
+  if (!edits.length) return waiting;
+  if (edits.length <= MAX_SYNC_STEPS) return edits;
+  // Keep the leaves of a compound style value together across requests.
+  const field = edits[MAX_SYNC_STEPS].path.slice(0, 6);
+  const end = edits.findIndex(step => touches(field, step.path));
+  return edits.slice(0, end || MAX_SYNC_STEPS);
+}
+
 export function chatHost<Doc>(
   { link, document: kind, start, dark, draft }: {
     link: ChatLink; document: ChatDocument<Doc>; start?: { doc: Doc; revision: number }; dark?: () => boolean;
@@ -114,12 +128,9 @@ export function chatHost<Doc>(
   async function round() {
     const from = starts;
     const waiting = steps();
-    // Resetting a version can clear hundreds of independent properties. Keep
-    // structural changes together and acknowledge only the batch actually sent.
-    const reset = waiting.length > MAX_SYNC_STEPS ? waiting.filter(({ path, value }) =>
-      value === undefined && (path[0] === "variants" || path[0] === "captures") && path[2] === "edits") : [];
-    const change = reset.length ? reset.slice(0, MAX_SYNC_STEPS) : waiting;
-    const sent = reset.length && base ? patch(base, change) : mine && kind.strip(mine);
+    const change = syncBatch(waiting);
+    // Acknowledge only what went over the wire, leaving later batches pending.
+    const sent = change.length < waiting.length && base ? patch(base, change) : mine && kind.strip(mine);
     const pick = selectionSent ? undefined : { selection };
     if (change.length) setStatus(failures ? "offline" : "saving");
     selectionSent = true;

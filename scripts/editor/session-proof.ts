@@ -106,7 +106,15 @@ async function largeReset() {
     assert.equal(pending, 0);
     assert.deepEqual(host.current()!.variants[0].edits, { [last]: { style: { fontWeight: 700 } } });
     assert.deepEqual(record.doc, host.current());
-    console.log("PASS large reset fits sync limits and preserves a concurrent edit across a lost reply");
+    const restored = structuredClone(doc);
+    restored.variants[0].edits[last].style.fontWeight = 700;
+    host.commit(restored);
+    assert.equal(pending, 405, "Undo restores every property cleared by Reset");
+    await host.settle(restored);
+    assert.deepEqual(batches.slice(3), [400, 5]);
+    assert.equal(pending, 0);
+    assert.deepEqual(record.doc, restored, "Undo reaches the server with the concurrent edit intact");
+    console.log("PASS large reset and Undo fit sync limits and preserve a concurrent edit across a lost reply");
   } finally { host.close(); }
 }
 

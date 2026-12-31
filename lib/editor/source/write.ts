@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import type { CloudEdit, CloudOption } from "@/lib/cloud/types";
 import { activeOf, linesOf, type EditorDoc, type Look, type PartId } from "../document";
 import { longhands } from "../properties";
+import type { Entry } from "../reach";
 import { cssOf, stateCss, type Declarations } from "../style";
 import type { Change, Files, Lost, NoChange, Unresolved } from "./change";
 import { takesLook, type Takes } from "./accept";
@@ -21,8 +22,9 @@ const utf8 = (file: string | Uint8Array) => (typeof file === "string" ? file : B
 /**
  * `lost` is what a check of the built page found losing to another class. It is written as important.
  * `app` knows the files that aren't open: which component a use draws, and who else takes their look from a rule.
+ * `onForwardStyle` lets the local workshop recheck callers at Write without adding data to a saved change.
  */
-export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?: Pick<Places, "usedBy" | "sharesRule" | "canForwardStyle">): Change | NoChange {
+export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?: Pick<Places, "usedBy" | "sharesRule" | "canForwardStyle">, onForwardStyle?: (component: Entry) => void): Change | NoChange {
   const { source } = doc;
   const puts = new Map<string, Put[]>();
   const unresolved: Unresolved[] = [];
@@ -39,7 +41,7 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
     return texts.get(file)!;
   };
   const add = (file: string, ...more: Put[]) => puts.set(file, [...(puts.get(file) ?? []), ...more]);
-  const doors = new Map<string, { file: string; door: NonNullable<Takes["door"]> }>();
+  const doors = new Map<string, { component: Entry; door: NonNullable<Takes["door"]> }>();
 
   try {
     for (const [id, edit] of Object.entries(activeOf(doc).edits)) {
@@ -81,7 +83,7 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
           const writes = [...own.puts, ...addInline(part, own.rest, no)];
           add(part.file, ...writes);
           if (takes.door && writes.length) {
-            doors.set(`${drawn.file}#${drawn.name}`, { file: drawn.file, door: takes.door });
+            doors.set(`${drawn.file}#${drawn.name}`, { component: drawn, door: takes.door });
             notes.add(`${part.tag} now takes a style where it is used. Every other place it is used stays as it was, based on the code Studio could read.`);
           }
           continue;
@@ -96,7 +98,10 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
         for (const [state, values] of stateCss(edit.style)) for (const property of Object.keys(values)) no(`${property} on ${state}`, "This needs a style rule of its own. Ask your agent to add one.");
       }
     }
-    for (const { file, door } of doors.values()) add(file, ...door.puts, ...wear(door, puts.get(file) ?? []));
+    for (const { component, door } of doors.values()) {
+      add(component.file, ...door.puts, ...wear(door, puts.get(component.file) ?? []));
+      onForwardStyle?.(component);
+    }
   } catch (error) {
     if (error instanceof Moved) return { ok: false, why: error.message };
     throw error;

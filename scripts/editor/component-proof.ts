@@ -102,6 +102,43 @@ async function standalone() {
   } finally { await server.close(); }
 }
 
+/** Signup wasn't open when checkout was approved, but a change there can make style forwarding unsafe. */
+async function onlyHere() {
+  const { folder } = project();
+  const workshop = folderWorkshop({ folder, root: "apps/web" });
+  const button = path.join(folder, "src/Button.tsx"), checkout = path.join(folder, "src/Checkout.tsx"), signup = path.join(folder, "src/Signup.tsx");
+  const shared = `export function Button({ children }: import("react").ComponentProps<"button">) { return <button>{children}</button>; }`;
+  const pay = `import { Button } from "./Button";\nexport default function Checkout() { return <Button>Pay</Button>; }`;
+  const join = pay.replace("Checkout", "Signup").replace("Pay", "Join");
+  writeFileSync(button, shared);
+  writeFileSync(checkout, pay);
+  writeFileSync(signup, join);
+  const { doc } = await workshop.open({ file: "src/Checkout.tsx" });
+  const edit = applyOps(doc, { op: "style", part: "src/Checkout.tsx#Checkout.Button.1", set: { fontSize: 24 } }).doc;
+  const approve = async () => {
+    const change = await workshop.keep(edit, []);
+    assert(change.ok && change.edits.length === 2, "Only here adds style support to the shared Button");
+    assert((await workshop.approve(change.id, "")).ok);
+    return change.id;
+  };
+  const stale = await approve();
+  const styled = join.replace("<Button>", `<Button style={{ color: "red" }}>`);
+  writeFileSync(signup, styled);
+  const refused = await workshop.write(stale);
+  assert(!refused.ok, "Write must not activate a style added to Signup after approval");
+  assert.deepEqual([button, checkout, signup].map((p) => readFileSync(p, "utf8")), [shared, pay, styled]);
+
+  writeFileSync(signup, join);
+  assert(!(await workshop.write(stale)).ok, "A rejected write needs fresh approval");
+  const safe = await approve();
+  const renamed = join.replace("Join", "Sign up");
+  writeFileSync(signup, renamed);
+  assert((await workshop.write(safe)).ok, "An unrelated text edit must not block checkout");
+  assert.match(readFileSync(checkout, "utf8"), /fontSize: 24/);
+  assert.equal(readFileSync(signup, "utf8"), renamed);
+  console.log("PASS · Only here rechecks callers before writing an approved change");
+}
+
 async function writes(test: "undo" | "late" | "switch" | "during" | "rename") {
   const app = project();
   const store = fileStore(app.folder, app.home);
@@ -556,6 +593,7 @@ async function main() {
   let browser: Browser | undefined;
   try {
     if (!process.argv[2] || process.argv[2] === "standalone") await standalone();
+    if (!process.argv[2] || process.argv[2] === "scope" || process.argv[2] === "writes") await onlyHere();
     for (const test of ["undo", "late", "switch", "during", "rename"] as const) {
       if (!process.argv[2] || process.argv[2] === "writes" || process.argv[2] === test) await writes(test);
     }

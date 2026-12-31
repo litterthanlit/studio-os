@@ -6,7 +6,7 @@ import { ownFile } from "@/packages/instrument/src/app";
 import { writeAll } from "@/packages/instrument/src/keep";
 import type { EditorDoc } from "../document";
 import type { Built, Found, Review, Wanted, Workshop } from "../workshop";
-import type { Drawing } from "../reach";
+import type { Drawing, Entry } from "../reach";
 import { componentsIn, openComponent } from "./open";
 import { placesIn, readable, type Sources } from "./places";
 import { changedFiles, inCopy, openChanged } from "./rebuild";
@@ -27,7 +27,7 @@ const SKIP = new Set(["node_modules", "dist", "build", "out", "coverage", "publi
 export function folderWorkshop({ folder: at, root = "", repo = null, commit = () => null }: AppFolder): Workshop {
   const folder = realpathSync(at);
   const local = { designId: crypto.randomUUID(), revision: 0 };
-  const kept = new Map<string, { change: Change; files: Files; review: Review; approved: boolean }>();
+  const kept = new Map<string, { change: Change; files: Files; forwarding: Entry[]; review: Review; approved: boolean }>();
   const reviewed = (id: string, { designId, revision }: Review) => {
     const it = kept.get(id);
     return it && it.review.designId === designId && it.review.revision === revision ? it : undefined;
@@ -81,13 +81,14 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
     code: async (doc) => Object.fromEntries(read(doc).map((file) => [file, readFileSync(join(folder, file), "utf8")])),
     async keep(doc, lost, review = local) {
       const files: Files = Object.fromEntries(read(doc).map((file) => [pathIn(root, file), readFileSync(join(folder, file))]));
-      const change = changeFor(doc, files, lost, places());
+      const forwarding: Entry[] = [];
+      const change = changeFor(doc, files, lost, places(), (component) => forwarding.push(component));
       if (!change.ok || !change.edits.length) return change;
       const { entry, drawn } = doc.source;
       const { html } = await openChanged({ ...entry, ...drawn, folder, root, repo, commit: doc.source.commit }, files, change);
       // Two versions can have the same diff. Each review needs its own approval.
       const id = crypto.randomUUID();
-      kept.set(id, { change, files, review, approved: false });
+      kept.set(id, { change, files, forwarding, review, approved: false });
       for (const old of [...kept.keys()].slice(0, -20)) kept.delete(old);
       return { ...change, id, html };
     },
@@ -100,6 +101,11 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
     async write(id, review = local) {
       const it = reviewed(id, review);
       if (!it?.approved) return { ok: false, why: "Keep and approve the current version first." };
+      // Another caller can start passing a style without changing either file in the patch.
+      if (it.forwarding.length && !it.forwarding.every(places().canForwardStyle)) {
+        it.approved = false;
+        return { ok: false, why: "This style could now affect another place. Nothing was written. Keep and review the change again." };
+      }
       const after = changedFiles(it.files, it.change, root);
       const files = [...after].map(([path, text]) => {
         const file = relative(root || ".", path);

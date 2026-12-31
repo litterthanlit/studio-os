@@ -5258,9 +5258,10 @@ async function main() {
       const alertEl = container.querySelector('[role="alert"]');
       assert.ok(alertEl, "502 status refresh displays role='alert' even when prior status existed");
       assert.ok(
-        alertEl.textContent?.includes("GitHub status upstream 502"),
-        "alert displays the 502 status error message",
+        alertEl.textContent?.includes("Studio couldn’t check your GitHub connection. Try again in a moment."),
+        "the 502 alert identifies which connection failed and gives the next step",
       );
+      assert.doesNotMatch(container.textContent ?? "", /upstream|502/i, "keep provider diagnostics out of the picker");
       const retryBtn = Array.from(alertEl.querySelectorAll("button")).find(
         (b) => b.textContent?.trim() === "Retry",
       );

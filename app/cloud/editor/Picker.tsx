@@ -3,11 +3,13 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, CircleAlert, History, Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { StudioButton } from "@/components/ui/studio-button";
+import { changedSelection } from "@/lib/editor/cloud/owner-errors";
 import { pageFor, pagePath, pageRoute, pageTitle } from "@/lib/editor/cloud/pages";
 import { targets } from "@/lib/editor/cloud/search";
 import type { Candidate, Catalog, Recent } from "@/lib/editor/cloud/session";
 import { relativeProjectTime } from "@/lib/studio-projects";
 import { Opening, Picture, type Pictures } from "./Pages";
+import { ownerReason } from "./request";
 import { Values, readValues, type Given } from "./Values";
 import { agree, hasAgreed, hasStopped, pathFrom, takeEdit, visitIn, visitTo, type Visit } from "./visit";
 import type { Built, Post } from "./Workshop";
@@ -17,10 +19,6 @@ type Props = { ownerId: string; projectId: string; post: Post; params: URLSearch
 
 function title({ file, name, label, route }: Pick<Candidate, "file" | "name" | "label" | "route">) {
   return route ? pageTitle(route) : label ?? (name === "default" ? file.split("/").pop()!.replace(/\.[jt]sx$/, "") : name);
-}
-
-function reason(error: unknown) {
-  return error instanceof Error && !(error instanceof TypeError) ? error.message : "Couldn’t connect to Studio. Check your connection and try again.";
 }
 
 /** The values in an agent's link. The owner sees them, and can change them, before anything runs. */
@@ -48,18 +46,19 @@ export function OmittedFiles({ paths }: { paths: string[] }) {
 }
 
 function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, params, pictures, pressed }: Props & {
-  selected: Candidate; catalog: Catalog; back(): void; pressed: boolean;
+  selected: Candidate; catalog: Catalog; back(refresh: boolean): void; pressed: boolean;
 }) {
   const { file, name, pin, props, route } = selected;
   const [given] = useState(() => file === params.get("file") && (!params.get("name") || name === params.get("name"))
     ? suggested(params.get("props")) : {});
   const [busy, setBusy] = useState(false);
   const [error, report] = useState("");
+  const changed = error === changedSelection;
   const building = useRef(false);
   const form = useRef<HTMLFormElement>(null);
 
   async function run() {
-    if (busy || building.current || !form.current) return;
+    if (busy || building.current || !form.current || changed) return;
     building.current = true;
     setBusy(true);
     report("");
@@ -68,7 +67,7 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
         props: readValues(form.current, props, given), ...(params.has("fresh") ? { fresh: true } : {}) }) as Built;
       agree(ownerId, projectId, catalog);
       onBuilt({ ...result, omitted: catalog.omitted }, visitOf(params, route));
-    } catch (e) { report(reason(e)); setBusy(false); }
+    } catch (e) { report(ownerReason(e, "build")); setBusy(false); }
     finally { building.current = false; }
   }
 
@@ -79,7 +78,7 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
   useEffect(() => queueMicrotask(() => start()), []);
 
   return <div className={styles.box + " " + styles.confirm}>
-    <button className={styles.back} onClick={back} disabled={busy}><ChevronLeft size={16} aria-hidden />Components</button>
+    <button className={styles.back} onClick={() => back(changed)} disabled={busy}><ChevronLeft size={16} aria-hidden />Components</button>
     {route && <Picture route={route} pictures={pictures} className={busy ? styles.working : undefined} />}
     <h1 tabIndex={-1} ref={focus}>{title(selected)}</h1>
     <p className={styles.file}>{file}</p>
@@ -102,19 +101,21 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
         <p>Studio turns off network access before adding the app files and running {catalog.prepare.length ? "the app’s own scripts and Vite" : "Vite"}. Keep rebuilds a copy for review. Your repository stays unchanged.</p>
       </details>
       {error && <p role="alert">{error}</p>}
+      {changed ? <StudioButton type="button" className={styles.run} onClick={() => back(true)}>Refresh components</StudioButton> :
       <StudioButton type="submit" className={styles.run} disabled={busy}>
         {busy ? <span role="status">Building {route ? title(selected) : "your component"}…</span> : error ? "Try again" : "Run and open"}
-      </StudioButton>
+      </StudioButton>}
     </form>
   </div>;
 }
 
 /** Load saved designs independently. Reopening one doesn't need GitHub or another build. */
-function useRecent(projectId: string, post: Post) {
+function useRecent(projectId: string, post: Post, fresh: boolean) {
   const [items, show] = useState<Recent[]>();
   const [error, report] = useState("");
   const [attempt, retry] = useState(0);
   useEffect(() => {
+    if (fresh) return;
     const controller = new AbortController();
     const { signal } = controller;
     queueMicrotask(async () => {
@@ -127,7 +128,7 @@ function useRecent(projectId: string, post: Post) {
       }
     });
     return () => controller.abort();
-  }, [projectId, post, attempt]);
+  }, [projectId, post, attempt, fresh]);
   return { items, error, again: () => { report(""); retry(attempt + 1); } };
 }
 
@@ -137,7 +138,7 @@ function RecentList({ params, words, catalog, catalogFailed, shown, recent: { it
   shown: string[];
 }) {
   if (error) return <p role={catalogFailed ? undefined : "alert"}>
-    {!catalogFailed && error} <StudioButton variant="secondary" aria-label={catalogFailed ? undefined : "Try again to load recent components"}
+    {error} <StudioButton variant="secondary" aria-label={catalogFailed ? undefined : "Try again to load recent components"}
       onClick={again}>{catalogFailed ? "Retry recent components" : "Try again"}</StudioButton>
   </p>;
   if (!items) return <p role="status">Looking for saved work…</p>;
@@ -179,7 +180,7 @@ export function Picker(props: Props) {
   const [missing, miss] = useState("");
   const [told, tell] = useState(0);
   const [partOf, wantedPart] = useState<Candidate>();
-  const recent = useRecent(projectId, post);
+  const recent = useRecent(projectId, post, fresh);
   const file = params.get("file");
   const name = params.get("name");
   const initial = params.get("words") ?? file?.slice(0, 200) ?? "";
@@ -207,13 +208,15 @@ export function Picker(props: Props) {
           if (exact.length === 1 && !exact[0].problem) choose(exact[0]);
         }
       } catch (e) {
-        if (!signal.aborted) report(reason(e));
+        if (!signal.aborted) report(ownerReason(e, "catalog"));
       } finally { if (!signal.aborted) wait(false); }
     });
     return () => controller.abort();
   }, [projectId, post, file, name, request, initial]);
 
   function submit(text: string) {
+    miss("");
+    wantedPart(undefined);
     report("");
     wait(true);
     show(undefined);
@@ -236,8 +239,8 @@ export function Picker(props: Props) {
   function explain(route: string, page?: Candidate) {
     wantedPart(page);
     tell(told + 1);
-    miss(page?.problem ? page.parts ? pageTitle(route) + " gets its content from your server, so Studio can’t show all of it yet. You can edit these parts of it."
-      : pageTitle(route) + " can’t open here yet. " + page.problem
+    miss(page?.problem ? partsOf(page).length ? pageTitle(route) + " gets its content from your server, so Studio can’t show all of it yet. You can edit these parts of it."
+      : pageTitle(route) + " can’t open here yet. " + page.problem + " Choose another page or component."
       : "Studio couldn’t find the code that draws " + pagePath(route) + ". Choose another page or a part of one.");
   }
   function open(it: Candidate) {
@@ -253,9 +256,9 @@ export function Picker(props: Props) {
     choose(it);
   }
   const pages = catalog?.candidates.filter(c => c.route) ?? [];
-  const partsOf = (page?: Candidate) => catalog?.candidates.filter(c => page?.parts?.includes(c.pin)) ?? [];
+  const partsOf = (page?: Candidate) => catalog?.candidates.filter(c => !c.problem && page?.parts?.includes(c.pin)) ?? [];
   const arrive = useEffectEvent(() => {
-    if (!route || !catalog || !recent.items) return;
+    if (!route || !catalog || (!fresh && !recent.items)) return;
     const page = pageFor(pages, route);
     if (!page || page.problem) {
       explain(route, page);
@@ -270,9 +273,10 @@ export function Picker(props: Props) {
 
   // Without the list of saved work, opening the page could hide edits already made to it. They can load it again below.
   if (route && !error && !recent.error) return <Opening route={route} pictures={pictures}>Finding this page in your code…</Opening>;
-  if (selected && catalog) return <Confirm {...props} selected={selected} catalog={catalog} pressed={pressed} back={() => {
+  if (selected && catalog) return <Confirm {...props} selected={selected} catalog={catalog} pressed={pressed} back={refresh => {
     returnTo.current = selected.pin;
     choose(undefined);
+    if (refresh) submit(words);
   }} />;
 
   const matches = catalog?.candidates.filter(c => targets(c, words))
@@ -307,7 +311,7 @@ export function Picker(props: Props) {
       </div>
       <StudioButton type="submit" disabled={busy}>Find</StudioButton>
     </form>
-    {missing && <p key={told} ref={toView} role="alert" className={styles.missing} data-parts={!!partOf?.parts || undefined}><CircleAlert size={16} aria-hidden />{missing}</p>}
+    {missing && <p key={told} ref={toView} role="alert" className={styles.missing} data-parts={!!partsOf(partOf).length || undefined}><CircleAlert size={16} aria-hidden />{missing}</p>}
     {missing && !!partsOf(partOf).length && <ul className={styles.list} aria-label={"Parts of " + pageTitle(partOf!.route!)}>
       {partsOf(partOf).map(c => <li key={c.pin}>
         <button type="button" className={styles.row} ref={refocus(c)} onClick={() => open(c)}>
@@ -330,12 +334,13 @@ export function Picker(props: Props) {
           </button>
         </li>)}
         {closed.map(page => {
+          const available = !!partsOf(page).length;
           const body = <>
             <Picture route={page.route!} pictures={pictures} />
-            <span>{pageTitle(page.route!)}<small>{page.problem}{page.parts && " You can edit parts of it."}</small></span>
+            <span>{pageTitle(page.route!)}<small>{page.problem}{available ? " You can edit parts of it." : " Choose another page or component."}</small></span>
           </>;
           return <li key={page.pin} className={styles.shut}>
-            {page.parts ? <button type="button" onClick={() => explain(page.route!, page)}>{body}</button> : <div>{body}</div>}
+            {available ? <button type="button" onClick={() => explain(page.route!, page)}>{body}</button> : <div>{body}</div>}
           </li>;
         })}
       </ul>

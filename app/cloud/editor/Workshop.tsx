@@ -16,7 +16,7 @@ import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
 import { OmittedFiles, Picker } from "./Picker";
 import type { Pictures } from "./Pages";
 import { SharedStyles } from "./SharedStyles";
-import { signIn } from "./request";
+import { ownerReason, OwnerRequestError, signIn } from "./request";
 import { canvasPath, hasStopped, noteStopped, pathFrom, visitIn, type Visit } from "./visit";
 import styles from "./workshop.module.css";
 
@@ -27,7 +27,6 @@ type Props = { ownerId: string; visit: Visit; post: Post };
 type Session = { onOpened?(): void; notice?: "signin" | "account" | "retry"; checking?: boolean };
 const loadParts = () => import("@/prototypes/matter-editor/parts");
 const loadInspector = async () => (await import("@/prototypes/matter-editor/FullInspector")).FullInspector;
-const reason = (error: unknown) => error instanceof Error ? error.message : "Couldn’t open this component.";
 
 export function Status({ children, alert }: { children: ReactNode; alert?: boolean }) {
   return <main className={styles.stage}>
@@ -116,7 +115,11 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
     });
     const call = async (action: string, args: object) => {
       try {
-        const send = () => post({ ...args, ...("again" in args && shared && { shared }), projectId, designId, action }, controller.signal);
+        const send = () => post({ ...args, ...("again" in args && shared && { shared }), projectId, designId, action }, controller.signal)
+          .catch(error => {
+            if (controller.signal.aborted || error instanceof OwnerRequestError) throw error;
+            throw new OwnerRequestError(0, ownerReason(error, action));
+          });
         let reply = await send();
         // The code can move again while the list is open. Show each new list.
         while (!closed && action === "page" && "consent" in reply) {
@@ -133,7 +136,7 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
         }
         return reply;
       } catch (e) {
-        if (!closed && action === "sync") report(reason(e));
+        if (!closed && action === "sync") report(ownerReason(e, action));
         throw e;
       }
     };
@@ -162,7 +165,7 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       controller.abort();
       if (!closed) {
         initial.current = undefined;
-        setError(reason(err));
+        setError(ownerReason(err, "page"));
       }
     });
     return () => { closed = true; controller.abort(); host.close(); };

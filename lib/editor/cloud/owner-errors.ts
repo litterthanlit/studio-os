@@ -6,13 +6,14 @@ import { HAND_CHANGED, SOURCE_CHANGED } from "../host";
  * Keep the two conflict signals intact so a retry can't overwrite work.
  */
 export const signIn = "Sign in again to continue.";
+export const changedSelection = "This page has changed since you chose it. Refresh components and choose it again.";
 const messages: [RegExp, string][] = [
   [/^Reconnect (this repository|your own GitHub)/, "Studio can’t access this project on GitHub. Reconnect GitHub in Settings, then open the project again."],
   [/^Repository unavailable/, "Repository unavailable. Check your GitHub connection in Settings, then try again."],
   [/^(Cannot check the current branch|Unable to load source|GitHub is unavailable)/, "GitHub is unavailable. Try again in a moment or reopen a saved design."],
   [/^(The branch moved|Sync |Link this project|Pinned source|The linked project changed)/, "The project on GitHub has changed. Choose Re-sync in Studio Settings, then open the page again."],
   [/^The project moved to newer code| changed since you opened it\./, "This project has newer code. Your edits are saved. Open it again to try them on the new version."],
-  [/^(The component changed|The build didn’t match|The component doesn't match)/, "This page has changed since you chose it. Return to Components and choose it again."],
+  [/^(The component changed|The build didn’t match|The component doesn't match)/, changedSelection],
   [/^Studio is already preparing this change/, "Studio is already preparing this change. Try Keep again when it finishes or in four minutes."],
   [/^(No editable source|Studio couldn't write)/, "Studio can’t write this edit safely. Choose a different element and try Keep again."],
   [/^(The design changed|The design is changing|Keep this version)/, "The design changed while Studio was checking it. Review your edits, then try Keep again."],

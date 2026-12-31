@@ -72,10 +72,71 @@ async function main() {
       return route.request().url().startsWith(origin + "/cloud/editor?")
         ? route.fulfill({ contentType: "text/html", body: html }) : route.abort();
     });
-    await page.exposeFunction("post", (body: object) => send(body));
+    let inject: ((action: string) => unknown) | undefined;
+    await page.exposeFunction("post", (body: { action: string }) => inject?.(body.action) ?? send(body));
+    const visitPicker = async (params: Record<string, string>) => {
+      await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, ...params }));
+      await page.addScriptTag({ content: js });
+    };
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const alert = page.getByRole("alert");
+    const failures: string[] = [];
+    // Neither a token refresh failure nor an unreadable saved page may print raw exceptions.
+    inject = () => { throw new Error("const password = fixtureSecret; at /tmp/checkout.tsx:9"); };
+    await visitPicker({});
+    await button("Retry recent components").waitFor();
+    if (!/connection.*try again/i.test(await alert.innerText()) || (await alert.innerText()).includes("fixtureSecret"))
+      failures.push("Catalog error showed raw data or missed a recovery step");
+    if (!await page.getByText("Couldn’t load your recent components.", { exact: false }).isVisible())
+      failures.push("An unavailable catalog hid the reason for retrying saved work");
+    await visitPicker({ designId: "unavailable" });
+    await button("Retry opening").waitFor();
+    if (!/connection.*try again/i.test(await alert.innerText()) || (await alert.innerText()).includes("fixtureSecret"))
+      failures.push("Page error showed raw data or missed a recovery step");
+
+    // Explicitly beginning a new design must still work when Recent is down.
+    let recent = 0;
+    inject = action => {
+      if (action === "catalog") return single;
+      if (action === "recent") { recent++; throw new Error("Service unavailable"); }
+    };
+    await visitPicker({ fresh: "1", route: "/" });
+    await button("Run and open").or(page.getByRole("heading", { name: "What do you want to edit?" })).waitFor();
+    if (recent || !await button("Run and open").isVisible()) failures.push("New design blocked by unavailable saved work");
+
+    // The part a closed page pointed to may no longer be in today's catalog.
+    inject = action => action === "catalog" ? { ...single, candidates: [
+      { ...single.candidates[0], problem: "Its content comes from your server.", parts: ["removed"] },
+    ] } : undefined;
+    await visitPicker({ route: "/" });
+    await alert.waitFor();
+    if (!/choose another/i.test(await alert.innerText()) || await page.getByRole("button", { name: /Home/ }).count())
+      failures.push("Server page offered missing parts");
+    inject = undefined;
+    await page.getByRole("searchbox").or(page.getByLabel("Find a component by name or file path")).fill("checkout");
+    await button("Find").click();
+    await page.getByRole("button", { name: /Checkout/ }).waitFor();
+    if (await alert.isVisible()) failures.push("The previous page’s error survived a new search");
+
+    // Never submit the stale permission again or run the replacement automatically.
+    await visitPicker({ words: "checkout" });
+    await button("Run and open").waitFor();
+    const original = source[root + "/" + file];
+    delete source[root + "/" + file];
+    await button("Run and open").click();
+    await alert.waitFor();
+    source[root + "/" + file] = original;
+    if (!await button("Refresh components").isVisible()) failures.push("Changed component offered a stale build retry");
+    else {
+      await button("Refresh components").click();
+      await page.getByRole("button", { name: /Checkout/ }).click();
+      await button("Run and open").waitFor();
+    }
+    assert.equal(builds, 0);
+    assert.deepEqual(failures, []);
+    console.log("PASS private errors, new designs with no Recent list, missing parts, fresh selection and renewed consent");
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, words: "checkout" }));
     await page.addScriptTag({ content: js });
-    const button = (name: string) => page.getByRole("button", { name, exact: true });
     await button("Run and open").waitFor();
     const signedOut = page.getByText("Pages behind sign-in open signed out.", { exact: false });
     assert.ok(await signedOut.isVisible(), "Explain sign-in limits before anyone runs the app");

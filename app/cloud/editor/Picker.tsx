@@ -370,7 +370,7 @@ export function Picker(props: Props) {
           {partial ? <p>Choose Find to search the whole project.</p> :
             matches.length === 0 ? words.trim()
               ? <p>No matching components. <button onClick={clear}>Clear search</button></p>
-              : <p>No components found. Studio looks for exported React components in .jsx and .tsx files in this app folder.</p>
+              : <p>No components found. Check the app folder in your project or choose another app.</p>
             : catalog.more ? <p>Showing the first 60. Search to narrow the list.</p>
             : <span className="sr-only">{matches.length} {matches.length === 1 ? "component" : "components"} found</span>}
         </div>}

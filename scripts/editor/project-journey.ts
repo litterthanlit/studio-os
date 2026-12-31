@@ -207,6 +207,7 @@ export async function projectJourney(page: Page, base: string, projectId: string
   mode = "empty";
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByText(/No components found/).waitFor();
+  assert.match(await page.getByText(/No components found/).innerText(), /choose another app|check the app folder/i);
   mode = "expired";
   await reopen.click();
   const login = page.getByRole("link", { name: "Sign in", exact: true });

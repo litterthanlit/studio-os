@@ -10,6 +10,8 @@ export function rootOf(read: (file: string) => string | undefined) {
     if (!own) continue;
     const base = posix.join(posix.dirname(from), own[2]);
     const file = [base, ...["tsx", "jsx", "ts", "js"].flatMap(end => [`${base}.${end}`, `${base}/index.${end}`])].find(it => /\.[jt]sx?$/.test(it) && read(it) !== undefined);
-    if (file) return { file, name: own[1] ? "default" : tag, main: from, tag };
+    // The entry can give it a name of its own.
+    const exported = new RegExp(`(\\w+)\\s+as\\s+${tag}\\b`).exec(own[0])?.[1] ?? tag;
+    if (file) return { file, name: own[1] ? "default" : exported, main: from, tag };
   }
 }

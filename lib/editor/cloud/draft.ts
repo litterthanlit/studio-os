@@ -1,11 +1,13 @@
 import type { ChatDraft } from "../chat";
 import { hasEditTargets } from "../component";
-import { parseDoc, type EditorDoc } from "../document";
+import { parseDoc, same, type EditorDoc } from "../document";
 import { diff, patch, type Step } from "../patch";
 
 export type DraftWarning = { message: string; pending?: string };
 type Pending = { commit: string | null; steps: Step[]; unmatched?: true };
-const fields = ({ variants, active, captures }: EditorDoc) => ({ variants, active, captures });
+const fields = ({ variants, active, captures, groups, suggested }: EditorDoc) => ({
+  variants, active, captures, ...(groups && { groups }), ...(suggested && { suggested }),
+});
 const unavailable = "This tab can’t back up edits. Keep it open until Studio saves them.";
 
 /** Transient, per-tab hand edits only. Never persist the complete design,
@@ -41,17 +43,19 @@ export function ownerDraft(
         // Treat storage as untrusted. Never patch source or part metadata.
         if (!Array.isArray(entry.steps) || !entry.steps.every(step =>
           Array.isArray(step.path) && step.path.every(s => typeof s === "string") &&
-          ["variants", "active", "captures"].includes(step.path[0]))) throw new Error();
+          ["variants", "active", "captures", "groups", "suggested"].includes(step.path[0]))) throw new Error();
         const edits = patch(fields(doc), entry.steps);
         const checked = parseDoc({ ...doc, ...edits });
-        if (!checked || !hasEditTargets(checked, entry.steps)) {
+        // Parsing can silently drop groups with missing or incompatible parts.
+        if (!checked || !hasEditTargets(checked, entry.steps) ||
+            !same(edits.groups ?? {}, checked.groups ?? {}) || !same(edits.suggested ?? {}, checked.suggested ?? {})) {
           // Keep the incompatible values available, and continue backing up
           // new work on the current design in a separate entry.
           previous.push({ ...entry, unmatched: true });
           report();
           return doc;
         }
-        const local = { ...doc, ...fields(checked) };
+        const local = { ...checked, source: doc.source, parts: doc.parts };
         if (!diff(fields(doc), fields(local)).length) {
           this.save(doc, doc); // The previous save landed but its reply was lost.
           return doc;

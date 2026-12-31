@@ -2,8 +2,12 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { testStore } from "../cloud/test-store";
+import { chatHost, type SyncReply } from "../../lib/editor/chat";
+import { component } from "../../lib/editor/component";
+import { ownerDraft, type DraftWarning } from "../../lib/editor/cloud/draft";
 import { cloudStore, designStore } from "../../lib/editor/cloud/store";
 import { newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
+import { accept, group, rename, tidied, ungroup } from "../../lib/editor/groups";
 import { designSession, refreshed } from "../../lib/editor/session";
 import { unpack, PIECE } from "../../lib/editor/workshop";
 import type { Change } from "../../lib/editor/source/change";
@@ -169,4 +173,71 @@ async function proof() {
   console.log("PASS revoked installation, moved commit and exhausted shared Play quota all fail closed");
 }
 
-proof().catch(e => { console.error(e); process.exitCode = 1; });
+async function groupRecovery() {
+  const { auth, project, projectId, ownerId, otherId } = await testStore("a".repeat(40));
+  const store = cloudStore(auth as never, project);
+  const pin = await store.link();
+  const file = "src/Card.tsx";
+  const part = { name: "Original words", file, tag: "p", line: 4, parent: "card" };
+  const doc = newDoc({ entry: { file, name: "Card" }, files: {}, look: NO_LOOK,
+    root: "", repo: pin.repoKey, commit: pin.baseSha, drawn: { props: { caption: "Private prop" } } },
+    { title: part, subtitle: part, price: part, total: part });
+  doc.suggested = { sum: { name: "Summary", parts: ["price", "total"] } };
+  const { designId } = await store.create({ doc, html: "<p>Private page</p>" }, pin);
+  const storage = new Map<string, string>();
+  Reflect.set(globalThis, "sessionStorage", {
+    getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
+  let online = false;
+  let warning: DraftWarning | undefined;
+  const draft = (user = ownerId) => ownerDraft(user, projectId, designId, issue => { warning = issue; });
+  const open = () => {
+    const host = chatHost<EditorDoc>({
+      document: { designId, title: "Card", strip: d => d, fill: tidied, property: component.property, changes: component.changes },
+      draft: draft(),
+      link: {
+        tell() {}, ask: async () => false,
+        async sync(args) {
+          if (!online) throw new Error("Offline");
+          return designSession(store, { projectId, designId, action: "sync", ...args }) as Promise<SyncReply>;
+        },
+      },
+    });
+    host.restart(doc, 1);
+    return host;
+  };
+  const grouped = group(doc, ["title", "subtitle"], "Heading", "heading");
+  let host = open();
+  try {
+    host.commit(grouped);
+    await host.retry();
+    host.close();
+    assert.equal(storage.size, 1, "A group-only change survives going offline");
+    const [backup] = storage.values();
+    assert.doesNotMatch(backup, /Private prop|Original words|Private page/);
+    assert.equal(draft(otherId).restore(doc), doc, "A second account cannot see the owner's pending group");
+    host = open();
+    assert.deepEqual(host.current(), grouped);
+    online = true;
+    await host.retry();
+    assert.deepEqual((await store.read(designId))!.doc, grouped);
+    assert.equal(storage.size, 0, "Only acknowledgement clears the pending group");
+    host.close();
+    for (const edited of [rename(grouped, "sum", "Totals"), accept(grouped, ["sum"]), ungroup(grouped, ["sum"])]) {
+      draft().save(grouped, edited);
+      assert.deepEqual(draft().restore(grouped), edited, "Suggestion edits survive reload");
+    }
+    draft().save(doc, grouped);
+    const missing = { ...doc, parts: { ...doc.parts } };
+    delete missing.parts.subtitle;
+    assert.equal(draft().restore(missing), missing);
+    assert.match(warning?.pending ?? "", /Heading/, "An invalid group stays available for review");
+    console.log("PASS offline groups, account switch, authorized reload, reconnect, suggestions and missing parts");
+  } finally {
+    host.close();
+    Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+}
+
+proof().then(groupRecovery).catch(e => { console.error(e); process.exitCode = 1; });

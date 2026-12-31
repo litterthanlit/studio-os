@@ -64,8 +64,9 @@ export async function projectJourney(page: Page, base: string, projectId: string
     if (action === "catalog") await catalog.promise;
     if (mode === "expired") return route.fulfill({ status: 401, json: { error: "Token expired" } });
     if (action === "sync" && mode === "offline") return route.abort("internetdisconnected");
-    // Send all storage reads and writes to the running Next server.
-    if (action !== "catalog" && action !== "build") return route.continue();
+    // Keep storage on the running Next server. Every request for the private
+    // checkout, including the shared-part check, must use this fixture.
+    if (!["catalog", "build", "reach"].includes(action)) return route.continue();
     if (mode === "error") return route.fulfill({ status: 503, json: { error: "Repository unavailable" } });
     const response = await editorRoute(new NextRequest(req.url(), {
       method: "POST", headers: await req.allHeaders(), body: req.postData(),
@@ -160,6 +161,9 @@ export async function projectJourney(page: Page, base: string, projectId: string
   await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
   await selectInArtboard(page, title);
   const size = page.getByLabel("Type size value", { exact: true });
+  const usageCheck = () => page.waitForResponse(response => response.url() === endpoint &&
+    response.request().method() === "POST" && response.request().postDataJSON().action === "reach");
+  const firstUsage = usageCheck();
   mode = "offline";
   await size.fill("30");
   await size.press("Enter");
@@ -167,6 +171,7 @@ export async function projectJourney(page: Page, base: string, projectId: string
   await back.click();
   await page.getByText(/Your edits haven’t saved/).waitFor();
   assert.equal(page.url(), saved);
+  assert.equal((await firstUsage).status(), 200, "The project fixture must supply the imported source for usage checks");
   const pendingKey = await page.evaluate(() => Object.keys(sessionStorage).find(key => key.startsWith("studio:pending:")));
   assert(pendingKey, "The owner's unsaved change has a backup in this tab");
   mode = "normal";
@@ -181,6 +186,7 @@ export async function projectJourney(page: Page, base: string, projectId: string
   await shot("recent-desktop");
   await page.setViewportSize(phone);
   await shot("recent-phone");
+  const reach = usageCheck();
   await reopen.press("Enter");
   await page.waitForURL(saved);
   await title.waitFor();
@@ -197,6 +203,7 @@ export async function projectJourney(page: Page, base: string, projectId: string
   await page.waitForFunction(() => (document.querySelector(".object iframe")?.clientWidth ?? 0) > 600);
   await selectInArtboard(page, title);
   assert.equal(await size.inputValue(), "30");
+  assert.equal((await reach).status(), 200, "The reopened change must be checked against the imported code");
   await shot("edit-desktop");
   console.log("ok  connected project → picker → edit → failed save → retry → project → reopen saved edit on phone");
 

@@ -121,6 +121,7 @@ async function modal(local = false) {
           if (name === "projects:loadCanvas") return Promise.resolve(null);
           if (name === "projects:getBySlug") {
             window.openChecks++;
+            if (window.pause === "unconfirmed") return Promise.reject(Error("No confirmation response"));
             const row = { slug:args.slug, _id:"project-a", ownerId:window.user._id, name:"Renamed project", brief:"Updated brief" };
             if (window.check === "deleted") return Promise.resolve(null);
             if (window.check === "replaced") return Promise.resolve({...row, _id:"project-b"});
@@ -138,7 +139,10 @@ async function modal(local = false) {
             if (name === window.pause && !window.release) await new Promise(resolve => window.release = resolve);
             if (name === "users:storeCurrent") return owner;
             if (name === "projects:upsertBySlug") return "project-a";
-            if (name === "projects:deleteProject") return window.deleted.push(args.projectId);
+            if (name === "projects:deleteProject") {
+              if (window.pause === "recovered" || window.pause === "unconfirmed") throw Error("Lost cleanup response");
+              return window.deleted.push(args.projectId);
+            }
             if (name === "assets:generateUploadUrl") {
               const second = window.calls(name) === 2;
               if (window.pause === "missing" || (window.pause === "partial" && second)) throw Error("Storage unavailable");
@@ -150,6 +154,7 @@ async function modal(local = false) {
             if (name === "projects:saveCanvas") {
               window.savedPictures = decodeStoredCanvasState(args.state).items
                 .filter(item => item.referenceKind === "current-screen").map(item => item.title);
+              if (window.pause === "recovered" || window.pause === "unconfirmed") throw Error("Lost save response");
               return;
             }
           }
@@ -443,6 +448,29 @@ async function blank() {
   await page.waitForFunction("!!window.completeStore");
   return { page, button };
 }
+
+test("A dropped import reply never starts a second project or a surprise navigation", async suite => {
+  for (const result of ["recovered", "unconfirmed"]) await suite.test(result, async t => {
+    const { page, button } = await open("saving");
+    t.after(() => page.close());
+    await page.evaluate(pause => { Object.assign(window, { pause }); }, result);
+    await button("Continue").click();
+    await page.waitForFunction("window.openChecks === 1");
+    await page.clock.runFor(250);
+    assert.deepEqual(await page.evaluate("window.opened"), []);
+    assert.equal(await button("Try again").count(), 0);
+    if (result === "recovered") {
+      await button("Open the canvas").click();
+      await page.waitForFunction("window.opened.length === 1");
+      assert.equal(await page.evaluate("window.openChecks"), 2);
+    } else {
+      assert.match(await page.getByRole("alert").innerText(), /couldn’t confirm the save.*check projects before importing another copy/i);
+      assert.equal(await button("Open the canvas").count(), 0);
+      await button("Exit").click();
+    }
+    assert.equal(await page.evaluate('window.calls("projects:upsertBySlug")'), 1);
+  });
+});
 
 test("A delayed Open checks the original project ID before changing cards or navigating", async suite => {
   for (const kind of ["blank", "import"]) {

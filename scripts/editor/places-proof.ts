@@ -205,6 +205,11 @@ for (const drawn of ['<App theme="dark" />', "<App></App>", "<StrictMode>\n<App 
   const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.jsx"></script>', "src/main.jsx": `import { StrictMode } from "react";\nimport { Shell } from "./Shell";\nimport App from "./App";\nimport Logo from "./Logo";\nrender(${drawn});`, "src/App.jsx": "code", "src/Shell.jsx": "code", "src/Logo.jsx": "code" };
   assert.equal(rootOf(file => app[file])?.file, "src/App.jsx", drawn);
 }
+// Only what the file puts on the page counts, however it gets there.
+for (const mount of ["createRoot(el).render(<App />)", "const app = <App />;\nReactDOM.render(app, el)", "function Root() { return <App />; }\nhydrateRoot(el, <Root />)", "const router = make([{ path: '/', element: <App /> }]);\ncreateRoot(el).render(<RouterProvider router={router} />)"]) {
+  const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.jsx"></script>', "src/main.jsx": `import Loading from "./Loading";\nimport App from "./App";\nconst loading = <Loading />;\n${mount};`, "src/App.jsx": "code", "src/Loading.jsx": "code" };
+  assert.equal(rootOf(file => app[file])?.file, "src/App.jsx", mount);
+}
 assert.deepEqual(["pages/index.tsx", "pages/docs/page.tsx", "src/pages/docs/index.js", "app/page.tsx", "src/app/(shop)/docs/page.tsx", "app/docs/layout.tsx"].map(pageRoute),
   ["/", "/docs/page", "/docs", "/", "/docs", undefined], "Only the App Router calls a file page");
 console.log("Places, only here and shared rules passed");

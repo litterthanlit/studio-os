@@ -60,12 +60,13 @@ export async function screensJourney(page: Page, base: string, projectId: string
   ]);
   const built: string[] = [];
   let tip = commit;
-  let hold: Promise<void> | undefined, reading: Promise<void> | undefined;
+  let hold: Promise<void> | undefined, reading: Promise<void> | undefined, recalling: Promise<void> | undefined;
   const endpoint = base + "/api/cloud/editor";
   await page.unrouteAll();
   await page.route(endpoint, async route => {
     const req = route.request();
     const { action } = req.postDataJSON();
+    if (action === "recent") await recalling;
     if (!["catalog", "build", "reach"].includes(action)) return route.continue();
     await (action === "build" ? hold : action === "catalog" ? reading : undefined);
     const response = await editorRoute(new NextRequest(req.url(), {
@@ -206,7 +207,15 @@ export async function screensJourney(page: Page, base: string, projectId: string
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await shot("pages-picker-phone");
     await page.setViewportSize({ width: 1440, height: 900 });
+    // Pressed before the saved work is known, a page waits for it instead of opening a fresh copy.
+    const recalled = Promise.withResolvers<void>();
+    recalling = recalled.promise;
+    await page.reload();
+    await page.getByRole("region", { name: "All components" }).getByRole("button", { name: /Shell/ }).waitFor();
     await pages.getByRole("button", { name: /Pricing/ }).click();
+    await page.getByText("Finding this page in your code…").waitFor();
+    recalled.resolve();
+    recalling = undefined;
     await page.waitForURL(reopened);
     await heading.waitFor();
     assert.equal(built.length, 2, "A page with saved work reopens it");

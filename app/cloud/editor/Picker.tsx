@@ -220,6 +220,12 @@ export function Picker(props: Props) {
     const saved = it.route && savedOn(it);
     if (saved) return location.assign(pathFrom(visit, { designId: saved.designId }));
     press(true);
+    // Until the saved work is known, a page waits for it like one opened from the canvas.
+    if (it.route && !fresh && !recent.items) {
+      miss("");
+      if (recent.error) recent.again();
+      return wanted(it.route);
+    }
     choose(it);
   }
   const pages = catalog?.candidates.filter(c => c.route) ?? [];

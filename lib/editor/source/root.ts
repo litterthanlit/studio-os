@@ -37,15 +37,30 @@ export function rootOf(read: (file: string) => string | undefined) {
       if (file) return { file, main, props: written(it.openingElement).props, tag: name.name, name: spec.type === "ImportDefaultSpecifier" ? "default" : spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value };
     }
   };
-  // The innermost one of the app's own is the screen. What holds it is a provider or a frame.
-  const visit = (it: Node): ReturnType<typeof found> => {
-    for (const v of it.type === "JSXElement" ? it.children : Object.values(it)) for (const n of Array.isArray(v) ? v : [v]) {
-      const inner = n && typeof n.type === "string" && visit(n);
-      if (inner) return inner;
+  const nodes = (it: unknown): Node[] => (Array.isArray(it) ? it : [it]).filter(n => typeof n?.type === "string");
+  // What a name in this file stands for, so <Root /> and render(app) lead to what they draw.
+  const named = new Map<string, Node>();
+  const mounted: Node[] = [];
+  (function look(it: Node) {
+    if (it.type === "VariableDeclarator" && it.id.type === "Identifier" && it.init) named.set(it.id.name, it.init);
+    if (it.type === "FunctionDeclaration" && it.id) named.set(it.id.name, it.body);
+    if (it.type === "CallExpression") {
+      const call = it.callee.type === "MemberExpression" ? it.callee.property : it.callee;
+      if (call.type === "Identifier" && /^(?:render|hydrate|hydrateRoot)$/.test(call.name)) mounted.push(...it.arguments);
     }
-    return it.type === "JSXElement" ? found(it) : undefined;
+    for (const v of Object.values(it)) nodes(v).forEach(look);
+  })({ type: "BlockStatement", body } as Node);
+  // The innermost one of the app's own is the screen. What holds it is a provider or a frame.
+  const seen = new Set<Node>();
+  const visit = (it: Node): ReturnType<typeof found> => {
+    if (seen.has(it)) return;
+    seen.add(it);
+    const first = (all: Node[]) => { for (const n of all) { const root = visit(n); if (root) return root; } };
+    if (it.type === "JSXElement") return first(it.children) ?? found(it) ?? first([it.openingElement]);
+    if (it.type === "Identifier" || it.type === "JSXIdentifier") return first(nodes(named.get(it.name)));
+    return first(Object.values(it).flatMap(nodes));
   };
-  for (const it of body) {
+  for (const it of mounted) {
     const root = visit(it);
     if (root) return root;
   }

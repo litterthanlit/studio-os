@@ -887,7 +887,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
       const was = rows;
       const fresh = await again(withActive(current.current, edits));
       if (fresh?.note || !fresh || !host.undo) note(fresh?.note ?? it.note);
-      if (fresh && host.undo) await lookAgain(was, "after", { note: it.note, html: fresh.html });
+      if (fresh && host.undo) await lookAgain(was, "after", { note: it.note, html: fresh.html, receipt: it.receipt });
     } catch (error) {
       note(error.message);
     } finally {
@@ -896,7 +896,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   };
 
   /** From the files, not from the copy that was approved. `want` is what every place should look like now. */
-  const lookAgain = async (was, want, { note: what, html: now }) => {
+  const lookAgain = async (was, want, { note: what, html: now, receipt }) => {
     setWrote({ what, back: want === "before", rows: was, busy: true });
     let said = "";
     try {
@@ -908,12 +908,12 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     } catch (error) {
       said = "Studio couldn’t check it again. " + error.message;
     }
-    setWrote({ what, said, back: want === "before", rows: was });
+    setWrote({ what, said, receipt, back: want === "before", rows: was });
   };
   const takeBack = async () => {
     setBusy("Taking it back");
     try {
-      const it = await host.undo();
+      const it = await host.undo(wrote.receipt);
       if (!it.ok) return setWrote({ ...wrote, said: it.why, back: true });
       const was = wrote.rows;
       const fresh = await again();

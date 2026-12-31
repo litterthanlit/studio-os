@@ -14,7 +14,7 @@ export type CodeHost = EditorHost<EditorDoc, Kept> & {
   /** Set when drawing costs something, so the person asks for it. Says what it costs. */
   drawAsked?: string;
   /** Takes back what was written last. */
-  undo?(): Promise<Done>;
+  undo?(receipt: string): Promise<Done>;
 };
 
 export function serverHost(key: string): CodeHost {
@@ -53,7 +53,7 @@ export function serverHost(key: string): CodeHost {
     next: { label: "Write to my files", run: (id) => ask("write", { id }) },
     reach: (parts) => ask("reach", { parts }),
     draw: (places, change) => ask("draw", { places, change }),
-    undo: () => ask("undo"),
+    undo: (receipt) => ask("undo", { receipt }),
     saved: () => drafts?.saved() ?? "",
   };
 }

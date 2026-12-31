@@ -195,7 +195,7 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
   panelTool("app_keep_design", "Used by the open editor when the person keeps, approves, writes or takes back their change, and to show where else it reaches.", {
     key: z.string(), step: z.enum(["keep", "approve", "write", "undo", "reach", "draw"]), revision: z.number().int().nonnegative().optional(),
     lost: z.array(z.object({ part: z.string(), property: z.string() })).max(400).optional(),
-    change: z.string().optional(), reason: z.string().optional(),
+    change: z.string().optional(), reason: z.string().optional(), receipt: z.string().optional(),
     parts: z.array(z.string()).max(400).optional(), places: z.array(z.object({ file: z.string(), name: z.string() })).max(12).optional(),
   }, ({ step, key }) => {
     if (key !== components.key) throw new Error("Only the person can do this, in the editor.");

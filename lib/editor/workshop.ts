@@ -7,6 +7,7 @@ export type Wanted = Drawn & { file: string; name?: string };
 export type Built = { doc: EditorDoc; html: string };
 export type Found = { file: string; names: string[] };
 export type Done = { ok: true; note: string } | { ok: false; why: string };
+export type Written = { ok: true; note: string; receipt: string } | { ok: false; why: string };
 
 /**
  * Where a component's code is and can be built. The editor's rules never read
@@ -25,13 +26,13 @@ export interface Workshop {
   /** The owner's yes to exactly the change with this id. */
   approve(change: string, reason: string): Promise<Done>;
   /** Makes an approved change in the code. */
-  write(change: string): Promise<Done>;
+  write(change: string, designId: string): Promise<Written>;
   /** Everywhere else these parts show, read from the code. Runs nothing. */
   reach?(parts: PartId[], here: Entry): Promise<Reach>;
   /** Builds other places from the code as it is, or as a kept change would make it. One that fails says why by itself. */
   draw?(places: Entry[], change?: string): Promise<Drawing[]>;
   /** Takes back the last change that was written, in one step, if nobody touched those files since. */
-  undo?(): Promise<Done>;
+  undo?(designId: string, receipt?: string): Promise<Done>;
 }
 
 /** A chat app can drop a reply of more than about 150,000 characters, so a page travels in pieces. */

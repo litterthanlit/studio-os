@@ -85,7 +85,7 @@ export const designRequest = z.discriminatedUnion("action", [
   }).strict(),
   z.object({ action: z.literal("approve"), projectId: z.string(), designId, change: z.string().max(128), reason: z.string().max(2000).default("") }).strict(),
   z.object({ action: z.literal("write"), projectId: z.string(), designId, change: z.string().max(128) }).strict(),
-  z.object({ action: z.literal("undo"), projectId: z.string(), designId }).strict(),
+  z.object({ action: z.literal("undo"), projectId: z.string(), designId, receipt: z.string().max(128).optional() }).strict(),
   z.object({ action: z.literal("reach"), projectId: z.string(), designId, parts: z.array(z.string().max(MAX_PART)).max(400) }).strict(),
   z.object({
     action: z.literal("draw"), projectId: z.string(), designId, change: z.string().max(128).optional().describe("Build them with this kept change."),
@@ -107,7 +107,7 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     if (components.length || (input.words && (await workshop.find("")).length)) return { components };
     return { components, note: "This app has no React components to open. Studio’s editor needs .jsx or .tsx files that export one. An artwork drawn with plain JavaScript or a canvas has none." };
   }
-  if (input.action === "undo") return bench(code).workshop.undo?.() ?? { ok: false, why: "This Studio can’t take a change back." };
+  if (input.action === "undo") return bench(code).workshop.undo?.(input.designId, input.receipt) ?? { ok: false, why: "This Studio can’t take a change back." };
   if (input.action === "reach" || input.action === "draw") return elsewhere(store, input, bench(code));
   if (input.action === "page" || input.action === "keep" || input.action === "approve" || input.action === "write") return onCode(store, input, bench(code));
   if (input.action === "open" && (input.component || code)) return openCode(store, input, id, bench(code));
@@ -275,7 +275,7 @@ async function onCode(store: DesignStore, input: Extract<DesignRequest, { action
     return { kept: change, ...pages.piece(await pages.put(html)) };
   }
   if (input.action === "approve") return workshop.approve(input.change, input.reason);
-  return workshop.write(input.change);
+  return workshop.write(input.change, input.designId);
 }
 
 /** One built place, on its way to a panel. Its page travels in pieces, as any page does. */

@@ -29,7 +29,7 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
   const kept = new Map<string, { change: Change; files: Files }>();
   const approved = new Set<string>();
   /** What the last write changed, to put it back in one step. */
-  let written: Parameters<typeof writeAll>[1] | undefined;
+  let written: { designId: string; receipt: string; files: Parameters<typeof writeAll>[1] } | undefined;
   const open = (wanted: Wanted): Promise<Built> => openComponent({ ...wanted, folder, root, repo, commit: commit() });
   const read = (doc: EditorDoc) => Object.keys(doc.source.files).filter((file) => ownFile(folder, join(folder, file)) === file && existsSync(join(folder, file)));
 
@@ -83,7 +83,7 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
       approved.add(id);
       return { ok: true, note: "Approved" };
     },
-    async write(id) {
+    async write(id, designId) {
       const it = approved.has(id) ? kept.get(id) : undefined;
       if (!it) return { ok: false, why: "Approve this change first." };
       const after = changedFiles(it.files, it.change, root);
@@ -94,8 +94,9 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
       const why = writeAll(folder, files);
       if (why) return { ok: false, why };
       approved.delete(id);
-      written = files;
-      return { ok: true, note: `Written to ${[...after.keys()].join(", ")}` };
+      const receipt = crypto.randomUUID();
+      written = { designId, receipt, files };
+      return { ok: true, receipt, note: `Written to ${[...after.keys()].join(", ")}` };
     },
     reach: async (parts, here) => places().reachOf(parts, here),
     async draw(entries, id) {
@@ -114,11 +115,12 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
       };
       return it ? inCopy(folder, root, it.files, it.change, all) : all(folder);
     },
-    async undo() {
-      if (!written) return { ok: false, why: "There is nothing to take back." };
-      const why = writeAll(folder, written.map((it) => ({ ...it, before: it.after, after: it.before })));
-      if (why) return { ok: false, why: `Someone changed ${written.map((it) => it.file).join(" or ")} after Studio wrote it, so nothing was taken back.` };
-      const files = written.map((it) => pathIn(root, it.file));
+    async undo(designId, receipt) {
+      if (!written || written.designId !== designId || written.receipt !== receipt)
+        return { ok: false, why: "That change is no longer the last write. Nothing was taken back." };
+      const why = writeAll(folder, written.files.map((it) => ({ ...it, before: it.after, after: it.before })));
+      if (why) return { ok: false, why: `Someone changed ${written.files.map((it) => it.file).join(" or ")} after Studio wrote it, so nothing was taken back.` };
+      const files = written.files.map((it) => pathIn(root, it.file));
       written = undefined;
       return { ok: true, note: `Taken back in ${files.join(", ")}` };
     },

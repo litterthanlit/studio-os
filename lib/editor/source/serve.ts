@@ -28,10 +28,10 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
       return workshop.keep({ ...theirs, source, parts }, Array.isArray(lost) ? lost.filter((l): l is Lost => typeof l?.part === "string" && typeof l.property === "string") : []);
     },
     approve: ({ id, reason }) => workshop.approve(String(id), String(reason ?? "").slice(0, 2000)),
-    write: ({ id }) => workshop.write(String(id)),
+    write: ({ id }) => workshop.write(String(id), key),
     reach: async ({ parts }) => (open ? workshop.reach!(Array.isArray(parts) ? parts.filter((p): p is string => typeof p === "string") : [], open.doc.source.entry) : { of: [], parts: [], places: [], clear: [] }),
     draw: ({ places, change }) => workshop.draw!(entriesIn(places), typeof change === "string" ? change : undefined),
-    undo: () => workshop.undo!(),
+    undo: ({ receipt }) => workshop.undo!(key, String(receipt)),
   };
 
   const server = createServer((request, response) => {

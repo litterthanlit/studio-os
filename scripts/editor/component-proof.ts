@@ -14,6 +14,10 @@ import type { Browser } from "playwright";
 import { applyOps, carry, parseDoc, type EditorDoc } from "../../lib/editor/document";
 import { accept, group, layersOf, leaveOut, rename, tidied, ungroup, type Layer } from "../../lib/editor/groups";
 import { diff, patch, type Json } from "../../lib/editor/patch";
+import { fileStore } from "../../lib/editor/files";
+import { designSession } from "../../lib/editor/session";
+import { folderWorkshop } from "../../lib/editor/source/folder";
+import { pages } from "../../lib/editor/workshop";
 import { changeFor } from "../../lib/editor/source/write";
 import { openParts } from "../../lib/editor/source/open";
 import { launchBrowser, openChat } from "./browser";
@@ -57,6 +61,46 @@ async function connect(app: ReturnType<typeof project>) {
 }
 
 const heading = "src/Team.tsx#Team.h1.1", list = "src/Team.tsx#Team.ul.1";
+
+async function writes() {
+  const app = project();
+  const store = fileStore(app.folder, app.home);
+  const code = { workshop: folderWorkshop({ folder: app.folder, root: "apps/web" }), pages: pages() };
+  const projectId = "this-computer", component = { file: "src/Team.tsx", name: "Team" };
+  const send = (input: Parameters<typeof designSession>[1]) => designSession(store, input, { code });
+  async function write(text: string) {
+    const opened = await send({ action: "open", projectId, component, fresh: true });
+    assert("designId" in opened);
+    const { designId, revision } = opened;
+    const edited = await send({ action: "edit", projectId, designId, revision, note: text, ops: [{ op: "text", part: heading, text }] });
+    assert("revision" in edited);
+    const result = await send({ action: "keep", projectId, designId, revision: edited.revision, lost: [] });
+    assert("kept" in result && result.kept.ok);
+    const change = result.kept.id;
+    const approved = await send({ action: "approve", projectId, designId, change, reason: "" });
+    assert("ok" in approved && approved.ok);
+    const wrote = await send({ action: "write", projectId, designId, change });
+    assert("ok" in wrote && wrote.ok);
+    return { designId, receipt: "receipt" in wrote ? wrote.receipt : undefined };
+  }
+  const undo = (args: Awaited<ReturnType<typeof write>>) => send({ action: "undo", projectId, ...args });
+  const a = await write("ONE"), one = app.read();
+  const b = await write("TWO"), two = app.read();
+  assert.match(two, />TWO<\/h1>/);
+  await undo(a);
+  assert.equal(app.read(), two, "Stale Undo in the first design must leave the second write alone");
+  assert.ok(a.receipt && b.receipt && a.receipt !== b.receipt);
+  await undo({ ...b, designId: a.designId });
+  await undo({ ...b, receipt: a.receipt });
+  assert.equal(app.read(), two, "Undo requires both the design and this write's receipt");
+  app.write(two + "// someone else's edit");
+  await undo(b);
+  assert.equal(app.read(), two + "// someone else's edit");
+  app.write(two);
+  await undo(b);
+  assert.equal(app.read(), one);
+  console.log("PASS · Undo checks the design, write receipt and exact file contents");
+}
 
 async function round(browser: Browser) {
   const app = project();
@@ -400,15 +444,18 @@ async function grouping(browser: Browser) {
 }
 
 async function main() {
-  await rules();
-  const browser = await launchBrowser();
+  let browser: Browser | undefined;
   try {
+    await writes();
+    if (process.argv[2] === "writes") return;
+    await rules();
+    browser = await launchBrowser();
     await grouping(browser);
     console.log("PASS · groups · suggested by the agent, renamed, taken, dismissed and made by hand · the design and the code stay the same · simulated chat app");
     await round(browser);
     console.log("PASS · a real component · found, opened, edited by hand and by the agent, checked, approved and written to its file · restart and changed code · server started over stdio · simulated chat app");
   } finally {
-    await browser.close();
+    await browser?.close();
     for (const it of temporary) rmSync(it, { recursive: true, force: true });
   }
 }

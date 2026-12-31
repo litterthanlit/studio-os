@@ -7,7 +7,7 @@ import type { CodeHost } from "./local";
 import type { Entry, Reach } from "./reach";
 import type { DrawnPlace } from "./session";
 import type { Kept } from "./source/change";
-import { unpack, type Done, type PagePiece } from "./workshop";
+import { unpack, type Done, type PagePiece, type Written } from "./workshop";
 
 type First = PagePiece & { doc: EditorDoc; revision: number; note?: string };
 export type ChatCodeHost = Omit<ChatHost<EditorDoc>, "keep" | "load"> & CodeHost & {
@@ -90,8 +90,8 @@ export function chatCodeHost(
   return {
     ...review,
     ...elsewhere(step),
-    async undo() {
-      const it = await step("undo", {}) as Done;
+    async undo(receipt) {
+      const it = await step("undo", { receipt }) as Done;
       if (it.ok) host.mention(`The person took their last change back out of the code. ${it.note}.`);
       return it;
     },
@@ -103,7 +103,7 @@ export function chatCodeHost(
     next: {
       label: "Write to my files",
       async run(change) {
-        const it = await step("write", { change }) as Done;
+        const it = await step("write", { change }) as Written;
         if (it.ok) host.mention(`The person wrote their approved change to the code. ${it.note}.`);
         return it;
       },

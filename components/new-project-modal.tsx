@@ -335,11 +335,15 @@ function ProjectForm({
         color,
         upsert: (args) => upsertProject(args),
       });
-      return () => {
-        saveProject({ id: slug, name: trimmedName, brief: trimmedBrief, color, createdAt, convexProjectId });
-        window.dispatchEvent(new Event("projects-updated"));
-        onClose();
-        router.push(`/canvas?project=${encodeURIComponent(slug)}`);
+      return {
+        slug, convexProjectId,
+        open: (current) => {
+          saveProject({ id: slug, name: current?.name ?? trimmedName, brief: current ? current.brief ?? "" : trimmedBrief,
+            color: current?.color ?? color, createdAt, convexProjectId });
+          window.dispatchEvent(new Event("projects-updated"));
+          onClose();
+          router.push(`/canvas?project=${encodeURIComponent(slug)}`);
+        },
       };
     });
   }
@@ -486,6 +490,7 @@ function ProjectForm({
               stepStartedAt={setup.stepStartedAt}
               captureWaitMs={CAPTURE_WAIT_MS}
               readyProjectId={setup.readyProjectId}
+              checkingOpen={setup.checkingOpen}
               onOpenCanvas={() => setup.holdCanvas(false)}
               onChooseRoot={setup.chooseRoot}
               connectOpen={connectOpen}

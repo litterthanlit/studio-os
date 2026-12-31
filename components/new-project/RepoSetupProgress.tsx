@@ -114,6 +114,7 @@ export function RepoSetupProgress({
   stepStartedAt,
   captureWaitMs,
   readyProjectId,
+  checkingOpen,
   onOpenCanvas,
   onChooseRoot,
   connectOpen,
@@ -137,6 +138,7 @@ export function RepoSetupProgress({
   stepStartedAt: number;
   captureWaitMs: number;
   readyProjectId: string | null;
+  checkingOpen?: boolean;
   onOpenCanvas: () => void;
   onChooseRoot: (root: string) => void;
   connectOpen: boolean;
@@ -158,7 +160,7 @@ export function RepoSetupProgress({
     : "Preparing your canvas…";
   const identity = [repoLabel, rootPath].filter(Boolean).join("/");
   // One line per step change, so screen readers hear progress without the ticking seconds.
-  const announcement = phase !== "progress" ? "" : readyProjectId ? "Your canvas is ready." : active;
+  const announcement = phase !== "progress" ? "" : checkingOpen ? "Checking your project…" : readyProjectId ? "Your canvas is ready." : active;
   const limitation = readyProjectId && analysis ? importNotice(analysis, state.pages) : "";
   const signInRequired = error?.message === SIGN_IN_MESSAGE;
 
@@ -250,7 +252,9 @@ export function RepoSetupProgress({
           ) : null}
         </div>
       ) : readyProjectId ? (
-        <button type="button" className={PRIMARY_BUTTON} onClick={onOpenCanvas}>Open the canvas</button>
+        <button type="button" className={PRIMARY_BUTTON} disabled={checkingOpen} onClick={onOpenCanvas}>
+          {checkingOpen ? "Checking…" : "Open the canvas"}
+        </button>
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-x-3 text-[13px] text-shell-secondary">

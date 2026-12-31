@@ -1,14 +1,20 @@
 "use client";
 
 import * as React from "react";
-import { useMutation } from "convex/react";
+import { useConvex, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import type { Id } from "@/convex/_generated/dataModel";
+import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { isConvexErrorCode } from "@/lib/convex/convex-error";
 import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
 import type { createBlankProjectWithUniqueSlug } from "./ExistingRepoView";
+import { checkSavedProject } from "./checkSavedProject";
 
 type Upsert = Parameters<typeof createBlankProjectWithUniqueSlug>[0]["upsert"];
+type SavedBlank = {
+  slug: string;
+  convexProjectId: string;
+  open: (current?: Pick<Doc<"projects">, "name" | "brief" | "color">) => void;
+};
 type Step = "idle" | "creating" | "checking" | { label: "Check save" | "Open project"; message: string; run: () => void };
 const SAVE_WAIT_MS = 30_000;
 const ACCOUNT_CHANGED = "Your Studio account changed. Start the project again.";
@@ -21,6 +27,7 @@ function createError(error: unknown) {
 
 /** Each slug attempt must have the same owner, even if the live client reauthenticates. */
 export function useBlankProject(ownerId?: Id<"users">) {
+  const convex = useConvex();
   const storeCurrent = useMutation(api.users.storeCurrent);
   const writeProject = useMutation(api.projects.upsertBySlug);
   const active = React.useRef<AbortController | null>(null);
@@ -35,7 +42,7 @@ export function useBlankProject(ownerId?: Id<"users">) {
     setFormError(null);
   }
 
-  async function create(submit: (upsert: Upsert) => Promise<() => void>) {
+  async function create(submit: (upsert: Upsert) => Promise<SavedBlank>) {
     if (!ownerId || active.current) return;
     const request = new AbortController();
     const { signal } = request;
@@ -73,7 +80,7 @@ export function useBlankProject(ownerId?: Id<"users">) {
         setFormError(ACCOUNT_CHANGED);
         return;
       }
-      const open = await submit(args => {
+      const { slug, convexProjectId, open } = await submit(args => {
         signal.throwIfAborted();
         submitted = true;
         return writeProject({ ...args, expectedOwnerId: ownerId });
@@ -81,15 +88,25 @@ export function useBlankProject(ownerId?: Id<"users">) {
       if (signal.aborted) return;
       if (!late) return open();
       ready = true;
-      setStep({
-        label: "Open project",
-        message: "Your project is saved. Open it when you’re ready.",
-        run: () => {
-          if (active.current !== request || signal.aborted) return;
+      let checking = false;
+      async function openSaved() {
+        if (checking || active.current !== request || signal.aborted) return;
+        checking = true;
+        setStep("checking");
+        const result = await checkSavedProject(convex, slug, convexProjectId, signal);
+        if (signal.aborted) return;
+        checking = false;
+        if (result.ok) {
           active.current = null;
-          open();
-        },
-      });
+          open(result.project);
+        } else if (result.retry) {
+          setStep({ label: "Open project", message: result.message, run: openSaved });
+        } else {
+          cancel();
+          setFormError(result.message);
+        }
+      }
+      setStep({ label: "Open project", message: "Your project is saved. Open it when you’re ready.", run: openSaved });
     } catch (error) {
       if (!signal.aborted) setFormError(createError(error));
     } finally {

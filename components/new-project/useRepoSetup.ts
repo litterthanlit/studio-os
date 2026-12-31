@@ -4,6 +4,7 @@ import * as React from "react";
 import type { ConvexReactClient } from "convex/react";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { RepoPickTarget } from "@/components/new-project/RepoPicker";
+import { checkSavedProject } from "./checkSavedProject";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { splitCaptureCandidates } from "@/lib/repo/capture-paths";
 import {
@@ -144,6 +145,9 @@ export function useRepoSetup({
   const [stepStartedAt, setStepStartedAt] = React.useState(0);
   // While the connect-an-agent sheet is open the canvas waits; the designer opens it from the sheet.
   const [readyProjectId, setReadyProjectId] = React.useState<string | null>(null);
+  const [checkingOpen, setCheckingOpen] = React.useState(false);
+  const publishedId = React.useRef<Id<"projects"> | null>(null);
+  const opening = React.useRef<AbortSignal | null>(null);
   const holdRef = React.useRef(false);
   const allowDuplicateRef = React.useRef(false);
   const abortRef = React.useRef<AbortController | null>(null);
@@ -154,6 +158,9 @@ export function useRepoSetup({
     abortRef.current?.abort();
     abortRef.current = null;
     saving.current = null;
+    publishedId.current = null;
+    opening.current = null;
+    setCheckingOpen(false);
   }
 
   /** Stops the run and drops the hold; never opens the canvas, even one that is ready and held. */
@@ -163,6 +170,9 @@ export function useRepoSetup({
     holdRef.current = false;
     setReadyProjectId(null);
     saving.current = null;
+    publishedId.current = null;
+    opening.current = null;
+    setCheckingOpen(false);
   }
 
   function finish(projectId: string) {
@@ -231,6 +241,8 @@ export function useRepoSetup({
         convex: db,
         expectedOwnerId,
         onSubmitting: save.onSubmitting,
+        onPublished: id => { if (!signal.aborted) publishedId.current = id; },
+        onRecovered: () => { if (!signal.aborted) holdRef.current = true; },
         signal,
         treeTruncated: result.treeTruncated,
         warnings: result.warnings,
@@ -283,13 +295,30 @@ export function useRepoSetup({
   }
 
   function retry() {
+    if (readyProjectId) return void openReadyProject();
     if (saving.current && !saving.current.signal.aborted) return saving.current.check();
     if (target) void start(target, rootPath, { allowDuplicateRepo: allowDuplicateRef.current });
   }
 
+  async function openReadyProject() {
+    const signal = abortRef.current?.signal;
+    if (!readyProjectId || !signal || signal.aborted || opening.current === signal) return;
+    if (!convexReady) return openCanvas(readyProjectId);
+    opening.current = signal;
+    setCheckingOpen(true);
+    setError(null);
+    const result = await checkSavedProject(convex, readyProjectId, publishedId.current, signal);
+    if (signal.aborted) return;
+    if (result.ok) return openCanvas(readyProjectId);
+    opening.current = null;
+    setCheckingOpen(false);
+    if (!result.retry) setReadyProjectId(null);
+    setError({ message: result.message, action: result.retry ? "retry" : null });
+  }
+
   function holdCanvas(hold: boolean) {
     holdRef.current = hold;
-    if (!hold && readyProjectId) openCanvas(readyProjectId);
+    if (!hold && readyProjectId) void openReadyProject();
   }
 
   const phase: SetupPhase = error ? "error" : state.appRoots && !analysis ? "choose" : "progress";
@@ -302,6 +331,7 @@ export function useRepoSetup({
     phase,
     stepStartedAt,
     readyProjectId,
+    checkingOpen,
     warnings: state.warnings ?? [],
     treeTruncated: Boolean(state.treeTruncated),
     start,

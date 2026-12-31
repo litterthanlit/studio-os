@@ -543,6 +543,9 @@ export function start(hosted = false, fontFallback = false) {
     const line = e.deltaMode === 1 ? 16 : 1;
     if (!e.ctrlKey) pan(e, -e.deltaX * line, -e.deltaY * line);
   }, { passive: true });
+  // The browser hands on only a few moves a second of a swipe it might scroll with. Nothing outside the app's own
+  // scrolling boxes can scroll here, and those keep their own.
+  document.documentElement.style.touchAction = "none";
   let finger: Touch | null = null;
   addEventListener("touchstart", (e) => void (finger = e.touches.length === 1 ? e.touches[0] : null), { passive: true });
   addEventListener("touchmove", (e) => {

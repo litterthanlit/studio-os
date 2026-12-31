@@ -221,8 +221,9 @@ export async function screensJourney(page: Page, base: string, projectId: string
     const swipe = async (from: number, to: number) => {
       const before = await top();
       await touch("touchStart", [{ x: 300, y: from }]);
-      for (let i = 1; i <= 8; i++) {
-        await touch("touchMove", [{ x: 300, y: from + (to - from) * i / 8 }]);
+      // Steps of 24 px, because the browser keeps a first move of up to 15 px to itself.
+      for (let i = 1; i <= 5; i++) {
+        await touch("touchMove", [{ x: 300, y: from + (to - from) * i / 5 }]);
         await page.waitForTimeout(16);
       }
       // Held still before letting go, so it doesn't glide on.

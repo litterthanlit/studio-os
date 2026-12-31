@@ -1,0 +1,415 @@
+/**
+ * A real component, from the chat to the file. The server is started the way a
+ * desktop chat app starts it: its own process, over stdio, with no shell, no
+ * working folder and no network. The chat app is simulated.
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { Browser } from "playwright";
+import { applyOps, carry, parseDoc, type EditorDoc } from "../../lib/editor/document";
+import { accept, group, layersOf, leaveOut, rename, tidied, ungroup, type Layer } from "../../lib/editor/groups";
+import { diff, patch, type Json } from "../../lib/editor/patch";
+import { changeFor } from "../../lib/editor/source/write";
+import { openParts } from "../../lib/editor/source/open";
+import { launchBrowser, openChat } from "./browser";
+import { launch } from "./local";
+
+const root = process.cwd();
+const temporary: string[] = [];
+const temp = () => { const it = realpathSync(mkdtempSync(path.join(tmpdir(), "studio-chat-proof-"))); temporary.push(it); return it; };
+
+function project() {
+  const repo = temp(), folder = path.join(repo, "apps/web");
+  cpSync(path.join(root, "scripts/fixtures/editor/tailwind"), folder, { recursive: true });
+  mkdirSync(path.join(repo, "node_modules"));
+  for (const it of readdirSync(path.join(root, "node_modules"))) if (!it.startsWith(".")) symlinkSync(path.join(root, "node_modules", it), path.join(repo, "node_modules", it));
+  // The two ways an app follows the theme: a rule in its styles, and code that listens.
+  appendFileSync(path.join(folder, "src/app.css"), "\n@media (prefers-color-scheme: dark) { h1 { letter-spacing: 3px } }\n");
+  const index = path.join(folder, "index.html");
+  writeFileSync(index, readFileSync(index, "utf8").replace("</head>", `<script>const dark = matchMedia("(prefers-color-scheme: dark)"); dark.addEventListener("change", (e) => { document.documentElement.lang = e.matches ? "dark" : "light"; });</script></head>`));
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  const at = path.join(folder, "src/Team.tsx");
+  return { folder, home: temp(), read: () => readFileSync(at, "utf8"), write: (text: string) => writeFileSync(at, text) };
+}
+
+async function connect(app: ReturnType<typeof project>) {
+  const client = new Client({ name: "simulated-chat", version: "test" });
+  await client.connect(new StdioClientTransport({ ...launch(app.folder), cwd: "/", env: { HOME: app.home, PATH: "/usr/bin:/bin" }, stderr: "inherit" }));
+  const { tools } = await client.listTools();
+  const uri = (tools.find((t) => t.name === "open_design_editor")!._meta!.ui as { resourceUri: string }).resourceUri;
+  const page = (await client.readResource({ uri })).contents[0] as { text: string };
+  const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+  const raw = async (name: string, args: Record<string, unknown> = {}) => {
+    const it = await call(name, args);
+    return { failed: !!it.isError, it: JSON.parse((it.content as { text: string }[])[0].text) };
+  };
+  const agent = async (name: string, args?: Record<string, unknown>) => {
+    const { failed, it } = await raw(name, args);
+    assert.ok(!failed, JSON.stringify(it));
+    return it;
+  };
+  return { html: page.text, call, raw, agent, tools, close: () => client.close() };
+}
+
+const heading = "src/Team.tsx#Team.h1.1", list = "src/Team.tsx#Team.ul.1";
+
+async function round(browser: Browser) {
+  const app = project();
+  const before = app.read();
+  let studio = await connect(app);
+  const chat = await openChat(browser, { html: studio.html, call: (name, args) => studio.call(name, args) }, { width: 1440, height: 900 });
+  const { page, view, heard } = chat;
+  const inside = view.frameLocator(".object iframe");
+  const css = (selector: string, name: string) => inside.locator(selector).first().evaluate((el, name) => getComputedStyle(el).getPropertyValue(name), name);
+  const until = async (what: string, ready: () => Promise<boolean>) => {
+    for (let i = 0; i < 300; i++) { if (await ready()) return; await page.waitForTimeout(20); }
+    await chat.shot("missing");
+    assert.fail(what);
+  };
+  try {
+    // The agent finds the file. Nobody has to know its name.
+    assert.equal((await studio.raw("open_design_editor")).failed, true, "with nothing opened before, it asks which one");
+    const { components } = await studio.agent("find_component", { words: "team list" });
+    assert.deepEqual(components[0], { file: "src/Team.tsx", names: ["Team"] });
+    await chat.say("you", "Open the team list in Studio.");
+    const opened = await chat.open({ component: { file: components[0].file } }) as { content: { text: string }[]; structuredContent: { designId: string; revision: number; title: string } };
+    const { designId, title } = opened.structuredContent;
+    assert.equal(title, "Team");
+    assert.doesNotMatch(JSON.stringify([opened.content, opened.structuredContent]), /<ul|"look"|studio-os\/key/, "the model isn't handed the page, the document or the key");
+
+    const edit = view.getByRole("button", { name: "Edit", exact: true });
+    await view.frameLocator(".chat-card-stage iframe").getByText("Maya").waitFor();
+    await page.waitForTimeout(300);
+    await chat.shot("component-1-card");
+    const start = await studio.agent("read_open_design");
+    assert.match(start.code["src/Team.tsx"], /text-xl font-semibold/, "the agent can read the values it is about to change");
+    assert.ok(start.design.parts.some((p: { id: string; at: string }) => p.id === heading && /^src\/Team\.tsx:\d+$/.test(p.at)));
+
+    await edit.click();
+    await inside.getByText("Maya").waitFor();
+    await inside.getByText("Team", { exact: true }).evaluate((el) => { (el as HTMLElement & { mine: boolean }).mine = true; });
+
+    // By hand: pick the title, change its size, and watch the running component follow.
+    const title1 = (await inside.getByText("Team", { exact: true }).boundingBox())!;
+    await page.mouse.click(title1.x + 12, title1.y + title1.height / 2);
+    await view.getByLabel("Type size value", { exact: true }).fill("30");
+    await page.keyboard.press("Enter");
+    await until("the running component follows the hand", async () => await css("h1", "font-size") === "30px");
+    const text = await heard(/Selected: “Team” \(part src\/Team\.tsx#Team\.h1\.1\).*since your last edit:\n- “Team”, font-size: 30px/);
+
+    // Typing shows at once. The unit is welcome, nonsense changes nothing, and Escape goes back.
+    const size = view.getByLabel("Type size value", { exact: true });
+    for (const [text, px] of [["3", "30px"], ["36", "36px"], ["36 px", "36px"], ["36em", "30px"], ["33px", "33px"]]) {
+      await size.fill(text);
+      await until(`“${text}” shows as ${px}`, async () => await css("h1", "font-size") === px);
+    }
+    await page.keyboard.press("Escape");
+    await until("Escape puts it back", async () => await css("h1", "font-size") === "30px" && await size.inputValue() === "30");
+    await size.fill("34px");
+    await page.keyboard.press("Tab");
+    await until("leaving the field keeps it", async () => await css("h1", "font-size") === "34px" && await size.inputValue() === "34");
+
+    // The agent answers with something of its own, and with one thing the person has just set.
+    await view.getByLabel("Type size value", { exact: true }).fill("28");
+    await page.keyboard.press("Enter");
+    await heard(/font-size: 28px/);
+    const reply = await studio.agent("edit_open_design", {
+      designId, revision: Number(/revision (\d+)/.exec(text)![1]), note: "Roomier list",
+      ops: [{ op: "style", part: heading, set: { fontSize: 40 } }, { op: "style", part: list, set: { padding: 16 } }, { op: "layout", gap: 8 }],
+    });
+    assert.deepEqual([reply.keptHandEdits, reply.refused.length], [["“Team” font size"], 1]);
+    await until("the agent's edit arrives in the open view", async () => await css("ul", "padding-top") === "16px");
+    assert.equal(await css("h1", "font-size"), "28px");
+    await page.waitForTimeout(500);
+    await chat.shot("component-2-beside-the-chat");
+
+    // Light and dark change in place. The component isn't started again.
+    await view.getByRole("button", { name: "Toggle theme (T)" }).click();
+    await until("the component turns dark", async () => await css("html", "color-scheme") === "dark");
+    assert.deepEqual([await css("h1", "letter-spacing"), await inside.locator("html").getAttribute("lang")], ["3px", "dark"], "its styles and its code both hear of it");
+    assert.equal(await inside.getByText("Team", { exact: true }).evaluate((el) => (el as HTMLElement & { mine: boolean }).mine), true);
+    await view.getByRole("button", { name: "Toggle theme (T)" }).click();
+    await until("and light again", async () => await css("h1", "letter-spacing") !== "3px" && await inside.locator("html").getAttribute("lang") === "light");
+
+    // Keep builds a copy and checks it. The person's file is still as it was, and only a person can go on.
+    await view.getByRole("button", { name: "Keep", exact: true }).click();
+    await view.getByText("Built and compared with what you made.", { exact: false }).waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(600);
+    await chat.shot("component-3-review");
+    assert.equal(app.read(), before);
+    await view.getByRole("button", { name: "View code" }).click();
+    const diff = await view.locator(".code-diff").innerText();
+    assert.match(diff, /apps\/web\/src\/Team\.tsx/);
+    assert.match(diff, /^\+.*text-\[28px\]/m);
+    for (const step of ["approve", "write"]) assert.deepEqual((await studio.raw("app_keep_design", { projectId: "this-computer", designId, key: "guess", step, change: "x" })).it, { error: "Only the person can do this, in the editor." });
+    await view.getByRole("button", { name: "Approve", exact: true }).click();
+    await heard(/approved the change they kept\. It isn’t in their code yet/);
+    assert.equal(app.read(), before, "approving writes nothing");
+    await view.getByRole("button", { name: "Write to my files" }).click();
+    await heard(/wrote their approved change to the code/);
+    const after = app.read();
+    assert.match(after, /text-\[28px\]/);
+    assert.equal(after.split("\n").length, before.split("\n").length, "only the changed lines change");
+
+    // The editor is on the new code, with nothing left over.
+    await until("the component runs from the new code", async () => await css("h1", "font-size") === "28px");
+    assert.deepEqual((await studio.agent("read_open_design")).design.changed, []);
+
+    // Which code is open isn't an edit, and only the app's own files can be.
+    const at = await studio.agent("read_open_design");
+    await studio.agent("app_sync_design", { projectId: "this-computer", designId, revision: at.revision, steps: [{ path: ["source", "entry", "file"], value: "../../secret.tsx" }, { path: ["parts", heading, "file"], value: "../../secret.tsx" }] });
+    assert.deepEqual((await studio.agent("read_open_design")).design, at.design);
+    assert.match((await studio.raw("open_design_editor", { component: { file: "../../secret.tsx" } })).it.error, /isn't a component in this app/);
+
+    // The chat app restarts. Work that wasn't kept is there again, on code that has moved since.
+    const again = await studio.agent("read_open_design");
+    await studio.agent("edit_open_design", { designId, revision: again.revision, note: "Lighter title", ops: [{ op: "style", part: heading, set: { opacity: 0.6 } }] });
+    await until("the edit is drawn", async () => await css("h1", "opacity") === "0.6");
+    await studio.close();
+    app.write(`// A note from someone else\n${app.read()}`);
+    studio = await connect(app);
+    await page.evaluate(() => { const frame = document.querySelector("iframe")!; frame.srcdoc = frame.srcdoc + " "; });
+    await until("the view loads again", async () => await css("h1", "opacity").catch(() => "") === "0.6");
+    const resumed = await studio.agent("open_design_editor");
+    assert.deepEqual([resumed.designId, resumed.changed], [designId, ["“Team”, opacity: 0.6"]]);
+    const state = await chat.state();
+    assert.deepEqual([state.refused, chat.errors, chat.requests], [[], [], []]);
+  } finally { await chat.context.close(); await studio.close(); }
+}
+
+const at = (rest: string) => `src/Checkout.jsx#Checkout.${rest}`;
+const lines = (layers: Layer[]): unknown[] => layers.map((it) => {
+  const name = it.kind === "part" ? it.id.split("#")[1] : `${it.kind} ${it.name}`;
+  return it.layers.length ? [name, ...lines(it.layers)] : name;
+});
+
+/** Groups tidy a list. Whatever anyone does to them, the design and the code are as they were. */
+async function rules() {
+  const folder = path.join(root, "scripts/fixtures/editor/plain");
+  const { doc } = await openParts({ folder, file: "src/Checkout.jsx", root: "" });
+  const files = Object.fromEntries(Object.keys(doc.source.files).map((f) => [f, readFileSync(path.join(folder, f))]));
+  const styled = applyOps(doc, { op: "style", part: at("h2.1"), set: { fontSize: 28 } }).doc;
+  const op = (name: string, ...parts: string[]) => ({ op: "group", name, parts });
+
+  const asked = applyOps(styled, [
+    op("Total and pay", at("button.1"), at("p.1")),
+    op("Item", at("span.1"), at("span.2")),
+    op("Mixed", at("h2.1"), at("span.1")),
+    op("Alone", at("h2.1"), at("h2.1")),
+    op("Unknown", at("h2.1"), at("h9.1")),
+  ]);
+  assert.deepEqual(asked.refused.map((r) => r.why), ["Only layers in the same place can be grouped.", "A group needs two or more layers.", `There is no part “${at("h9.1")}” in this component.`]);
+  assert.equal(asked.doc.groups, undefined, "an agent only suggests");
+  assert.deepEqual(lines(layersOf(asked.doc)), lines(layersOf(doc)), "a suggestion moves nothing in the list");
+  const [pay, item] = Object.keys(asked.doc.suggested!);
+  assert.deepEqual(asked.doc.suggested![pay].parts, [at("p.1"), at("button.1")], "layers keep the order of the code");
+
+  const taken = accept(rename(asked.doc, pay, "Payment"), [pay]);
+  assert.deepEqual([Object.keys(taken.groups!), Object.keys(taken.suggested!)], [[pay], [item]]);
+  assert.deepEqual(lines(layersOf(taken)), [["Checkout.section.1", "Checkout.h2.1", ["Checkout.div.1", "Checkout.span.1", "Checkout.span.2"], ["group Payment", "Checkout.p.1", "Checkout.button.1"], "Checkout.p.2"]]);
+  assert.deepEqual(changeFor(taken, files), changeFor(styled, files), "the change to the code is the same with and without groups");
+  assert.deepEqual(parseDoc(JSON.parse(JSON.stringify(taken))), taken, "groups are saved with the design");
+  assert.match(applyOps(taken, op("Again", at("h2.1"), at("p.1"))).refused[0].why, /already has some of these in their group “Payment”/);
+  assert.equal(ungroup(taken, [pay]).groups, undefined);
+
+  // By hand a layer can move to another group, and a group with one layer left goes away.
+  const three = group(doc, [at("h2.1"), at("p.1"), at("button.1")], "Three", "a");
+  assert.deepEqual(group(three, [at("button.1"), at("p.2")], "Two", "b").groups, { a: { name: "Three", parts: [at("h2.1"), at("p.1")] }, b: { name: "Two", parts: [at("button.1"), at("p.2")] } });
+  assert.equal(leaveOut(leaveOut(three, "a", at("p.1")), "a", at("h2.1")).groups, undefined);
+
+  // The person takes one suggestion while the agent replaces the other. Both stand, and no layer is in two groups.
+  const from = asked.doc as unknown as Json;
+  const byHand = diff(from, accept(asked.doc, [pay]) as unknown as Json);
+  const byAgent = applyOps(asked.doc, [op("Row", at("span.1"), at("span.2")), op("Heading and total", at("h2.1"), at("p.1"))]).doc;
+  const both = tidied(patch(byAgent as unknown as Json, byHand) as unknown as EditorDoc);
+  assert.deepEqual([Object.values(both.groups!).map((g) => g.name), Object.values(both.suggested!).map((g) => g.name)], [["Total and pay"], ["Row"]]);
+  // Taking, dismissing or ungrouping the last one must not take one that arrived meanwhile.
+  const item1 = [at("span.1"), at("span.2")], pay1 = [at("p.1"), at("button.1")];
+  const names = (groups: EditorDoc["groups"]) => Object.values(groups ?? {}).map((g) => g.name);
+  const one = applyOps(doc, op("Item", ...item1)).doc, [last] = Object.keys(one.suggested!);
+  const meanwhile = (act: (d: EditorDoc) => EditorDoc, from: EditorDoc, theirs: EditorDoc) =>
+    tidied(patch(theirs as unknown as Json, diff(from as unknown as Json, act(from) as unknown as Json)) as unknown as EditorDoc);
+  const more = applyOps(one, op("Pay", ...pay1)).doc;
+  assert.deepEqual(names(meanwhile((d) => ungroup(d, [last]), one, more).suggested), ["Pay"]);
+  const accepted = meanwhile((d) => accept(d, [last]), one, more);
+  assert.deepEqual([names(accepted.groups), names(accepted.suggested)], [["Item"], ["Pay"]]);
+  const held = group(doc, item1, "Mine", "g1");
+  assert.deepEqual(names(meanwhile((d) => ungroup(d, ["g1"]), held, group(held, pay1, "Theirs", "g2")).groups), ["Theirs"]);
+
+  // A large component can have as many groups as it has layers for.
+  const wide = { ...doc, parts: Object.fromEntries(Array.from({ length: 140 }, (_, i) => [`src/Wide.tsx#Wide.p.${i + 1}`, { ...doc.parts[at("p.1")], parent: null }])) };
+  const ids = Object.keys(wide.parts);
+  const pairs = Array.from({ length: 70 }, (_, i) => op(`Pair ${i}`, ids[2 * i], ids[2 * i + 1]));
+  const first = applyOps(wide, pairs);
+  assert.deepEqual([first.applied.length, first.refused.length], [60, 10]);
+  const some = accept(first.doc, Object.keys(first.doc.suggested!));
+  // The editor sends one change in one request of up to 400 steps.
+  assert.ok(diff(first.doc as unknown as Json, some as unknown as Json).length <= 400);
+  const rest = applyOps(some, pairs.slice(60)).doc;
+  assert.equal(Object.keys(accept(rest, Object.keys(rest.suggested!)).groups!).length, 70);
+
+  // The code changes. A group keeps the layers that are still there, and the person hears of one that can't stand.
+  const parts = { ...doc.parts };
+  delete parts[at("p.1")];
+  const moved = carry({ ...doc, parts }, accept(asked.doc, [pay, item]));
+  assert.deepEqual([Object.values(moved.doc.groups!).map((g) => g.name), moved.left], [["Item"], ["the group “Total and pay”"]]);
+  // Work saved when a plain container was still called “Group” finds its place.
+  const older = { ...styled, parts: { ...styled.parts, [at("div.1")]: { ...styled.parts[at("div.1")], name: "Group" } } };
+  assert.deepEqual(carry(doc, applyOps(older, { op: "style", part: at("div.1"), set: { gap: 9 } }).doc).left, []);
+
+  // Junk from storage or another process is dropped, and what is usable stays.
+  const junk = { good: { name: "Good", parts: [at("p.1"), at("button.1"), 4, "nope"] }, twice: { name: "Twice", parts: [at("p.1"), at("p.2")] }, empty: null, "bad id": { name: "x", parts: [at("h2.1"), at("p.2")] } };
+  assert.deepEqual(parseDoc({ ...doc, groups: junk, suggested: "no" })!.groups, { good: { name: "Good", parts: [at("p.1"), at("button.1")] } });
+}
+
+/** “Group this”, from the button to the list, beside a simulated chat. */
+async function grouping(browser: Browser) {
+  const app = project(), before = app.read();
+  const studio = await connect(app);
+  const chat = await openChat(browser, { html: studio.html, call: (name, args) => studio.call(name, args) }, { width: 1440, height: 900, panel: true });
+  const { page, view } = chat;
+  const inside = view.frameLocator(".object iframe");
+  const layer = (name: string | RegExp) => view.getByRole("treeitem", { name, exact: typeof name === "string" });
+  const button = (name: string) => view.getByRole("button", { name, exact: true });
+  const until = async (what: string, ready: () => Promise<boolean>) => {
+    for (let i = 0; i < 300; i++) { if (await ready()) return; await page.waitForTimeout(20); }
+    await chat.shot("missing");
+    assert.fail(what);
+  };
+  const design = async () => (await studio.agent("read_open_design")).design;
+  try {
+    const opened = await chat.open({ component: { file: "src/Team.tsx" } }) as { structuredContent: { designId: string } };
+    const { designId } = opened.structuredContent;
+    await inside.getByText("Maya").waitFor();
+
+    await button("Layers (L)").click();
+    // A layer in the list is the same thing as the part on the page.
+    await layer("“Team”").click();
+    // There is no room for both panels beside a chat, so the controls take the list's place until it is asked for.
+    await button("Open the panel ([)").click();
+    await view.getByLabel("Type size value", { exact: true }).waitFor();
+    assert.equal(await layer("“Team”").count(), 0);
+    await button("Layers (L)").click();
+    await layer(/Export/).click();
+    await until("the use of Button is selected", async () => await layer(/Export/).getAttribute("aria-selected") === "true");
+    await layer("Team").click();
+
+    // The button writes to the chat. The agent answers with suggestions, and nothing moves yet.
+    await button("Group this").click();
+    await until("the agent is asked", async () => /Suggest groups for the layers of “Team”.*edit_open_design/.test((await chat.state()).messages.join()));
+    const read = await studio.agent("read_open_design");
+    const card = "src/Team.tsx#Team.main.1";
+    const reply = await studio.agent("edit_open_design", {
+      designId, revision: read.revision, note: "Two groups to look at",
+      ops: [
+        { op: "group", name: "People", parts: [heading, list] },
+        { op: "group", name: "Person", parts: ["src/Team.tsx#Team.span.1", "src/Team.tsx#Team.span.2"] },
+      ],
+    });
+    assert.deepEqual([reply.refused, reply.design.suggestedGroups.length, reply.design.groups], [undefined, 2, []]);
+    await view.getByRole("heading", { name: "2 suggested groups" }).waitFor();
+    await until("they are outlined on the page, one for each person", async () => await view.locator(".idea-mark").count() === 4);
+    // The outline is around the layers it names.
+    const mark = (await view.locator(".idea-mark").filter({ hasText: "People" }).boundingBox())!;
+    const text = (await inside.getByText("Team", { exact: true }).boundingBox())!;
+    assert.ok(mark.x <= text.x && mark.y <= text.y && mark.y + mark.height > text.y + text.height, JSON.stringify([mark, text]));
+    assert.equal(await layer("People, group").count(), 0);
+    await page.waitForTimeout(400);
+    await chat.shot("groups-1-suggested");
+
+    // Change one, take it, and dismiss the other.
+    await view.getByLabel("Name of People", { exact: true }).fill("Team list");
+    await button("Accept People").click();
+    await layer("Team list, group").waitFor();
+    await button("Dismiss Person").click();
+    await until("the agent can read what was decided", async () => {
+      const it = await design();
+      return JSON.stringify([it.groups, it.suggestedGroups]) === JSON.stringify([[{ name: "Team list", parts: [heading, list] }], []]);
+    });
+
+    // An agent that hasn't seen the dismissal can't bring the same idea back.
+    const late = await studio.agent("edit_open_design", {
+      designId, revision: reply.revision, note: "The same idea again",
+      ops: [{ op: "group", name: "Each person", parts: ["src/Team.tsx#Team.span.2", "src/Team.tsx#Team.span.1"] }],
+    });
+    assert.deepEqual([late.keptHandEdits, late.design.suggestedGroups], [["a suggested group they dismissed"], []]);
+
+    // By hand, with the pointer and with keys.
+    const row = "src/Team.tsx#Team.li.1";
+    await layer("Export").or(layer(/Export/)).click();
+    await layer(/Invite/).click({ modifiers: ["ControlOrMeta"] });
+    await page.keyboard.press("ControlOrMeta+g");
+    await view.getByLabel("Group name", { exact: true }).fill("Actions");
+    await page.keyboard.press("Enter");
+    await layer("Actions, group").waitFor();
+    await page.waitForTimeout(400);
+    await chat.shot("groups-2-list");
+    await button("Undo (⌘Z)").click();
+    await button("Undo (⌘Z)").click();
+    await until("undo takes the group away", async () => await layer(/group$/).count() === 1);
+    // Keeping the first name is not a change of its own, so one undo is enough.
+    await layer(/Export/).click();
+    await layer(/Invite/).click({ modifiers: ["ControlOrMeta"] });
+    await page.keyboard.press("ControlOrMeta+g");
+    await view.getByLabel("Group name", { exact: true }).press("Enter");
+    await layer("New group, group").waitFor();
+    await button("Undo (⌘Z)").click();
+    await until("one undo takes it away", async () => await layer(/group$/).count() === 1);
+    await layer("Team list, group").focus();
+    await page.keyboard.press("ArrowLeft");
+    await until("a group folds", async () => await layer(/List item/).count() === 0);
+    await page.keyboard.press("ArrowRight");
+    await layer(/List item/).waitFor();
+
+    // Neither the design nor the code knows about any of it.
+    const after = await design();
+    assert.deepEqual(after.changed, []);
+    assert.ok(after.parts.every((p: { id: string; edited?: unknown }) => !p.edited) && after.parts.some((p: { id: string; inside: string }) => p.id === row && p.inside === list) && after.parts.some((p: { id: string; inside: string }) => p.id === heading && p.inside === card));
+    assert.equal(app.read(), before);
+
+    // Another view of the design has the groups too.
+    await page.evaluate(() => { const frame = document.querySelector("iframe")!; frame.srcdoc = frame.srcdoc + " "; });
+    await button("Layers (L)").click();
+    await layer("Team list, group").waitFor();
+    const state = await chat.state();
+    assert.deepEqual([state.refused, chat.errors, chat.requests], [[], [], []]);
+  } finally { await chat.context.close(); await studio.close(); }
+
+  const phone = await connect(app);
+  const small = await openChat(browser, { html: phone.html, call: (name, args) => phone.call(name, args) }, { width: 390, height: 844, panel: true, theme: "dark" });
+  try {
+    await small.open({});
+    await small.view.frameLocator(".object iframe").getByText("Maya").waitFor();
+    await small.view.getByRole("button", { name: "Layers", exact: true }).click();
+    const title = small.view.getByRole("heading", { name: "Layers", exact: true });
+    const [ink, row] = [await title.evaluate((e) => getComputedStyle(e).color), await small.view.getByRole("treeitem", { name: "Team list, group" }).evaluate((e) => getComputedStyle(e).color)];
+    assert.equal(ink, row, "the title reads as well as the list in dark mode");
+    const it = (await small.view.getByRole("treeitem", { name: "Team list, group" }).boundingBox())!;
+    assert.ok(it.height >= 44 && it.x >= 0 && it.x + it.width <= 390, JSON.stringify(it));
+    await small.page.waitForTimeout(400);
+    await small.shot("groups-3-phone");
+    await small.view.getByRole("treeitem", { name: /Invite/ }).click();
+    await small.view.getByRole("complementary", { name: "Layers" }).waitFor({ state: "detached" });
+    await small.view.getByRole("button", { name: "Collapse inspector ([)" }).waitFor();
+  } finally { await small.context.close(); await phone.close(); }
+}
+
+async function main() {
+  await rules();
+  const browser = await launchBrowser();
+  try {
+    await grouping(browser);
+    console.log("PASS · groups · suggested by the agent, renamed, taken, dismissed and made by hand · the design and the code stay the same · simulated chat app");
+    await round(browser);
+    console.log("PASS · a real component · found, opened, edited by hand and by the agent, checked, approved and written to its file · restart and changed code · server started over stdio · simulated chat app");
+  } finally {
+    await browser.close();
+    for (const it of temporary) rmSync(it, { recursive: true, force: true });
+  }
+}
+main().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "dependencies": {
+    "@fontsource-variable/archivo-narrow": "6.0.1",
+    "@fontsource-variable/geist": "6.0.1",
+    "@fontsource-variable/geist-mono": "6.0.1",
+    "@fontsource-variable/inter": "6.0.1",
+    "@fontsource/michroma": "6.0.1",
+    "vite": "8.4.5"
+  }
+}

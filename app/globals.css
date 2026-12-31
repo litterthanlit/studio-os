@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "../components/matter/matter.css";
 
 /* Tailwind auto-detects sources across the whole repo. Keep it out of non-UI folders:
    test/proof scripts hold literal class-like strings (e.g. `border-[var(--...)]`)

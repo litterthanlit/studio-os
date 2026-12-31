@@ -1,0 +1,135 @@
+/** Where a shared component is used, and how one use is changed without the others. From code alone. */
+import assert from "node:assert/strict";
+import { newDoc, NO_LOOK, type EditorDoc, type Look } from "../../lib/editor/document";
+import { applyEdits } from "../../lib/cloud/edits";
+import { takesLook } from "../../lib/editor/source/accept";
+import { placesIn, readable, type Sources } from "../../lib/editor/source/places";
+import { readFile } from "../../lib/editor/source/read";
+import { changeFor, hashOf } from "../../lib/editor/source/write";
+
+const TAILWIND: Look = { tailwind: true, v4: true, step: 4, radii: { lg: 8 }, classes: { "rounded-lg": { base: ["border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius", "border-bottom-right-radius"] } } };
+function docOf(files: Sources, open: string[], edits: EditorDoc["variants"][0]["edits"], look = TAILWIND) {
+  const parts = Object.fromEntries(open.filter((f) => !f.endsWith(".css")).flatMap((f) => readFile(files[f], f).parts).map((p) => [p.id, { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent }]));
+  const doc = newDoc({ repo: null, commit: null, root: "", entry: { file: open[0], name: "default" }, files: Object.fromEntries(open.map((f) => [f, hashOf(files[f])])), look }, parts);
+  return { ...doc, variants: [{ ...doc.variants[0], edits }] };
+}
+function kept(files: Sources, open: string[], edits: EditorDoc["variants"][0]["edits"], look = TAILWIND) {
+  const change = changeFor(docOf(files, open, edits, look), files, [], placesIn(files));
+  assert.ok(change.ok, change.ok ? "" : change.why);
+  const paths = [...new Set(change.edits.map((e) => e.path))];
+  const after = paths.length ? applyEdits(Object.fromEntries(paths.map((p) => [p, Buffer.from(files[p])])), { rootPath: "", paths }, change.edits) : {};
+  return { change, after: Object.fromEntries(Object.entries(after).map(([p, b]) => [p, Buffer.from(b).toString("utf8")])) };
+}
+
+/* Every way an app names a component */
+
+const page = (body: string, imports = `import Button from "@/ui/Button";`) => `${imports}\nexport default function Page() { return <main>${body}</main>; }\n`;
+const app: Sources = {
+  "tsconfig.json": `{ // the app's names\n "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./src/*"] }, } }`,
+  "src/ui/Button.tsx": `export default function Button({ children }: { children: string }) { return <button className="rounded-lg">{children}</button>; }`,
+  "src/ui/index.ts": `export { default as Action } from "./Button";\nexport * from "./Badge";`,
+  "src/ui/Badge.tsx": `export const Badge = () => <span>New</span>;`,
+  "src/ui/Form.tsx": `"use client";\nimport { Action } from ".";\nexport function Form() { return <form><Action>Send</Action></form>; }`,
+  "src/ui/Row.tsx": `import Button from "./Button";\nexport function Row({ order }: { order: { id: string } }) { return <li><Button>{order.id}</Button></li>; }`,
+  "src/app/page.tsx": page(`<h1>Hello</h1>`, ""),
+  "src/app/(shop)/checkout/page.tsx": page(`<Button>Pay</Button>`),
+  "src/app/(shop)/basket/page.tsx": page(`<Lazy />`, `import dynamic from "next/dynamic";\nconst Lazy = dynamic(() => import("@/ui/Form").then((m) => m.Form));`),
+  "src/app/account/page.tsx": `import { Form } from "@/ui/Form";\nexport default async function Account() { await fetch("/me"); return <Form />; }`,
+  "src/app/orders/[id]/page.tsx": `import Button from "@/ui/Button";\nexport default function Order({ params }: { params: { id: string } }) { return <Button>{params.id}</Button>; }`,
+  "src/app/list/page.tsx": `import { cookies } from "next/headers";\nimport { Row } from "@/ui/Row";\nexport default function List() { cookies(); return <Row order={{ id: "1" }} />; }`,
+  "src/app/about/layout.tsx": `import Button from "@/ui/Button";\nexport default function Layout({ children }) { return <div><Button>Back</Button>{children}</div>; }`,
+  "src/app/about/page.tsx": page(`<p>Us</p>`, ""),
+  "src/app/help/page.tsx": page(`<Kit.Action>Help</Kit.Action>`, `import * as Kit from "@/ui";`),
+};
+assert.deepEqual(["a.tsx", "a.test.tsx", "a.stories.jsx", "a.d.ts", "a.css", "tsconfig.json"].filter(readable), ["a.tsx", "tsconfig.json"]);
+const at = { file: "src/app/(shop)/checkout/page.tsx", name: "default" };
+const reach = placesIn(app).reachOf(["src/ui/Button.tsx#Button.button.1"], at);
+const byRoute = new Map(reach.places.map((p) => [p.route ?? p.title, p]));
+assert.deepEqual(reach.of, ["Button"]);
+assert.ok(!byRoute.has("/checkout"), "The screen that is open isn't somewhere else");
+assert.deepEqual([...byRoute.keys()].sort(), ["/account", "/basket", "/help", "/list", "/orders/[id]", "Layout in src/app/about"].sort());
+assert.equal(byRoute.get("/basket")!.draw?.file, "src/app/(shop)/basket/page.tsx", "Found through a lazy import and an index file");
+assert.equal(byRoute.get("/help")!.draw?.file, "src/app/help/page.tsx", "Found through a namespace");
+assert.deepEqual(byRoute.get("/account")!.draw, { file: "src/ui/Form.tsx", name: "Form", title: "Form", because: "It loads its data on a server, which Studio doesn’t run here." });
+assert.match(byRoute.get("/orders/[id]")!.why!, /real address, such as \/orders\/\[id\]/);
+assert.match(byRoute.get("/list")!.why!, /server/);
+assert.match(byRoute.get("Layout in src/app/about")!.why!, /wraps other screens/);
+assert.deepEqual(reach.clear.map((c) => c.route), ["/", "/about"]);
+assert.equal(byRoute.get("/basket")!.uses[0].name, "Action “Send”");
+
+// A screen's own element is only in that screen, and every other screen is named as clear of it.
+const own = placesIn(app).reachOf(["src/app/(shop)/checkout/page.tsx#Page.main.1"], at);
+assert.deepEqual(own.places, []);
+assert.equal(own.clear.length, 7);
+
+// An app without screens as files: the nearest thing that draws by itself, in each place.
+const vite: Sources = {
+  "src/Button.jsx": app["src/ui/Button.tsx"].replace(": { children: string }", ""),
+  "src/Card.jsx": `import Button from "./Button";\nexport default function Card({ item }) { return <div>{item.name}<Button>Buy</Button></div>; }`,
+  "src/Shop.jsx": `import Card from "./Card";\nexport default function Shop() { return <Card item={{ name: "Tea" }} />; }`,
+  "src/Login.jsx": `import Button from "./Button";\nexport const Login = () => <Button>Log in</Button>;`,
+  "src/Plain.jsx": `import Button from "./Button";\nconst Fancy = wrap(Button);\nexport default function Plain() { return <Fancy />; }`,
+  "src/App.jsx": `import Shop from "./Shop";\nimport { Login } from "./Login";\nexport default function App() { return location.hash ? <Login /> : <Shop />; }`,
+  "src/main.jsx": `import App from "./App";\nrender(<App />);`,
+};
+assert.deepEqual(placesIn(vite).reachOf(["src/Button.jsx#Button.button.1"]).places.map((p) => p.draw?.file), ["src/Login.jsx", "src/Plain.jsx", "src/Shop.jsx"]);
+// Code that can't be read is left out, and the rest is still found.
+assert.equal(placesIn({ ...vite, "src/Broken.jsx": `import Button from "./Button";\nexport default function (` }).reachOf(["src/Button.jsx#Button.button.1"]).places.length, 3);
+
+/* Only here */
+
+const button = (code: string) => ({ "app/checkout/page.jsx": `import Button from "../../Button";\nexport default function Checkout() { return <main><Button>Pay</Button></main>; }\n`, "app/signup/page.jsx": `import Button from "../../Button";\nexport default function Signup() { return <main><Button>Join</Button></main>; }\n`, "Button.jsx": code });
+const use = "app/checkout/page.jsx#Checkout.Button.1", root = "Button.jsx#Button.button.1";
+const files = button(`export default function Button({ children, confirmation }) {\n  return <button className="rounded-lg">{children}</button>;\n}\n`);
+const opened = ["app/checkout/page.jsx", "Button.jsx"];
+const here = kept(files, opened, { [use]: { style: { borderRadius: 16 } } });
+assert.deepEqual(here.change.unresolved, []);
+assert.equal(here.after["Button.jsx"], files["Button.jsx"].replace("confirmation }", "confirmation, style }").replace(`"rounded-lg"`, `"rounded-lg" style={style}`));
+assert.equal(here.after["app/checkout/page.jsx"], files["app/checkout/page.jsx"].replace("<Button>", "<Button style={{ borderRadius: 16 }}>"));
+assert.deepEqual(Object.keys(here.after).sort(), ["Button.jsx", "app/checkout/page.jsx"]);
+// Both at once, where the shared one is a style too.
+const both = kept(files, opened, { [use]: { style: { borderRadius: 16 } }, [root]: { style: { borderRadius: 4 } } }, NO_LOOK);
+assert.match(both.after["Button.jsx"], /className="rounded-lg" style=\{\{ borderRadius: 4, \.\.\.style \}\}>/);
+// Hover can't be said in a style, so it is refused in words.
+const hover = kept(files, opened, { [use]: { style: { states: { hover: { background: "#FF0000" } } } } });
+assert.equal(hover.change.edits.length, 0);
+assert.match(hover.change.unresolved[0].why, /one place yet/);
+
+const door = (code: string, file = "Button.jsx", name = "Button") => {
+  const it = takesLook(code, file, name);
+  if (!it.door) return it.why ?? (it.style ? "takes it" : "");
+  const { root: r, puts, as } = it.door;
+  const all = [...puts, r.inline.how === "object" ? { start: r.inline.at, end: r.inline.at, text: `, ...${as}` } : { start: r.at, end: r.at, text: ` style={${as}}` }].sort((a, b) => b.start - a.start || b.end - a.end);
+  return all.reduce((text, p) => text.slice(0, p.start) + p.text + text.slice(p.end), code);
+};
+for (const [code, expected, file] of [
+  [`function Button() { return <b>x</b>; }`, `function Button({ style }) { return <b style={style}>x</b>; }`],
+  [`const Button = (props) => <b>{props.children}</b>;`, `const Button = (props) => <b style={props.style}>{props.children}</b>;`],
+  [`const Button = memo(function Button({ a, ...rest }) { return <b title={rest.t} style={{ color: "red" }}>{a}</b>; });`, `const Button = memo(function Button({ a, style, ...rest }) { return <b title={rest.t} style={{ color: "red", ...style }}>{a}</b>; });`],
+  [`const style = 1;\nfunction Button({ a }) { return <b>{style}</b>; }`, `const style = 1;\nfunction Button({ a, style: styleHere }) { return <b style={styleHere}>{style}</b>; }`],
+  [`function Button({ a }: Props) { return <b>{a}</b>; }`, `function Button({ a, style }: Props & { style?: import("react").CSSProperties }) { return <b style={style}>{a}</b>; }`, "Button.tsx"],
+  [`function Button({ a }: A | B) { return <b>{a}</b>; }`, `function Button({ a, style }: (A | B) & { style?: import("react").CSSProperties }) { return <b style={style}>{a}</b>; }`, "Button.tsx"],
+  [`function Button({ a, ...rest }) { return <b {...rest}>{a}</b>; }`, "takes it"],
+  [`function Button(props) { return <b style={{ ...props.style }} />; }`, "takes it"],
+  [`function Button({ a }) { return a ? <b /> : <i />; }`, "It draws different things at different times."],
+  [`function Button({ a }) { return <><b /><i /></>; }`, "It draws several things side by side."],
+  [`function Button({ a }) { return <Card />; }`, "It is built on another component."],
+  [`function Button({ a }) { return <b style={look(a)} />; }`, "Its own style is worked out while the app runs."],
+  [`function Button({ style }) { return <Card><b style={style} /></Card>; }`, "It is built on another component."],
+  [`const Button: FC<Props> = ({ a }) => <b>{a}</b>;`, "Its types are written somewhere Studio doesn’t change.", "Button.tsx"],
+] as [string, string, string?][]) assert.equal(door(code, file), expected);
+assert.equal(takesLook(`function Button({ className }) { return <b className={cn("a", className)} />; }`, "Button.jsx", "Button").className, true);
+// One that takes classes keeps doing it that way.
+const classy = kept(button(`export default function Button({ children, className }) {\n  return <button className={cn("rounded-lg", className)}>{children}</button>;\n}\n`), opened, { [use]: { style: { borderRadius: 8 } } });
+assert.deepEqual(Object.keys(classy.after), ["app/checkout/page.jsx"]);
+assert.match(classy.after["app/checkout/page.jsx"], /<Button className="rounded-lg">/);
+
+/* A rule two files share */
+
+const sheets = { "a.module.css": ".box { padding: 4px; }\n", "A.jsx": `import s from "./a.module.css";\nexport default function A() { return <div className={s.box}>A</div>; }\n`, "B.jsx": `import s from "./a.module.css";\nexport default function B() { return <div className={s.box}>B</div>; }\n` };
+const padded = { "A.jsx#A.div.1": { style: { padding: { top: 8, right: 8, bottom: 8, left: 8 } } } };
+assert.deepEqual(Object.keys(kept(sheets, ["A.jsx", "a.module.css"], padded, NO_LOOK).after), ["A.jsx"], "The other file keeps its look");
+const alone = { "a.module.css": sheets["a.module.css"], "A.jsx": sheets["A.jsx"] };
+assert.deepEqual(Object.keys(kept(alone, ["A.jsx", "a.module.css"], padded, NO_LOOK).after), ["a.module.css"]);
+
+console.log("Places, only here and shared rules passed");

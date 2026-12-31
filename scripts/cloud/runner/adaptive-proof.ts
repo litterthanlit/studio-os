@@ -56,7 +56,7 @@ async function transport(input: RenderInput, ids: string[], deny: boolean, overs
   };
   let build: AdaptiveBuild | undefined;
   const create = async () => ({
-    persistent: false, currentSession: () => session, stop: async () => { stopped = true; },
+    persistent: false, currentSession: () => session, stop: async () => { stopped = true; return { status: "stopped" }; },
   }) as unknown as Sandbox;
   if (input.option) {
     await runIsolated(input, create);

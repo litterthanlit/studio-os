@@ -49,7 +49,8 @@ function cellsIn(source: string, file: string) {
   }
 }
 
-type Ready = { file: string; path: string; before: string; after: string };
+/** One file, what it says now and what it should say. */
+export type Ready = { file: string; path: string; before: string; after: string };
 
 /** What the page runs of a file, for a host that hands files out while they can still change. */
 export type Pages = Map<string, string>;
@@ -84,6 +85,12 @@ export function keep(at: string, version: Version, pages: Pages = new Map()): Ke
     if (error instanceof Refused) return { ok: false, why: error.message };
     throw error;
   }
+  const failed = writeAll(folder, files, pages);
+  return failed ? { ok: false, why: failed } : { ok: true, lines };
+}
+
+/** Writes every file or none, and says why when it is none. */
+export function writeAll(folder: string, files: Ready[], pages: Pages = new Map()): string | undefined {
   const done: Ready[] = [];
   try {
     for (const it of files) {
@@ -108,11 +115,10 @@ export function keep(at: string, version: Version, pages: Pages = new Map()): Ke
         conflicts.push(it.file);
       }
     }
-    if (conflicts.length) return { ok: false, why: `Keep was interrupted. Studio couldn't restore ${conflicts.join(", ")}. Check those files before retrying.` };
-    if (error instanceof Refused) return { ok: false, why: error.message };
-    return { ok: false, why: `Studio couldn’t write the files (${(error as Error).message}). Your code is as it was.` };
+    if (conflicts.length) return `Keep was interrupted. Studio couldn't restore ${conflicts.join(", ")}. Check those files before retrying.`;
+    if (error instanceof Refused) return error.message;
+    return `Studio couldn’t write the files (${(error as Error).message}). Your code is as it was.`;
   }
-  return { ok: true, lines };
 }
 
 /** A real file inside the app, under its own name. A link could lead anywhere. */

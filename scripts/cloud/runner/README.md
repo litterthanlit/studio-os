@@ -45,6 +45,12 @@ Play can also inspect approved source files in a Vite app without a drawing adap
 
 The app needs a single HTML entry and a self-contained client build. The preview includes bundled scripts, styles and inline assets. String GET requests for local JSON and binary files under `public/data/` read pinned bytes (up to 100 files and 2 MB combined). Remote services and external assets are unavailable. Keep server secrets and private files out of the public directory. The ephemeral app bundle goes only to the owner's isolated browser frame. Reopening uses the saved control definitions and builds a new bundle from the same revision. Verification still renders the source edits separately.
 
+## Component editor on real Vercel
+
+`npm run test:editor:vercel` opens, edits, keeps and reopens components from two Next.js and two Vite apps in real sandboxes. Run it only in the build command of an authorized Vercel Preview: `STUDIO_TEST_AUTHORIZED=staging-only STUDIO_PROOF_OUTPUT=public/share/editor-proof npm run test:editor:vercel && npm run build`. It starts at most 12 sandboxes, which can incur charges. Convex runs in memory and GitHub is a pinned checkout, so it changes no project, database or repository. Real sign-in and GitHub access stay untested.
+
+The build saves every returned page as `/share/editor-proof/<app>.json.gz` on that protected Preview. Download the four files into a folder, then run `npm run test:editor:vercel:replay -- FOLDER` to repeat the journey in the real editor with those pages. A browser edit that produces different source from the Vercel run fails. Add `-- --rehearse` to the first command to try both steps without Vercel.
+
 ## Offline proof
 
 From the repository root, install locked dependencies and run `node_modules/.bin/tsx scripts/cloud/runner/proof.ts`. Set `CHROMIUM_PATH` for a custom browser. Otherwise the proof uses system Chromium or Playwright’s installed Chromium. The proof uses the checked-in React/Vite and Next.js examples with installed dependencies. It reconstructs a small allowed set of fixture variants from trusted inputs. Only the SDK boundary is simulated in the sandbox tests. Source patches and host requests in the demo are deterministic test data.

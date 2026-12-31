@@ -1,0 +1,126 @@
+// A workshop over one app's folder on this computer. Keep builds in a copy. The person's files change only after an
+// approval, and then only by exactly the change that was approved.
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { join, relative } from "node:path";
+import { ownFile } from "@/packages/instrument/src/app";
+import { writeAll } from "@/packages/instrument/src/keep";
+import type { EditorDoc } from "../document";
+import type { Built, Found, Wanted, Workshop } from "../workshop";
+import type { Drawing } from "../reach";
+import { componentsIn, openComponent } from "./open";
+import { placesIn, readable, type Sources } from "./places";
+import { changedFiles, inCopy, openChanged } from "./rebuild";
+import { changeFor, pathIn, type Change, type Files } from "./write";
+
+export type AppFolder = {
+  folder: string;
+  /** Where the app's folder is in the repo. */
+  root?: string;
+  repo?: string | null;
+  commit?: () => string | null;
+};
+const MOST_FOUND = 40;
+/** At a time. Each one is a build. */
+export const MOST_DRAWN = 12;
+const SKIP = new Set(["node_modules", "dist", "build", "out", "coverage", "public"]);
+
+export function folderWorkshop({ folder: at, root = "", repo = null, commit = () => null }: AppFolder): Workshop {
+  const folder = realpathSync(at);
+  const kept = new Map<string, { change: Change; files: Files }>();
+  const approved = new Set<string>();
+  /** What the last write changed, to put it back in one step. */
+  let written: Parameters<typeof writeAll>[1] | undefined;
+  const open = (wanted: Wanted): Promise<Built> => openComponent({ ...wanted, folder, root, repo, commit: commit() });
+  const read = (doc: EditorDoc) => Object.keys(doc.source.files).filter((file) => ownFile(folder, join(folder, file)) === file && existsSync(join(folder, file)));
+
+  /** The app's own files, with nothing in them run. */
+  const walk = (dir: string, each: (path: string, file: string) => void) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!SKIP.has(entry.name) && !entry.name.startsWith(".")) walk(path, each);
+        continue;
+      }
+      const file = ownFile(folder, path);
+      if (file) each(path, file);
+    }
+  };
+  const places = () => {
+    const sources: Sources = {};
+    walk(folder, (path, file) => { if (readable(file)) sources[file] = readFileSync(path, "utf8"); });
+    return placesIn(sources);
+  };
+
+  return {
+    async find(words) {
+      const asked = words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+      const found: (Found & { score: number })[] = [];
+      walk(folder, (path, file) => {
+        if (!/\.[jt]sx$/.test(file) || /\.(?:test|spec|stories)\./.test(file)) return;
+        const text = readFileSync(path, "utf8");
+        const names = componentsIn(text);
+        if (!names.length) return;
+        const [called, says] = [`${file} ${names.join(" ")}`.toLowerCase(), text.toLowerCase()];
+        const score = asked.reduce((sum, word) => sum + (called.includes(word) ? 3 : says.includes(word) ? 1 : 0), 0);
+        if (score || !asked.length) found.push({ file, names, score });
+      });
+      return found.sort((a, b) => b.score - a.score || a.file.length - b.file.length || a.file.localeCompare(b.file)).slice(0, MOST_FOUND).map(({ file, names }) => ({ file, names }));
+    },
+    open,
+    code: async (doc) => Object.fromEntries(read(doc).map((file) => [file, readFileSync(join(folder, file), "utf8")])),
+    async keep(doc, lost) {
+      const files: Files = Object.fromEntries(read(doc).map((file) => [pathIn(root, file), readFileSync(join(folder, file))]));
+      const change = changeFor(doc, files, lost, places());
+      if (!change.ok || !change.edits.length) return change;
+      const { entry, drawn } = doc.source;
+      const { html } = await openChanged({ ...entry, ...drawn, folder, root, repo, commit: doc.source.commit }, files, change);
+      kept.set(change.id, { change, files });
+      for (const old of [...kept.keys()].slice(0, -20)) kept.delete(old);
+      return { ...change, html };
+    },
+    async approve(id) {
+      if (!kept.has(id)) return { ok: false, why: "Keep this version again first." };
+      approved.add(id);
+      return { ok: true, note: "Approved" };
+    },
+    async write(id) {
+      const it = approved.has(id) ? kept.get(id) : undefined;
+      if (!it) return { ok: false, why: "Approve this change first." };
+      const after = changedFiles(it.files, it.change, root);
+      const files = [...after].map(([path, text]) => {
+        const file = relative(root || ".", path);
+        return { file, path: join(folder, file), before: Buffer.from(it.files[path]).toString("utf8"), after: text };
+      });
+      const why = writeAll(folder, files);
+      if (why) return { ok: false, why };
+      approved.delete(id);
+      written = files;
+      return { ok: true, note: `Written to ${[...after.keys()].join(", ")}` };
+    },
+    reach: async (parts, here) => places().reachOf(parts, here),
+    async draw(entries, id) {
+      const it = id === undefined ? undefined : kept.get(id);
+      if (id !== undefined && !it) return entries.map(() => ({ ok: false, why: "Keep this version again first." }));
+      const all = async (at: string) => {
+        const drawn: Drawing[] = [];
+        for (const { file, name } of entries.slice(0, MOST_DRAWN)) {
+          try {
+            drawn.push({ ok: true, html: (await openComponent({ folder: at, file, name, root, repo })).html });
+          } catch (error) {
+            drawn.push({ ok: false, why: `Studio couldn’t build it. ${(error as Error).message.split("\n")[0].replaceAll(at, "").slice(0, 200)}` });
+          }
+        }
+        return drawn;
+      };
+      return it ? inCopy(folder, root, it.files, it.change, all) : all(folder);
+    },
+    async undo() {
+      if (!written) return { ok: false, why: "There is nothing to take back." };
+      const why = writeAll(folder, written.map((it) => ({ ...it, before: it.after, after: it.before })));
+      if (why) return { ok: false, why: `Someone changed ${written.map((it) => it.file).join(" or ")} after Studio wrote it, so nothing was taken back.` };
+      const files = written.map((it) => pathIn(root, it.file));
+      written = undefined;
+      return { ok: true, note: `Taken back in ${files.join(", ")}` };
+    },
+  };
+}

@@ -1,0 +1,139 @@
+// The editor's end of the line to a running component. See page/protocol.ts for what is said on it.
+import { activeOf, type EditorDoc, type PartId } from "./document";
+import { cssOf, stateCss } from "./style";
+import { PROTOCOL, fromPage, type FromPage, type Shown, type ToPage } from "./page/protocol";
+
+export type Live = {
+  send(message: ToPage): void;
+  /** Draws the document's edits. Under load only the newest ones are drawn, so a drag never queues up behind itself. */
+  show(shown: Shown[], live: boolean): void;
+  /** What is at a point of the page, in its own pixels. */
+  at(x: number, y: number): Promise<Path>;
+  read(ask: Record<PartId, string[]>): Promise<Values>;
+  /** The whole page as it would be with these edits. What is on screen stays as it is. */
+  scan(shown: Shown[]): Promise<Scan>;
+  /** Hear where these parts are, until the next call. A page saved before it could say stays quiet. */
+  watch(parts: PartId[]): void;
+  close(): void;
+};
+export type Values = Extract<FromPage, { type: "read" }>["values"];
+export type Scan = Pick<Extract<FromPage, { type: "scan" }>, "marks" | "more">;
+type Path = Extract<FromPage, { type: "at" }>["path"];
+
+const isUse = (id: PartId) => /#[^.]+\.[A-Z]/.test(id);
+export const shownIn = (doc: EditorDoc): Shown[] =>
+  // Where a component is used says more than how it is made, so those come last.
+  Object.entries(activeOf(doc).edits).sort(([a], [b]) => Number(isUse(a)) - Number(isUse(b))).map(([part, { style, text }]) => ({ part, css: cssOf(style), states: stateCss(style), ...(text !== undefined ? { text } : {}) }));
+
+export const SILENT = "Your component didn’t start here. This app may block it, or its code may be waiting for something.";
+
+/**
+ * A sandboxed page can still send itself to another address, with whatever it knows in the link. Its own policy
+ * can't stop that, only the page around it can. A page written into the frame, as ours is, still opens.
+ */
+function keepFramesHere() {
+  if (document.head.querySelector("meta[data-studio-frames]")) return;
+  const rule = document.createElement("meta");
+  rule.httpEquiv = "Content-Security-Policy";
+  rule.content = "frame-src 'none'";
+  rule.dataset.studioFrames = "";
+  document.head.append(rule);
+}
+
+/** Runs the page in `frame` on an origin of its own. It can run its scripts and nothing else. */
+export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message: FromPage) => void): Live {
+  const channel = new MessageChannel();
+  const port = channel.port1;
+  let ready = false;
+  let watches = false;
+  let watching: PartId[] = [];
+  let seq = 0;
+  let drawing = false;
+  let next: { shown: Shown[]; live: boolean } | undefined;
+  const waiting: ToPage[] = [];
+  const asked = new Map<number, (path: Path) => void>();
+  const reading = new Map<number, (values: Values) => void>();
+  const scanning = new Map<number, (scan: Scan) => void>();
+  const send = (message: ToPage) => void (ready ? port.postMessage(message) : waiting.push(message));
+  const flush = () => {
+    if (drawing || !next || !ready) return;
+    drawing = true;
+    port.postMessage({ type: "show", seq: ++seq, ...next } satisfies ToPage);
+    next = undefined;
+  };
+  port.onmessage = ({ data: raw }: MessageEvent<unknown>) => {
+    const data = fromPage(raw);
+    if (!data) return;
+    if (data.type === "ready") {
+      ready = true;
+      watches = !!data.watches;
+      flush();
+      if (watches && watching.length) port.postMessage({ type: "watch", parts: watching } satisfies ToPage);
+      for (const message of waiting.splice(0)) port.postMessage(message);
+    } else if (data.type === "drawn") {
+      drawing = false;
+      flush();
+    } else if (data.type === "at") {
+      asked.get(data.seq)?.(data.path);
+      asked.delete(data.seq);
+      return;
+    } else if (data.type === "read") {
+      reading.get(data.seq)?.(data.values);
+      reading.delete(data.seq);
+      return;
+    } else if (data.type === "scan") {
+      scanning.get(data.seq)?.(data);
+      scanning.delete(data.seq);
+      return;
+    }
+    hear(data);
+  };
+  // Some chat apps don't let a view run a page inside it. Without this it would only look empty.
+  const late = setTimeout(() => ready || hear({ type: "problem", message: SILENT }), 12_000);
+  const greet = (event: MessageEvent) => {
+    if (event.source !== frame.contentWindow || event.data?.studio !== "editable") return;
+    window.removeEventListener("message", greet);
+    if (event.data.protocol !== PROTOCOL) return hear({ type: "problem", message: "This component was opened by another version of Studio. Open it again." });
+    frame.contentWindow!.postMessage({ studio: "edit" }, "*", [channel.port2]);
+  };
+  window.addEventListener("message", greet);
+  keepFramesHere();
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.referrerPolicy = "no-referrer";
+  frame.srcdoc = html;
+  return {
+    send,
+    show(shown, live) {
+      next = { shown, live };
+      flush();
+    },
+    at: (x, y) =>
+      new Promise((resolve) => {
+        if (!ready) return resolve([]);
+        asked.set(++seq, resolve);
+        send({ type: "at", seq, x, y });
+      }),
+    read: (ask) =>
+      new Promise((resolve) => {
+        reading.set(++seq, resolve);
+        send({ type: "read", seq, ask });
+      }),
+    scan: (shown) =>
+      new Promise((resolve) => {
+        scanning.set(++seq, resolve);
+        send({ type: "scan", seq, shown });
+      }),
+    watch(parts) {
+      watching = parts;
+      if (watches) port.postMessage({ type: "watch", parts } satisfies ToPage);
+    },
+    close() {
+      clearTimeout(late);
+      window.removeEventListener("message", greet);
+      port.close();
+      for (const resolve of asked.values()) resolve([]);
+      for (const resolve of reading.values()) resolve({});
+      for (const resolve of scanning.values()) resolve({ marks: [], more: false });
+    },
+  };
+}

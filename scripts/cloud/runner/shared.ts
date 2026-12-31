@@ -43,7 +43,7 @@ async function transport(input: RenderInput) {
   await runIsolated(
     input,
     async () =>
-      ({ persistent: false, currentSession: () => session, stop: async () => {} }) as unknown as Sandbox,
+      ({ persistent: false, currentSession: () => session, stop: async () => ({ status: "stopped" }) }) as unknown as Sandbox,
   );
   assert.deepEqual(uploaded.sort(), expected);
 }

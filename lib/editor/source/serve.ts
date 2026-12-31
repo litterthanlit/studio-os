@@ -1,0 +1,73 @@
+// The editor on this computer, over one component of one app. Keep works out a change and builds a copy to check it.
+// The person's files change only after an approval, and then only by exactly the change that was approved.
+import { randomBytes } from "node:crypto";
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { parseDoc } from "../document";
+import type { Entry } from "../reach";
+import type { Built } from "../workshop";
+import { folderWorkshop } from "./folder";
+import type { Opening } from "./open";
+import type { Kept, Lost } from "./write";
+
+export type Serving = { url: string; close(): Promise<void> };
+const MOST = 8_000_000;
+
+export async function serveEditor(opening: Opening, page: () => string, { port = 0 } = {}): Promise<Serving> {
+  const key = randomBytes(18).toString("base64url");
+  const workshop = folderWorkshop({ ...opening, commit: () => opening.commit ?? null });
+  let open: Built | undefined;
+
+  const actions: Record<string, (body: Record<string, unknown>) => Promise<unknown>> = {
+    open: async () => (open = await workshop.open(opening)),
+    async keep({ doc: raw, lost }): Promise<Kept> {
+      const theirs = parseDoc(raw);
+      if (!theirs || !open) return { ok: false, why: "Open the component again." };
+      // The page says what was edited. Where that goes comes from the code this server read.
+      const { source, parts } = open.doc;
+      return workshop.keep({ ...theirs, source, parts }, Array.isArray(lost) ? lost.filter((l): l is Lost => typeof l?.part === "string" && typeof l.property === "string") : []);
+    },
+    approve: ({ id, reason }) => workshop.approve(String(id), String(reason ?? "").slice(0, 2000)),
+    write: ({ id }) => workshop.write(String(id)),
+    reach: async ({ parts }) => (open ? workshop.reach!(Array.isArray(parts) ? parts.filter((p): p is string => typeof p === "string") : [], open.doc.source.entry) : { of: [], parts: [], places: [], clear: [] }),
+    draw: ({ places, change }) => workshop.draw!(entriesIn(places), typeof change === "string" ? change : undefined),
+    undo: () => workshop.undo!(),
+  };
+
+  const server = createServer((request, response) => {
+    const answer = (status: number, body: unknown) => void response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    response.setHeader("cache-control", "no-store");
+    response.setHeader("referrer-policy", "no-referrer");
+    const { host = "", origin } = request.headers;
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    // Another site can point its own name at this computer, and any page can post here. Neither has the key.
+    if (!/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(host)) return answer(403, { ok: false, why: "Not here." });
+    if (request.method === "GET" && url.pathname === "/") {
+      if (url.searchParams.get("key") !== key) return answer(403, { ok: false, why: "Open the address Studio printed." });
+      return void response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "frame-ancestors 'none'" }).end(page());
+    }
+    const name = url.pathname.slice(1);
+    if (request.method !== "POST" || !Object.hasOwn(actions, name)) return answer(404, { ok: false, why: "Nothing here." });
+    if (request.headers["x-studio-key"] !== key || (origin && origin !== `http://${host}`)) return answer(403, { ok: false, why: "Reload the page." });
+    bodyOf(request).then((body) => actions[name](body)).then((it) => answer(200, it), (error: Error) => answer(500, { ok: false, why: error.message }));
+  });
+  await new Promise<void>((done, fail) => server.once("error", fail).listen(port, "127.0.0.1", done));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/?key=${key}`,
+    close: () => new Promise((done) => (server.close(() => done()), server.closeAllConnections())),
+  };
+}
+
+const entriesIn = (raw: unknown): Entry[] => (Array.isArray(raw) ? raw : []).filter((it) => typeof it?.file === "string" && typeof it.name === "string").map(({ file, name }) => ({ file, name }));
+
+async function bodyOf(request: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += (chunk as Buffer).length;
+    if (size > MOST) throw new Error("That is too much to save at once.");
+    chunks.push(chunk as Buffer);
+  }
+  const body: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+  return typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+}

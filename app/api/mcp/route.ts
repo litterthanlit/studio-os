@@ -26,9 +26,28 @@ type AuthedRequest = Request & { auth?: AuthInfo };
 const verifiedMcpAuthByInfo = new WeakMap<AuthInfo, AgentAuthOk>();
 
 const MCP_RATE_LIMIT = {
+  namespace: "mcp",
   limit: 1200,
   windowMs: 60 * 60 * 1000,
 } as const;
+
+/**
+ * An open editor looks for changes every few seconds, and some hosts greet the
+ * server before each call. Counted with everything else, that would lock the
+ * agent out of its own tools, so it has its own allowance.
+ */
+const EDITOR_RATE_LIMIT = { namespace: "mcp-editor", limit: 12_000, windowMs: 60 * 60 * 1000 } as const;
+const GREETINGS = new Set(["initialize", "notifications/initialized", "ping"]);
+
+async function isEditorTraffic(req: Request): Promise<boolean> {
+  if (process.env.STUDIO_EDITOR_ENABLED !== "1" || req.method !== "POST") return false;
+  try {
+    const body = (await req.clone().json()) as { method?: string; params?: { name?: string } } | null;
+    return GREETINGS.has(body?.method ?? "") || (body?.method === "tools/call" && body.params?.name === "app_sync_design");
+  } catch {
+    return false;
+  }
+}
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -94,12 +113,13 @@ const createAuthedHandler = (origin: string) => withMcpAuth(
     const actingUserId = (auth?.extra as { actingUserId?: string } | undefined)?.actingUserId;
     let enforcedRateLimit: InProcessPreAuthContext["enforcedRateLimit"];
     if (actingUserId) {
+      const allowance = (await isEditorTraffic(req)) ? EDITOR_RATE_LIMIT : MCP_RATE_LIMIT;
       const limited = await consumeServerRouteLimit({
-        namespace: "mcp",
+        namespace: allowance.namespace,
         route: "mcp",
         subjectKey: `user:${actingUserId}`,
-        limit: MCP_RATE_LIMIT.limit,
-        windowMs: MCP_RATE_LIMIT.windowMs,
+        limit: allowance.limit,
+        windowMs: allowance.windowMs,
         provider: "internal",
         costCategory: "standard",
       });
@@ -115,8 +135,8 @@ const createAuthedHandler = (origin: string) => withMcpAuth(
       }
       enforcedRateLimit = {
         subjectKey: `user:${actingUserId}`,
-        limit: MCP_RATE_LIMIT.limit,
-        windowMs: MCP_RATE_LIMIT.windowMs,
+        limit: allowance.limit,
+        windowMs: allowance.windowMs,
         remaining: 1,
       };
     }

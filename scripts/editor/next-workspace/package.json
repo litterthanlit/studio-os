@@ -1,0 +1,5 @@
+{
+  "name": "editor-workspace",
+  "private": true,
+  "workspaces": ["apps/*", "packages/*"]
+}

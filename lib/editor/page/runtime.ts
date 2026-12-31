@@ -1,0 +1,538 @@
+// Runs in the component's page, before its first script. It draws edits over the running component and says where
+// things are. It never reads or writes the project, and it reaches nothing but the editor that opened it.
+import type { Style } from "../style";
+import { PROTOCOL, type Box, type FromPage, type Mark, type Shown, type Spot, type ToPage } from "./protocol";
+
+const PART = "data-studio-part";
+const USE = "data-studio-use";
+/** Set by Studio, for a component that doesn't pass on what it is given where it is used. */
+const LENT = "data-studio-lent";
+const FORCE = "data-studio-force";
+/** What a scan compares. Enough to see any edit, and anything an edit pushes around. */
+const LOOKS = ["display", "flex-direction", "flex-wrap", "align-items", "justify-content", "row-gap", "column-gap", "grid-template-columns", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "text-transform", "text-decoration-line", "color", "background-color", "background-image", "opacity", "box-shadow", "filter", "transform", "mix-blend-mode", "overflow-x", "overflow-y", "object-fit", "outline-width", "outline-color",
+  ...["top", "right", "bottom", "left"].flatMap((side) => [`padding-${side}`, `margin-${side}`, `border-${side}-width`, `border-${side}-color`]),
+  ...["top-left", "top-right", "bottom-right", "bottom-left"].map((corner) => `border-${corner}-radius`)];
+const MOST = 1500;
+const PSEUDO = { hover: ":hover", active: ":active", focus: ":focus-visible" };
+
+export function start(hosted = false, fontFallback = false) {
+  if (fontFallback) addEventListener("DOMContentLoaded", () => {
+    const note = document.createElement("div");
+    note.setAttribute("role", "status");
+    note.style.cssText = "position:fixed;bottom:8px;right:8px;z-index:2147483646;pointer-events:none;padding:6px 10px;border-radius:6px;background:#252525;color:white;font:12px/1.4 system-ui";
+    note.textContent = "A Google font is unavailable offline. Preview uses the system font instead.";
+    document.body.append(note);
+  }, { once: true });
+  let port: MessagePort | undefined;
+  let shown: Shown[] = [];
+  let live = false;
+  let seq = 0;
+  let selected: Spot | null = null;
+  let last = "";
+  let watched: string[] = [];
+  let where = "";
+  let size = "";
+  const say = (message: FromPage) => port?.postMessage(message);
+  let stopped = false;
+  let notice: HTMLElement | undefined;
+  let emptySince = 0;
+  const failed = "The component stopped while rendering. Check its values and whether it needs a provider, sign-in or a server.";
+  const empty = "This component drew nothing. Try different values or open a visible client component.";
+
+  /** A first heading's margin falls outside the box that holds it, and pushes the whole page down by as much. Only in a
+   *  plain body: one that centers what it holds would grow with its window. */
+  function above(drawn: DOMRect) {
+    const body = getComputedStyle(document.body);
+    return body.display === "block" ? Math.max(0, Math.ceil(drawn.top + window.scrollY - parseFloat(body.paddingTop))) : 0;
+  }
+
+  // An error may arrive before the MessagePort, or a component can return
+  // null without an error. Leave the explanation visible until content appears.
+  function heightOf(drawn: HTMLElement) {
+    const box = drawn.getBoundingClientRect();
+    const height = Math.ceil(box.height);
+    if (!hosted) return height + above(box);
+    // A fixed dialog has a zero-height parent. Collapsing its viewport would
+    // hide the dialog, even though React mounted it successfully.
+    const visible = (el: Element) => {
+      const box = el.getBoundingClientRect();
+      return box.width && box.height && getComputedStyle(el).visibility !== "hidden";
+    };
+    // A global min-height rule on #root is not evidence that React rendered.
+    // A client wrapper can return its children as a bare string. Check
+    // actual text boxes so whitespace and an empty styled root still fail.
+    const content = height && ([...drawn.children].some(visible) || [...drawn.childNodes].some(node => {
+      if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim() || !visible(drawn)) return false;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const box = range.getBoundingClientRect();
+      return box.width && box.height;
+    }));
+    if (content || [...document.querySelectorAll("[" + PART + "],[" + USE + "]")].some(visible)) {
+      emptySince = 0;
+      if (notice) {
+        notice.remove();
+        notice = undefined;
+        say({ type: "problem", message: "" });
+      }
+      if (!height || height === window.innerHeight) return window.innerHeight;
+      // The root's box excludes the spacing supplied by a global body rule.
+      // Using body.scrollHeight here would pin the artboard at its old height
+      // for apps styled with min-height: 100vh. Don't add the padding to a
+      // viewport-sized component on every resize either.
+      const body = getComputedStyle(document.body);
+      return height + above(box) + Math.ceil(parseFloat(body.paddingTop) + parseFloat(body.paddingBottom));
+    }
+    emptySince ||= performance.now();
+    if (!stopped && performance.now() - emptySince < 800) return window.innerHeight;
+    if (!notice) {
+      notice = document.createElement("p");
+      notice.setAttribute("role", "alert");
+      notice.style.cssText = "display:block;position:fixed;inset:0 0 auto;z-index:2147483647;margin:0;padding:24px;color:#262626;background:white;font:16px/1.5 system-ui";
+      document.body.append(notice);
+    }
+    if (notice.textContent !== (stopped ? failed : empty)) {
+      notice.textContent = stopped ? failed : empty;
+      say({ type: "problem", message: notice.textContent });
+    }
+    return Math.ceil(notice.getBoundingClientRect().height);
+  }
+
+  // A sandboxed page has no storage, and code that only remembers a theme shouldn't fail for that.
+  for (const name of ["localStorage", "sessionStorage"]) {
+    try {
+      void (globalThis as unknown as Record<string, Storage>)[name].length;
+    } catch {
+      const kept = new Map<string, string>();
+      Object.defineProperty(globalThis, name, { value: { getItem: (k: string) => kept.get(String(k)) ?? null, setItem: (k: string, v: string) => void kept.set(String(k), String(v)), removeItem: (k: string) => void kept.delete(String(k)), clear: () => kept.clear(), key: (i: number) => [...kept.keys()][i] ?? null, get length() { return kept.size; } } });
+    }
+  }
+
+  /* Light and dark */
+
+  let theme: "light" | "dark" | undefined;
+  const SCHEME = /\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)/gi;
+  const themed = (query: string) => (theme ? query.replace(SCHEME, (_, s: string) => (s.toLowerCase() === theme ? "(min-width: 0px)" : "(max-width: 0px)")) : query);
+  const asks = window.matchMedia.bind(window);
+  const listening: (() => void)[] = [];
+  // Code that asks which theme it's in, and waits to hear of a change, gets both without a reload.
+  window.matchMedia = (query: string) => {
+    const real = asks(query);
+    if (!/prefers-color-scheme/i.test(query)) return real;
+    const list = Object.assign(new EventTarget(), {
+      media: real.media, onchange: null as ((e: Event) => void) | null,
+      addListener(hear: EventListener | null) { list.addEventListener("change", hear); },
+      removeListener(hear: EventListener | null) { list.removeEventListener("change", hear); },
+    });
+    const matches = () => asks(themed(query)).matches;
+    Object.defineProperty(list, "matches", { get: matches });
+    let was = matches();
+    const check = () => {
+      if (matches() === was) return;
+      was = !was;
+      const event = Object.assign(new Event("change"), { matches: was, media: real.media });
+      list.onchange?.(event);
+      list.dispatchEvent(event);
+    };
+    listening.push(check);
+    real.addEventListener("change", check);
+    return list as unknown as MediaQueryList;
+  };
+  const written = new WeakMap<CSSRule, string>();
+  function scheme(rules: CSSRuleList) {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule && (written.has(rule) || /prefers-color-scheme/i.test(rule.media.mediaText))) {
+        if (!written.has(rule)) written.set(rule, rule.media.mediaText);
+        const next = themed(written.get(rule)!);
+        if (rule.media.mediaText !== next) rule.media.mediaText = next;
+      }
+      const inner = (rule as CSSGroupingRule).cssRules;
+      if (inner?.length) scheme(inner);
+    }
+  }
+  const paint = () => {
+    for (const s of document.styleSheets) if (s.ownerNode !== sheet && s.ownerNode !== forced) scheme(s.cssRules);
+  };
+  // Styles an app adds while it runs follow the theme too.
+  const added = new MutationObserver(paint);
+  function dress(next: "light" | "dark") {
+    theme = next;
+    const root = document.documentElement;
+    root.style.colorScheme = next;
+    // The two ways an app without a media query usually hangs its dark styles.
+    root.classList.toggle("dark", next === "dark");
+    root.dataset.theme = next;
+    paint();
+    added.observe(document.head, { childList: true });
+    for (const check of listening) check();
+    forced.textContent = "";
+    force(holding);
+    look();
+  }
+
+  const sheet = document.createElement("style");
+  const forced = document.createElement("style");
+  const quote = (id: string) => `"${id.replace(/["\\]/g, "\\$&")}"`;
+  const selector = (part: string) => `:is([${PART}=${quote(part)}],[${USE}=${quote(part)}],[${LENT}=${quote(part)}])`;
+  const every = (part: string) => [...document.querySelectorAll<HTMLElement>(selector(part))];
+
+  /** React remembers which use drew an element, also when the element itself doesn't say. */
+  let grown = true;
+  function lend() {
+    // Only after the page itself changed. An edit adds no elements, and this reads all of them.
+    if (!grown) return;
+    grown = false;
+    type Fiber = { type: unknown; memoizedProps?: Record<string, unknown> | null; return?: Fiber | null };
+    const home = (id: string) => id.split(".").slice(0, -2).join(".");
+    for (const e of document.querySelectorAll(`[${PART}]:not([${USE}],[${LENT}])`)) {
+      const key = Object.keys(e).find((k) => k.startsWith("__reactFiber$"));
+      let at = key ? (e as unknown as Record<string, Fiber>)[key].return : undefined;
+      for (; at && typeof at.type !== "string"; at = at.return) {
+        const use = at.memoizedProps?.[USE];
+        if (typeof use !== "string") continue;
+        // What is handed in as children is written next to the use. It isn't drawn by the component.
+        if (home(use) !== home(e.getAttribute(PART)!)) e.setAttribute(LENT, use);
+        break;
+      }
+    }
+  }
+
+  let previous: { target: string; body: string }[] = [];
+  function draw() {
+    const rule = (target: string, css: Record<string, string>, more = "") => ({
+      target, body: Object.entries(css).map(([k, v]) => `${k}:${v}!important`).join(";") + more,
+    });
+    // Where a component is used says more than how it is made, so those rules come last.
+    const uses = shown.length > 1 ? new Set([...document.querySelectorAll(`[${USE}]`)].map(el => el.getAttribute(USE))) : null;
+    const order = uses ? [...shown].sort((a, b) => Number(uses.has(a.part)) - Number(uses.has(b.part))) : shown;
+    const rules = order.flatMap(({ part, css, states }) => [
+      rule(selector(part), css, live ? ";transition:none!important" : ""),
+      ...states.map(([state, own]) => rule(`${selector(part)}:is(${PSEUDO[state]},[${FORCE}~="${state}"])`, own)),
+    ]);
+    // Replacing a layer invalidates layout across the entire page. For a scrub,
+    // change only the affected declarations, preserving priority, order and copies.
+    const layer = (sheet.sheet?.cssRules[0] as CSSGroupingRule | undefined)?.cssRules;
+    if (layer && layer.length === rules.length && rules.every(({ target }, i) =>
+      previous[i]?.target === target && layer[i] instanceof CSSStyleRule)) {
+      rules.forEach(({ body }, i) => {
+        if (previous[i].body !== body) (layer[i] as CSSStyleRule).style.cssText = body;
+      });
+    } else {
+      // An important rule in the first layer beats the app's own important ones.
+      sheet.textContent = `@layer studio{${rules.map(({ target, body }) => `${target}{${body}}`).join("\n")}}`;
+    }
+    previous = rules;
+    write();
+  }
+
+  /* Words */
+
+  const originals = new Map<Text, string>();
+  const watch = new MutationObserver(() => {
+    grown = true;
+    write();
+    look();
+  });
+  function write() {
+    if (watch.takeRecords().length) grown = true;
+    lend();
+    const wanted = new Map(shown.flatMap((s) => (s.text === undefined ? [] : every(s.part).flatMap((e) => (words(e) ? [[words(e)!, s.text!] as const] : [])))));
+    watch.disconnect();
+    for (const [node, was] of originals) if (!wanted.has(node)) {
+      node.data = was;
+      originals.delete(node);
+    }
+    for (const [node, text] of wanted) {
+      if (!originals.has(node)) originals.set(node, node.data);
+      if (node.data !== text) node.data = text;
+    }
+    if (document.body) watch.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] });
+  }
+  /** The one run of words an element holds itself, or that the only thing inside it holds. */
+  function words(element: Element): Text | undefined {
+    const own = [...element.childNodes].filter((n): n is Text => n.nodeType === 3 && !!(n as Text).data.trim());
+    if (own.length) return own.length === 1 ? own[0] : undefined;
+    const inside = [...element.children].map(words).filter((w) => w);
+    return inside.length === 1 ? inside[0] : undefined;
+  }
+
+  /* Where things are */
+
+  const boxOf = (element: Element): Box => {
+    const r = element.getBoundingClientRect();
+    return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
+  };
+  function at(x: number, y: number) {
+    const path: (Spot & { box: Box; lent?: true })[] = [];
+    const under = document.elementsFromPoint(x - scrollX, y - scrollY)[0];
+    for (let e: Element | null = under ?? null; e; e = e.parentElement)
+      for (const name of [PART, USE, LENT]) {
+        const part = e.getAttribute(name);
+        if (part) path.push({ part, copy: every(part).indexOf(e as HTMLElement), box: boxOf(e), ...(name === LENT ? { lent: true as const } : {}) });
+      }
+    return path;
+  }
+
+  const number = (value: string) => Math.round(parseFloat(value) * 100) / 100 || 0;
+  /** `rgb(1, 2, 3)` as a person writes it. A color in another space stays as the browser says it. */
+  function color(value: string) {
+    const m = /^rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)$/.exec(value);
+    if (!m) return value;
+    if (m[4] !== undefined && +m[4] === 0) return undefined;
+    return `#${[m[1], m[2], m[3], ...(m[4] ? [String(+m[4] * 255)] : [])].map((n) => Math.round(+n).toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+  }
+  function measure(e: HTMLElement): Style {
+    const c = getComputedStyle(e);
+    const parent = e.parentElement && getComputedStyle(e.parentElement);
+    const room = e.parentElement && parent ? e.parentElement.clientWidth - parseFloat(parent.paddingLeft) - parseFloat(parent.paddingRight) : 0;
+    const flex = /flex$/.test(c.display), grid = /grid$/.test(c.display);
+    // A gap can be a share of the room inside. It is shown, and pulled, as the pixels it comes to.
+    const gap = (value: string, room: number) => {
+      const m = /^(?:calc\()?([\d.-]+)%(?: ([+-]) ([\d.]+)px\))?$/.exec(value);
+      return m ? number(String((+m[1] / 100) * room + +`${m[2] ?? "+"}${m[3] ?? 0}`)) : number(value);
+    };
+    // A height that only follows what is inside has no share to give, so there the parts touch.
+    const [first, second] = [e.children[0], e.children[1]].map((it) => it?.getBoundingClientRect());
+    const touching = c.rowGap.includes("%") && c.flexDirection.startsWith("column") && second && Math.min(Math.abs(second.top - first.bottom), Math.abs(first.top - second.bottom)) < 1;
+    const [row, column] = [
+      touching ? 0 : gap(c.rowGap, e.clientHeight - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom)),
+      gap(c.columnGap, e.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight)),
+    ];
+    const border = number(c.borderTopWidth);
+    const size = number(c.fontSize) || 16;
+    const style: Record<string, unknown> = {
+      width: Math.abs(e.getBoundingClientRect().width - room) < 1 ? "fill" : "hug",
+      height: "hug",
+      ...(flex || grid ? { display: flex ? "flex" : "grid", gap: row === column ? row : `${row} ${column}`, alignItems: c.alignItems === "normal" ? "stretch" : c.alignItems.replace(/^(?:flow-)?(start|end)$/, "flex-$1"), justifyContent: c.justifyContent === "normal" ? "flex-start" : c.justifyContent.replace(/^(?:flow-)?(start|end)$/, "flex-$1") } : {}),
+      ...(flex ? { flexDirection: c.flexDirection.replace("-reverse", ""), flexWrap: c.flexWrap === "wrap" ? "wrap" : "nowrap" } : {}),
+      ...(parent && /flex$/.test(parent.display) ? { flexGrow: number(c.flexGrow), flexShrink: number(c.flexShrink) } : {}),
+      padding: { top: number(c.paddingTop), right: number(c.paddingRight), bottom: number(c.paddingBottom), left: number(c.paddingLeft) },
+      fontFamily: c.fontFamily, fontSize: size, fontWeight: number(c.fontWeight), textAlign: c.textAlign.replace("start", "left").replace("end", "right"),
+      ...(c.lineHeight === "normal" ? {} : { lineHeight: Math.round((parseFloat(c.lineHeight) / size) * 1000) / 1000 }),
+      letterSpacing: c.letterSpacing === "normal" ? 0 : Math.round((parseFloat(c.letterSpacing) / size) * 1000) / 1000,
+      foreground: color(c.color),
+      ...(color(c.backgroundColor) ? { background: color(c.backgroundColor) } : {}),
+      ...(border ? { borderWidth: border, borderColor: color(c.borderTopColor) } : {}),
+      borderRadius: number(c.borderTopLeftRadius),
+      opacity: number(c.opacity),
+      ...(c.boxShadow === "none" || /^(?:rgba\(0, 0, 0, 0\) 0px 0px 0px 0px(?:, )?)+$/.test(c.boxShadow) ? {} : { shadow: c.boxShadow }),
+      ...(c.overflow === "hidden" ? { overflow: "hidden" } : {}),
+    };
+    return style as Style;
+  }
+
+  /** Any color a browser can write, as red, green, blue and how solid it is. */
+  const dot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  const known = new Map<string, number[]>();
+  function solid(value: string): number[] {
+    const m = known.get(value);
+    if (m || !dot) return m ?? [0, 0, 0, 0];
+    dot.clearRect(0, 0, 1, 1);
+    dot.fillStyle = value;
+    dot.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = dot.getImageData(0, 0, 1, 1).data;
+    if (known.size > 500) known.clear();
+    known.set(value, [r, g, b, a / 255]);
+    return [r, g, b, a / 255];
+  }
+  const over = (top: number[], under: number[]) => under.map((n, i) => n + (top[i] - n) * top[3]);
+  const hex = (it: number[]) => `#${it.slice(0, 3).map((n) => Math.round(n).toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+  /** Whether something that isn't around these words is painted where they are, such as a picture they are laid over.
+   *  Where things are says so, because a hit test misses what the pointer goes through and what is scrolled away. */
+  function crossed(words: Text, within: Element) {
+    const run = document.createRange();
+    run.selectNodeContents(words);
+    const at = run.getBoundingClientRect();
+    const paints = (c: CSSStyleDeclaration) => c.backgroundImage !== "none" || solid(c.backgroundColor)[3] > 0;
+    // The words' own hover shade or underline can be drawn before or after them. Only one that fills their place counts.
+    const filled = (e: Element) => ["::before", "::after"].some((it) => {
+      const c = getComputedStyle(e, it);
+      return !/^(?:none|normal)$/.test(c.content) && /absolute|fixed/.test(c.position) && +c.opacity > 0 && paints(c)
+        && parseFloat(c.width) >= at.width / 2 && parseFloat(c.height) >= at.height / 2;
+    });
+    for (let e: Element | null = words.parentElement; e; e = e === within ? null : e.parentElement) if (filled(e)) return true;
+    for (const e of within.querySelectorAll("*")) {
+      const box = e.getBoundingClientRect();
+      if (box.left >= at.right - 1 || box.right <= at.left + 1 || box.top >= at.bottom - 1 || box.bottom <= at.top + 1) continue;
+      if (e.contains(words) || !(e.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true)) continue;
+      if (/^(?:img|picture|video|canvas|svg|iframe|object|embed)$/i.test(e.tagName) || paints(getComputedStyle(e)) || filled(e)) return true;
+    }
+    return false;
+  }
+  let asked: { words: Text; within: Element; at: number; crossed: boolean } | undefined;
+  /** Its words' color and the one color behind them, as they are seen. A picture or a gradient isn't one color. */
+  function reads(e: HTMLElement): { ink: string; on: string } | undefined {
+    const layers: number[][] = [];
+    const run = words(e);
+    let within: Element = document.documentElement;
+    for (let at = run?.parentElement ?? e; at; at = at.parentElement!) {
+      const c = getComputedStyle(at);
+      if (c.backgroundImage !== "none" || +c.opacity < 1 || c.mixBlendMode !== "normal") return;
+      const it = solid(c.backgroundColor);
+      if (it[3]) layers.push(it);
+      if (it[3] === 1) {
+        within = at;
+        break;
+      }
+    }
+    if (run) {
+      // This looks at every element, so not in every frame, and not while a hand is moving.
+      const now = performance.now();
+      if (asked?.words !== run || asked.within !== within || (!live && now - asked.at > 1000)) asked = { words: run, within, at: now, crossed: crossed(run, within) };
+      if (asked.crossed) return;
+    }
+    const page = getComputedStyle(document.documentElement).colorScheme === "dark" ? 18 : 255;
+    const on = layers.reduceRight((under, top) => over(top, under), [page, page, page]);
+    return { ink: hex(over(solid(getComputedStyle(e).color), on)), on: hex(on) };
+  }
+
+  function drives(e: HTMLElement) {
+    const own = getComputedStyle(e);
+    const it = { size: false, ink: false };
+    const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(), left = 60; n && left && !(it.size && it.ink); n = walk.nextNode()) {
+      if (!n.nodeValue?.trim()) continue;
+      left -= 1;
+      const style = getComputedStyle(n.parentElement!);
+      it.size ||= style.fontSize === own.fontSize;
+      it.ink ||= style.color === own.color;
+    }
+    return it;
+  }
+
+  /** With easing off, so a change that is still on its way isn't mistaken for a different one. */
+  function read(ask: Record<string, string[]>) {
+    const still = document.createElement("style");
+    still.textContent = "*,*::before,*::after{transition:none!important;animation:none!important}";
+    document.head.append(still);
+    const values = Object.fromEntries(Object.entries(ask).flatMap(([part, properties]) => {
+      const e = every(part)[0];
+      if (!e) return [];
+      const style = getComputedStyle(e);
+      return [[part, Object.fromEntries(properties.map((p) => [p, style.getPropertyValue(p)]))]];
+    }));
+    still.remove();
+    return values;
+  }
+
+  /** All in one go, so nobody sees it and no script of the app runs in between. */
+  function scan(next: Shown[]) {
+    const [was, still] = [shown, document.createElement("style")];
+    still.textContent = "*,*::before,*::after{transition:none!important;animation:none!important}";
+    document.head.append(still);
+    shown = next;
+    draw();
+    const all = [...document.querySelectorAll<HTMLElement>(`[${PART}]`)];
+    const copies = new Map<string, number>();
+    const marks = all.slice(0, MOST).map((e): Mark => {
+      const part = e.getAttribute(PART)!;
+      const copy = copies.get(part) ?? 0;
+      copies.set(part, copy + 1);
+      const style = getComputedStyle(e);
+      const text = [...e.childNodes].flatMap((n) => (n.nodeType === 3 ? [(n as Text).data] : [])).join(" ").trim().slice(0, 200);
+      return { part, copy, box: boxOf(e), css: Object.fromEntries(LOOKS.map((p) => [p, style.getPropertyValue(p).slice(0, 1000)])), text };
+    });
+    shown = was;
+    draw();
+    still.remove();
+    return { marks, more: all.length > MOST };
+  }
+
+  /** Says where the selected part is now, if anything about that is new. */
+  function look() {
+    if (!port) return;
+    const root = document.documentElement;
+    // The app's page is often as tall as its window. What it drew says how tall this one has to be.
+    const drawn = document.getElementById("root") ?? document.body;
+    const now = { type: "size" as const, width: root.scrollWidth, height: heightOf(drawn) };
+    const dimensions = JSON.stringify(now);
+    // A frame that is hidden has no room, so what it measures would cut the page off when it is shown.
+    if (window.innerWidth && dimensions !== size) {
+      size = dimensions;
+      say(now);
+    }
+    if (watched.length) {
+      const boxes = Object.fromEntries(watched.map((part) => [part, every(part).map(boxOf).filter((b) => b.w && b.h)]).filter(([, found]) => found.length));
+      const text = JSON.stringify(boxes);
+      if (text !== where) {
+        where = text;
+        say({ type: "watched", boxes });
+      }
+    }
+    if (!selected) return;
+    const copies = every(selected.part);
+    const element = copies[Math.min(selected.copy, copies.length - 1)];
+    const color = element && reads(element);
+    const message: FromPage = element
+      ? { type: "selected", part: selected.part, copy: copies.indexOf(element), boxes: copies.map(boxOf), look: measure(element), text: words(element)?.data.trim() ?? "", drives: drives(element), ...(color ? { reads: color } : {}) }
+      : { type: "gone", part: selected.part };
+    const text = JSON.stringify(message);
+    if (text !== last) {
+      last = text;
+      say(message);
+    }
+  }
+  // An app moves things in ways no event tells of, so the selected part is looked at in every frame. Nothing is sent unless it moved.
+  const follow = () => {
+    look();
+    requestAnimationFrame(follow);
+  };
+
+  /** The app's own hover and pressed looks, held on without a pointer. */
+  let holding: keyof typeof PSEUDO | null = null;
+  function force(state: keyof typeof PSEUDO | null) {
+    holding = state;
+    for (const e of document.querySelectorAll(`[${FORCE}]`)) e.removeAttribute(FORCE);
+    if (!state || !selected) return;
+    if (!forced.textContent)
+      forced.textContent = [...document.styleSheets].filter((s) => s.ownerNode !== sheet && s.ownerNode !== forced).flatMap((s) => [...s.cssRules]).filter((r) => /:(?:hover|active|focus)/.test(r.cssText)).map((r) => r.cssText.replace(/@media \(hover: ?hover\)/g, "@media all").replace(/:(hover|active|focus-visible|focus)(?![\w-])/g, (_, s: string) => `[${FORCE}~="${s.replace("-visible", "")}"]`)).join("\n");
+    every(selected.part)[selected.copy]?.setAttribute(FORCE, state);
+  }
+
+  function hear(message: ToPage) {
+    if (message.type === "show") {
+      ({ shown, live, seq } = message);
+      draw();
+      // During a gesture follow() already measures once at the next animation frame.
+      if (!live) {
+        asked = undefined;
+        look();
+      }
+      const drawn = seq;
+      requestAnimationFrame(() => say({ type: "drawn", seq: drawn }));
+    } else if (message.type === "at") say({ type: "at", seq: message.seq, path: at(message.x, message.y) });
+    else if (message.type === "read") say({ type: "read", seq: message.seq, values: read(message.ask) });
+    else if (message.type === "scan") say({ type: "scan", seq: message.seq, ...scan(message.shown) });
+    else if (message.type === "watch") {
+      watched = message.parts;
+      where = "";
+      look();
+    } else if (message.type === "theme") dress(message.theme);
+    else {
+      selected = message.spot;
+      last = "";
+      force(message.state);
+      look();
+    }
+  }
+
+  document.head.append(sheet, forced);
+  const problem = (message: string) => {
+    stopped = true;
+    say({ type: "problem", message: hosted ? failed : message });
+  };
+  addEventListener("error", (e) => problem(String(e.message || "The component stopped.")));
+  addEventListener("unhandledrejection", (e) => problem(String((e.reason as Error)?.message ?? e.reason)));
+  addEventListener("message", (event) => {
+    if (event.source !== window.parent || event.data?.studio !== "edit" || !event.ports[0] || port) return;
+    event.stopImmediatePropagation();
+    port = event.ports[0];
+    port.onmessage = (e) => hear(e.data as ToPage);
+    say({ type: "ready", protocol: PROTOCOL, watches: true });
+    follow();
+  });
+  const here = () => window.parent !== window && window.parent.postMessage({ studio: "editable", protocol: PROTOCOL }, "*");
+  // The component has drawn once by then, so the first size is the real one.
+  if (document.readyState === "complete") here();
+  else addEventListener("load", here, { once: true });
+}

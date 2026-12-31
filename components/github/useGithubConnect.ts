@@ -110,7 +110,9 @@ export function useGithubConnect(onChange: (result?: "connected") => void, retur
       // GitHub's configure page does not redirect back for an existing installation, so a closed
       // popup may still mean access changed: refetch (idempotent) whenever it closes.
       const pollId = window.setInterval(() => {
-        if (!popup.closed || !finish()) return;
+        if (signal.aborted) return;
+        if (!popup.closed) return;
+        finish();
         onChangeRef.current();
       }, 500);
       cleanup = () => {

@@ -31,12 +31,15 @@ test("a swipe inside a scaled phone preview stops at the last touch", async () =
       });
     }, html);
     await page.waitForFunction(() => (window as unknown as Owner).ready);
-    const drag = async (how: "swipe" | "cancel" | "tap" | "scroll") => {
+    const drag = async (how: "swipe" | "cancel" | "tap" | "scroll" | "slider" | "carousel") => {
       await page.frameLocator("iframe").locator("#root").evaluate((root, how) => {
         if (how === "scroll") {
           root.setAttribute("style", "height:200px;overflow-y:auto");
           root.innerHTML = '<div style="height:600px"></div>';
         }
+        const keep = new AbortController();
+        const consumed = how === "slider" ? "touchmove" : how === "carousel" ? "touchstart" : null;
+        if (consumed) root.addEventListener(consumed, event => event.preventDefault(), { passive: false, signal: keep.signal });
         // Chromium can combine events from two layouts as the frame moves.
         // On the 390 px test device only changedTouches carried its final point.
         const events: [string, number, number][] = [["touchstart", 337, 500]];
@@ -45,8 +48,9 @@ test("a swipe inside a scaled phone preview stops at the last touch", async () =
         for (const [type, screenX, screenY] of events) {
           const point = new Touch({ target: root, identifier: 4, screenX, screenY });
           const touches = type === "touchend" || type === "touchcancel" ? [] : [point];
-          root.dispatchEvent(new TouchEvent(type, { bubbles: true, touches, changedTouches: [point] }));
+          root.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches, changedTouches: [point] }));
         }
+        keep.abort();
       }, how);
       return page.evaluate(async () => {
         const w = window as unknown as Owner;
@@ -59,6 +63,8 @@ test("a swipe inside a scaled phone preview stops at the last touch", async () =
     assert.deepEqual(await drag("swipe"), [0, -120]);
     assert.deepEqual(await drag("cancel"), [-27, -143]);
     assert.deepEqual(await drag("tap"), [0, 0]);
+    assert.deepEqual(await drag("slider"), [0, 0]);
+    assert.deepEqual(await drag("carousel"), [0, 0]);
     assert.deepEqual(await drag("scroll"), [0, 0]);
   } finally { await browser.close(); }
 });

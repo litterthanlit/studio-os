@@ -578,18 +578,21 @@ export function start(hosted = false, fontFallback = false) {
   let finger: Touch | null = null;
   let moved = false;
   addEventListener("touchstart", (e) => {
-    finger = e.touches.length === 1 ? e.touches[0] : null;
+    finger = !e.defaultPrevented && e.touches.length === 1 ? e.touches[0] : null;
     held = -Infinity;
     moved = false;
   }, { passive: true });
   addEventListener("touchmove", (e) => {
     const now = e.touches[0];
     // The frame moves along under the finger, so only its place on the screen counts.
-    if (finger && e.touches.length === 1 && finger.identifier === now.identifier) {
-      moved = true;
-      pan(e, now.screenX - finger.screenX, now.screenY - finger.screenY);
+    // A slider or carousel that claims the gesture owns its release, too.
+    if (!finger || e.defaultPrevented || e.touches.length !== 1 || finger.identifier !== now.identifier) {
+      finger = null;
+      return;
     }
-    finger = e.touches.length === 1 ? now : null;
+    moved = true;
+    pan(e, now.screenX - finger.screenX, now.screenY - finger.screenY);
+    finger = now;
   }, { passive: true });
 
   // A scaled frame can receive its final screen coordinates only on lift.

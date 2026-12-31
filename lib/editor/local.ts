@@ -1,6 +1,6 @@
 // The editor's host when Studio runs on this computer. Drafts stay in this browser, and the server next to the code
 // opens the component, works out a change and writes it once it is approved.
-import { afterWrite, carry, parseDoc, type EditorDoc, type PartId } from "./document";
+import { afterWrite, carry, parseDoc, rememberKept, type EditorDoc, type PartId } from "./document";
 import { localHost, type EditorHost, type EditorLoad } from "./host";
 import type { Drawing, Entry, Reach } from "./reach";
 import type { FileChanges, Kept, Lost } from "./source/change";
@@ -77,7 +77,7 @@ export function serverHost(key: string): CodeHost {
     ask: async () => false,
     async keep(doc, lost = []) {
       const result: Kept = await ask("keep", { doc, lost });
-      if (result.ok && result.keptFiles) kept.commit(result.keptFiles);
+      if (result.ok && result.keptFiles) kept.commit(rememberKept(doc, (await kept.load()).doc, result.keptFiles));
       return result;
     },
     async approve(id, reason) {

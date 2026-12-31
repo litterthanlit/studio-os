@@ -125,6 +125,9 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
       for (const [index, to] of now.entries()) {
         const from = was[index];
         if (!from.identity || !to.identity || from.identity === to.identity || from.repeated || to.repeated) continue;
+        // A child changed inside an unchanged layout box. Its own earlier
+        // style may be arriving with this Keep and still needs its proof.
+        if (from.box && from.box === to.box) continue;
         parts[to.id] = { before: from.identity, after: to.identity,
           ...(from.box && to.box && { box: { before: from.box, after: to.box } }) };
       }

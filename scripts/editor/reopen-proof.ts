@@ -8,6 +8,9 @@ import { changeFor, hashOf, type Change } from "../../lib/editor/source/write";
 import { designPart, readFile as readParts } from "../../lib/editor/source/read";
 import { openParts } from "../../lib/editor/source/open";
 import { serverHost } from "../../lib/editor/local";
+import { fileStore } from "../../lib/editor/files";
+import type { Json } from "../../lib/editor/patch";
+import { designSession } from "../../lib/editor/session";
 import { test } from "node:test";
 import { hostedRequest, hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
@@ -577,6 +580,72 @@ for (const combined of [false, true]) test("a standalone editor restart recogniz
     if (storage) Object.defineProperty(globalThis, "localStorage", storage);
     else Reflect.deleteProperty(globalThis, "localStorage");
   }
+});
+
+for (const mode of ["hosted", "folder", "standalone"]) test("separate Keeps from two versions land together in one file • " + mode, async () => {
+  const a = styleAll(fromCode(original), heading);
+  a.variants[0].edits[partId("section")] = { style: { opacity: 0.8 } };
+  a.variants[1].edits = { [partId("p")]: { style: {}, text: "Two words" } };
+  const b = { ...a, active: "b" };
+  const firstKeep = changeFor(a, { [file]: original }), lastKeep = changeFor(b, { [file]: original });
+  assert(firstKeep.ok && lastKeep.ok && firstKeep.keptFiles && lastKeep.keptFiles);
+  const together = changedFiles({ [file]: original }, firstKeep, "").get(file)!.replace("One word", "Two words");
+  const fresh = fromCode(together, second);
+  let reopened: EditorDoc;
+  if (mode === "standalone") {
+    const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage"), fetch = globalThis.fetch;
+    const values = new Map<string, string>();
+    try {
+      Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+        getItem: (key: string) => values.get(key), setItem: (key: string, value: string) => values.set(key, value),
+      } });
+      let doc = a;
+      globalThis.fetch = async path => Response.json(path === "/keep" ? (doc === a ? firstKeep : lastKeep) : { doc, html: "<h1>Plan</h1>" });
+      const host = serverHost("local");
+      await host.load();
+      host.commit(doc);
+      assert((await host.keep(doc)).ok);
+      doc = b;
+      host.commit(doc);
+      assert((await host.keep(doc)).ok);
+      doc = fresh;
+      reopened = (await serverHost("next").load()).doc;
+    } finally {
+      globalThis.fetch = fetch;
+      if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+      else Reflect.deleteProperty(globalThis, "localStorage");
+    }
+  } else {
+    let proofs;
+    if (mode === "hosted") {
+      const { auth, project, projectId } = await testStore(first, source.repo);
+      const store = cloudStore(auth as never, project);
+      const html = "<h1>Plan</h1>";
+      const { designId } = await store.create({ doc: a, html }, await store.link());
+      await store.keep(designId, 1, { ...firstKeep, html });
+      await designSession(store, { action: "sync", designId, projectId, revision: 1, steps: [{ path: ["active"], value: "b" }] });
+      await store.keep(designId, 2, { ...lastKeep, html });
+      assert.deepEqual((await store.draft(designId))!.change, lastKeep, "The review still covers only the latest Keep");
+      proofs = (await store.read(designId))!.keptFiles;
+    } else {
+      const home = mkdtempSync(join(tmpdir(), "studio-keeps-"));
+      try {
+        const store = fileStore("project", home), designId = "twoKeeps";
+        const record = { designId, kind: "component" as const, selection: null, hand: {}, agent: {}, notes: [] };
+        assert(await store.write({ ...record, doc: a as unknown as Json, revision: 1 }, 0));
+        assert(await store.rememberKeep!(designId, 1, firstKeep.keptFiles));
+        assert(await store.write({ ...record, doc: b as unknown as Json, revision: 2 }, 1));
+        assert(await store.rememberKeep!(designId, 2, lastKeep.keptFiles));
+        proofs = (await fileStore("project", home).read(designId))!.keptFiles;
+      } finally { rmSync(home, { recursive: true, force: true }); }
+    }
+    const result = carry(fresh, b, proofs);
+    assert.equal(result.conflict, undefined);
+    reopened = result.doc;
+    assert.match(carry(fromCode(together.replace("Plan", "Delete")), b, proofs).conflict ?? "", /45px/);
+  }
+  assert.deepEqual(reopened.variants, b.variants);
+  assert.deepEqual(reopened.captures, b.captures);
 });
 
 test("an original box moved inside a new wrapper or between parents cannot lend its style to a replacement", () => {

@@ -239,6 +239,18 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
 /** A plain container was called “Group” before layers could be grouped. Work saved then still finds it. */
 const titleOf = ({ name }: Part) => (name === "Group" ? "Box" : name);
 
+/** A second version may only touch a different element. Remember the
+ * latest transition per element on this base, separate from the review. */
+export function rememberKept(doc: EditorDoc, previous: FileChanges | undefined, kept: FileChanges): FileChanges {
+  const next = Object.fromEntries(Object.entries(previous ?? {})
+    .filter(([file, change]) => change?.before && change.before === doc.source.files[file]));
+  for (const [file, change] of Object.entries(kept)) {
+    const parts = next[file]?.parts;
+    next[file] = parts ? { ...change, parts: { ...parts, ...change.parts } } : change;
+  }
+  return next;
+}
+
 /** The folder can prove exactly which file contents its last patch connected.
  * Only a fresh build supplies this evidence. Never take it from a saved draft. */
 export type BuiltDoc = EditorDoc & { approvedFiles?: FileChanges };

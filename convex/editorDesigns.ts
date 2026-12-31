@@ -8,7 +8,7 @@ import { decodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import type { CanvasItem } from "../lib/canvas/unified-canvas-state";
 import { screenRoute } from "../lib/cloud/canvas";
 import { sameLink, type CloudLink } from "../lib/cloud/store";
-import { linesOf, type EditorDoc } from "../lib/editor/document";
+import { linesOf, rememberKept, type EditorDoc } from "../lib/editor/document";
 import { PIECE } from "../lib/editor/workshop";
 
 const access = { projectId: v.id("projects"), serviceSecret: v.string(), actingUserId: v.optional(v.id("users")) };
@@ -322,7 +322,8 @@ export const keep = mutation({
     if (state.buildingKeep?.attempt !== args.attempt || state.buildingKeep?.until <= Date.now()) fail("REVISION_CONFLICT");
     delete state.buildingKeep;
     const { keptFiles } = JSON.parse(args.change);
-    await ctx.db.patch(body._id, { state: withKeeps(state, keptFiles ?? state.keptFiles) });
+    const proofs = keptFiles ? rememberKept(state.doc, state.keptFiles, keptFiles) : state.keptFiles;
+    await ctx.db.patch(body._id, { state: withKeeps(state, proofs) });
     if (row.component.kept) {
       const old = await pageRows(ctx, args, row.component.kept.page).take(MAX_PIECES + 1);
       for (const part of old) await ctx.db.delete(part._id);

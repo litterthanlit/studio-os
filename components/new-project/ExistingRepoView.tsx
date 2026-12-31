@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { uniqueProjectSlug } from "@/lib/project-store";
 import { relativeProjectTime, type StudioProjectListItem } from "@/lib/studio-projects";
 import { normalizeRepoKey } from "@/lib/repo/repo-types";
 
@@ -85,11 +86,9 @@ export async function createBlankProjectWithUniqueSlug(opts: {
   }) => Promise<string>;
 }): Promise<{ slug: string; convexProjectId: string }> {
   const { baseSlug, takenSlugs, name, brief, color, upsert } = opts;
-  let candidateSlug = baseSlug;
-  for (let suffix = 2; takenSlugs.has(candidateSlug) && suffix <= 50; suffix += 1) {
-    candidateSlug = `${baseSlug}-${suffix}`;
-  }
   for (let attempt = 0; attempt < 15; attempt += 1) {
+    // Reserve room for the suffix within the cloud limit and skip offline drafts on every retry.
+    const candidateSlug = uniqueProjectSlug(baseSlug, takenSlugs);
     try {
       const convexProjectId = await upsert({
         slug: candidateSlug,
@@ -111,9 +110,6 @@ export async function createBlankProjectWithUniqueSlug(opts: {
         throw err;
       }
       takenSlugs.add(candidateSlug);
-      let nextSuffix = attempt + 2;
-      while (takenSlugs.has(`${baseSlug}-${nextSuffix}`)) nextSuffix += 1;
-      candidateSlug = `${baseSlug}-${nextSuffix}`;
     }
   }
   throw new Error("Couldn’t allocate a unique project slug. Try again.");

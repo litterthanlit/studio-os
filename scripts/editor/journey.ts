@@ -91,8 +91,13 @@ async function journey(browser: Browser, app: ScreenCase) {
       // The import captures a local render instead of visiting the public site.
       const copy = await services.build({ repo, commit, rootPath: root, files, wanted: { file, name: "default" } });
       const shot = await context.newPage();
-      await shot.route("**/*", req => req.abort());
-      await shot.setContent('<iframe width="1420" height="880" sandbox="allow-scripts"></iframe>');
+      // Like the real editor, commit a top-level site before creating an
+      // opaque srcdoc frame. Chrome can abort in SiteInstance on about:blank.
+      const captureUrl = origin + "/capture";
+      await shot.route("**/*", req => req.request().url() === captureUrl
+        ? req.fulfill({ contentType: "text/html", body: '<!doctype html><iframe width="1420" height="880" sandbox="allow-scripts"></iframe>' })
+        : req.abort());
+      await shot.goto(captureUrl);
       await shot.locator("iframe").evaluate((el, html) => { (el as HTMLIFrameElement).srcdoc = html; }, copy.html);
       await shot.frameLocator("iframe").locator(selector).waitFor({ timeout: 12_000 });
       const jpeg = await shot.screenshot({ type: "jpeg", quality: 60 });

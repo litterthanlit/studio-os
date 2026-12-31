@@ -100,12 +100,22 @@ export const listMine = query({
   },
 });
 
+// An import may outlive its sign-in. This is a precondition only: the session still
+// determines ownership, including on retries and duplicate-project checks.
+function checkImportOwner(actual: Id<"users"> | undefined, expected: Id<"users"> | undefined) {
+  if (expected !== undefined && expected !== actual) {
+    throw new ConvexError({ code: "PROJECT_OWNER_CHANGED" });
+  }
+}
+
 export const findByLinkedRepo = query({
   args: {
     repoKey: v.string(),
+    expectedOwnerId: v.optional(v.id("users")),
   },
   handler: async (ctx, args) => {
     const user = await getCurrentUser(ctx);
+    checkImportOwner(user?._id, args.expectedOwnerId);
     if (!user) return [];
     const normalizedKey = normalizeRepoKey(args.repoKey);
     if (!normalizedKey) return [];
@@ -310,9 +320,11 @@ export const upsertBySlug = mutation({
     linkedRepoKey: v.optional(v.string()),
     failIfExists: v.optional(v.boolean()),
     failIfRepoExists: v.optional(v.boolean()),
+    expectedOwnerId: v.optional(v.id("users")),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
+    checkImportOwner(user._id, args.expectedOwnerId);
     const scopedProjectId = await getSessionProjectScope(ctx);
     const slug = normalizeSlug(args.slug);
     const time = now();

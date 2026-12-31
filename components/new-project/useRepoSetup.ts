@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import type { ConvexReactClient } from "convex/react";
+import type { Id } from "@/convex/_generated/dataModel";
 import type { RepoPickTarget } from "@/components/new-project/RepoPicker";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { splitCaptureCandidates } from "@/lib/repo/capture-paths";
@@ -52,7 +53,7 @@ export function useRepoSetup({
 }: {
   convex: ConvexReactClient;
   convexReady: boolean;
-  currentUser: unknown;
+  currentUser: { _id: Id<"users"> } | null | undefined;
   openCanvas: (projectId: string) => void;
   onRepoAlreadyExists?: (existing: ExistingRepoProjectConflict, target: SetupTarget) => void;
 }) {
@@ -68,7 +69,7 @@ export function useRepoSetup({
   const holdRef = React.useRef(false);
   const allowDuplicateRef = React.useRef(false);
   const abortRef = React.useRef<AbortController | null>(null);
-  React.useEffect(() => () => abortRef.current?.abort(), []);
+  React.useLayoutEffect(() => () => abortRef.current?.abort(), [currentUser?._id]);
 
   function abortRun() {
     abortRef.current?.abort();
@@ -105,7 +106,9 @@ export function useRepoSetup({
     setState(initialSetupState());
     setStepStartedAt(Date.now());
     try {
-      // Signed out of Studio OS: say so before reading the repo, instead of a 401 and a looping retry.
+      // Bind the entire run to this account, even while requests are in flight.
+      const expectedOwnerId = currentUser?._id;
+      if (convexReady && currentUser === undefined) throw new Error("Studio is checking your sign-in. Wait a moment and try again.");
       if (convexReady && currentUser === null) throw new Error(SIGN_IN_MESSAGE);
       const result = await analyzeTarget(next, chosenRoot, signal, convexReady);
       if (signal.aborted) return;
@@ -136,13 +139,12 @@ export function useRepoSetup({
         s = pages ? applyCapture(s, pages, s.pages.length) : skipCapture(s);
       }
       setState(applyCreating(s));
-      // A still-loading user (undefined) proceeds; the mutation itself rejects an unauthenticated caller.
-      if (convexReady && currentUser === null) throw new Error(SIGN_IN_MESSAGE);
       const previewUrl = result.previewUrl;
       const db = convexReady ? convex : null;
       if (signal.aborted) return;
       const { projectId } = await createProjectFromAnalysis(analysis, {
         convex: db,
+        expectedOwnerId,
         signal,
         treeTruncated: result.treeTruncated,
         warnings: result.warnings,

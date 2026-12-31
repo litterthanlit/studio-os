@@ -20,6 +20,7 @@ import {
 } from "@/lib/canvas/unified-canvas-state";
 import { markFitOnOpen } from "@/lib/canvas/fit-on-open";
 import type { DesignVariableStore } from "@/lib/canvas/design-variables";
+import { getConvexErrorCode } from "@/lib/convex/convex-error";
 import { sanitizeConvexValue, serializeDtcgForConvex } from "@/lib/convex/sanitize-value";
 import { capExtractedCssVars } from "./analyze-repo";
 import { mergeIntoRemoteCanvas } from "./remote-canvas";
@@ -31,6 +32,7 @@ import type { RepoAnalysisResult } from "./repo-types";
 const DEFAULT_PROJECT_COLOR = "#4B57DB";
 const HEX_COLOR = /^#[0-9a-f]{3,8}$/i;
 const MAX_SLUG_COLLISION_RETRIES = 25;
+const ACCOUNT_CHANGED = "Your Studio account changed. Start the import again.";
 
 function createAbortError(): Error {
   const err = new Error("Project creation was aborted.");
@@ -123,6 +125,8 @@ export async function createProjectFromAnalysis(
     artboards?: ArtboardItem[];
     capturedItems?: (convexProjectId: Id<"projects"> | null) => Promise<{ references: ReferenceItem[]; artboards: ArtboardItem[] }>;
     convex?: ConvexReactClient | null;
+    /** The signed-in account that selected the repository, before analysis or capture. */
+    expectedOwnerId?: Id<"users">;
     signal?: AbortSignal;
     treeTruncated?: boolean;
     warnings?: string[];
@@ -182,8 +186,10 @@ export async function createProjectFromAnalysis(
 
   try {
     if (convex) {
-      await convex.mutation(api.users.storeCurrent, {});
+      const ownerId = await convex.mutation(api.users.storeCurrent, {});
       await throwIfAborted();
+      if (opts.expectedOwnerId && ownerId !== opts.expectedOwnerId) throw new Error(ACCOUNT_CHANGED);
+      const ownerCheck = opts.expectedOwnerId ? { expectedOwnerId: opts.expectedOwnerId } : {};
       const baseSlug = id;
       let candidateSlug = id;
       let useLegacySlugLookup = false;
@@ -202,6 +208,7 @@ export async function createProjectFromAnalysis(
             continue;
           }
           convexProjectId = await convex.mutation(api.projects.upsertBySlug, {
+            ...ownerCheck,
             slug: candidateSlug,
             name: project.name,
             brief: project.brief || undefined,
@@ -218,6 +225,7 @@ export async function createProjectFromAnalysis(
         }
         try {
           convexProjectId = await convex.mutation(api.projects.upsertBySlug, {
+            ...ownerCheck,
             slug: candidateSlug,
             name: project.name,
             brief: project.brief || undefined,
@@ -349,6 +357,7 @@ export async function createProjectFromAnalysis(
     if (signal?.aborted) {
       throw createAbortError();
     }
+    if (getConvexErrorCode(err) === "PROJECT_OWNER_CHANGED") throw new Error(ACCOUNT_CHANGED);
     throw err;
   }
   if (typeof window !== "undefined") {

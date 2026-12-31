@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { convexTest } from "convex-test";
 import { getFunctionName, type FunctionReference } from "convex/server";
+import { ConvexError } from "convex/values";
 import { build } from "esbuild";
 import { api } from "../../convex/_generated/api";
 import schema from "../../convex/schema";
@@ -34,7 +35,15 @@ async function accounts() {
   return { db, a, b, original, replacement };
 }
 
-const wrongAccount = (error: unknown) => getConvexErrorCode(error) === "PROJECT_OWNER_CHANGED";
+// convex-test gives us the wire JSON. The real browser client deserializes this field.
+function clientError(error: unknown) {
+  if (error instanceof ConvexError && typeof error.data === "string") {
+    return new ConvexError(JSON.parse(error.data));
+  }
+  return error;
+}
+
+const wrongAccount = (error: unknown) => getConvexErrorCode(clientError(error)) === "PROJECT_OWNER_CHANGED";
 
 test("project creation checks the signed-in owner in the transaction, before looking up conflicts", async () => {
   const { db, a, b, original, replacement } = await accounts();
@@ -64,7 +73,7 @@ test("a changed account cannot import under its own name with the original accou
     async mutation(fn: FunctionReference<"mutation">, args: Record<string, unknown>) {
       if (getFunctionName(fn) === "users:storeCurrent") return original.mutation(fn, args);
       assert.equal(getFunctionName(fn), "projects:upsertBySlug");
-      const created = await replacement.mutation(fn, args);
+      const created = await replacement.mutation(fn, args).catch(error => { throw clientError(error); });
       const owner = await db.run(ctx => ctx.db.get("projects", created));
       throw Error("A project was created for " + owner?.ownerId);
     },

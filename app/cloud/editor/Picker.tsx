@@ -97,7 +97,7 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
     <form ref={form} onSubmit={event => { event.preventDefault(); void run(); }}>
       <Values props={props} given={given} disabled={busy} />
       <p>Studio runs a private copy of this app. Agents connected to this project can see {route ? "this page" : "this component"}, its code and your edits.</p>
-      <p>{previewLimits}</p>
+      <p>{previewLimits}{" "}<a href="/project-data" target="_blank" rel="noopener noreferrer">What Studio reads, runs and stores</a></p>
       {!!catalog.workspaces.length && <p>Included workspaces · {catalog.workspaces.join(", ")}</p>}
       {!!catalog.sharedFiles?.length && <p>Shared styles from outside the {catalog.root} folder · {catalog.sharedFiles.join(", ")}</p>}
       {!!catalog.prepare.length && <p>Preparation scripts · {catalog.prepare.map(script => "node " + script).join(", ")}</p>}

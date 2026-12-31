@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import type { Page } from "playwright";
+
+/** A separate browser keeps sample work local and the original empty account pristine. */
+export async function firstRun(signedIn: Page, base: string) {
+  const context = await signedIn.context().browser()!.newContext({
+    storageState: await signedIn.context().storageState(),
+    viewport: { width: 390, height: 844 }, reducedMotion: "reduce",
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15_000);
+  const runs: string[] = [];
+  page.on("request", r => {
+    if (/\/api\/(cloud|integrations\/github|projects\/analyze-repo)/.test(r.url())) runs.push(r.url());
+  });
+  try {
+    await page.goto(base + "/home");
+    await page.getByRole("button", { name: /^Start from a repo/ }).waitFor();
+    assert.match(await page.getByRole("main").innerText(), /sample project/i);
+    assert.doesNotMatch(await page.getByRole("main").innerText(), /import tokens|its tokens/i);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    const data = page.getByRole("link", { name: "What Studio reads, runs and stores" });
+    const [details] = await Promise.all([page.waitForEvent("popup"), data.click()]);
+    await details.getByRole("heading", { name: "What Studio reads, runs and stores" }).waitFor();
+    const explanation = await details.getByRole("main").innerText();
+    for (const topic of [/signed out/i, /permission/i, /GitHub/i, /browser/i, /agent/i, /delete project/i, /feedback/i])
+      assert.match(explanation, topic);
+    await details.close();
+
+    const send = page.getByRole("button", { name: "Send feedback" });
+    await send.click();
+    const dialog = page.getByRole("dialog", { name: "Send feedback" });
+    assert.match(await dialog.innerText(), /Projects/);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert(await send.evaluate(el => el === document.activeElement));
+    await page.getByRole("button", { name: "Open starter canvas", exact: true }).click();
+    await page.waitForURL(/\/canvas\?project=starter-canvas/);
+    const sample = page.locator("[data-canvas-item-id=starter-desktop-proof]");
+    await sample.waitFor();
+    await page.reload();
+    await sample.waitFor();
+    assert.deepEqual(runs, [], "the sample must not use a linked repo or a preview service");
+    await page.getByRole("link", { name: "Studio OS Home" }).click();
+    await page.waitForURL(base + "/home");
+  } finally { await context.close(); }
+}

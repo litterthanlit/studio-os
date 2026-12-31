@@ -22,6 +22,7 @@ import sharp from "sharp";
 import { api } from "../convex/_generated/api";
 import { withDecodedCanvasState } from "../lib/canvas/canvas-state-codec";
 import { connectProject, projectJourney } from "./editor/project-journey";
+import { firstRun } from "./first-testers/first-run";
 import { screensJourney } from "./editor/screens-journey";
 
 const FAILURE_SCREENSHOT = ".next/app-smoke-failure.png";
@@ -112,6 +113,8 @@ async function walkThrough(page: Page, base: string, convexUrl: string) {
 
   const owner = account();
   await step("sign up", () => signUp(page, base, "/home", owner));
+
+  await step("explore the sample privately at 390 px", () => firstRun(page, base));
 
   await step("create a blank project", async () => {
     await page.getByRole("button", { name: /^Start from a repo/ }).click();

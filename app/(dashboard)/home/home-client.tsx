@@ -82,7 +82,7 @@ function StarterCanvasPreview({ onOpen }: { onOpen: () => void }) {
     <button
       type="button"
       onClick={onOpen}
-      aria-label="Open the starter canvas: references, a taste profile and the site they produce"
+      aria-label="Open the starter canvas to try the sample project"
       className="group mt-10 block w-full rounded-[2px] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--canvas-workspace)]"
     >
       <div
@@ -665,12 +665,14 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
           <div className="py-2 sm:py-6">
             <div className="max-w-[520px]">
               <h2 className="text-[22px] font-medium leading-tight text-shell-text sm:text-[24px]">
-                Begin with a repo or reference.
+                Bring in your React app.
               </h2>
               <p className="mt-2 max-w-[460px] text-[14px] leading-relaxed text-shell-secondary">
                 {convexReady && !signedIn
-                  ? "Sign in to sync projects across sessions, connect a repository, or explore the starter canvas."
-                  : "Import tokens from a repository, start collecting references, or explore the starter canvas."}
+                  ? "Sign in to connect your GitHub repository and save projects across devices."
+                  : editorEnabled
+                    ? "Choose your own Next.js or Vite app on GitHub. Select a screen on the canvas and press Edit. You decide when your app can run."
+                    : "Connect a GitHub repository to see your app’s pages on the canvas. Live editing is unavailable here."}
               </p>
               <button
                 type="button"
@@ -683,7 +685,7 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="text-[14px] font-medium text-shell-text">Start from a repo</span>
                   <span className="text-[13px] text-shell-secondary">
-                    Pick a GitHub repo and land on the canvas with its tokens.
+                    Choose a repository from your GitHub account.
                   </span>
                 </span>
                 <ChevronRight
@@ -693,7 +695,10 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                   aria-hidden="true"
                 />
               </button>
-              <div className="mt-3 flex flex-wrap items-center gap-2">
+              <p className="mt-6 text-[14px] text-shell-secondary">
+                Try the sample project without connecting GitHub. It stays in this browser.
+              </p>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={openStarterCanvas}
@@ -710,6 +715,8 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                   </a>
                 ) : null}
               </div>
+              <a className="shell-focus inline-flex min-h-11 items-center rounded-panel text-[13px] text-shell-secondary underline underline-offset-4"
+                href="/project-data" target="_blank" rel="noopener noreferrer">What Studio reads, runs and stores</a>
             </div>
             <StarterCanvasPreview onOpen={openStarterCanvas} />
           </div>

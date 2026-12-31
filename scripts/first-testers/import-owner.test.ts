@@ -106,6 +106,7 @@ async function modal() {
       import {createRoot} from "react-dom/client";
       import {flushSync} from "react-dom";
       import {NewProjectModalProvider, useNewProjectModal} from "./components/new-project-modal";
+      import {decodeStoredCanvasState} from "./lib/canvas/canvas-state-codec";
       const root = createRoot(document.querySelector("main"));
       window.writes = []; window.opened = []; window.analyzed = [];
       window.blankWrites = []; window.saved = 0;
@@ -127,9 +128,19 @@ async function modal() {
             if (name === "users:storeCurrent") return owner;
             if (name === "projects:upsertBySlug") return "project-a";
             if (name === "projects:deleteProject") return window.deleted.push(args.projectId);
-            if (name === "assets:generateUploadUrl") return "https://upload.invalid/picture";
+            if (name === "assets:generateUploadUrl") {
+              const second = window.calls(name) === 2;
+              if (window.pause === "missing" || (window.pause === "partial" && second)) throw Error("Storage unavailable");
+              if (window.pause === "partial-timeout" && second) await new Promise(resolve => window.release = resolve);
+              return "https://upload.invalid/picture";
+            }
             if (name === "assets:register") return { ...args, url:"https://image.invalid/picture" };
-            if (name === "githubRepos:saveProjectRepoBootstrap" || name === "projects:saveCanvas") return;
+            if (name === "githubRepos:saveProjectRepoBootstrap") return;
+            if (name === "projects:saveCanvas") {
+              window.savedPictures = decodeStoredCanvasState(args.state).items
+                .filter(item => item.referenceKind === "current-screen").map(item => item.title);
+              return;
+            }
           }
           if (window.mode === "blank") {
             if (name === "users:storeCurrent") return new Promise(resolve => window.completeStore = resolve);
@@ -149,6 +160,7 @@ async function modal() {
       window.fetch = async (url, opts) => {
         if (url === "https://upload.invalid/picture") {
           window.posts++;
+          if (window.pause === "partial-post" && window.posts === 2) await new Promise(resolve => window.release = resolve);
           return Response.json({ storageId:"image-a" });
         }
         if (url.endsWith("/status")) return Response.json({configured:true, connected:true});
@@ -167,7 +179,8 @@ async function modal() {
             const canvas = document.createElement("canvas");
             canvas.width = canvas.height = 8;
             const jpegBase64 = canvas.toDataURL("image/jpeg").split(",")[1];
-            return Response.json({pages:[{ok:true, path:"/", width:8, height:8, jpegBase64}]});
+            const paths = window.pause.startsWith("partial") ? ["/", "/orders"] : ["/"];
+            return Response.json({pages:paths.map(path => ({ok:true, path, width:8, height:8, jpegBase64}))});
           }
           return new Promise(resolve => {window.completeCapture = () => resolve(Response.json({pages:[]}))});
         }
@@ -301,6 +314,45 @@ test("Saving an import has a deadline without duplicating an uncertain write", a
     assert.equal(await page.evaluate("window.posts"), 0);
     assert.equal(await page.evaluate('window.calls("projects:saveCanvas")'), 0);
     assert.deepEqual(await page.evaluate("window.opened"), []);
+  });
+});
+
+test("Picture failures preserve completed uploads and explain missing pages before opening", async suite => {
+  for (const mode of ["missing", "partial", "partial-timeout", "partial-post"]) await suite.test(mode, async t => {
+    const { page, button } = await open("saving");
+    t.after(() => page.close());
+    await page.evaluate(stage => { Object.assign(window, { pause: stage }); }, mode);
+    await button("Continue").click();
+    const stalled = mode === "partial-timeout" || mode === "partial-post";
+    if (stalled) {
+      await page.waitForFunction('!!window.release && window.calls("assets:register") === 1');
+      await page.clock.fastForward(65_000);
+    }
+    await page.waitForFunction("!!window.savedPictures");
+    await page.clock.runFor(250);
+    const saved = await page.evaluate<string[]>("window.savedPictures");
+    assert.equal(saved.length, mode === "missing" ? 0 : 1);
+    assert.deepEqual(await page.evaluate("window.opened"), []);
+    assert(await button("Open the canvas").isVisible());
+    const text = await page.locator("body").innerText();
+    if (!saved.length) assert.match(text, /couldn’t get page pictures/i);
+    else {
+      assert.match(text, /saved 1 of 2 page pictures.*details/i);
+      await button("Details").click();
+      const pages = page.getByRole("list", { name: "Your pages" }).getByRole("listitem");
+      assert.equal(await pages.locator("img").count(), 1);
+      assert.match(await pages.filter({ has: page.locator("img") }).innerText(), new RegExp(saved[0] + "\\s*captured"));
+      assert.equal(await pages.filter({ hasText: /skipped/i }).count(), 1);
+    }
+    if (stalled) {
+      await page.evaluate("window.release()");
+      await page.clock.runFor(250);
+      assert.equal(await page.evaluate("window.posts"), mode === "partial-timeout" ? 1 : 2);
+      assert.equal(await page.evaluate('window.calls("assets:register")'), 1);
+      assert.equal(await page.evaluate('window.calls("projects:saveCanvas")'), 1);
+    }
+    await button("Open the canvas").click();
+    assert.equal(await page.evaluate("window.opened.length"), 1);
   });
 });
 

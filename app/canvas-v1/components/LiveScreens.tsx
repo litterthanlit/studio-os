@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode, type Ref } from "react";
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import dynamic from "next/dynamic";
 import { useAuthToken } from "@convex-dev/auth/react";
 import { ScreenEditor } from "./ScreenEditor";
@@ -16,7 +16,7 @@ import { useCanvas } from "@/lib/canvas/canvas-context";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
 import { liveRoute, screenLaunch, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
 import { editorPath } from "@/lib/editor/cloud/link";
-import { editable, pageFor, savedRoute } from "@/lib/editor/cloud/pages";
+import { editable, savedPageFor, savedRoute } from "@/lib/editor/cloud/pages";
 import type { Recent as SavedDesign } from "@/lib/editor/cloud/session";
 import { cn } from "@/lib/utils";
 import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
@@ -44,6 +44,7 @@ type Bridge = {
   choosePage?: string;
   editPath?: (route: string, itemId: string, designId?: string) => string;
   leave: () => void;
+  routes?: string[];
   /** Pages with work saved in the editor, by path. */
   saved: { route: string; edited: boolean; designId: string; updatedAt: number }[];
   /** A saved page, as it was built and with its edits. Never runs a build. */
@@ -61,22 +62,23 @@ export function LiveScreens({ projectId, editorEnabled, overlay, children }: { p
   const setup = !id && signedIn && token && project?.source === "convex" && project.linkedRepo?.source === "github"
     ? project.convexProjectId : undefined;
   const { snapshot } = useRepoSnapshot(projectId);
+  const routes = useMemo(() => snapshot === undefined ? undefined : snapshot?.routes.map(it => it.path) ?? [], [snapshot]);
   // The editor runs React apps. Any other kind keeps the action it had.
   const opens = editorEnabled && (!snapshot || !("framework" in snapshot) || editable(snapshot.framework));
   // Resolving eligibility must not remount the canvas underneath a local edit.
   return (
-    <BridgeProvider key={projectId} id={id ?? ""} canvas={opens ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}
+    <BridgeProvider routes={routes} key={projectId} id={id ?? ""} canvas={opens ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}
       version={project?.linkedRepo?.lastSyncedRef}>
       <Setup.Provider value={setup}>
         {overlay && editorEnabled
-          ? <ScreenEditor canvas={projectId} projectId={opens ? id : undefined} routes={snapshot?.routes.map(it => it.path)}>{children}</ScreenEditor>
+          ? <ScreenEditor canvas={projectId} projectId={opens ? id : undefined} routes={routes}>{children}</ScreenEditor>
           : children}
       </Setup.Provider>
     </BridgeProvider>
   );
 }
 
-function BridgeProvider({ id, canvas, name, token, version, children }: { id: string; canvas?: string; name: string; token: string; version?: string; children: ReactNode }) {
+function BridgeProvider({ id, canvas, name, token, version, routes, children }: { routes?: string[]; id: string; canvas?: string; name: string; token: string; version?: string; children: ReactNode }) {
   const { state, dispatch, flushLocalDraft, savedCanvasLoaded } = useCanvas();
   const [launch, setLaunch] = useState<Launch | undefined>(() => {
     if (typeof window === "undefined") return;
@@ -253,6 +255,7 @@ function BridgeProvider({ id, canvas, name, token, version, children }: { id: st
         screen,
         recent,
         focus,
+        routes,
         saved,
         page,
         choosePage: canvas ? editorPath(id, { canvas }) : undefined,
@@ -365,7 +368,7 @@ function useSavedPages(id: string, token: string) {
 const useEdited = (item: CanvasItem) => {
   const live = useContext(Context);
   const route = screenRoute(item);
-  const saved = live && route ? pageFor(live.saved, route) : undefined;
+  const saved = live && route ? savedPageFor(live.saved, route, live.routes) : undefined;
   return saved?.edited ? saved : undefined;
 };
 

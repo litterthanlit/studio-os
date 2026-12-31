@@ -68,3 +68,12 @@ export function pageName(file: string) {
   const route = pageRoute(file);
   return route && pageTitle(route);
 }
+
+/** A saved parameterized page can only represent a capture once the
+ * project's route list confirms there isn't a more specific page. */
+export function savedPageFor<T extends { route: string }>(saved: T[], path: string, routes?: string[]) {
+  const match = pageFor(saved, path);
+  if (!match || match.route === path) return match;
+  const actual = routes && pageFor(routes.map(route => ({ route })), path);
+  return actual?.route === match.route ? match : undefined;
+}

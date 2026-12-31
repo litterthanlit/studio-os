@@ -29,7 +29,8 @@ export function returnScreen({ item, screen }: Visit, screens: { id: string; pat
   if (exact) return exact.id;
   // A static route such as /orders/new outranks /orders/[id]. Without
   // a concrete address, never guess which of several captures to select.
-  const pages = [...routes, screen].map(route => ({ route }));
+  if (!routes.includes(screen)) return;
+  const pages = routes.map(route => ({ route }));
   const matches = screens.filter(entry => entry.path && pageFor(pages, entry.path)?.route === screen);
   return matches.length === 1 ? matches[0].id : undefined;
 }

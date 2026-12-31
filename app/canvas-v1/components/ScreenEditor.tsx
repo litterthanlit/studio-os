@@ -113,6 +113,7 @@ export function ScreenEditor({ canvas, projectId, routes, children }: {
   useEffect(() => {
     if (!returned || query || !savedCanvasLoaded) return;
     const visit = visitIn(new URLSearchParams(returned));
+    if (visit.screen && /[[:]/.test(visit.screen) && !routes) return;
     const target = returnScreen(visit, state.items.map(item => ({ id: item.id, path: screenRoute(item) })), routes ?? []);
     if (target && target !== state.selection.activeItemId) {
       // Only a switch to another screen should move the canvas.

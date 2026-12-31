@@ -1,3 +1,4 @@
+import { savedPageFor } from "../lib/editor/cloud/pages";
 import { ownerDraft } from "../lib/editor/cloud/draft";
 import { newDoc, NO_LOOK } from "../lib/editor/document";
 import { takeEdit, matchesCanvas, visitTo, returnScreen } from "../app/cloud/editor/visit";
@@ -151,4 +152,16 @@ test("a save to a removed version keeps the unsaved value visible after reload",
     if (descriptor) Object.defineProperty(globalThis, "sessionStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "sessionStorage");
   }
+});
+
+
+test("a saved dynamic page cannot cover a different static screen", () => {
+  const saved = [{ route: "/orders/[id]", designId: "order-detail" }];
+  const routes = ["/orders/new", "/orders/[id]"];
+  assert.equal(savedPageFor(saved, "/orders/new", routes), undefined);
+  assert.equal(savedPageFor(saved, "/orders/new", undefined), undefined, "Wait for route discovery");
+  assert.equal(savedPageFor(saved, "/orders/42", routes), saved[0]);
+  assert.equal(savedPageFor([{ route: "/orders/new" }], "/orders/new")?.route, "/orders/new");
+  const change = { projectId: "shop", screen: "/orders/[id]" };
+  assert.equal(returnScreen(change, [{ id: "static", path: "/orders/new" }], []), undefined);
 });

@@ -297,6 +297,36 @@ async function afterFailedRead(browser: Browser, html: string) {
   await at.close();
 }
 
+/** A failed rebuild after Write leaves an unchecked screen. It is not evidence that the file looks wrong. */
+async function afterFailedDraw(browser: Browser, html: string) {
+  const it = project();
+  const at = await open(browser, html, it, "app/checkout/page.jsx");
+  const { page, button } = at;
+  await at.pick("Pay $28.00");
+  await ready(page);
+  await page.getByLabel("Corners value", { exact: true }).fill("16");
+  await page.keyboard.press("Enter");
+  await at.review();
+  await button("Approve for 3 places").click();
+  await page.route("**/draw", route => route.fulfill({ json: [
+    { ok: false, why: "Studio took too long to rebuild this screen." },
+    { ok: false, why: "Studio couldn’t open this page." },
+  ] }));
+  await button("Write to my files").click();
+  const wrote = page.locator(".else-wrote");
+  await wrote.getByText(/Look at |Checked again|couldn’t compare/).waitFor();
+  const status = await wrote.innerText();
+  assert.doesNotMatch(status, /Look at |isn’t like|All 3/);
+  assert.match(status, /Checked again from your files. It looks like the version you approved/);
+  assert.match(status, /not checked/);
+  assert.deepEqual(it.changed(), ["components/Button.jsx"]);
+  await page.unroute("**/draw");
+  await button("Undo this change").click();
+  await wrote.getByText("All 3 places look as before.", { exact: false }).waitFor({ timeout: 40_000 });
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
 /** Words that several screens share change on all of them, whether they are written in the shared part or handed to one inside it. */
 async function sharedWords(browser: Browser, html: string) {
   const it = project({
@@ -330,7 +360,7 @@ async function main() {
   try {
     const html = await editorPage({ entry: "code.jsx", title: "Reach", connect: "'self'" });
     const only = process.argv[2];
-    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, sharedWords, afterFailedRead })) {
+    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, sharedWords, afterFailedRead, afterFailedDraw })) {
       if (only && only !== name) continue;
       await run(browser, html);
       console.log("ok", name);

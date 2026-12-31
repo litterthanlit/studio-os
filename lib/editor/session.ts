@@ -5,7 +5,7 @@ import { afterWrite, carry, same, type EditorDoc } from "./document";
 import { MAX_PART, opSchema, type DocumentKind } from "./kind";
 import { matter } from "./matter";
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
-import { HAND_CHANGED, SOURCE_CHANGED, type EditorSelection } from "./host";
+import { HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED, type EditorSelection } from "./host";
 import type { FileChanges, Kept } from "./source/change";
 import type { PagePiece, Pages, Workshop } from "./workshop";
 
@@ -202,7 +202,7 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     if (steps.length && newer.length && diff(current.doc, doc).some(step => newer.some(path => touches(path, step.path))))
       throw new DesignError(HAND_CHANGED, 409);
     if (steps.length && current.kind === "component" && !hasEditTargets(doc as EditorDoc, steps as Step[]))
-      throw new DesignError("The code or version changed. Reload to review your unsaved edits.", 409);
+      throw new DesignError(TARGET_CHANGED, 409);
     // Undo can return a field to its original value while a timed-out save
     // is still on the way. A read alone cannot rule that save out. Record
     // these paths in the same compare-and-swap used by the delayed write.

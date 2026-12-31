@@ -130,6 +130,29 @@ async function lateHandEdit() {
   console.log("PASS a late poll cannot hide a concurrent hand edit, matching values still converge");
 }
 
+async function missingTarget() {
+  const reason = "The code or version changed. Reload to review your unsaved edits.";
+  const local = { size: 31 };
+  let writes = 0;
+  const host = chatHost({
+    start: { doc: { size: 20 }, revision: 1 },
+    document: { designId: "test", title: "Test", strip: d => d, fill: d => d, changes: () => [], property: path => path },
+    link: {
+      tell() {}, ask: async () => false,
+      async sync() { writes++; throw new Error(reason); },
+    },
+  });
+  try {
+    host.commit(local);
+    await assert.rejects(host.settle(local), { message: reason });
+    await host.retry();
+    assert.equal(writes, 1, "A removed target cannot be fixed by retrying");
+    assert.deepEqual(host.current(), local, "The unsaved value stays on screen");
+    assert.equal(host.saved(), reason);
+  } finally { host.close(); }
+  console.log("PASS a removed target stops retries and leaves the unsaved value on screen");
+}
+
 async function largeReset() {
   const designId = "large-reset", projectId = "test", file = "List.jsx";
   const ids = Array.from({ length: 81 }, (_, i) => file + "#List.span." + i);
@@ -252,6 +275,7 @@ async function main() {
   patches();
   resetEdits();
   await lateHandEdit();
+  await missingTarget();
   await largeReset();
   const { store, as, ownerId, otherId, projectId } = await testDesigns();
   const run = async (input: Record<string, unknown>) =>

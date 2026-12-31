@@ -1,5 +1,5 @@
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
-import { HAND_CHANGED, SOURCE_CHANGED, type EditorHost, type EditorRemote, type EditorSelection } from "./host";
+import { HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED, type EditorHost, type EditorRemote, type EditorSelection } from "./host";
 
 /**
  * Holds one design for an editor that runs inside a conversation. The screen
@@ -156,7 +156,7 @@ export function chatHost<Doc>(
       reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...(fence.length && { fence }), ...pick });
     } catch (error) {
       if (closed || from !== starts) return;
-      if (error instanceof Error && [SOURCE_CHANGED, HAND_CHANGED].includes(error.message)) {
+      if (error instanceof Error && [SOURCE_CHANGED, HAND_CHANGED, TARGET_CHANGED].includes(error.message)) {
         conflict = error.message;
         setStatus("conflict");
         return;

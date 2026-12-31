@@ -1,9 +1,9 @@
-import { HAND_CHANGED, SOURCE_CHANGED } from "../host";
+import { HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED } from "../host";
 
 /**
  * Only fixed messages cross the owner boundary. A build or storage error
  * can contain a person's source, private file names, or credentials.
- * Keep the two conflict signals intact so a retry can't overwrite work.
+ * Keep the conflict signals intact so a retry can't overwrite work.
  */
 export const signIn = "Sign in again to continue.";
 export const changedSelection = "This page has changed since you chose it. Refresh components and choose it again.";
@@ -17,7 +17,6 @@ const messages: [RegExp, string][] = [
   [/^Studio is already preparing this change/, "Studio is already preparing this change. Try Keep again when it finishes or in four minutes."],
   [/^(No editable source|Studio couldn't write)/, "Studio can’t write this edit safely. Choose a different element and try Keep again."],
   [/^(The design changed|The design is changing|Keep this version)/, "The design changed while Studio was checking it. Review your edits, then try Keep again."],
-  [/^(The code or version changed)/, "The code or version changed. Reload to review your unsaved edits."],
   [/^(That design no longer exists|That version is unavailable)/, "This design is no longer available. Choose another page or component."],
   [/^There’s no room/, "This project has reached its design limit. Reopen an existing design."],
   [/^Hourly preview limit/, "You’ve reached the hourly preview limit. Try again next hour or reopen a saved design."],
@@ -63,7 +62,7 @@ const byAction: Record<string, string> = {
   reach: "Studio couldn’t check where else this appears. Try again later.",
 };
 const fallback = "Studio couldn’t open this design. Check your connection and try again.";
-const safe = new Set([HAND_CHANGED, SOURCE_CHANGED, fallback, ...messages.map(([, text]) => text),
+const safe = new Set([HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED, fallback, ...messages.map(([, text]) => text),
   ...Object.values(byStatus), ...Object.values(byAction)]);
 
 export function ownerMessage(value: unknown, status: number, action?: string) {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NextRequest } from "next/server";
 import { ownerRequest, OwnerRequestError, signIn } from "../../app/cloud/editor/request";
-import { HAND_CHANGED, SOURCE_CHANGED } from "../../lib/editor/host";
+import { HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED } from "../../lib/editor/host";
 
 const sensitive = "const caption = secret_token; at /tmp/workshop.tsx:10:21";
 const technical = /sandbox|npm|lockfile|Turbopack|PostCSS|token|workshop|stack|const caption|__internal|[<>]/i;
@@ -59,7 +59,7 @@ for (const [status, message, expected] of [
 }
 
 test("Preserve sign-in and edit conflict signals exactly", async context => {
-  for (const [status, message] of [[401, signIn], [409, HAND_CHANGED], [409, SOURCE_CHANGED]] as const) {
+  for (const [status, message] of [[401, signIn], [409, HAND_CHANGED], [409, SOURCE_CHANGED], [409, TARGET_CHANGED]] as const) {
     const fetch = context.mock.method(globalThis, "fetch", async () => Response.json({ error: message }, { status }));
     await assert.rejects(ownerRequest({ action: "sync" }, "test"), { message, status });
     fetch.mock.restore();

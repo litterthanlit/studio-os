@@ -158,6 +158,7 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       setView({ host, opened: { ...opened, conflict } });
     }).catch(err => {
       host.close();
+      controller.abort();
       if (!closed) {
         initial.current = undefined;
         setError(reason(err));

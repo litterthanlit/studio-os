@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
 import { CloudError } from "@/lib/cloud/edits";
 import { hostedEditorEnabled } from "./cloud/enabled";
+import { ownerMessage, ownerResult } from "./cloud/owner-errors";
 import { hostedRequest, hostedSession, type WorkshopServices } from "./cloud/session";
 import { cloudStore, designStore, installStore } from "./cloud/store";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -12,8 +13,6 @@ import { readGuardedJson } from "@/lib/security/api-guard";
 import { DesignError, designRequest, designSession } from "./session";
 
 const headers = { "Cache-Control": "private, no-store" };
-const firstFrame = (error: unknown) => (error instanceof Error && /^\s+at .*$/m.exec(error.stack ?? "")?.[0].trim()) || "";
-const fail = (error: string, status: number) => NextResponse.json({ error }, { status, headers });
 
 export { designStore };
 
@@ -26,6 +25,10 @@ async function noRun(): Promise<never> {
 
 export async function editorRoute(req: NextRequest, runner?: Runner) {
   const hosted = hostedEditorEnabled();
+  let action: string | undefined;
+  const fail = (message: string, status: number) => NextResponse.json({
+    error: runner ? ownerMessage(message, status, action) : message,
+  }, { status, headers });
   if (process.env.STUDIO_EDITOR_ENABLED !== "1" || (runner && !hosted)) return fail("The design editor is disabled.", 404);
   try {
     const auth = await authorizeAgentRequest(req);
@@ -37,13 +40,20 @@ export async function editorRoute(req: NextRequest, runner?: Runner) {
       // An open panel asks for changes every second or two while someone is working.
       rateLimit: { namespace: "editor", subjectKey: "user:" + auth.userId, limit: 6000, windowMs: 3600_000 },
     });
-    if (!guarded.ok) return guarded.response;
+    if (!guarded.ok) {
+      if (!runner) return guarded.response;
+      const response = fail("", guarded.response.status);
+      const retryAfter = guarded.response.headers.get("Retry-After");
+      if (retryAfter) response.headers.set("Retry-After", retryAfter);
+      return response;
+    }
     const parsed = (hosted ? hostedRequest : designRequest).safeParse(guarded.body);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       return fail(`${issue?.path.join(".") || "Request"}: ${issue?.message ?? "not valid"}`, 400);
     }
     const input = parsed.data;
+    action = input.action;
     const access = await authorizeAgentProjectAccess(req, input.projectId, auth);
     if (!access.ok) return fail(runner && access.status === 403
       ? "Only the owner can edit this project. Check that you’re using the right account."
@@ -54,11 +64,12 @@ export async function editorRoute(req: NextRequest, runner?: Runner) {
     if (hosted) {
       if (runner) db.setAuth(auth.bearerToken);
       const store = cloudStore(db, runner ? { projectId: creds.projectId, serviceSecret } : creds);
-      return NextResponse.json(await hostedSession({
+      const result = await hostedSession({
         store, role: runner ? "owner" : "agent", origin: canonicalOriginFromRequest(req), signal: req.signal,
         installs: runner ? pin => installStore(db, creds, creds.actingUserId, pin) : undefined,
         ...(runner ?? { head: noRun, source: noRun, build: noRun }),
-      }, input), { headers });
+      }, input);
+      return NextResponse.json(runner ? ownerResult(action, result) : result, { headers });
     }
     if (input.action === "recent" || input.action === "screens" || input.action === "catalog" || input.action === "build" || (input.action === "open" && input.words))
       return fail("Hosted components are disabled.", 404);
@@ -78,8 +89,8 @@ export async function editorRoute(req: NextRequest, runner?: Runner) {
       case "DESIGN_LIMIT": return fail("There’s no room for more in this project. Open an existing design.", 413);
       case "SAMPLE_DESIGN": return fail("That design is the sample screen. This Studio opens your project’s own components.", 409);
       default:
-        // Enough to find the failure. A message can hold source text, a command or a token.
-        console.error("[editor] unexpected", error instanceof Error ? error.name : typeof error, getConvexErrorCode(error) ?? (error as { code?: unknown } | null)?.code ?? "", firstFrame(error));
+        // Even a stack or an error code can contain the app’s source or a token.
+        console.error("[editor] unexpected", runner ? "owner" : "agent", action ?? "access");
         return fail("Couldn’t save or open the design. Try again.", 500);
     }
   }

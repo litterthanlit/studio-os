@@ -1,11 +1,32 @@
 /** Browser-facing editor failures. No account, project, network or sandbox required. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { NextRequest } from "next/server";
 import { ownerRequest, OwnerRequestError, signIn } from "../../app/cloud/editor/request";
 import { HAND_CHANGED, SOURCE_CHANGED } from "../../lib/editor/host";
 
 const sensitive = "const caption = secret_token; at /tmp/workshop.tsx:10:21";
 const technical = /sandbox|npm|lockfile|Turbopack|PostCSS|token|workshop|stack|const caption|__internal|[<>]/i;
+
+test("Only the owner endpoint replaces internal errors before sending a response", async () => {
+  const { editorRoute } = await import("../../lib/editor/http");
+  const enabled = process.env.STUDIO_EDITOR_ENABLED;
+  const req = new Request("https://studio.invalid/api/cloud/editor", { method: "POST" }) as NextRequest;
+  const never = async () => assert.fail("A disabled editor cannot run any project code");
+  try {
+    process.env.STUDIO_EDITOR_ENABLED = "0";
+    const owner = await editorRoute(req, { head: never, source: never, build: never });
+    assert.equal(owner.status, 404);
+    assert.equal(owner.headers.get("Cache-Control"), "private, no-store");
+    assert.match((await owner.json()).error, /private previews.*Try again/i);
+    const agent = await editorRoute(req);
+    assert.equal(agent.status, 404);
+    assert.equal((await agent.json()).error, "The design editor is disabled.");
+  } finally {
+    if (enabled === undefined) delete process.env.STUDIO_EDITOR_ENABLED;
+    else process.env.STUDIO_EDITOR_ENABLED = enabled;
+  }
+});
 
 for (const [status, message, expected] of [
   [403, "Reconnect this repository.", /GitHub.*Settings/i],

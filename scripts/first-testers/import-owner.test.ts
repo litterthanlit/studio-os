@@ -108,6 +108,8 @@ async function modal() {
       import {NewProjectModalProvider, useNewProjectModal} from "./components/new-project-modal";
       const root = createRoot(document.querySelector("main"));
       window.writes = []; window.opened = []; window.analyzed = [];
+      window.blankWrites = []; window.saved = 0;
+      window.addEventListener("projects-updated", () => window.saved++);
       window.db = {
         query(name, args) {
           if (name !== "projects:findByLinkedRepo") throw Error("Unexpected query");
@@ -116,6 +118,16 @@ async function modal() {
         },
         async mutation(name, args) {
           window.writes.push({ owner:window.user._id, name, expected:args.expectedOwnerId });
+          if (window.mode === "blank") {
+            if (name === "users:storeCurrent") return new Promise(resolve => window.completeStore = resolve);
+            if (name === "projects:upsertBySlug") {
+              window.blankWrites.push(args);
+              return new Promise((resolve, reject) => {
+                window.completeBlank = () => resolve("project-a");
+                window.failBlank = cause => reject(new Error(cause));
+              });
+            }
+          }
           if (name === "users:storeCurrent") return window.user._id;
           throw Error("End of local fixture");
         },
@@ -156,11 +168,11 @@ async function modal() {
   })).outputFiles[0].text;
 }
 
-test("import belongs to the account that chose the repository", async suite => {
+test("the project dialog belongs to the account that opened it", async suite => {
   const code = await modal();
   const browser = await launchBrowser();
   suite.after(() => browser.close());
-  async function pick(mode: "choose" | "lookup" | "capture") {
+  async function open(mode: "choose" | "lookup" | "capture" | "blank") {
     const page = await browser.newPage({ reducedMotion: "reduce" });
     page.setDefaultTimeout(8_000);
     page.on("pageerror", error => console.error(error.message.slice(0, 100)));
@@ -173,6 +185,11 @@ test("import belongs to the account that chose the repository", async suite => {
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     await button("Start").click();
     await page.getByText(fullName).waitFor();
+    return { page, button };
+  }
+
+  async function pick(mode: "choose" | "lookup" | "capture") {
+    const { page, button } = await open(mode);
     await button("Continue").click();
     if (mode === "lookup") {
       await page.waitForFunction("!!window.completeLookup");
@@ -249,5 +266,77 @@ test("import belongs to the account that chose the repository", async suite => {
     await page.evaluate("window.completeCapture()");
     await page.waitForFunction("window.writes.length === 2");
     assert.deepEqual(await page.evaluate("window.writes[1]"), { name: "projects:upsertBySlug", owner: "A", expected: "A" });
+  });
+
+  async function blank() {
+    const { page, button } = await open("blank");
+    await button("Start blank").click();
+    await page.getByLabel("Project name").fill("Private plans");
+    await page.getByLabel("Brief").fill("Private brief");
+    await button("Create").click();
+    await page.waitForFunction("!!window.completeStore");
+    return { page, button };
+  }
+
+  for (const leave of ["switch", "Exit", "Back", "unmount"]) await suite.test("late blank sign-in after " + leave, async t => {
+    const { page, button } = await blank();
+    t.after(() => page.close());
+    if (leave === "unmount") await page.evaluate("window.unmount()");
+    else if (leave === "switch") await page.evaluate('window.show("B")');
+    else if (leave === "Back") await page.getByRole("button", { name: /Back to repos/ }).click();
+    else await button("Exit").click();
+    await page.evaluate('window.completeStore("A")');
+    await page.clock.runFor(250);
+    assert.deepEqual(await page.evaluate("window.blankWrites"), []);
+    assert.deepEqual(await page.evaluate("window.opened"), []);
+  });
+
+  for (const leave of ["switch", "Exit"]) await suite.test("late blank creation after " + leave, async t => {
+    const { page, button } = await blank();
+    t.after(() => page.close());
+    await page.evaluate('window.completeStore("A")');
+    await page.waitForFunction("!!window.completeBlank");
+    if (leave === "switch") await page.evaluate('window.show("B")');
+    else await button("Exit").click();
+    await page.evaluate("window.completeBlank()");
+    await page.clock.runFor(250);
+    assert.deepEqual(await page.evaluate("window.opened"), []);
+    assert.equal(await page.evaluate("window.saved"), 0);
+    assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)), /private/i);
+  });
+
+  await suite.test("blank creation stops if the server already sees a replacement account", async t => {
+    const { page } = await blank();
+    t.after(() => page.close());
+    await page.evaluate('window.completeStore("B")');
+    await page.clock.runFor(250);
+    assert.deepEqual(await page.evaluate("window.blankWrites"), []);
+    assert.match(await page.getByRole("alert").innerText(), /account changed/i);
+  });
+
+  await suite.test("blank project collisions retry under the original account and open exactly once", async t => {
+    const { page } = await blank();
+    t.after(() => page.close());
+    await page.evaluate('window.completeStore("A")');
+    await page.waitForFunction("!!window.failBlank");
+    await page.evaluate('window.failBlank("PROJECT_SLUG_EXISTS")');
+    await page.waitForFunction("window.blankWrites.length === 2");
+    await page.evaluate("window.completeBlank()");
+    await page.waitForFunction("window.opened.length > 0");
+    assert.deepEqual(await page.evaluate("window.blankWrites.map(p => p.expectedOwnerId)"), ["A", "A"]);
+    assert.deepEqual(await page.evaluate("window.opened"), ["/canvas?project=private-plans-2"]);
+  });
+
+  await suite.test("a failed blank project preserves inputs and hides service errors", async t => {
+    const { page, button } = await blank();
+    t.after(() => page.close());
+    await page.evaluate('window.completeStore("A")');
+    await page.waitForFunction("!!window.failBlank");
+    await page.evaluate('window.failBlank("Server error with PRIVATE_PAYLOAD and stack")');
+    const message = await page.getByRole("alert").innerText();
+    assert.doesNotMatch(message, /PRIVATE_PAYLOAD|stack|server error/i);
+    assert.match(message, /try again/i);
+    assert.equal(await page.getByLabel("Brief").inputValue(), "Private brief");
+    assert(await button("Create").isEnabled());
   });
 });

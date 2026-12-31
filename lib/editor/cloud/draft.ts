@@ -1,10 +1,12 @@
 import type { ChatDraft } from "../chat";
 import { hasEditTargets } from "../component";
 import { parseDoc, same, type EditorDoc } from "../document";
+import type { HandHistory } from "../host";
 import { diff, patch, touches, type Step } from "../patch";
 
 export type DraftWarning = { message: string; pending?: string };
-type Pending = { commit: string | null; revision?: number; steps: Step[]; before?: Step[]; sending?: Step[]; after?: Step[]; unmatched?: true };
+type Pending = { commit: string | null; revision?: number; steps: Step[]; before?: Step[];
+  sending?: Step[]; saveId?: string; after?: Step[]; unmatched?: true };
 const fields = ({ variants, active, captures, groups, suggested }: EditorDoc) => ({
   variants, active, captures, ...(groups && { groups }), ...(suggested && { suggested }),
 });
@@ -65,7 +67,7 @@ export function ownerDraft(
     async reserve(signal) {
       journal = await reserveJournal(ownerId, projectId, designId, signal);
     },
-    restore(doc, sourceRevision = 1, pending) {
+    restore(doc, sourceRevision = 1, pending, current) {
       let raw: string | null;
       const additional: string[] = [];
       try {
@@ -103,16 +105,25 @@ export function ownerDraft(
           return items;
         });
         const matches = (item: Pending) => item.commit === doc.source.commit && !item.unmatched &&
-          (item.revision ?? 1) >= sourceRevision;
+          Number.isSafeInteger(item.revision ?? 1) && (item.revision ?? 1) >= sourceRevision &&
+          (!current || (item.revision ?? 1) <= current.revision);
         previous = saved.filter(item => !matches(item));
         let local = doc, recovered = false;
         let outstanding = fields(doc);
+        let sends = 0, saveId: string | undefined;
         for (const entry of saved.filter(matches)) {
-          const next = replay(local, doc, entry);
+          // On an old server without path history, a newer revision can't
+          // safely be treated as the one that first received this edit.
+          const history = current?.hand ?? (current ? [{ path: [], revision: current.revision }] : []);
+          const next = replay(local, doc, entry, history);
           if (next) {
             local = next.doc;
             recovered = true;
-            if (next.waiting) outstanding = patch(outstanding, next.waiting);
+            if (next.rejected) previous.push(next.rejected);
+            if (next.waiting?.length) {
+              outstanding = patch(outstanding, next.waiting);
+              saveId = ++sends === 1 ? entry.saveId : undefined;
+            }
           }
           else previous.push({ ...entry, unmatched: true });
         }
@@ -121,11 +132,11 @@ export function ownerDraft(
         // when Undo left no visible difference, keep that request pending
         // until the host has protected its fields in a transaction.
         const sent = diff(fields(doc), outstanding).length ? { ...doc, ...outstanding } : undefined;
-        if (sent) pending?.(sent);
+        if (sent) pending?.(sent, saveId);
         // Consolidate successful replays and conflicts before releasing any
         // old copies. A save whose acknowledgement was lost needs no retry.
         if (journal?.others.length || (recovered && !diff(fields(doc), fields(local)).length))
-          this.save(doc, local, sourceRevision, sent);
+          this.save(doc, local, current?.revision ?? sourceRevision, sent, saveId);
         return local;
       } catch {
         blocked = true;
@@ -133,13 +144,13 @@ export function ownerDraft(
         return doc;
       }
     },
-    save(base, current, revision, sent) {
+    save(base, current, revision, sent, saveId) {
       if (blocked) return;
       const steps = diff(fields(base), fields(current));
       const after = sent && diff(fields(sent), fields(current));
       const saved = steps.length || after?.length ? [...previous, {
         commit: base.source.commit, revision, steps, before: diff(fields(current), fields(base)),
-        ...(sent && { sending: diff(fields(base), fields(sent)), after }),
+        ...(sent && { sending: diff(fields(base), fields(sent)), after, saveId }),
       }] : previous;
       const next = saved.length ? JSON.stringify(saved) : null;
       if (!failed && next === last && !journal?.others.length) return;
@@ -174,7 +185,8 @@ export function ownerDraft(
 }
 
 /** Storage is untrusted. Never patch source or part metadata. */
-function replay(doc: EditorDoc, server: EditorDoc, entry: Pending): { doc: EditorDoc; waiting?: Step[] } | undefined {
+function replay(doc: EditorDoc, server: EditorDoc, entry: Pending, history: HandHistory):
+  { doc: EditorDoc; waiting?: Step[]; rejected?: Pending } | undefined {
   if (!Array.isArray(entry.steps) || ![...entry.steps, ...(entry.before ?? []), ...(entry.sending ?? []), ...(entry.after ?? [])].every(step =>
     Array.isArray(step.path) && step.path.every(s => typeof s === "string") &&
     ["variants", "active", "captures", "groups", "suggested"].includes(step.path[0]))) throw new Error();
@@ -185,19 +197,32 @@ function replay(doc: EditorDoc, server: EditorDoc, entry: Pending): { doc: Edito
   const landed = entry.sending && entry.after && hasEditTargets(server, entry.sending) &&
     same(patch(fields(server), entry.sending), fields(server));
   const steps = landed ? entry.after! : entry.steps;
-  const edits = patch(current, steps);
   // Compare just the pending fields to their old hand values. A lost
   // acknowledgement (already equal) and unrelated edits are safe.
   const expected = entry.before ? patch(current, entry.before) : current;
   const changed = diff(current, landed ? patch(expected, entry.sending!) : expected);
-  const crossed = changed.length && diff(current, edits).some(step =>
-    changed.some(other => touches(step.path, other.path)));
-  const checked = !crossed && parseDoc({ ...doc, ...edits });
+  // A second tab can restore a field to exactly the original value. The
+  // values alone then hide its Undo. Only this journal's acknowledged
+  // write can be undone locally without reviewing a newer hand edit first.
+  const newer = history.filter(hand => hand.revision > (entry.revision ?? 1) &&
+    !(landed && entry.saveId && hand.saveId === entry.saveId));
+  const conflicts = diff(current, patch(current, steps)).filter(step =>
+    changed.some(other => touches(step.path, other.path)) || newer.some(hand => touches(step.path, hand.path)));
+  // Keep version creation, selection, groups and ordering atomic. Independent
+  // element values from the same journal can still be recovered one by one.
+  if (conflicts.length && steps.some(({ path }) => path[2] !== "edits" || !["style", "text"].includes(path[4]))) return;
+  const blocked = (step: Step) => conflicts.some(other => touches(step.path, other.path));
+  const allowed = (step: Step) => !blocked(step);
+  const safe = steps.filter(allowed);
+  const edits = patch(current, safe);
+  const checked = parseDoc({ ...doc, ...edits });
   // Parsing can silently drop groups with missing or incompatible parts.
-  if (checked && hasEditTargets(checked, steps) &&
+  if (checked && hasEditTargets(checked, safe) &&
       same(edits.groups ?? {}, checked.groups ?? {}) && same(edits.suggested ?? {}, checked.suggested ?? {}))
     return {
       doc: diff(current, fields(checked)).length ? { ...checked, source: doc.source, parts: doc.parts } : doc,
-      waiting: landed ? undefined : entry.sending,
+      waiting: landed ? undefined : entry.sending?.filter(allowed),
+      rejected: conflicts.length ? { ...entry, unmatched: true, steps: entry.steps.filter(blocked),
+        before: entry.before?.filter(blocked), sending: entry.sending?.filter(blocked), after: entry.after?.filter(blocked) } : undefined,
     };
 }

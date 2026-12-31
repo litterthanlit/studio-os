@@ -5,7 +5,7 @@ import { afterWrite, carry, same, type EditorDoc } from "./document";
 import { MAX_PART, opSchema, type DocumentKind } from "./kind";
 import { matter } from "./matter";
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
-import { HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED, type EditorSelection } from "./host";
+import { HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED, type EditorSelection, type HandHistory } from "./host";
 import type { FileChanges, Kept } from "./source/change";
 import type { PagePiece, Pages, Workshop } from "./workshop";
 
@@ -31,6 +31,8 @@ export type DesignState = {
   sourceRevision?: number;
   /** A path the person set, as JSON, and the revision it was saved in. */
   hand: Record<string, number>;
+  /** Opaque acknowledgments for the owner, indexed by retained hand revision. */
+  handSaves?: Record<number, string>;
   /** The same for the agent, so a hand edit made before seeing it still wins. */
   agent: Record<string, number>;
   /** The agent's latest changes, newest last. */
@@ -86,6 +88,7 @@ export const designRequest = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("sync"), projectId: z.string(), designId, revision,
     steps: z.array(stepSchema).max(400).optional(), selection: selection.optional(),
+    saveId: z.string().uuid().optional(),
     fence: z.array(editPath).max(400).optional(),
   }).strict(),
   // The rest is for the panel, on a design that is a real component.
@@ -210,9 +213,15 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     const fence = current.kind === "component" ? (input.fence ?? [])
       .filter(path => !newer.some(old => old.length <= path.length && touches(old, path)))
       .map(path => ({ path })) : [];
+    const hand = mark(current.hand, [...steps, ...fence], current.revision + 1, true);
+    // A receipt distinguishes "my write landed" from a later hand edit
+    // with an identical value. It never authorizes or bypasses a write.
+    const handSaves = current.handSaves || input.saveId ? Object.fromEntries([...new Set(Object.values(hand))].flatMap(at => {
+      const id = at === current.revision + 1 && steps.length ? input.saveId : current.handSaves?.[at];
+      return id ? [[at, id]] : [];
+    })) : undefined;
     return {
-      doc,
-      hand: mark(current.hand, [...steps, ...fence], current.revision + 1, true), agent: current.agent, notes: current.notes,
+      doc, hand, ...(handSaves && { handSaves }), agent: current.agent, notes: current.notes,
       extra: { refused: [], kept: [], fenced: !!fence.length, ...(newer.length && { hand: newer }) },
     };
   });
@@ -378,6 +387,18 @@ const oldestUnknown = (paths: Record<string, number>) =>
   paths["[]"] ?? (Object.keys(paths).length >= MAX_PATHS ? Math.min(...Object.values(paths)) : 0);
 const handSince = (paths: Record<string, number>, revision: number) =>
   revision < oldestUnknown(paths) ? [[]] : since(paths, revision);
+
+/** Send the same history boundary used by sync, from the exact design
+ * revision that supplied the owner's page. No notes or edits go with it. */
+export function handHistory({ hand, handSaves }: Pick<DesignState, "hand" | "handSaves">): HandHistory {
+  const floor = oldestUnknown(hand);
+  const history: HandHistory = floor ? [{ path: [], revision: floor }] : [];
+  for (const [path, revision] of Object.entries(hand)) {
+    if (path === "[]") continue;
+    history.push({ path: JSON.parse(path), revision, saveId: handSaves?.[revision] });
+  }
+  return history;
+}
 
 function mark(paths: Record<string, number>, steps: readonly { path: string[] }[], revision: number, hand = false) {
   if (!steps.length) return paths;

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { testStore } from "../cloud/test-store";
 import { chatHost, type SyncReply } from "../../lib/editor/chat";
-import { component } from "../../lib/editor/component";
+import { chatCodeHost } from "../../lib/editor/chat-code";
+import { component, hasEditTargets } from "../../lib/editor/component";
 import { ownerDraft, type DraftWarning } from "../../lib/editor/cloud/draft";
 import { cloudStore, designStore } from "../../lib/editor/cloud/store";
 import { applyOps, newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
@@ -11,7 +12,109 @@ import { accept, group, rename, tidied, ungroup } from "../../lib/editor/groups"
 import { designRequest, designSession, refreshed, type DesignStore } from "../../lib/editor/session";
 import { unpack, PIECE } from "../../lib/editor/workshop";
 import type { Change } from "../../lib/editor/source/change";
-import { diff } from "../../lib/editor/patch";
+import { diff, type Json } from "../../lib/editor/patch";
+
+async function recoveryAfterUndo() {
+  const { auth, db, project, projectId, ownerId } = await testStore("a".repeat(40));
+  const store = cloudStore(auth as never, project);
+  const agent = cloudStore(db as never, { ...project, actingUserId: ownerId });
+  const pin = await store.link();
+  const file = "src/Card.tsx";
+  const doc = newDoc({ entry: { file, name: "Card" }, files: {}, look: NO_LOOK,
+    root: "", repo: pin.repoKey, commit: pin.baseSha },
+    { title: { name: "Title", file, tag: "h1", line: 1, parent: null } });
+  const styled = (set: Record<string, number>) => applyOps(doc, { op: "style", part: "title", set }).doc;
+  const changed = styled({ fontSize: 41 });
+  const storage = new Map<string, string>();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
+    getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  } });
+  try {
+    for (const scenario of ["Undo in B", "independent edits", "same save", "not sent", "Undo in A", "same value in B", "back to 41 in B"]) {
+      storage.clear();
+      const { designId } = await store.create({ doc, html: "<h1>Title</h1>" }, pin);
+      let lost = true, writes = 0;
+      const warnings: (DraftWarning | undefined)[] = [];
+      const open = async () => {
+        const host = chatCodeHost(chatHost<EditorDoc>({
+          document: { designId, title: "Card", strip: d => d, fill: tidied, property: component.property, changes: component.changes, hasEditTargets },
+          draft: ownerDraft(ownerId, projectId, designId, warning => warnings.push(warning)),
+          link: {
+            tell() {}, ask: async () => false,
+            async sync(args) {
+              const input = designRequest.parse({ action: "sync", designId, projectId, ...args });
+              if (args.steps?.length) writes++;
+              if (lost && args.steps?.length) {
+                lost = false;
+                if (!["not sent", "same value in B"].includes(scenario)) await designSession(store, input);
+                throw new Error("Lost reply");
+              }
+              return designSession(store, input) as Promise<SyncReply>;
+            },
+          },
+        }), async () => store.page(designId), { reviewOnly: true });
+        host.onRemote(update => host.commit(update.onto(host.current()!)));
+        await host.load();
+        return host;
+      };
+      const inB = async (target: EditorDoc) => {
+        const current = (await store.read(designId))!;
+        await designSession(store, { action: "sync", designId, projectId, revision: current.revision,
+          steps: diff(current.doc, target as unknown as Json) });
+      };
+      let host = await open();
+      try {
+        host.commit(changed);
+        await host.retry();
+        if (scenario === "Undo in B") {
+          assert.equal((await store.read(designId))!.revision, 2);
+          await inB(doc);
+          assert.equal((await store.read(designId))!.revision, 3);
+        }
+        if (scenario === "independent edits") {
+          host.commit(styled({ fontSize: 41, gap: 8 }));
+          await inB(styled({ opacity: 0.6 }));
+        }
+        if (scenario === "same save" || scenario === "Undo in A") await inB(styled({ fontSize: 41, opacity: 0.6 }));
+        if (scenario === "not sent") await inB(styled({ opacity: 0.6 }));
+        if (["Undo in A", "same value in B", "back to 41 in B"].includes(scenario)) host.commit(doc);
+        if (scenario === "back to 41 in B") { await inB(styled({ fontSize: 45 })); await inB(changed); }
+        if (scenario === "same value in B") await inB(changed);
+        const before = (await store.read(designId))!;
+        host.close();
+        assert.equal(storage.size, 1, scenario + " needs the original unsaved journal");
+        host = await open();
+        const expected = scenario === "independent edits" ? styled({ opacity: 0.6, gap: 8 })
+          : scenario === "not sent" ? styled({ opacity: 0.6, fontSize: 41 })
+          : scenario === "Undo in A" ? styled({ opacity: 0.6 }) : component.parse(before.doc);
+        assert.deepEqual(host.current(), expected, "Restore only safe values • " + scenario);
+        await host.settle(host.current()!);
+        const after = (await store.read(designId))!;
+        const extra = Number(["independent edits", "not sent", "Undo in A"].includes(scenario));
+        assert.deepEqual(after.doc, expected, scenario);
+        assert.equal(after.revision, before.revision + extra, scenario + " can only write the unrelated local change");
+        assert.equal(writes, 1 + extra, scenario + " must never resend an edit that B undid");
+        if (["Undo in B", "independent edits", "same value in B", "back to 41 in B"].includes(scenario)) {
+          assert.match(warnings.at(-1)?.pending ?? "", /fontSize[\s\S]*41/, "Offer a copy of the rejected value • " + scenario);
+          host.close();
+          host = await open();
+          assert.deepEqual(host.current(), expected);
+          assert.match(warnings.at(-1)?.pending ?? "", /fontSize[\s\S]*41/, "Review survives another reload");
+        } else {
+          assert.equal(storage.size, 0, "A safely recovered journal clears • " + scenario);
+          assert(!warnings.at(-1));
+        }
+        assert(!("handHistory" in await agent.page(designId)), "Keep recovery history in the owner’s page only");
+      } finally { host.close(); }
+    }
+    console.log("PASS a lost reply cannot reverse another tab’s Undo, including equal values and independent edits");
+  } finally {
+    if (original) Object.defineProperty(globalThis, "sessionStorage", original);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+}
 
 async function checkRebuild(owner: DesignStore, agent: DesignStore, projectId: string, designId: string) {
   const before = (await owner.read(designId))!;
@@ -167,6 +270,7 @@ async function delayedSave() {
 }
 
 async function proof() {
+  await recoveryAfterUndo();
   await delayedSave();
   await longSession();
   const sha = "a".repeat(40);

@@ -1,5 +1,5 @@
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
-import { HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED, type EditorHost, type EditorRemote, type EditorSelection } from "./host";
+import { HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED, type EditorHost, type EditorRemote, type EditorSelection, type HandHistory } from "./host";
 
 /**
  * Holds one design for an editor that runs inside a conversation. The screen
@@ -8,7 +8,7 @@ import { HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED, type EditorHost, type Edi
  */
 export type SyncReply = { revision: number; sourceRevision?: number; doc?: Json; note?: string; hand?: string[][] };
 export type ChatLink = {
-  sync(args: { revision: number; steps?: Step[]; selection?: EditorSelection | null; fence?: string[][] }): Promise<SyncReply>;
+  sync(args: { revision: number; steps?: Step[]; saveId?: string; selection?: EditorSelection | null; fence?: string[][] }): Promise<SyncReply>;
   /** What the agent should know the next time the person writes. */
   tell(text: string): void;
   ask(text: string): Promise<boolean>;
@@ -26,8 +26,9 @@ export type ChatDocument<Doc> = {
 };
 export type ChatStatus = "saved" | "saving" | "offline" | "conflict";
 export type ChatDraft<Doc> = {
-  restore(doc: Doc, sourceRevision?: number, pending?: (sent: Doc) => void): Doc;
-  save(base: Doc, current: Doc, revision?: number, sent?: Doc): void;
+  restore(doc: Doc, sourceRevision?: number, pending?: (sent: Doc, saveId?: string) => void,
+    current?: { revision: number; hand?: HandHistory }): Doc;
+  save(base: Doc, current: Doc, revision?: number, sent?: Doc, saveId?: string): void;
 };
 export type ChatHost<Doc> = EditorHost<Doc> & {
   /** What is on screen. Cards outside the editor use it. */
@@ -39,7 +40,7 @@ export type ChatHost<Doc> = EditorHost<Doc> & {
   /** Saves this and gives the revision it is saved in. Throws when it can't be saved now. */
   settle(doc: Doc): Promise<number>;
   /** Starts from what the server has now, for when it has read the code again. */
-  restart(doc: Doc, revision: number, sourceRevision?: number): void;
+  restart(doc: Doc, revision: number, sourceRevision?: number, hand?: HandHistory): void;
   /** Something the agent should know from now on, such as that the change was written. */
   mention(line: string): void;
   /** Someone is here, so look for changes often. */
@@ -78,6 +79,7 @@ export function chatHost<Doc>(
   let mine = start && kind.fill(start.doc);
   let live: Doc | undefined;
   let unconfirmed: Doc | undefined;
+  let saveId: string | undefined;
   let deferredSave = false;
   let selection: EditorSelection | null = null;
   let selectionSent = true;
@@ -111,7 +113,7 @@ export function chatHost<Doc>(
     if (!draft || !base || !mine || closed) return;
     if (!leaving && pointers.size) { deferredSave = true; return; }
     deferredSave = false;
-    draft.save(base, kind.strip(live ?? mine), revision, unconfirmed);
+    draft.save(base, kind.strip(live ?? mine), revision, unconfirmed, saveId);
   }
   const leavePage = () => backup(true);
 
@@ -147,6 +149,7 @@ export function chatHost<Doc>(
     const fence = delayed.length <= MAX_SYNC_STEPS ? delayed.map(step => step.path)
       : [...new Set(delayed.map(step => step.path[0]))].map(group => [group]);
     if (change.length && draft) {
+      saveId ??= crypto.randomUUID();
       unconfirmed = sent;
       backup();
     }
@@ -155,7 +158,7 @@ export function chatHost<Doc>(
     selectionSent = true;
     let reply: SyncReply;
     try {
-      reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...(fence.length && { fence }), ...pick });
+      reply = await link.sync({ revision, ...(change.length ? { steps: change, ...(saveId && { saveId }) } : {}), ...(fence.length && { fence }), ...pick });
     } catch (error) {
       if (closed || from !== starts) return;
       if (error instanceof Error && [SOURCE_CHANGED, HAND_CHANGED, TARGET_CHANGED].includes(error.message)) {
@@ -194,6 +197,7 @@ export function chatHost<Doc>(
       if (checking && same(reply.doc, applied)) sent = unconfirmed;
     }
     unconfirmed = undefined;
+    saveId = undefined;
     if (reply.doc === undefined || (sent && same(reply.doc, sent))) {
       revision = reply.revision;
       base = sent;
@@ -379,7 +383,7 @@ export function chatHost<Doc>(
       if (pending() || held || failures) throw new Error("This isn’t saved yet. Try again in a moment.");
       return revision;
     },
-    restart(doc, at, sourceRevision) {
+    restart(doc, at, sourceRevision, hand) {
       if (closed) return;
       // Only a freshly authorized load may restore tab data. A later reopen
       // keeps any edits that arrived while its build was running.
@@ -390,10 +394,11 @@ export function chatHost<Doc>(
       }
       starts++;
       unconfirmed = undefined;
+      saveId = undefined;
       revision = at;
       base = kind.strip(doc);
       const next = local ? (local.length ? patch(doc, local) : doc)
-        : draft?.restore(doc, sourceRevision, sent => { unconfirmed = sent; }) ?? doc;
+        : draft?.restore(doc, sourceRevision, (sent, id) => { unconfirmed = sent; saveId = id; }, { revision: at, hand }) ?? doc;
       mine = kind.fill(next, mine);
       held = undefined;
       seen = new Set(kind.changes(base));

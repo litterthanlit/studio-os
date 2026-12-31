@@ -214,13 +214,18 @@ export function Picker(props: Props) {
     return () => controller.abort();
   }, [projectId, post, file, name, request, initial]);
 
-  function submit(text: string) {
+  function requestCatalog(next: typeof request) {
     miss("");
     wantedPart(undefined);
     report("");
     wait(true);
     show(undefined);
-    find({ words: text, fromLink: false });
+    find(next);
+  }
+  function submit(text: string) {
+    wanted(null);
+    press(false);
+    requestCatalog({ words: text, fromLink: false });
   }
   function clear() {
     search("");
@@ -328,6 +333,9 @@ export function Picker(props: Props) {
             miss("");
             press(true);
             wanted(route);
+            // The first results may contain only a broader dynamic
+            // match. Ask for the clicked path before deciding what to run.
+            requestCatalog({ words: "", fromLink: false, route });
           }}>
             <Picture route={route} pictures={pictures} saved={page && design(page)} />
             <span>{pageTitle(route)}<small>{about(route, page)}</small></span>
@@ -352,7 +360,7 @@ export function Picker(props: Props) {
       {busy && <p role="status">Finding components…</p>}
       {error && <div role="alert">
         <p>{error}</p>
-        <StudioButton variant="secondary" aria-label="Try again to load all components" onClick={() => submit(words)}>Try again</StudioButton>
+        <StudioButton variant="secondary" aria-label="Try again to load all components" onClick={() => requestCatalog({ ...request })}>Try again</StudioButton>
       </div>}
       {catalog && <>
         <ul className={styles.list}>

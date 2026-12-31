@@ -132,10 +132,13 @@ export function chatHost<Doc>(
     const waiting = steps();
     // If Undo overtook a request whose reply was lost, find out which
     // baseline actually landed before sending the next edit.
-    const checking = unconfirmed && mine && !same(unconfirmed, kind.strip(mine));
-    const change = checking ? [] : syncBatch(waiting);
-    // Acknowledge only what went over the wire, leaving later batches pending.
-    let sent = checking ? base : change.length < waiting.length && base ? patch(base, change) : mine && kind.strip(mine);
+    const batch = syncBatch(waiting);
+    // Compare the batch going over the wire, not the whole design. A
+    // pending second batch does not mean the first one was undone.
+    const candidate = batch.length < waiting.length && base ? patch(base, batch) : mine && kind.strip(mine);
+    const checking = unconfirmed && !same(unconfirmed, candidate);
+    const change = checking ? [] : batch;
+    let sent = checking ? base : candidate;
     if (change.length && draft) unconfirmed = sent;
     const pick = selectionSent ? undefined : { selection };
     if (change.length) setStatus(failures ? "offline" : "saving");
@@ -168,7 +171,11 @@ export function chatHost<Doc>(
       setStatus("conflict");
       return;
     }
-    if (checking && unconfirmed && reply.doc && same(reply.doc, unconfirmed)) sent = unconfirmed;
+    if (checking && unconfirmed && reply.doc && base) {
+      // The response can also include changes to unrelated fields.
+      const sentSteps = diff(base as Json, unconfirmed as Json);
+      if (same(reply.doc, patch(reply.doc, sentSteps))) sent = unconfirmed;
+    }
     unconfirmed = undefined;
     if (reply.doc === undefined || (sent && same(reply.doc, sent))) {
       revision = reply.revision;

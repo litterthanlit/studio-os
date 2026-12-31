@@ -76,7 +76,7 @@ async function largeReset() {
   };
   const sync = (args: object) => designSession(store, designRequest.parse({ action: "sync", designId, projectId, ...args })) as Promise<SyncReply>;
   const batches: number[] = [];
-  let pending = 0;
+  let pending = 0, dropReply = true;
   const host = chatHost<typeof doc>({
     start: { doc, revision: 1 },
     document: { designId, title: "List", strip: d => d, fill: d => d, changes: () => [], property: path => path },
@@ -86,7 +86,7 @@ async function largeReset() {
       async sync(args) {
         batches.push(args.steps?.length ?? 0);
         const reply = await sync(args);
-        if (batches.length === 1) throw new Error("Lost reply");
+        if (dropReply) { dropReply = false; throw new Error("Lost reply"); }
         return reply;
       },
     },
@@ -114,6 +114,21 @@ async function largeReset() {
     assert.deepEqual(batches.slice(3), [400, 5]);
     assert.equal(pending, 0);
     assert.deepEqual(record.doc, restored, "Undo reaches the server with the concurrent edit intact");
+    // A real Undo after a lost response needs a read first. Another
+    // property can have changed since that response was sent.
+    dropReply = true;
+    const resized = structuredClone(restored);
+    resized.variants[0].edits[last].style.fontSize = 39;
+    host.commit(resized);
+    await host.retry();
+    await sync({ revision: record.revision, steps: [{ path: ["variants", "a", "edits", last, "style", "opacity"], value: 0.4 }] });
+    host.commit(restored);
+    await host.retry();
+    await host.settle(host.current()!);
+    const final = host.current()!.variants[0].edits[last].style;
+    assert.equal(final.fontSize, 24, "Polling after a lost reply must not reverse Undo");
+    assert.equal(final.opacity, 0.4);
+    assert.deepEqual(record.doc, host.current());
     console.log("PASS large reset and Undo fit sync limits and preserve a concurrent edit across a lost reply");
   } finally { host.close(); }
 }

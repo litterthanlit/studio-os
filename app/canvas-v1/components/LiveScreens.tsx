@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode, type Ref } from "react";
 import dynamic from "next/dynamic";
 import { useAuthToken } from "@convex-dev/auth/react";
+import { ScreenEditor } from "./ScreenEditor";
 import { ProjectWave } from "@/components/new-project/ProjectWave";
 import { Play, GripVertical, PanelsTopLeft, Pencil, Redo2, Undo2 } from "lucide-react";
 import { ownerRequest } from "@/app/cloud/editor/request";
@@ -51,7 +52,7 @@ type Bridge = {
 const Context = createContext<Bridge | undefined>(undefined);
 const Setup = createContext<string | undefined>(undefined);
 
-export function LiveScreens({ projectId, editorEnabled, children }: { projectId: string; editorEnabled?: boolean; children: ReactNode }) {
+export function LiveScreens({ projectId, editorEnabled, overlay, children }: { projectId: string; editorEnabled?: boolean; overlay?: boolean; children: ReactNode }) {
   const { signedIn, projects } = useStudioProjects();
   const project = projects.find((p) => p.id === projectId || p.convexProjectId === projectId);
   const token = useAuthToken();
@@ -66,7 +67,11 @@ export function LiveScreens({ projectId, editorEnabled, children }: { projectId:
   return (
     <BridgeProvider key={projectId} id={id ?? ""} canvas={opens ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}
       version={project?.linkedRepo?.lastSyncedRef}>
-      <Setup.Provider value={setup}>{children}</Setup.Provider>
+      <Setup.Provider value={setup}>
+        {overlay && editorEnabled
+          ? <ScreenEditor canvas={projectId} projectId={opens ? id : undefined} routes={snapshot?.routes.map(it => it.path)}>{children}</ScreenEditor>
+          : children}
+      </Setup.Provider>
     </BridgeProvider>
   );
 }

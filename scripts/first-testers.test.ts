@@ -1,6 +1,6 @@
 import { ownerDraft } from "../lib/editor/cloud/draft";
 import { newDoc, NO_LOOK } from "../lib/editor/document";
-import { takeEdit } from "../app/cloud/editor/visit";
+import { takeEdit, matchesCanvas, visitTo, returnScreen } from "../app/cloud/editor/visit";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { importNotice } from "../lib/repo/setup-requests";
@@ -100,4 +100,26 @@ test("Back cannot revive a durable journal another tab recovered and undid", asy
       else Reflect.deleteProperty(globalThis, key);
     });
   }
+});
+
+test("a restored overlay belongs to both the selected canvas and the connected project", () => {
+  const valid = "projectId=owner&canvas=shop&route=%2F";
+  assert(matchesCanvas(valid, "shop", "owner"));
+  assert(!matchesCanvas(valid, "shop", undefined));
+  assert(!matchesCanvas(valid, "shop", "someoneElse"));
+  assert(!matchesCanvas(valid, "otherShop", "owner"));
+  assert(!matchesCanvas(valid + "&projectId=someoneElse", "shop", "owner"));
+});
+
+test("Back from another page waits for a screen belonging to that route", () => {
+  const screens = [{ id: "static", path: "/orders/new" }, { id: "detail", path: "/orders/42" }];
+  const routes = ["/orders/new", "/orders/[id]"];
+  const origin = { projectId: "owner", canvas: "shop", item: "static" };
+  const change = visitTo(origin, "/orders/[id]");
+  assert.equal(returnScreen(origin, screens, routes), "static");
+  assert.equal(returnScreen(change, [], routes), undefined);
+  assert.equal(returnScreen(change, screens, routes), "detail");
+  assert.equal(returnScreen(change, screens.slice(0, 1), routes), undefined);
+  assert.equal(returnScreen(change, [...screens, { id: "other", path: "/orders/99" }], routes), undefined);
+  assert.equal(returnScreen(visitTo(change, "/orders/new"), screens, routes), "static");
 });

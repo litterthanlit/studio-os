@@ -1735,6 +1735,12 @@ export function UnifiedCanvasView({
     [commitViewport, containerRef, dispatch, triggerDiscreteZoom],
   );
 
+  React.useEffect(() => {
+    const focus = (event: Event) => focusCanvasItems([(event as CustomEvent<string>).detail]);
+    window.addEventListener("studio:focus-screen", focus);
+    return () => window.removeEventListener("studio:focus-screen", focus);
+  }, [focusCanvasItems]);
+
   const handleSketchOver = React.useCallback(
     (itemId: string, directionId?: string) => {
       if (directionId) {

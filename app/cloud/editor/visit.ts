@@ -1,3 +1,4 @@
+import { pageFor } from "@/lib/editor/cloud/pages";
 import type { Catalog } from "@/lib/editor/cloud/session";
 import { editorPath } from "@/lib/editor/cloud/link";
 
@@ -14,6 +15,24 @@ export const visitTo = (visit: Visit, route?: string): Visit =>
   route ? { projectId: visit.projectId, canvas: visit.canvas, screen: route } : visit;
 
 const place = ({ item, screen }: Visit) => ({ ...(item ? { item } : {}), ...(screen ? { screen } : {}) });
+
+export function matchesCanvas(query: string, canvas: string, projectId?: string) {
+  const params = new URLSearchParams(query);
+  return !!projectId && params.getAll("canvas").length === 1 && params.get("canvas") === canvas &&
+    params.getAll("projectId").length === 1 && params.get("projectId") === projectId;
+}
+
+export function returnScreen({ item, screen }: Visit, screens: { id: string; path?: string }[], routes: string[]) {
+  if (item) return screens.find(entry => entry.id === item)?.id;
+  if (!screen) return;
+  const exact = screens.find(entry => entry.path === screen);
+  if (exact) return exact.id;
+  // A static route such as /orders/new outranks /orders/[id]. Without
+  // a concrete address, never guess which of several captures to select.
+  const pages = [...routes, screen].map(route => ({ route }));
+  const matches = screens.filter(entry => entry.path && pageFor(pages, entry.path)?.route === screen);
+  return matches.length === 1 ? matches[0].id : undefined;
+}
 
 /** Every link inside the editor keeps the way back. */
 export const pathFrom = (visit: Visit, params: Record<string, string> = {}) =>

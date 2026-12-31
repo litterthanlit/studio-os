@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { screenRoute } from "@/lib/cloud/canvas";
-import { pageFor } from "@/lib/editor/cloud/pages";
+import { matchesCanvas, returnScreen, visitIn } from "@/app/cloud/editor/visit";
 
 const editor = "/cloud/editor";
 const selector = "a[data-screen-editor]";
@@ -11,8 +11,10 @@ const selector = "a[data-screen-editor]";
 /** Keep the canvas mounted and its shortcuts out of reach. The editor needs
  * a separate document for its stricter frame-src policy. Only its query goes
  * in history, never a caller-supplied frame address or an execution grant. */
-export function ScreenEditor({ projectId, children }: { projectId: string; children: ReactNode }) {
-  const { state, dispatch } = useCanvas();
+export function ScreenEditor({ canvas, projectId, routes, children }: {
+  canvas: string; projectId?: string; routes?: string[]; children: ReactNode;
+}) {
+  const { state, dispatch, savedCanvasLoaded } = useCanvas();
   const [query, setQuery] = useState("");
   const [slow, setSlow] = useState(false);
   const [returned, setReturned] = useState<string>();
@@ -25,9 +27,10 @@ export function ScreenEditor({ projectId, children }: { projectId: string; child
 
   useEffect(() => {
     function restore() {
-      direct.current = undefined;
       const next = new URLSearchParams(location.search).get("edit");
-      if (next && new URLSearchParams(next).get("canvas") === projectId) {
+      if (next && next === current.current) return;
+      direct.current = undefined;
+      if (next && matchesCanvas(next, canvas, projectId)) {
         current.current = next;
         owned.current = !!history.state?.studioScreen;
         setQuery(next);
@@ -40,7 +43,7 @@ export function ScreenEditor({ projectId, children }: { projectId: string; child
     restore();
     addEventListener("popstate", restore);
     return () => removeEventListener("popstate", restore);
-  }, [projectId]);
+  }, [canvas, projectId]);
 
   function open(event: MouseEvent) {
     if (event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -48,9 +51,10 @@ export function ScreenEditor({ projectId, children }: { projectId: string; child
     if (!link || link.origin !== location.origin || link.pathname !== editor) return;
     event.preventDefault();
     if (current.current) return;
+    const search = link.search.slice(1);
+    if (!matchesCanvas(search, canvas, projectId)) return;
     opener.current = link;
     const addr = new URL(location.href);
-    const search = link.search.slice(1);
     const params = new URLSearchParams(search);
     if (!params.has("designId") && params.has("route")) {
       direct.current = JSON.stringify([params.get("projectId"), params.get("route")]);
@@ -85,7 +89,7 @@ export function ScreenEditor({ projectId, children }: { projectId: string; child
       if (event.data === "studio:back") return back();
       if (event.data !== "studio:editor") return;
       const child = source.location;
-      if (child.pathname !== editor || new URLSearchParams(child.search).get("canvas") !== projectId) return;
+      if (child.pathname !== editor || !matchesCanvas(child.search, canvas, new URLSearchParams(query).get("projectId") ?? undefined)) return;
       clearTimeout(timeout);
       setSlow(false);
       current.current = child.search.slice(1);
@@ -99,29 +103,34 @@ export function ScreenEditor({ projectId, children }: { projectId: string; child
       removeEventListener("message", receive);
       modal.close();
     };
-  }, [query, projectId]);
+  }, [query, canvas]);
 
   useEffect(() => {
     if (!returned || query) return;
-    const params = new URLSearchParams(returned);
-    const route = params.get("screen");
-    const id = params.get("item");
-    const target = state.items.find(item => {
-      if (id) return item.id === id;
-      const path = screenRoute(item);
-      return route && path && pageFor([{ route }], path);
-    });
-    if (target && target.id !== state.selection.activeItemId) dispatch({ type: "SELECT_ITEM", itemId: target.id });
     dispatchEvent(new Event("studio:refresh-pages"));
+  }, [returned, query]);
+
+  useEffect(() => {
+    if (!returned || query || !savedCanvasLoaded) return;
+    const visit = visitIn(new URLSearchParams(returned));
+    const target = returnScreen(visit, state.items.map(item => ({ id: item.id, path: screenRoute(item) })), routes ?? []);
+    if (target && target !== state.selection.activeItemId) {
+      // Only a switch to another screen should move the canvas.
+      if (visit.screen) dispatchEvent(new CustomEvent("studio:focus-screen", { detail: target }));
+      else dispatch({ type: "SELECT_ITEM", itemId: target });
+      return;
+    }
     const handle = requestAnimationFrame(() => {
-      const button = !route && opener.current?.isConnected ? opener.current : document.querySelector<HTMLAnchorElement>(selector);
+      const previous = !visit.screen && opener.current?.isConnected ? opener.current : null;
+      const button = previous ?? Array.from(document.querySelectorAll<HTMLAnchorElement>(selector))
+        .find(link => new URL(link.href).searchParams.get("item") === (target ?? null));
       button?.focus({ preventScroll: true });
       opener.current = null;
       setReturned(undefined);
       setSlow(false);
     });
     return () => cancelAnimationFrame(handle);
-  }, [returned, query, state.items, state.selection.activeItemId, dispatch]);
+  }, [returned, query, savedCanvasLoaded, routes, state.items, state.selection.activeItemId, dispatch]);
 
   return <>
     <div className="contents" onClickCapture={open}>{children}</div>

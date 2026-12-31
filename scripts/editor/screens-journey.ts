@@ -131,6 +131,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
 
     // The first run in a project is the owner's to allow, with the page in view.
     await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("studio:agreed:")).forEach(key => localStorage.removeItem(key)));
+    const startingView = await screen("/pricing").boundingBox();
     await editLink.click();
     await page.getByRole("dialog", { name: "Screen editor" }).waitFor();
     assert.equal(new URL(page.url()).pathname, "/canvas");
@@ -139,6 +140,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.getByRole("dialog").waitFor({ state: "detached" });
     await page.waitForFunction(() => document.activeElement?.matches("[data-testid=edit-selected-screen]"));
     assert.equal(await editLink.evaluate(el => document.activeElement === el), true);
+    assert.deepEqual(await screen("/pricing").boundingBox(), startingView, "Browser Back preserves the exact canvas view");
     await editLink.press("Enter");
     await overlayConsent.waitFor();
     await page.reload();
@@ -326,6 +328,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.waitForFunction(() => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes("pricing"));
     await editLink.waitFor();
     assert.match((await editLink.getAttribute("href"))!, /route=%2Fpricing/, "The page they were editing is selected");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("href")?.includes("pricing"));
     await editLink.click();
     await page.waitForURL(reopened);
     await heading.waitFor();
@@ -398,6 +401,11 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.setViewportSize({ width: 1440, height: 900 });
     console.log("ok  the page follows a finger on a phone");
 
+    // Following an old link, even in this tab after editing that exact
+    // page, is not a new gesture to build a copy.
+    await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/pricing", fresh: "1" }));
+    await consent.waitFor();
+    assert.equal(built.length, 2, "A new link never inherits a click from the canvas");
     // A link alone never runs code, even for something the owner has allowed.
     const link = base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/" });
     await page.goto(link);

@@ -247,10 +247,14 @@ export type BuiltDoc = EditorDoc & { approvedFiles?: FileChanges };
 export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc, keptFiles?: FileChanges) {
   const left = new Set<string>();
   const missing: string[] = [];
+  const exact = new Set([approvedFiles, keptFiles].flatMap(files => Object.entries(files ?? {})
+    .filter(([file, change]) => change?.before && change.after && saved.source.files[file] === change.before && fresh.source.files[file] === change.after)
+    .map(([file]) => file)));
+  let recognized = exact.size > 0;
   // A new wrapper and the box it wraps can have the same opening tag
   // and position. Never prefer that address to a full match elsewhere.
-  const key = (id: PartId, part: Part) => id.slice(0, id.lastIndexOf(".")) + ":" + (part.repeated ?? part.identity);
-  const identities = (doc: EditorDoc) => new Set(Object.entries(doc.parts).map(([id, part]) => key(id, part)));
+  const key = (id: PartId, identity?: string) => id.slice(0, id.lastIndexOf(".")) + ":" + identity;
+  const identities = (doc: EditorDoc) => new Set(Object.entries(doc.parts).map(([id, part]) => key(id, part.repeated ?? part.identity)));
   let before: Set<string> | undefined, after: Set<string> | undefined;
   const matches = (id: PartId) => {
     const [was, now] = [has(saved.parts, id) ? saved.parts[id] : undefined, has(fresh.parts, id) ? fresh.parts[id] : undefined];
@@ -262,15 +266,24 @@ export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc, k
       if (was.identity && now.identity && was.box && was.box === now.box) {
         before ??= identities(saved);
         after ??= identities(fresh);
-        if (!after.has(key(id, was)) && !before.has(key(id, now))) return true;
+        if (!after.has(key(id, was.repeated ?? was.identity)) && !before.has(key(id, now.repeated ?? now.identity))) return true;
       }
     }
-    // changeFor checks part IDs and order. The owner can apply its exact
-    // patch outside Studio, even after the process that built it exits.
-    return [approvedFiles, keptFiles].some(files => {
-      const patch = files?.[was.file];
-      return !!patch && patch.before === saved.source.files[was.file] && patch.after === fresh.source.files[now.file];
-    });
+    if (exact.has(was.file)) return true;
+    // A teammate can edit this file alongside Keep. Require the exact
+    // transition for this address and check all its ancestors below.
+    // A unique box may also contain independently changed children.
+    const part = keptFiles?.[was.file]?.parts?.[id];
+    if (!part || !was.identity || !now.identity || was.repeated || now.repeated || part.before !== was.identity) return false;
+    if (part.box && (!was.box || !now.box || part.box.before !== was.box || part.box.after !== now.box || !/^[\w-]{22}$/.test(part.after))) return false;
+    if (part.after !== now.identity && !part.box) return false;
+    before ??= identities(saved);
+    after ??= identities(fresh);
+    // The original, or the kept copy, appearing elsewhere is ambiguous.
+    if (after.has(key(id, was.identity)) || before.has(key(id, now.identity)) || before.has(key(id, part.after)) ||
+        (part.after !== now.identity && after.has(key(id, part.after)))) return false;
+    recognized = true;
+    return true;
   };
   // An unchanged label can be inside an entirely different button, or an
   // unchanged button inside a different row. Check the enclosing places
@@ -302,7 +315,7 @@ export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc, k
   const values = missing.join("\n");
   const message = "Studio couldn’t match these edits to the new code. Your previous design is still saved. Copy any values you need before opening without them.";
   const conflict = values ? message + "\n" + values : undefined;
-  return { doc, left: [...left], conflict, message, values };
+  return { doc, left: [...left], conflict, message, values, recognized };
 }
 
 export const linesOf = ({ style, text }: PartEdit): string[] => [

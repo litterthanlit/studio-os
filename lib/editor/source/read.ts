@@ -94,7 +94,7 @@ function identify(nodes: Map<ReadPart, Element>, scopes: Map<ReadPart, Node>) {
       // Root fragments have no editable parent. Their binding distinguishes
       // identical fragments assigned to different fields in the same component.
       const context = part.parent ? parents.get(part.parent)?.identity : signature(scopes.get(part)!);
-      if (CONTAINER.test(part.tag)) part.repeated = part.identity;
+      part.repeated = part.identity;
       part.identity = digest(JSON.stringify([part.identity, count, context]));
     }
     const opening = openings.get(part);

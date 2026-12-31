@@ -55,7 +55,7 @@ export function serverHost(key: string): CodeHost {
       const landed = written && applied && changes.length && changes.every(([file, change]) =>
         saved.source.files[file] === change.before && fresh.source.files[file] === change.after);
       const reconciled = landed && applied ? afterWrite(saved, applied.reviewed, applied.unresolved) : saved;
-      const { doc, left, conflict, message, values } = carry(fresh, reconciled, keptFiles);
+      const { doc, left, conflict, message, values, recognized } = carry(fresh, reconciled, keptFiles);
       if (conflict) {
         const snapshot = JSON.stringify([saved, fresh.source, fresh.parts]);
         if (!pending || pending.confirmation !== without || pending.snapshot !== snapshot) {
@@ -66,11 +66,9 @@ export function serverHost(key: string): CodeHost {
         drafts.commit(doc);
       }
       pending = undefined;
-      // Move the baseline forward once the exact patch lands. A later
-      // unrelated change should compare against the code we just recognized.
-      if (!left.length && [fresh.approvedFiles, keptFiles].some(files => Object.entries(files ?? {}).some(([file, change]) =>
-        change && saved.source.files[file] === change.before && fresh.source.files[file] === change.after)))
-        drafts.commit(doc);
+      // Future comparisons start at the recognized code. Only an exact
+      // Write receipt above can clear values from the reviewed version.
+      if (!left.length && recognized) drafts.commit(doc);
       return { doc, revision: 0, html, written, ...(left.length ? { note: `The code changed. Edits to ${left.join(", ")} no longer have a place in it.` } : {}) };
     },
     commit: (doc) => drafts.commit(doc),

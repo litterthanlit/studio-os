@@ -115,9 +115,20 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
     const after = applied(before, list);
     // The new file has to hold the same parts in the same places, or the edit went somewhere it shouldn't.
     if (/\.[cm]?[jt]sx?$/.test(file)) {
-      const now = readFile(after, file).parts.map((p) => p.id).join();
-      if (now !== (read.get(file) ?? readFile(before, file)).parts.map((p) => p.id).join()) return { ok: false, why: `Studio couldn't write ${pathIn(source.root, file)} safely. Nothing changed.` };
-      keptFiles[file] = { before: source.files[file], after: hashOf(after) };
+      const was = (read.get(file) ?? readFile(before, file)).parts;
+      const now = readFile(after, file).parts;
+      if (was.length !== now.length || now.some((part, i) => part.id !== was[i].id))
+        return { ok: false, why: `Studio couldn't write ${pathIn(source.root, file)} safely. Nothing changed.` };
+      // Include enclosing JSX changed by the patch. A label inside a
+      // button needs proof of the button too. Copies require the full file.
+      const parts: NonNullable<FileChanges[string]["parts"]> = {};
+      for (const [index, to] of now.entries()) {
+        const from = was[index];
+        if (!from.identity || !to.identity || from.identity === to.identity || from.repeated || to.repeated) continue;
+        parts[to.id] = { before: from.identity, after: to.identity,
+          ...(from.box && to.box && { box: { before: from.box, after: to.box } }) };
+      }
+      keptFiles[file] = { before: source.files[file], after: hashOf(after), ...(Object.keys(parts).length && { parts }) };
     }
     all.push(...hunksOf(pathIn(source.root, file), before, list));
   }

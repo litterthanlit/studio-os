@@ -445,7 +445,7 @@ test("overlapping Keep requests reserve one build and one draft across servers",
   assert.equal((await db.run(ctx => ctx.db.query("cloudUsage").unique()))!.starts, 2);
 });
 
-for (const scenario of ["after sync", "after a further edit", "after a concurrent reopen"]) test("hosted reopen recognizes the exact Keep patch " + scenario, async () => {
+for (const scenario of ["after sync", "after a further edit", "after a concurrent reopen", "with another edit in the same file"]) test("hosted reopen recognizes the exact Keep patch " + scenario, async () => {
   const { db, auth, project, projectId } = await testStore(first, source.repo);
   const store = cloudStore(auth as never, project);
   const saved = styleAll(fromCode(original), heading);
@@ -482,7 +482,7 @@ for (const scenario of ["after sync", "after a further edit", "after a concurren
   jsx = exact.replace("Plan", "Another heading");
   assert.match((await reopen()).conflict!.values, /45px/);
   assert.deepEqual((await store.read(designId))!.doc, saved);
-  jsx = exact;
+  jsx = scenario === "with another edit in the same file" ? exact.replace("One word", "A different paragraph") : exact;
   const result = await reopen();
   assert.equal(result.conflict, undefined, "The kept change itself is safe");
   assert.deepEqual(result.doc!.variants[1], saved.variants[1]);
@@ -490,7 +490,60 @@ for (const scenario of ["after sync", "after a further edit", "after a concurren
   assert.equal(result.doc!.source.commit, second);
 });
 
-test("a standalone editor restart recognizes a kept patch without a Write receipt", async () => {
+test("a kept label and container survive an independent edit to the paragraph in the same file", () => {
+  const saved = styleAll(fromCode(original), heading);
+  saved.variants[0].edits[heading] = { style: { fontSize: 45 }, text: "Subscription" };
+  saved.variants[0].edits[partId("section")] = { style: { opacity: 0.8 } };
+  const change = changeFor(saved, { [file]: original });
+  assert(change.ok);
+  const exact = changedFiles({ [file]: original }, change, "").get(file)!;
+  const fresh = fromCode(exact.replace("One word", "New copy"), second);
+  assert.match(carry(fresh, saved).conflict ?? "", /Subscription/, "The address alone does not prove a match");
+  const { before, after } = change.keptFiles![file];
+  const legacy = { [file]: { before, after } };
+  assert.equal(carry(fromCode(exact), saved, legacy).conflict, undefined);
+  assert.match(carry(fresh, saved, legacy).conflict ?? "", /Subscription/, "Old proofs still require an exact file");
+  const result = carry(fresh, saved, change.keptFiles);
+  assert.equal(result.conflict, undefined);
+  assert.deepEqual(result.doc.variants, saved.variants);
+  assert.deepEqual(result.doc.captures, saved.captures);
+  assert.doesNotMatch(JSON.stringify(change.keptFiles), /Plan|Subscription|One word|fontSize/);
+  saved.variants[1].edits[partId("p")] = { style: { fontSize: 13 } };
+  const mixed = carry(fresh, saved, change.keptFiles);
+  assert.match(mixed.conflict ?? "", /13px/);
+  assert.doesNotMatch(mixed.conflict!, /Subscription|45px|22px/);
+  assert.deepEqual(mixed.doc.variants[1].edits, { [heading]: saved.variants[1].edits[heading] });
+  const damaged = structuredClone(change.keptFiles!);
+  Object.assign(damaged[file].parts![heading], { box: {} });
+  assert.match(carry(fromCode(exact.replace("Subscription", "Cancel")), saved, damaged).conflict ?? "", /Subscription/,
+    "An incomplete local receipt cannot establish a match");
+});
+
+test("an element receipt never follows moved, duplicated or repurposed actions", () => {
+  const before = `export function Panel(){return <section data-key="plan"><button onClick={save}><span>Apply</span></button><p>Review</p></section>}`;
+  const saved = styleAll(fromCode(before), partId("span"));
+  const change = changeFor(saved, { [file]: before });
+  assert(change.ok);
+  const exact = changedFiles({ [file]: before }, change, "").get(file)!;
+  const button = exact.match(/<button.*?<\/button>/)![0];
+  for (const other of [
+    exact.replace("save", "erase"),
+    exact.replace('"plan"', '"billing"'),
+    exact.replace("Apply", "Delete"),
+    exact.replace(button, button + button),
+    exact.replace(button, button + "<button onClick={save}><span>Apply</span></button>"),
+    exact.replace(button, button + "<button onClick={save}><span>Apply</span></button>".repeat(2)),
+  ]) {
+    const result = carry(fromCode(other, second), saved, change.keptFiles);
+    assert.match(result.conflict ?? "", /45px/, other);
+    assert.deepEqual(result.doc.variants.map(item => item.edits), [{}, {}]);
+    assert.deepEqual(result.doc.captures[0].edits, {});
+  }
+  assert.equal(carry(fromCode(exact.replace("Review", "Summary"), second), saved, change.keptFiles).conflict, undefined);
+});
+
+for (const combined of [false, true]) test("a standalone editor restart recognizes a kept patch without a Write receipt" +
+  (combined ? " alongside a sibling edit" : ""), async () => {
   const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const fetch = globalThis.fetch;
   try {
@@ -510,10 +563,13 @@ test("a standalone editor restart recognizes a kept patch without a Write receip
     const exact = changedFiles({ [file]: original }, change, "").get(file)!;
     doc = fromCode(exact.replace("Plan", "Delete"));
     await assert.rejects(serverHost("other").load(), /45px/);
-    doc = fromCode(exact);
+    doc = fromCode(combined ? exact.replace("One word", "A different paragraph") : exact);
     const restarted = (await serverHost("next").load()).doc;
     assert.deepEqual(restarted.variants[1], saved.variants[1]);
     assert.deepEqual(restarted.captures, saved.captures);
+    const stored = [...values.values()].map(text => JSON.parse(text)).find(value => value.source);
+    assert.equal(stored.source.files[file], doc.source.files[file],
+      "The next local reopen uses the newly recognized code");
     doc = fromCode("// unrelated change after reopen\n" + exact);
     assert.deepEqual((await serverHost("again").load()).doc.captures, saved.captures);
   } finally {

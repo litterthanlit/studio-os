@@ -1,4 +1,3 @@
-import { posix } from "node:path";
 import { z } from "zod";
 import { applyEdits, CloudError, digest, editable } from "@/lib/cloud/edits";
 import { editorInput } from "@/lib/cloud/runner/editor-plan";
@@ -16,6 +15,7 @@ import { targets } from "./search";
 import { packedPage } from "./store";
 import { DesignError, designRequest, designSession, pageRequest, propValues, refreshed, type DesignRecord, type DesignRequest, type DrawnPlace } from "../session";
 import { componentsIn, passedOn } from "../source/exports";
+import { rootOf } from "../source/root";
 import { inspectComponents, type Prop } from "../source/props";
 import { issues } from "../source/issues";
 import { placesIn, readable, type Sources } from "../source/places";
@@ -97,20 +97,6 @@ function pagesIn(files: string[], next: boolean) {
   return new Map(extractRoutesFromPaths(paths, "", next ? "nextjs-app" : "unknown").map(page => [page.filePath, page.path]));
 }
 
-/** An app with one entry file has one page: the component that file draws. */
-function rootOf(read: (file: string) => string | undefined) {
-  const from = /<script[^>]+src=["']\/?([^"']+\.[jt]sx?)["']/.exec(read("index.html") ?? "")?.[1];
-  const source = from && read(from);
-  if (!source) return;
-  for (const [, tag] of source.matchAll(/<([A-Z]\w*)\s*\/>/g)) {
-    const own = new RegExp(`import\\s+(?:(${tag})\\b[^"']*|[^"']*\\{[^}"']*\\b${tag}\\b[^}"']*\\}\\s*)from\\s*["'](\\.[^"']+)["']`).exec(source);
-    if (!own) continue;
-    const base = posix.join(posix.dirname(from), own[2]);
-    const file = [base, ...["tsx", "jsx", "ts", "js"].flatMap(end => [`${base}.${end}`, `${base}/index.${end}`])].find(it => /\.[jt]sx?$/.test(it) && read(it) !== undefined);
-    if (file) return { file, name: own[1] ? "default" : tag };
-  }
-}
-
 /** Pages first, "/" before the rest. Then the parts, with the files that only wrap or decorate a page last. */
 const rank = ({ route, file, name }: { route?: string; file: string; name: string }) =>
   route !== undefined ? 0 : /(?:^|\/)(?:layout|template|loading|error|global-error|not-found|default|_app|_document)\.[jt]sx$/.test(file) || /Icon$/.test(name) ? 2 : 1;
@@ -142,27 +128,29 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
   }
   // A page that waits for a server can still be edited piece by piece.
   const pieces = new Map<string, string[]>();
+  const read = new Map<string, ReturnType<typeof inspectComponents>>();
+  const inspect = ({ file, name }: Entry) => {
+    const bytes = sources[prefix + file];
+    // A file this long is generated. Reading it would hold up the list for everyone else.
+    if (!read.has(file)) read.set(file, bytes.length > 200_000 ? () => ({ props: [] }) : inspectComponents(Buffer.from(bytes).toString(), file));
+    return read.get(file)!(name);
+  };
   let app: ReturnType<typeof placesIn> | undefined;
   if (plan.framework === "next") for (const page of candidates) {
     if (!page.route) continue;
-    const source = Buffer.from(sources[prefix + page.file]).toString();
-    if (!inspectComponents(source, page.file)(page.name).issue) continue;
+    if (!inspect(page).issue) continue;
     // Two folders can each have a Header. Follow the page's own imports to the one it draws.
     const used = (app ??= appIn(sources, root, true)).drawnIn(page.file);
     pieces.set(page.pin, candidates.filter(it => !it.route && used.some(own => own.file === it.file && own.name === it.name) &&
-      !inspectComponents(Buffer.from(sources[prefix + it.file]).toString(), it.file)(it.name).issue).slice(0, 8).map(it => it.pin));
+      !inspect(it).issue).slice(0, 8).map(it => it.pin));
   }
   const near = new Set([...pieces.values()].flat());
   candidates.sort((a, b) => rank(a) - rank(b) || Number(near.has(b.pin)) - Number(near.has(a.pin)) || (a.route ?? a.file).length - (b.route ?? b.file).length || a.file.localeCompare(b.file));
-  const read = new Map<string, ReturnType<typeof inspectComponents>>();
   // The page someone asked for is listed with its parts, however many others there are.
   const asked = route ? pageFor(candidates, route) : undefined;
   const wanted = new Set(asked && [asked.pin, ...pieces.get(asked.pin) ?? []]);
   const listed = candidates.filter((it, i) => i < 60 || wanted.has(it.pin)).map(it => {
-    const bytes = sources[prefix + it.file];
-    // A file this long is generated. Reading it would hold up the list for everyone else.
-    if (!read.has(it.file)) read.set(it.file, bytes.length > 200_000 ? () => ({ props: [] }) : inspectComponents(Buffer.from(bytes).toString(), it.file));
-    const { props, issue } = read.get(it.file)!(it.name);
+    const { props, issue } = inspect(it);
     return { ...it, props, ...(plan.framework === "next" && issue ? { problem: it.route && (issue === "async" || issue === "server") ? "This page gets its content from your server, so Studio can’t open it yet." : issues[issue] } : {}), ...(pieces.get(it.pin)?.length ? { parts: pieces.get(it.pin) } : {}) };
   });
   return { repo, root, commit, candidates: listed, more: candidates.length > listed.length, install: plan.install,

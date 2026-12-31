@@ -126,11 +126,11 @@ type Wrapper = { local: string; props: Record<string, string | number | boolean>
 /** The app's own client component, and how to import it. */
 type Provider = Pick<Wrapper, "props"> & { file: string; name: string };
 
-/** The components a layout puts around its page, outermost first. One that is given a value from code is left out. */
-function wrappersOf(program: Program): Wrapper[] {
+/** The components a layout or an entry file puts around its page, outermost first. One that is given a value from code is left out. */
+function wrappersOf(program: Program, at = "Component"): Wrapper[] {
   function find(it: Node, around: Wrapper[]): Wrapper[] | undefined {
     const page = it.type === "JSXExpressionContainer" ? it.expression.type === "Identifier" && it.expression.name === "children"
-      : it.type === "JSXOpeningElement" && it.name.type === "JSXIdentifier" && it.name.name === "Component";
+      : it.type === "JSXOpeningElement" && it.name.type === "JSXIdentifier" && it.name.name === at;
     if (page) return around;
     let within = around;
     if (it.type === "JSXElement" && it.openingElement.name.type === "JSXIdentifier" && /^[A-Z]/.test(it.openingElement.name.name)) {
@@ -143,7 +143,7 @@ function wrappersOf(program: Program): Wrapper[] {
         else return false;
         return true;
       });
-      if (literal) within = [...around, { local: it.openingElement.name.name, props }];
+      if (literal && it.openingElement.name.name !== at) within = [...around, { local: it.openingElement.name.name, props }];
     }
     for (const v of Object.values(it))
       for (const n of Array.isArray(v) ? v : [v]) {
@@ -186,6 +186,21 @@ function inBody(code: string) {
       for (const n of Array.isArray(v) ? v : [v]) if (n && typeof n.type === "string") visit(n);
   })(programOf(code));
   return cuts.sort((a, b) => b.from - a.from).reduce((text, cut) => text.slice(0, cut.from) + cut.text + text.slice(cut.to), code);
+}
+
+/** What the entry file of a Vite app puts around the app. Their files are read by the build, not here. */
+export function providersIn(folder: string, main: string, tag: string): Provider[] {
+  const program = programOf(readFileSync(join(folder, main), "utf8"));
+  const providers: Provider[] = [];
+  for (const { local, props } of wrappersOf(program, tag)) for (const it of program.body) {
+    const spec = it.type === "ImportDeclaration" && it.specifiers.find(s => s.local.name === local);
+    if (!spec || spec.type === "ImportNamespaceSpecifier" || it.source.value === "react") continue;
+    const name = spec.type === "ImportDefaultSpecifier" ? "default" : spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value;
+    providers.push({ props, file: it.source.value.startsWith(".") ? join(folder, dirname(main), it.source.value) : it.source.value,
+      // Studio's page has no address of its own, so the app starts at "/".
+      name: /^react-router(?:-dom)?$/.test(it.source.value) && /^(?:Browser|Hash)Router$/.test(name) ? "MemoryRouter" : name });
+  }
+  return providers;
 }
 
 export function nextApp(folder: string, packages: string[] = [], { file: wanted = "", draw = "nothing" as With } = {}) {

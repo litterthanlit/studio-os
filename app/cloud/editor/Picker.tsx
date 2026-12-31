@@ -225,7 +225,7 @@ export function Picker(props: Props) {
   const pages = catalog?.candidates.filter(c => c.route) ?? [];
   const partsOf = (page?: Candidate) => catalog?.candidates.filter(c => page?.parts?.includes(c.pin)) ?? [];
   const arrive = useEffectEvent(() => {
-    if (!route || !catalog || (!recent.items && !recent.error)) return;
+    if (!route || !catalog || !recent.items) return;
     const page = pageFor(pages, route);
     if (!page || page.problem) {
       wantedPart(page);
@@ -239,9 +239,10 @@ export function Picker(props: Props) {
     choose(page);
     wanted(null);
   });
-  useEffect(() => queueMicrotask(() => arrive()), [catalog, recent.items, recent.error]);
+  useEffect(() => queueMicrotask(() => arrive()), [catalog, recent.items]);
 
-  if (route && !error) return <Opening route={route} pictures={pictures}>Finding this page in your code…</Opening>;
+  // Without the list of saved work, opening the page could hide edits already made to it. They can load it again below.
+  if (route && !error && !recent.error) return <Opening route={route} pictures={pictures}>Finding this page in your code…</Opening>;
   if (selected && catalog) return <Confirm {...props} selected={selected} catalog={catalog} pressed={pressed} back={() => {
     returnTo.current = selected.pin;
     choose(undefined);

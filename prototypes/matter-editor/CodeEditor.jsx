@@ -656,7 +656,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   // The view holds still under a drag, and makes room once the hand lets go.
   const fit = gesture?.height ?? height;
   const sheet = !mobile ? 0 : listOn ? Math.min(420, H * 0.52) : panelOn ? Math.min(324, H * 0.405) : 0;
-  const beside = !mobile && !(single && listOn);
+  const beside = !mobile && !folded && !(single && listOn);
   const factor =
     clamp(
       Math.min(

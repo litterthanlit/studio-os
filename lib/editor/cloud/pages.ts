@@ -40,8 +40,9 @@ export const isPage = (file: string) => /^(?:src\/)?(?:app\/(?:.*\/)?page|pages\
 /** The path a page file answers, or nothing for any other file. */
 export function pageRoute(file: string) {
   if (!isPage(file)) return;
+  const app = /^(?:src\/)?app\//.test(file);
   const steps = file.replace(/^(?:src\/)?(?:app|pages)\//, "").replace(/\.[jt]sx?$/, "").split("/")
-    .filter((step, i, all) => !/^\(.*\)$/.test(step) && !(i === all.length - 1 && /^(?:page|index)$/.test(step)));
+    .filter((step, i, all) => !(app && /^\(.*\)$/.test(step)) && !(i === all.length - 1 && step === (app ? "page" : "index")));
   return "/" + steps.join("/");
 }
 

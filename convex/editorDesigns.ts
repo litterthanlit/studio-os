@@ -88,7 +88,8 @@ export const screens = query({
     const found = new Map<string, string>();
     for (const item of Array.isArray(items) ? items as CanvasItem[] : []) {
       if (item?.kind !== "reference" || !isCapturedPageReference(item)) continue;
-      const route = screenRoute(item);
+      // Older canvases don't say what kind of picture this is.
+      const route = screenRoute({ ...item, referenceKind: "current-screen" });
       if (route && !found.has(route) && typeof item.imageUrl === "string" && /^(?:https:\/\/|http:\/\/(?:127\.0\.0\.1|localhost):\d+\/|data:image\/(?:jpeg|png|webp);)/.test(item.imageUrl))
         found.set(route, item.imageUrl);
     }

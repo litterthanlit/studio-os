@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { ownFile } from "@/packages/instrument/src/app";
 import { newDoc, NO_LOOK, type EditorDoc, type Part } from "../document";
 import { lookOf } from "./css";
-import { nextApp, type Around, type With } from "./next";
+import { nextApp, providersIn, type Around, type With } from "./next";
+import { rootOf } from "./root";
 import { ComponentIssue } from "./issues";
 import { inspectComponents } from "./props";
 import { readFile, type ReadPart } from "./read";
@@ -84,7 +85,7 @@ export async function openComponent(opening: Opening): Promise<Opened> {
 /** Draws a page inside the app's own layouts, and any component inside the app's own providers. What can't be bundled is left out. */
 async function build(opening: Opening, runtime?: string): Promise<OpenedParts> {
   let first: unknown;
-  for (const way of opening.next ? ["layouts", "providers", "nothing"] as const : ["nothing"] as const) {
+  for (const way of opening.next ? ["layouts", "providers", "nothing"] as const : ["providers", "nothing"] as const) {
     const tried = { way, around: false };
     try {
       return await draw(opening, runtime, tried);
@@ -114,6 +115,8 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
     css: { postcss: folder }, oxc: { jsx: { runtime: "automatic" } },
   } : (await vite.loadConfigFromFile({ command: "build", mode: "production" }, undefined, folder))?.config ?? {};
   const page = adapter?.page ?? pageOf(folder);
+  const app = adapter || tried.way === "nothing" ? undefined : rootOf(it => existsSync(join(folder, it)) ? readFileSync(join(folder, it), "utf8") : undefined);
+  const around = adapter?.around ?? { layouts: [], providers: app?.file === file && app.name === entry ? providersIn(folder, app.main, app.tag) : [] };
 
   const parts = new Map<string, ReadPart>();
   const files: Record<string, string> = {};
@@ -149,7 +152,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
     load(id) {
       if (id === beside) return example;
       if (id !== join(folder, "studio-entry.js")) return;
-      const ways = adapter ? waysOf(adapter.around) : [];
+      const ways = waysOf(around);
       tried.around = ways.length > 0;
       return [
         ...page.styles.map((s) => `import ${JSON.stringify(s)};`),

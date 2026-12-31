@@ -5,7 +5,7 @@ import { applyEdits } from "../../lib/cloud/edits";
 import { takesLook } from "../../lib/editor/source/accept";
 import { placesIn, readable, type Sources } from "../../lib/editor/source/places";
 import { readFile } from "../../lib/editor/source/read";
-import { pageFor } from "../../lib/editor/cloud/pages";
+import { pageFor, pageRoute } from "../../lib/editor/cloud/pages";
 import { changeFor, hashOf } from "../../lib/editor/source/write";
 
 const TAILWIND: Look = { tailwind: true, v4: true, step: 4, radii: { lg: 8 }, classes: { "rounded-lg": { base: ["border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius", "border-bottom-right-radius"] } } };
@@ -196,4 +196,6 @@ const routes = ["/[...all]", "/[slug]/edit", "/posts/[id]", "/posts/new", "/docs
 for (const [path, route] of Object.entries({ "/posts/edit": "/posts/[id]", "/posts/new": "/posts/new", "/about/edit": "/[slug]/edit", "/docs": "/docs/[[...rest]]", "/docs/a": "/docs/[page]", "/docs/a/b": "/docs/[[...rest]]", "/shop/tea/1": "/shop/[kind]/[id]", "/shop/tea": "/shop/[...all]", "/x/y/z": "/[...all]" }))
   for (const all of [routes, routes.toReversed()]) assert.equal(pageFor(all, path)?.route, route, path);
 
+assert.deepEqual(["pages/index.tsx", "pages/docs/page.tsx", "src/pages/docs/index.js", "app/page.tsx", "src/app/(shop)/docs/page.tsx", "app/docs/layout.tsx"].map(pageRoute),
+  ["/", "/docs/page", "/docs", "/", "/docs", undefined], "Only the App Router calls a file page");
 console.log("Places, only here and shared rules passed");

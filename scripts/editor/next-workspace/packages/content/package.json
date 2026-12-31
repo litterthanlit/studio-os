@@ -1,0 +1,1 @@
+{ "name": "@shop/content", "private": true, "exports": "./index.js", "dependencies": { "@shop/labels": "*" } }

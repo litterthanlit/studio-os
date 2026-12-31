@@ -1,0 +1,378 @@
+import { z } from "zod";
+import { applyEdits, CloudError, digest, editable } from "@/lib/cloud/edits";
+import { editorInput } from "@/lib/cloud/runner/editor-plan";
+import { validPath } from "@/lib/cloud/runner/plan";
+import { getConvexErrorCode } from "@/lib/convex/convex-error";
+import type { CloudLink } from "@/lib/cloud/store";
+import type { RenderInput } from "@/lib/cloud/types";
+import { component } from "../component";
+import { linesOf, type EditorDoc } from "../document";
+import { MAX_LINK_PROPS } from "./enabled";
+import { editorPath } from "./link";
+import { targets } from "./search";
+import { packedPage } from "./store";
+import { DesignError, designRequest, designSession, pageRequest, propValues, refreshed, type DesignRecord, type DesignRequest, type DrawnPlace } from "../session";
+import { componentsIn } from "../source/exports";
+import { inspectComponents, type Prop } from "../source/props";
+import { issues } from "../source/issues";
+import { placesIn, readable, type Sources } from "../source/places";
+import { changeFor, pathIn } from "../source/write";
+import type { Built } from "../workshop";
+import { drawnKey, type CloudDesignStore } from "./store";
+import type { InstallStore } from "./install";
+
+const validFile = (file: string) => validPath(file) && editable(file, "") && /\.[jt]sx$/.test(file);
+const entry = z.object({
+  file: z.string().max(260).refine(validFile),
+  name: z.string().max(80).regex(/^(?:default|[A-Z]\w*)$/),
+}).strict();
+const projectId = z.string().min(1).max(128);
+const confirmation = z.string().regex(/^[a-f0-9]{64}$/);
+const ownerInput = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("recent"), projectId }).strict(),
+  z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default("") }).strict(),
+  z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64),
+    props: propValues.default({}), fresh: z.boolean().optional() }).strict(),
+  pageRequest.omit({ page: true }).extend({ projectId, again: z.literal(true), at: z.literal(0).default(0),
+    without: confirmation.optional(), shared: confirmation.optional() }),
+]);
+export const hostedRequest = z.union([ownerInput, designRequest]);
+type Input = z.infer<typeof hostedRequest>;
+type Entry = z.infer<typeof entry>;
+/** `props` are the values it asks for, so the owner can fill them in before it runs. */
+export type Candidate = Entry & { label?: string; pin: string; props: Prop[]; problem?: string };
+export type Recent = Awaited<ReturnType<CloudDesignStore["recent"]>>[number];
+type Drawing = Entry & { props?: Record<string, unknown> };
+export type Catalog = {
+  repo: string; root: string; commit: string; candidates: Candidate[];
+  /** The app's own scripts, which run before the build. */
+  prepare: string[];
+  install: string; workspaces: string[]; sharedFiles: string[]; omitted: string[]; next: boolean; more: boolean;
+};
+
+type Files = RenderInput["files"];
+export type WorkshopServices = {
+  store: CloudDesignStore;
+  origin: string;
+  role: "owner" | "agent";
+  source(link: CloudLink, omitted?: string[]): Promise<Files>;
+  head(link: CloudLink): Promise<string>;
+  installs?(link: CloudLink): InstallStore;
+  build(input: { files: Files; rootPath: string; repo: string; commit: string; wanted: Drawing; signal?: AbortSignal; installs?: InstallStore }): Promise<Built>;
+  signal?: AbortSignal;
+};
+
+function ownerLink(origin: string, projectId: string, params: Record<string, string>) {
+  return new URL(editorPath(projectId, params), origin).href;
+}
+
+// app/page.tsx can export Home. This is only a search label. The pin and the
+// build still use "default", and anonymous exports still use the filename.
+function defaultLabel(source: string) {
+  return /^export\s+default\s+(?:async\s+)?(?:function|class)\s+([A-Z]\w{0,79})\b/m.exec(source)?.[1]
+    ?? /^export\s+default\s+([A-Z]\w{0,79})[ \t]*(?:;|$)/m.exec(source)?.[1];
+}
+
+// GitHub returns a filtered snapshot and the owner-only list of skipped paths.
+// Enforce the same boundary for an adapter that supplies a raw checkout.
+async function ownerSource(services: WorkshopServices, link: CloudLink) {
+  const omitted: string[] = [];
+  const files = await services.source(link, omitted);
+  return editorInput(files, link.rootPath, omitted);
+}
+
+// The owner alone can enumerate a private repo. Search is static. No npm, Vite,
+// sandbox or source transfer to a connected chat happens at this point.
+function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, words: string, exact?: Entry): Catalog {
+  const { rootPath: root, repoKey: repo, baseSha: commit } = link;
+  const { prefix, sources } = plan;
+  const candidates: Omit<Candidate, "props">[] = [];
+  for (const [path, bytes] of Object.entries(sources)) {
+    if (!path.startsWith(prefix) || bytes.length > 1_000_000) continue;
+    const file = path.slice(prefix.length);
+    if ((exact && file !== exact.file) || !validFile(file) ||
+        /(?:^|\/)(?:dist|coverage|public|out|build)\/|\.(?:stories|test|spec)\./.test(file)) continue;
+    const source = Buffer.from(bytes).toString();
+    for (const name of componentsIn(source)) {
+      if ((exact && name !== exact.name) || !entry.safeParse({ file, name }).success) continue;
+      const label = name === "default" ? defaultLabel(source) : undefined;
+      if (!targets({ file, name, label }, words)) continue;
+      const pin = digest([repo, link.repoId, link.installationId, link.branch, root, commit, plan.pin, file, name]);
+      candidates.push({ file, name, pin, ...(label ? { label } : {}) });
+    }
+  }
+  candidates.sort((a, b) => a.file.length - b.file.length || a.file.localeCompare(b.file));
+  const read = new Map<string, ReturnType<typeof inspectComponents>>();
+  const listed = candidates.slice(0, 60).map(it => {
+    const bytes = sources[prefix + it.file];
+    // A file this long is generated. Reading it would hold up the list for everyone else.
+    if (!read.has(it.file)) read.set(it.file, bytes.length > 200_000 ? () => ({ props: [] }) : inspectComponents(Buffer.from(bytes).toString(), it.file));
+    const { props, issue } = read.get(it.file)!(it.name);
+    return { ...it, props, ...(plan.framework === "next" && issue ? { problem: issues[issue] } : {}) };
+  });
+  return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install, sharedFiles: plan.sharedFiles,
+    prepare: plan.generators, workspaces: plan.workspaces, omitted: plan.omitted, next: plan.framework === "next" };
+}
+
+async function current({ head, signal }: WorkshopServices, link: CloudLink) {
+  signal?.throwIfAborted();
+  if (await head(link) !== link.baseSha)
+    throw new DesignError("The branch moved. Re-sync this project before building. Your saved design is unchanged.", 409);
+}
+
+async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, omitted: string[]) {
+  const { store, signal } = services;
+  await current(services, link);
+  await store.start(link);
+  const built = await services.build({ files, wanted, repo: link.repoKey, commit: link.baseSha, rootPath: link.rootPath,
+    signal, installs: services.installs?.(link) })
+    .catch(error => {
+      // Only name paths from the owner's scoped snapshot. A compiler or a
+      // sandbox can put arbitrary text in its errors, including source bytes.
+      if (!omitted.length || !(error instanceof CloudError) || error.message !== issues.build) throw error;
+      throw new CloudError(error.message + " Studio left out " + omitted.join(", ") +
+        ". Check whether the app imports any of these files.", error.status);
+    });
+  const doc = component.parse(built.doc);
+  const { source } = doc;
+  if (source.repo !== link.repoKey || source.commit !== link.baseSha || source.root !== link.rootPath ||
+      source.entry.file !== wanted.file || source.entry.name !== wanted.name || source.drawn?.example !== undefined ||
+      drawnKey(source.drawn?.props) !== drawnKey(wanted.props) || !built.html)
+    throw new DesignError("The build didn’t match the component you chose.", 409);
+  await current(services, link);
+  return { doc, html: built.html };
+}
+
+const drawing = ({ source }: EditorDoc): Drawing => ({ ...entry.parse(source.entry), ...(source.drawn?.props ? { props: source.drawn.props } : {}) });
+
+export type ReopenConflict = { message: string; values: string; confirmation: string };
+
+// carry() keeps variants and captures in order. Compare their edit maps so
+// duplicate element names and edits that exist only in a capture stay distinct.
+function missingEdits(record: DesignRecord, next: EditorDoc, link: CloudLink, message: string): ReopenConflict {
+  const saved = component.parse(record.doc);
+  const lost = (["variants", "captures"] as const).flatMap(group =>
+    saved[group].flatMap((version, index) => Object.entries(version.edits).flatMap(([id, edit]) => {
+      if (Object.hasOwn(next[group][index].edits, id)) return [];
+      const part = saved.parts[id];
+      const where = part ? `${part.name} <${part.tag}> (${part.file}:${part.line})` : id;
+      const name = group === "captures" ? "Capture “" + version.name + "”" : version.name;
+      return [{ group, version: version.id, id, label: name + " · " + where, edit }];
+    })));
+  return {
+    message: message + " Your previous component is still saved. Copy any values you need before opening without them.",
+    values: lost.map(({ label, edit }) => [label, ...linesOf(edit)].join("\n")).join("\n\n"),
+    confirmation: digest([record.designId, record.revision, link, lost]),
+  };
+}
+
+/** Exact revision and scope the owner reviews before running newer code. */
+export type SharedConsent = Pick<Catalog, "repo" | "commit" | "workspaces" | "prepare" | "install" | "next"> &
+  { files: string[]; folder: string; confirmation: string };
+const sharedConsent = (designId: string, link: CloudLink, plan: ReturnType<typeof editorInput>["plan"]): SharedConsent => ({
+  repo: link.repoKey, commit: link.baseSha, prepare: plan.generators, workspaces: plan.workspaces,
+  install: plan.install, next: plan.framework === "next", files: plan.sharedFiles, folder: link.rootPath, confirmation: digest([designId, link, plan.pin]),
+});
+
+/** Builds a saved component from the project's commit now, and puts the edits made so far on it. */
+async function reopen(services: WorkshopServices, designId: string, link: CloudLink, built: Built, without?: string) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const record = await services.store.read(designId);
+    if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
+    const { doc, left } = refreshed(record, built.doc);
+    // A changed checkout or an edit during the build invalidates the choice.
+    // The atomic reopen below also checks this exact revision and pin.
+    if (left) {
+      const conflict = missingEdits(record, doc, link, left);
+      if (without !== conflict.confirmation) return { conflict };
+    }
+    const saved = await services.store.reopen(record, { ...built, doc }, link);
+    if (saved) return { initial: saved.initial };
+  }
+  throw new DesignError("The design is changing quickly. Try again.", 409);
+}
+
+/** The app's own code at the pin, read and never run. A file this long is generated. */
+function appIn(files: Files, root: string) {
+  const prefix = root ? root + "/" : "";
+  const sources: Sources = {};
+  for (const [path, bytes] of Object.entries(files)) {
+    const file = path.slice(prefix.length);
+    if (path.startsWith(prefix) && readable(file) && bytes.length <= 200_000 && !/(?:^|\/)(?:node_modules|dist|coverage|public|out|build)\//.test(file))
+      sources[file] = Buffer.from(bytes).toString();
+  }
+  return placesIn(sources);
+}
+
+/** At a time. Each is a build in a sandbox of its own, and counts as one start. */
+const MOST_DRAWN = 4, LARGEST_REPLY = 4_000_000;
+async function elsewhere(services: WorkshopServices, input: Extract<DesignRequest, { action: "reach" | "draw" }>) {
+  const { store } = services;
+  const record = await store.read(input.designId);
+  if (!record || record.kind !== "component") throw new DesignError("That design no longer exists. Open a new one.", 404);
+  const { source } = component.parse(record.doc);
+  const link = await store.link();
+  if (source.commit !== link.baseSha || source.root !== link.rootPath || source.repo !== link.repoKey)
+    throw new DesignError("The project moved to newer code since you opened this. Open it again first.", 409);
+  const { files, plan: { omitted } } = await ownerSource(services, link);
+  if (input.action === "reach") return appIn(files, link.rootPath).reachOf(input.parts, source.entry);
+  let code = files;
+  if (input.change !== undefined) {
+    // The exact edits Studio saved at Keep. The panel only names them.
+    const draft = await store.draft(input.designId);
+    if (draft?.change.id !== input.change) throw new DesignError("Keep this version again first.", 409);
+    code = applyEdits(files, { rootPath: link.rootPath, paths: Object.keys(source.files).map(file => pathIn(link.rootPath, file)) }, draft.change.edits);
+  }
+  let room = LARGEST_REPLY;
+  const drawn = await Promise.all(input.places.slice(0, MOST_DRAWN).map(async (place): Promise<DrawnPlace> => {
+    const wanted = entry.safeParse(place);
+    if (!wanted.success) return { ok: false, why: "Studio can’t build this one here." };
+    try {
+      const text = await packedPage((await build(services, link, code, wanted.data, omitted)).html);
+      return (room -= text.length) < 0 ? { ok: false, why: "These screens are too large to show together." } : { ok: true, page: "", text };
+    } catch (error) {
+      if (error instanceof DesignError || error instanceof CloudError) return { ok: false, why: error.message };
+      // The ones that did start are still worth showing.
+      if (getConvexErrorCode(error) === "START_LIMIT") return { ok: false, why: "Hourly preview limit reached. Try again next hour." };
+      throw error;
+    }
+  }));
+  return { drawn };
+}
+
+// The owner endpoint can return the whole bounded page (at most 2.4 MB).
+// Pin every subsequent read to the first page ID. Chat keeps its smaller pieces.
+async function ownerPage(store: CloudDesignStore, designId: string, page?: string) {
+  const { next, ...first } = await store.page(designId, page);
+  for (let at = next; at !== undefined;) {
+    const piece = await store.page(designId, first.page, at);
+    first.text += piece.text;
+    at = piece.next;
+  }
+  return first;
+}
+
+async function keep(services: WorkshopServices, input: Extract<DesignRequest, {action: "keep"}>) {
+  const { store } = services;
+  const { designId, revision, lost } = input;
+  const record = await store.read(designId);
+  if (!record || record.kind !== "component" || record.revision !== revision)
+    throw new DesignError("The design changed. Review it before keeping.", 409);
+  const doc = component.parse(record.doc);
+  const link = await store.link();
+  if (doc.source.commit !== link.baseSha || doc.source.root !== link.rootPath || doc.source.repo !== link.repoKey)
+    return { kept: { ok: false, why: "The project moved to newer code since you opened this. Your edits are saved. Open it again to put them on the new code." } };
+  // Start with untouched GitHub bytes, never a diff or file supplied by the panel.
+  const { files, plan: { omitted } } = await ownerSource(services, link);
+  const change = changeFor(doc, files, lost, appIn(files, link.rootPath));
+  if (!change.ok) return { kept: change };
+  if (!change.edits.length) return { kept: { ok: false, why: "No editable source changes to keep yet." } };
+  const draft = await store.draft(designId);
+  if (draft && draft.revision === revision && draft.change.id === change.id) {
+    await current(services, link);
+    return { kept: draft.change, omitted, ...await ownerPage(store, designId, draft.page) };
+  }
+  const paths = Object.keys(doc.source.files).map(file => pathIn(link.rootPath, file));
+  const after = applyEdits(files, { rootPath: link.rootPath, paths }, change.edits);
+  const { html } = await build(services, link, after, drawing(doc), omitted);
+  // A concurrent edit or relink while Vite ran invalidates the save atomically.
+  const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html }, true);
+  return { kept, page, text, next, omitted };
+}
+
+export async function hostedSession(services: WorkshopServices, input: Input) {
+  const { role, store, origin } = services;
+  const { projectId } = input;
+  if (input.action === "approve" || input.action === "write" || input.action === "undo")
+    throw new DesignError("Hosted component changes are drafts only.", 403);
+  if (input.action === "recent" || input.action === "build" || input.action === "catalog" || input.action === "keep" || input.action === "reach" || input.action === "draw") {
+    if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
+    if (input.action === "recent") return { recent: await store.recent() };
+    if (input.action === "keep") return keep(services, input);
+    if (input.action === "reach" || input.action === "draw") return elsewhere(services, input);
+    const link = await store.link();
+    const { files, plan } = await ownerSource(services, link);
+    if (input.action === "catalog") return catalog(plan, link, input.words);
+    const [selected] = catalog(plan, link, "", input.entry).candidates;
+    if (!selected || selected.pin !== input.pin) throw new DesignError("The component changed. Choose it again.", 409);
+    if (selected.problem) throw new DesignError(selected.problem, 422);
+    // The same component keeps the work already done on it, as it does on a computer.
+    const before = input.fresh ? undefined : await store.latest({ ...input.entry, props: input.props });
+    const saved = before ? await store.read(before) : undefined;
+    // Nothing moved, so there is nothing to build, and a kept draft stays.
+    if (saved && component.parse(saved.doc).source.commit === link.baseSha) return { designId: saved.designId };
+    const wanted = { ...input.entry, ...(Object.keys(input.props).length ? { props: input.props } : {}) };
+    const built = await build(services, link, files, wanted, plan.omitted);
+    // Reuse the exact bytes just committed instead of fetching them again.
+    if (!before) {
+      const { designId, initial } = await store.create(built, link);
+      return { designId, initial };
+    }
+    // If edits no longer fit, the picker already obtained consent to this exact build.
+    const result = await reopen(services, before, link, built);
+    return { designId: before, ...result, ...(result.conflict && { shared: sharedConsent(before, link, plan).confirmation }) };
+  }
+  if (input.action === "page") {
+    if (input.again) {
+      if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
+      const record = await store.read(input.designId);
+      if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
+      const link = await store.link();
+      const { files, plan } = await ownerSource(services, link);
+      const { omitted } = plan;
+      const saved = component.parse(record.doc);
+      // Consent for the old commit cannot authorize new scripts, workspace sources or styles.
+      if (saved.source.commit !== link.baseSha) {
+        const consent = sharedConsent(input.designId, link, plan);
+        if (!("shared" in input) || input.shared !== consent.confirmation) return { consent, omitted };
+      }
+      const built = await build(services, link, files, drawing(saved), omitted);
+      const { conflict, initial } = await reopen(services, input.designId, link, built,
+        "without" in input ? input.without : undefined);
+      return conflict ? { conflict, omitted } : { ...initial, omitted };
+    }
+    if (role === "owner" && !input.page && !input.at) return ownerPage(store, input.designId);
+    return store.page(input.designId, input.page, input.at);
+  }
+  // Opening a saved design does not edit it. The most recent write is not evidence
+  // of which design the owner chose in another window.
+  if (input.action === "read" && !input.designId) {
+    const designId = await store.latest(undefined, true);
+    if (!designId) throw new DesignError("No design is open yet. Use open_design_editor first.", 404);
+    return designSession(store, { ...input, designId });
+  }
+  if (input.action === "find") {
+    const id = await store.latest();
+    const recent = id && await store.read(id);
+    const last = recent && component.parse(recent.doc).source.entry;
+    return {
+      components: last && targets(last, input.words) ? [{ file: last.file, names: [last.name] }] : [],
+      sessionUrl: ownerLink(origin, projectId, { words: input.words }),
+    };
+  }
+  if (input.action === "open") {
+    const { component: asked, words, fresh } = input;
+    if (asked && (!validFile(asked.file) || asked.example !== undefined ||
+        (asked.name !== undefined && !entry.shape.name.safeParse(asked.name).success)))
+      throw new DesignError("Choose an exported component inside the app, without extra code.", 400);
+    const values = asked?.props && JSON.stringify(propValues.parse(asked.props));
+    if (values && values.length > MAX_LINK_PROPS)
+      throw new DesignError("Those values are too long for a link. Send fewer, or ask the owner to fill them in.", 400);
+    if ((input.designId && (fresh || words || asked)) || (asked && words))
+      throw new DesignError("Choose one design or one component.", 400);
+    // A natural-language request is a search, never permission to pick the
+    // last unrelated design. Only the owner chooses among possible matches.
+    const designId = input.designId ?? (!fresh && !words ? await store.latest(asked, true) : undefined);
+    if (!designId) {
+      const search: Record<string, string> = {
+        ...(asked ? { file: asked.file, ...(asked.name ? { name: asked.name } : {}) } : { words: words ?? "" }),
+        ...(values ? { props: values } : {}), ...(fresh ? { fresh: "1" } : {}),
+      };
+      return { needsConsent: true, sessionUrl: ownerLink(origin, projectId, search),
+        next: "Open the link to choose and run the component. Resume with the designId from the chosen Studio editor link. Ask for the link if several designs match." };
+    }
+    const result = await designSession(store, { action: "open", projectId, designId });
+    return { ...result, sessionUrl: ownerLink(origin, projectId, { designId }) };
+  }
+  return designSession(store, input);
+}

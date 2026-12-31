@@ -1,0 +1,300 @@
+/** Real cloud editor mutations and queries. Simulated identities, GitHub link and built pages. */
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { testStore } from "../cloud/test-store";
+import { chatHost, type SyncReply } from "../../lib/editor/chat";
+import { component } from "../../lib/editor/component";
+import { ownerDraft, type DraftWarning } from "../../lib/editor/cloud/draft";
+import { cloudStore, designStore } from "../../lib/editor/cloud/store";
+import { applyOps, newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
+import { accept, group, rename, tidied, ungroup } from "../../lib/editor/groups";
+import { designSession, refreshed, type DesignStore } from "../../lib/editor/session";
+import { unpack, PIECE } from "../../lib/editor/workshop";
+import type { Change } from "../../lib/editor/source/change";
+import { diff } from "../../lib/editor/patch";
+
+async function checkRebuild(owner: DesignStore, agent: DesignStore, projectId: string, designId: string) {
+  const before = (await owner.read(designId))!;
+  const { revision } = before;
+  const hand = (at: number, fontSize: number) => designSession(owner, {
+    action: "sync", projectId, designId, revision: at, selection: { id: "notice", label: "Title" },
+    steps: [{ path: ["variants", "a", "edits", "notice", "style", "fontSize"], value: fontSize }],
+  });
+  const edit = (at: number, gap: number) => designSession(agent, {
+    action: "edit", projectId, designId, revision: at, note: "Roomier", ops: [{ op: "style", part: "notice", set: { gap } }],
+  });
+  const stale = await Promise.allSettled([hand(revision - 1, 24), edit(revision - 1, 8)]);
+  assert.deepEqual(stale.map(it => it.status === "rejected" && it.reason.status), [409, 409],
+    "A reused part ID cannot receive hand or agent edits from the previous source");
+  assert.deepEqual(await owner.read(designId), before, "A rejected edit also leaves the selection alone");
+  const poll = await designSession(owner, { action: "sync", projectId, designId, revision: revision - 1 }) as SyncReply;
+  assert.deepEqual(poll.doc, before.doc);
+  await hand(revision, 21);
+  await edit(revision, 12);
+  await hand(revision, 26);
+  const saved = (await owner.read(designId))!;
+  assert.deepEqual(component.parse(saved.doc).variants[0].edits.notice.style, { fontSize: 26, gap: 12 });
+  await assert.rejects(edit(revision - 1, 13), { status: 409 });
+  await assert.rejects(hand(revision - 1, 28), { status: 409 });
+  await assert.rejects(hand(saved.revision + 1, 28), { status: 409 });
+  assert.deepEqual(await owner.read(designId), saved);
+}
+
+async function proof() {
+  const sha = "a".repeat(40);
+  const { db, auth, project, projectId, installId, otherId } = await testStore(sha, "owner/demo", "client");
+  const ownerId = (await db.run(ctx => ctx.db.get(projectId)))!.ownerId;
+  const acting = { ...project, actingUserId: ownerId };
+  const owner = () => cloudStore(auth as never, project);
+  const agent = () => cloudStore(db as never, acting);
+  const pin = await owner().link();
+  const file = "src/Alert.tsx";
+  const entry = { file, name: "Alert" };
+  const doc = newDoc({ entry, files: { [file]: "b".repeat(64) }, look: NO_LOOK,
+    repo: pin.repoKey, commit: pin.baseSha, root: pin.rootPath },
+    { notice: { name: "Notice", file, tag: "p", line: 12, parent: null } });
+  // Make a multi-piece page even after compression. Each request gets a new store instance.
+  const html = "<p>" + randomBytes(160000).toString("base64") + "</p>";
+  const built = { doc, html };
+  await assert.rejects(agent().start(pin), /FORBIDDEN/);
+  await assert.rejects(agent().create(built, pin), /FORBIDDEN/);
+  await assert.rejects(owner().start({ ...pin, repoId: 99 }), /LINK_CHANGED/);
+  await owner().start(pin);
+  const { designId } = await owner().create(built, pin);
+  const another = await owner().create({ ...built, doc: { ...doc, source: {
+    ...doc.source, entry: { file, name: "Other" },
+  } } }, pin);
+  assert.deepEqual((await owner().recent()).map(item => item.designId), [another.designId, designId]);
+  await assert.rejects(agent().recent(), /FORBIDDEN/);
+  // Sharing the canvas must not grant access to this project's code or saved pages.
+  await db.run(ctx => ctx.db.patch(projectId, { visibility: "shared" }));
+  const visitor = cloudStore(db.withIdentity({ subject: otherId }) as never, project);
+  await assert.rejects(visitor.recent(), /FORBIDDEN/);
+  await assert.rejects(visitor.link(), /FORBIDDEN/);
+  await assert.rejects(visitor.page(designId), /FORBIDDEN/);
+  await db.run(ctx => ctx.db.patch(projectId, { visibility: "private" }));
+  assert.equal(await agent().latest(), another.designId);
+  assert.equal(await agent().latest(entry), designId);
+  assert.equal(await owner().latest({ file: "Other.tsx" }), undefined);
+  const first = await agent().page(designId);
+  assert.equal(first.next, PIECE);
+  assert.equal(first.revision, 1);
+  assert.deepEqual(first.doc, doc);
+  const pieces = [first.text];
+  for (let at: number | undefined = first.next; at !== undefined;) {
+    const piece = await agent().page(designId, first.page, at);
+    assert.equal(piece.doc, undefined);
+    pieces.push(piece.text);
+    at = piece.next;
+  }
+  assert.equal(await unpack(pieces), html);
+  await assert.rejects(owner().page(another.designId, first.page, PIECE), /DESIGN_MISSING/);
+  await assert.rejects(owner().page(designId, first.page, -PIECE), /DESIGN_MISSING/);
+  await assert.rejects(cloudStore(db as never, project).page(designId), /UNAUTHENTICATED/);
+  await assert.rejects(cloudStore(db as never, { ...project, actingUserId: otherId }).read(designId), /FORBIDDEN/);
+  const sample = designStore(db as never, acting);
+  assert.equal(await sample.latest(), undefined);
+  await assert.rejects(sample.read(designId), /LINK_CHANGED/);
+  const record = (await owner().read(designId))!;
+  const forged = structuredClone(record);
+  (forged.doc as unknown as EditorDoc).source.root = "other";
+  await assert.rejects(agent().write({ ...forged, revision: 2 }, 1), /LINK_CHANGED/);
+  // The same component with other values is another design. Without values, the latest of either will do.
+  const drawnWith = (props: Record<string, unknown>) => ({ ...built, doc: { ...doc, source: { ...doc.source, drawn: { props } } } });
+  const { designId: filled } = await owner().create(drawnWith({ tone: "calm", at: { x: 1, y: 2 } }), pin);
+  assert.equal(await agent().latest({ ...entry, props: { at: { y: 2, x: 1 }, tone: "calm" } }), filled);
+  assert.equal(await agent().latest({ ...entry, props: { tone: "loud" } }), undefined);
+  assert.equal(await agent().latest({ ...entry, props: {} }), designId);
+  assert.equal(await agent().latest(entry), filled);
+  const { designId: money } = await designSession(sample, { projectId, action: "open", fresh: true }) as { designId: string };
+  assert.deepEqual((await owner().recent()).map(item => item.designId), [filled, another.designId, designId]);
+  await assert.rejects(owner().read(money), /SAMPLE_DESIGN/);
+  console.log("PASS a new server resumes the named export, document and compressed page under the same owner and pin");
+
+  const draft: Change = { ok: true, id: "c".repeat(64), edits: [{ path: "client/" + file, find: "a", replace: "b" }],
+    diff: "-a\n+b", lines: [{ path: "client/" + file, line: 12 }], unresolved: [], notes: [] };
+  const changed = { ...draft, html: html + "<p>Change</p>" };
+  await assert.rejects(agent().keep(designId, 1, changed), /FORBIDDEN/);
+  const next = structuredClone(record.doc);
+  (next as unknown as EditorDoc).variants[0].edits.notice = { style: { gap: 8 } };
+  await designSession(owner(), { projectId, action: "sync", designId, revision: 1, steps: diff(record.doc, next) });
+  const [last, previous] = await owner().recent();
+  assert.deepEqual(last, { ...entry, designId, updatedAt: last.updatedAt });
+  assert.equal(previous.designId, filled, "The same export with other values still has its own link");
+  console.log("PASS recent exports follow edits, exclude samples, and require the signed-in owner even on a shared project");
+  await assert.rejects(owner().keep(designId, 1, changed), /REVISION_CONFLICT/);
+  const kept = await owner().keep(designId, 2, changed);
+  assert.deepEqual(await owner().draft(designId), { revision: 2, change: draft, page: kept.page });
+  await assert.rejects(agent().draft(designId), /FORBIDDEN/);
+  await assert.rejects(agent().page(designId, kept.page, PIECE), /DESIGN_MISSING/);
+  assert.equal((await owner().page(designId, kept.page)).text, kept.text);
+  // An oversized replacement must leave the previous draft and its page intact.
+  await assert.rejects(owner().keep(designId, 2, { ...changed, diff: "🎨".repeat(180_000) }), /DESIGN_LIMIT/);
+  assert.equal((await owner().draft(designId))?.page, kept.page);
+  const replaced = await owner().keep(designId, 2, changed);
+  await assert.rejects(owner().page(designId, kept.page), /DESIGN_MISSING/);
+  await designSession(agent(), { action: "edit", projectId, designId, revision: 1, note: "Roomier",
+    ops: [{ op: "style", part: "notice", set: { gap: 10, fontSize: 20 } }] });
+  assert.equal(await owner().draft(designId), undefined);
+  await assert.rejects(owner().page(designId, replaced.page), /DESIGN_MISSING/);
+  const resumed = await owner().page(designId);
+  assert.equal(resumed.revision, 3);
+  assert.deepEqual((resumed.doc as unknown as EditorDoc).variants[0].edits.notice.style, { gap: 8, fontSize: 20 });
+  assert.equal((await db.run(ctx => ctx.db.query("approvals").collect())).length, 0);
+  console.log("PASS Keep binds to one revision, only the owner can read it, no approval, stale edits preserve hand values");
+
+  // A full project makes room with the oldest component nobody touched. Work is never removed.
+  const all = () => db.run(ctx => ctx.db.query("editorDesigns").collect());
+  const small = { ...built, html: "<p></p>" };
+  while ((await all()).length < 100) await owner().create(small, pin);
+  const [oldest] = (await all()).filter(row => row.revision === 1 && row.component).sort((a, b) => a.updatedAt - b.updatedAt);
+  await owner().create(small, pin);
+  const now = await all();
+  assert.equal(now.length, 100);
+  assert.ok(!now.some(row => row.designId === oldest.designId) && now.some(row => row.designId === designId));
+  assert.equal((await db.run(ctx => ctx.db.query("editorPages").collect())).filter(row => row.designId === oldest.designId).length, 0);
+  await db.run(async ctx => { for (const row of now) if (row.component && row.revision === 1) await ctx.db.patch(row._id, { revision: 2 }); });
+  await assert.rejects(owner().create(small, pin), /DESIGN_LIMIT/);
+  await db.run(async ctx => { for (const row of now) if (![designId, another.designId].includes(row.designId)) await ctx.db.delete(row._id); });
+  console.log("PASS a full project gives up an untouched component, never one with edits");
+
+  await db.run(ctx => ctx.db.patch(installId, { suspendedAt: Date.now() }));
+  await assert.rejects(owner().recent(), /RECONNECT_REQUIRED/);
+  await assert.rejects(agent().head(designId), /RECONNECT_REQUIRED/);
+  await assert.rejects(owner().page(designId, first.page, PIECE), /RECONNECT_REQUIRED/);
+  await db.run(async ctx => {
+    await ctx.db.patch(installId, { suspendedAt: undefined });
+    const repo = (await ctx.db.get(projectId))!.linkedRepo!;
+    await ctx.db.patch(projectId, { linkedRepo: { ...repo, lastSyncedRef: "d".repeat(40) } });
+    const usage = await ctx.db.query("cloudUsage").unique();
+    assert(usage);
+    assert.equal(usage.starts, 1);
+    await ctx.db.patch(usage._id, { starts: 20, hour: Math.floor(Date.now() / 3600000) });
+  });
+  assert.equal(await agent().latest(), undefined);
+  await assert.rejects(owner().start(await owner().link()), /START_LIMIT/);
+  await assert.rejects(agent().read(designId), /LINK_CHANGED/);
+  await assert.rejects(agent().page(designId, first.page, PIECE), /LINK_CHANGED/);
+  assert.equal((await owner().page(designId, first.page, PIECE)).text, pieces[1], "The owner still sees the page and their edits");
+  await assert.rejects(owner().create(built, pin), /LINK_CHANGED/);
+  await assert.rejects(owner().create(built, await owner().link()), /LINK_CHANGED/);
+  await assert.rejects(owner().keep(designId, 3, changed), /LINK_CHANGED/);
+
+  const moved = await owner().link();
+  const newer = { doc: { ...doc, source: { ...doc.source, commit: moved.baseSha } }, html: "<p>Newer</p>" };
+  const mine = (await owner().read(designId))!;
+  await assert.rejects(agent().reopen(mine, newer, moved), /FORBIDDEN/);
+  await assert.rejects(owner().reopen(mine, built, pin), /LINK_CHANGED/);
+  await assert.rejects(owner().reopen(mine, { ...newer, doc: { ...newer.doc, source: { ...newer.doc.source, entry: { file, name: "Other" } } } }, moved), /FORBIDDEN/);
+  assert.equal(await owner().reopen({ ...mine, revision: 2 }, newer, moved), undefined, "An edit that landed meanwhile isn't overwritten");
+  assert.deepEqual(await owner().read(designId), mine);
+  const { doc: carried } = refreshed(mine, newer.doc);
+  assert.equal((await owner().reopen(mine, { ...newer, doc: carried }, moved))?.revision, 4);
+  const back = (await agent().read(designId))!;
+  assert.deepEqual((back.doc as unknown as EditorDoc).variants[0].edits.notice.style, { gap: 8, fontSize: 20 });
+  assert.deepEqual([back.hand, back.agent], [mine.hand, mine.agent]);
+  assert.equal(await unpack([(await agent().page(designId)).text]), newer.html);
+  await assert.rejects(owner().page(designId, first.page, PIECE), /DESIGN_MISSING/);
+  assert.equal(await agent().latest(), designId);
+  console.log("PASS the owner puts saved edits on the new commit, once, and the agent sees it only after that");
+  console.log("PASS revoked installation, moved commit and exhausted shared Play quota all fail closed");
+  const replacement = component.parse(newDoc(newer.doc.source, { notice: { ...doc.parts.notice, name: "Delete" } }));
+  assert(await owner().reopen(back, { doc: replacement, html: "<p>Delete</p>" }, moved));
+  await checkRebuild(owner(), agent(), projectId, designId);
+  console.log("PASS stale component writes rejected after rebuild, independent hand and agent edits still merge");
+}
+
+async function groupRecovery() {
+  const { auth, project, projectId, ownerId, otherId } = await testStore("a".repeat(40));
+  const store = cloudStore(auth as never, project);
+  const pin = await store.link();
+  const file = "src/Card.tsx";
+  const part = { name: "Original words", file, tag: "p", line: 4, parent: "card" };
+  const doc = newDoc({ entry: { file, name: "Card" }, files: {}, look: NO_LOOK,
+    root: "", repo: pin.repoKey, commit: pin.baseSha, drawn: { props: { caption: "Private prop" } } },
+    { title: part, subtitle: part, price: part, total: part });
+  doc.suggested = { sum: { name: "Summary", parts: ["price", "total"] } };
+  const { designId } = await store.create({ doc, html: "<p>Private page</p>" }, pin);
+  const storage = new Map<string, string>();
+  Reflect.set(globalThis, "sessionStorage", {
+    getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
+  let online = false;
+  let warning: DraftWarning | undefined;
+  const draft = (user = ownerId) => ownerDraft(user, projectId, designId, issue => { warning = issue; });
+  let requests = 0;
+  const open = () => {
+    const host = chatHost<EditorDoc>({
+      document: { designId, title: "Card", strip: d => d, fill: tidied, property: component.property, changes: component.changes },
+      draft: draft(),
+      link: {
+        tell() {}, ask: async () => false,
+        async sync(args) {
+          requests++;
+          if (!online) throw new Error("Offline");
+          return designSession(store, { projectId, designId, action: "sync", ...args }) as Promise<SyncReply>;
+        },
+      },
+    });
+    host.restart(doc, 1);
+    return host;
+  };
+  const grouped = group(doc, ["title", "subtitle"], "Heading", "heading");
+  let host = open();
+  try {
+    host.commit(grouped);
+    await host.retry();
+    host.close();
+    assert.equal(storage.size, 1, "A group-only change survives going offline");
+    const [backup] = storage.values();
+    assert.doesNotMatch(backup, /Private prop|Original words|Private page/);
+    assert.equal(draft(otherId).restore(doc), doc, "A second account cannot see the owner's pending group");
+    host = open();
+    assert.deepEqual(host.current(), grouped);
+    online = true;
+    await host.retry();
+    assert.deepEqual((await store.read(designId))!.doc, grouped);
+    assert.equal(storage.size, 0, "Only acknowledgement clears the pending group");
+    host.close();
+    for (const edited of [rename(grouped, "sum", "Totals"), accept(grouped, ["sum"]), ungroup(grouped, ["sum"])]) {
+      draft().save(grouped, edited);
+      assert.deepEqual(draft().restore(grouped), edited, "Suggestion edits survive reload");
+    }
+    draft().save(doc, grouped);
+    const missing = { ...doc, parts: { ...doc.parts } };
+    delete missing.parts.subtitle;
+    assert.equal(draft().restore(missing), missing);
+    assert.match(warning?.pending ?? "", /Heading/, "An invalid group stays available for review");
+    console.log("PASS offline groups, account switch, authorized reload, reconnect, suggestions and missing parts");
+
+    storage.clear();
+    const replacement = component.parse({ ...doc, parts: { ...doc.parts, title: { ...part, name: "Delete" } } });
+    const current = (await store.read(designId))!;
+    assert(await store.reopen(current, { doc: replacement, html: "<p>Delete</p>" }, pin));
+    const fresh = await store.page(designId);
+    const edited = applyOps(doc, { op: "text", part: "title", text: "Old heading" }).doc;
+    for (const duringPoll of [false, true]) {
+      storage.clear();
+      host = open();
+      host.onRemote(update => update.onto(host.current()!));
+      const poll = duringPoll ? host.retry() : undefined;
+      host.commit(edited);
+      await (poll ?? host.retry());
+      assert.deepEqual(host.current(), edited, "Keep unsaved values with their original source");
+      const sent = requests;
+      await assert.rejects(host.settle(edited), /code changed/i);
+      assert.equal(requests, sent, "Do not repeat a save that cannot succeed");
+      host.close();
+      assert.equal(draft().restore(replacement, fresh.sourceRevision), replacement);
+      assert.match(warning?.pending ?? "", /Old heading/, "Offer a copy on reload, even at the same commit");
+      assert.deepEqual((await store.read(designId))!.doc, replacement);
+    }
+    console.log("PASS stale saves and late polls keep pending hand edits recoverable without resubmitting them");
+  } finally {
+    host.close();
+    Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+}
+
+proof().then(groupRecovery).catch(e => { console.error(e); process.exitCode = 1; });

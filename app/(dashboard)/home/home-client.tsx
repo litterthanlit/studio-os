@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
-import { ChevronRight, GitBranch, Trash2, X } from "lucide-react";
+import { ChevronRight, Component, GitBranch, Trash2, X } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
@@ -18,6 +18,7 @@ import {
   type StudioProjectListItem,
 } from "@/lib/studio-projects";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { editorPath, projectAnchor } from "@/lib/editor/cloud/link";
 import {
   PROJECT_REFERENCES_UPDATED_EVENT,
   PROJECT_STATE_UPDATED_EVENT,
@@ -370,7 +371,15 @@ function buildCanvasPreviewRects(items: CanvasItem[]): PreviewCanvasRect[] {
   });
 }
 
-export function HomeClient({ cloudEnabled = false }: { cloudEnabled?: boolean }) {
+// A return from Studio can arrive before the signed-in project cards have loaded.
+function focusReturningProject(link: HTMLAnchorElement | null) {
+  if (link && location.hash === "#" + link.id) {
+    link.focus({ preventScroll: true });
+    link.closest("li")?.scrollIntoView({ block: "nearest" });
+  }
+}
+
+export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cloudEnabled?: boolean; editorEnabled?: boolean }) {
   const router = useRouter();
   const { openModal, setSyncError } = useNewProjectModal();
   const { projects, signedIn, loading } = useStudioProjects();
@@ -919,6 +928,19 @@ export function HomeClient({ cloudEnabled = false }: { cloudEnabled?: boolean })
                       </Link>
                     )}
                   </div>
+                  {editorEnabled && signedIn && project.source === "convex" && project.cloudEligible && project.convexProjectId && (
+                    // Load the editor as a document so its frame-src policy is in effect.
+                    <a
+                      ref={focusReturningProject}
+                      id={projectAnchor(project.convexProjectId)}
+                      href={editorPath(project.convexProjectId)}
+                      aria-label={`Edit in Studio, ${project.name}`}
+                      className="shell-button-primary mt-1 flex min-h-11 items-center justify-center gap-2 px-3 text-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text motion-reduce:transition-none"
+                    >
+                      <Component size={16} aria-hidden />
+                      Edit in Studio
+                    </a>
+                  )}
                 </li>
               );
             })}

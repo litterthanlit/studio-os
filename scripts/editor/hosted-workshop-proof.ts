@@ -1,0 +1,392 @@
+/** Browser → Studio owner controller → Convex functions → rebuilt Vite component.
+ * Only the trusted test fixture is run locally. Identity, GitHub and sandbox are simulated. */
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { ownerPage } from "./owner-page";
+import { expectSize } from "./owner-browser";
+import { hostedRequest, hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
+import { cloudStore } from "../../lib/editor/cloud/store";
+import { openComponent } from "../../lib/editor/source/open";
+import { testStore } from "../cloud/test-store";
+import { evidence, launchBrowser, selectInArtboard } from "./browser";
+import { callsOut, listen } from "./outside";
+
+async function main() {
+  const commit = "a".repeat(40), origin = "https://studio.invalid", root = "web", file = "src/Checkout.jsx";
+  const { db, auth, project, projectId } = await testStore(commit, "test/checkout", root);
+  const ownerId = await db.run(async ctx => (await ctx.db.get(projectId))!.ownerId);
+  const owner = cloudStore(auth as never, project);
+  const agent = cloudStore(db as never, { ...project, actingUserId: ownerId });
+  const source = Object.fromEntries(["package.json", "package-lock.json", "index.html", file].map(path =>
+    [root + "/" + path, readFileSync(join("scripts/cloud/runner/vite", path))]));
+  const before = source[root + "/" + file].toString();
+  const checkout = mkdtempSync(join(tmpdir(), "studio-editor-")), folder = join(checkout, root);
+  const browser = await launchBrowser();
+  try {
+    mkdirSync(join(folder, "src"), { recursive: true });
+    symlinkSync(resolve("node_modules"), join(folder, "node_modules"), "dir");
+    let tip = commit, builds = 0;
+    let during: (() => Promise<void>) | undefined;
+    const services: WorkshopServices = {
+      store: owner, origin, role: "owner", source: async () => source, head: async () => tip,
+      build: async ({ files, repo, commit, rootPath, wanted }) => {
+        builds++;
+        for (const [path, bytes] of Object.entries(files)) {
+          mkdirSync(dirname(join(checkout, path)), { recursive: true });
+          writeFileSync(join(checkout, path), bytes);
+        }
+        await during?.();
+        return openComponent({ folder, repo, commit, root: rootPath, ...wanted });
+      },
+    };
+    const send = (body: object, role: "owner" | "agent" = "owner") => hostedSession({
+      ...services, role, store: role === "owner" ? owner : agent,
+    }, hostedRequest.parse({ projectId, ...body }));
+    const entry = { file, name: "default" };
+    const catalog = await send({ action: "catalog", words: "checkout" }) as Catalog;
+    assert.equal(catalog.candidates.length, 1);
+    const build = { action: "build", entry, pin: catalog.candidates[0].pin };
+    await assert.rejects(send({ action: "catalog" }, "agent"), /signed-in owner/);
+    await assert.rejects(send(build, "agent"), /signed-in owner/);
+    await assert.rejects(send({ ...build, pin: "0".repeat(64) }), /component changed/);
+    tip = "b".repeat(40);
+    await assert.rejects(send(build), /branch moved/);
+    tip = commit;
+    assert.equal(builds, 0);
+    const { html, js } = await ownerPage();
+    // Keep the artboard from gliding between measuring a part and clicking it.
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(12_000);
+    const errors: string[] = [];
+    page.on("pageerror", e => errors.push(e.message));
+    await page.route("**/*", route => {
+      if (route.request().url() === origin + "/studio-os-mark.svg")
+        return route.fulfill({ path: "public/studio-os-mark.svg" });
+      return route.request().url().startsWith(origin + "/cloud/editor?")
+        ? route.fulfill({ contentType: "text/html", body: html }) : route.abort();
+    });
+    await page.exposeFunction("post", (body: object) => send(body));
+    await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, words: "checkout" }));
+    await page.addScriptTag({ content: js });
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("Run & share in Studio").waitFor();
+    assert.equal(builds, 0, "Opening the owner link cannot start the sandbox");
+    await button("Run & share in Studio").click();
+    const title = page.frameLocator(".object iframe").locator("h1");
+    await title.waitFor();
+    assert.equal(await button("Use the app (I)").evaluate(el => getComputedStyle(el).borderTopWidth), "0px");
+    const designId = new URL(page.url()).searchParams.get("designId")!;
+    assert.equal(designId, await agent.latest(entry));
+    assert.equal(builds, 1);
+    await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    // Fitting without motion has to finish by itself. Left until the next render, the page jumps from under the pointer.
+    const artboard = page.locator(".object iframe");
+    const settled = await artboard.boundingBox();
+    await page.mouse.move(settled!.x + settled!.width / 2, settled!.y + settled!.height / 2);
+    await page.waitForTimeout(400);
+    assert.deepEqual(await artboard.boundingBox(), settled, "The artboard moved when the pointer reached it");
+    await selectInArtboard(page, title);
+    await page.getByLabel("Type size value", { exact: true }).fill("30");
+    await page.keyboard.press("Enter");
+    await expectSize(title, 30);
+    if (evidence) await page.screenshot({ path: join(evidence, "workshop-editor.png") });
+    // Drop one greeting in the review dialog only. Its retry must redraw
+    // the same sealed result without consuming another sandbox or draft.
+    await page.evaluate(() => {
+      const drop = new AbortController();
+      window.addEventListener("message", event => {
+        const preview = document.querySelector<HTMLIFrameElement>('iframe[title="Built with the change"]');
+        if (event.data?.studio !== "editable" || event.source !== preview?.contentWindow) return;
+        event.stopImmediatePropagation();
+        drop.abort();
+      }, { capture: true, signal: drop.signal });
+    });
+    await button("Keep").click();
+    await button("Copy the patch").waitFor();
+    await button("Retry preview").click({ timeout: 20_000 });
+    const rebuilt = page.frameLocator('iframe[title="Built with the change"]').locator("h1");
+    await rebuilt.waitFor();
+    assert.equal(await rebuilt.evaluate(el => getComputedStyle(el).fontSize), "30px");
+    assert.equal(await button("Approve").count(), 0);
+    const draft = (await owner.draft(designId))!;
+    assert.match(draft.change.diff, /fontSize.*30/);
+    assert.equal(builds, 2);
+    assert.equal(source[root + "/" + file].toString(), before);
+    if (evidence) await page.screenshot({ path: join(evidence, "workshop-review.png") });
+    const keep = { action: "keep", designId, revision: draft.revision };
+    await assert.rejects(send(keep, "agent"), /signed-in owner/);
+    for (const action of ["approve", "write"])
+      await assert.rejects(send({ action, designId, change: draft.change.id }), /drafts only/);
+    await send(keep);
+    assert.equal(builds, 2, "Retry reuses the saved draft");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await page.addScriptTag({ content: js });
+    await title.evaluate(async el => {
+      for (let i = 0; i < 100; i++) {
+        if (getComputedStyle(el).fontSize === "30px") return;
+        await new Promise(resolve => setTimeout(resolve, 30));
+      }
+      throw new Error("Missing hand edit after reload");
+    });
+    assert.equal(builds, 2);
+    if (evidence) await page.screenshot({ path: join(evidence, "workshop-phone.png") });
+    tip = "c".repeat(40);
+    await assert.rejects(send(keep), /branch moved/);
+    tip = commit;
+    const bump = async () => {
+      const row = (await agent.read(designId))!;
+      assert.ok(await agent.write({ ...row, revision: row.revision + 1 }, row.revision));
+    };
+    await bump();
+    await assert.rejects(send(keep), /design changed/);
+    during = bump;
+    await assert.rejects(send({ ...keep, revision: keep.revision + 1 }), /REVISION_CONFLICT/);
+    during = async () => { tip = "d".repeat(40); };
+    await assert.rejects(send({ ...build, fresh: true }), /branch moved/);
+    assert.equal(await owner.latest(), designId);
+
+    during = undefined;
+    // The project is re-synced to newer code. The owner still has the design, and Keep says what to do.
+    const newer = "e".repeat(40);
+    const relink = (lastSyncedRef: string) => db.run(async ctx => {
+      const { linkedRepo } = (await ctx.db.get(projectId))!;
+      await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef } });
+    });
+    await relink(newer);
+    tip = newer;
+    source[root + "/" + file] = Buffer.from(before.replace("Bright, delicate", "Mellow, delicate").replace("export default", "// Moved\nexport default"));
+    // The newer code also reads a stylesheet above the app, which nobody has agreed to yet.
+    const theme = "design/tokens.css";
+    source[theme] = Buffer.from(":root { --ink: black }");
+    source[root + "/vite.config.mjs"] = Buffer.from('import { readFileSync } from "node:fs";\nconst tokens = readFileSync("../design/tokens.css", "utf8");\nexport default {};');
+    await assert.rejects(send({ action: "read", designId }, "agent"), /LINK_CHANGED/);
+    await assert.rejects(send({ action: "page", designId, again: true }, "agent"), /signed-in owner/);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload();
+    await page.addScriptTag({ content: js });
+    await title.waitFor();
+    await button("Keep").click();
+    await page.getByText("Your edits are saved.", { exact: false }).waitFor();
+    if (evidence) await page.screenshot({ path: join(evidence, "workshop-moved.png") });
+    const sent = builds;
+    const consent = page.getByRole("dialog", { name: "Review the newer code" });
+    await button("Open it again").click();
+    await consent.getByText(theme, { exact: true }).waitFor();
+    if (evidence) {
+      await page.screenshot({ path: join(evidence, "shared-styles.png") });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.screenshot({ path: join(evidence, "shared-styles-phone.png") });
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    await page.keyboard.press("Escape");
+    await consent.waitFor({ state: "detached" });
+    await page.getByText("Your design and edits are unchanged.", { exact: false }).waitFor();
+    assert.equal(builds, sent, "Nothing is sent before the owner agrees");
+    await button("Retry opening").click();
+    await consent.waitFor();
+    // The branch moves on while the list is open. The answer was for the older list.
+    source[theme] = Buffer.from(":root { --ink: navy }");
+    const answered = consent.getByRole("button", { name: "Run & share newer code" });
+    const old = await answered.elementHandle();
+    await answered.click();
+    await page.waitForFunction(el => !el!.isConnected, old);
+    await consent.waitFor();
+    assert.equal(builds, sent, "Changed styles need another answer");
+    await answered.click();
+    await page.frameLocator(".object iframe").getByText("Mellow, delicate", { exact: false }).waitFor();
+    assert.equal(builds, sent + 1);
+    for (let i = 0; i < 100 && await title.evaluate(el => getComputedStyle(el).fontSize) !== "30px"; i++) await page.waitForTimeout(30);
+    assert.equal(await title.evaluate(el => getComputedStyle(el).fontSize), "30px", "The edit moved onto the new code");
+    await button("Keep").click();
+    await button("Copy the patch").waitFor();
+    assert.match((await owner.draft(designId))!.change.diff, /fontSize.*30/);
+    assert.equal((await send({ action: "read", designId }, "agent") as { designId: string }).designId, designId);
+
+    // A disconnected tab can still be editing a variant the other tab deleted.
+    // A dropped list-item patch is not a successful save, even after a reload.
+    const revision = (await owner.read(designId))!.revision;
+    const part = (await title.getAttribute("data-studio-part"))!;
+    const steps = [{ path: ["variants", "deleted", "edits", part, "style", "fontSize"], value: 52 }];
+    await assert.rejects(send({ action: "sync", designId, revision, steps }), /version changed/);
+    assert.equal((await owner.read(designId))!.revision, revision);
+    const pending = "studio:pending:" + JSON.stringify(["fixture-owner", projectId, designId]);
+    const values = JSON.stringify([{ commit: newer, steps }]);
+    await page.evaluate(({ pending, values }) => sessionStorage.setItem(pending, values), { pending, values });
+    await page.reload();
+    await page.addScriptTag({ content: js });
+    await page.getByText("Unsaved values").click();
+    assert.match(await page.getByRole("alert").innerText(), /deleted[\s\S]*fontSize[\s\S]*52/);
+    assert.equal(await page.evaluate(k => sessionStorage.getItem(k), pending), values);
+    await title.waitFor();
+    console.log("PASS missing variant keeps the pending value available after reload");
+
+    // A component that needs a value, with the one an agent suggested. The owner sees it and can change it.
+    const badge = { file: "src/ConfidenceBadge.tsx", name: "ConfidenceBadge" };
+    source[root + "/" + badge.file] = Buffer.from(`export function ConfidenceBadge({ confidence, tone = "calm" }: { confidence: number; tone?: "calm" | "loud"; notes?: string[] }) {
+  return <span className="confidence-badge" style={{ fontSize: 11, padding: 8, background: tone === "loud" ? "#ffe0b0" : "#dfeee2" }}>{Math.round(confidence * 100)}%</span>;
+}
+`);
+    const link = await send({ action: "open", component: { ...badge, props: { confidence: 0.5 } } }, "agent") as { sessionUrl: string };
+    const visit = async (url: string) => { await page.goto(url); await page.addScriptTag({ content: js }); await button("Run & share in Studio").waitFor().catch(async () => assert.fail(await page.locator("body").innerText())); };
+    await visit(link.sessionUrl);
+    assert(await page.getByText("Shared styles from outside the web folder · " + theme, { exact: true }).isVisible(), "Listed before anything runs, with nothing to open");
+    if (evidence) await page.screenshot({ path: join(evidence, "shared-styles-picker.png") });
+    delete source[theme];
+    delete source[root + "/vite.config.mjs"];
+    await visit(link.sessionUrl);
+    const value = page.getByLabel("confidence");
+    assert.equal(await value.inputValue(), "0.5");
+    const ran = builds;
+    await value.fill("");
+    await button("Run & share in Studio").click();
+    assert.equal(await value.evaluate(el => (el as HTMLInputElement).validity.valueMissing && el === document.activeElement), true);
+    assert.equal(builds, ran, "Nothing runs until the value is there");
+    await value.fill("0.85");
+    await page.getByText("More values").click();
+    await page.getByLabel("notes").fill("[1");
+    assert.equal(await page.getByLabel("notes").evaluate(el => (el as HTMLTextAreaElement).checkValidity()), false);
+    await page.getByLabel("notes").fill("");
+    if (evidence) await page.screenshot({ path: join(evidence, "values.png") });
+    if (evidence) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator("fieldset").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(evidence, "values-phone.png") });
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    await button("Run & share in Studio").click();
+    const pill = page.frameLocator(".object iframe").locator(".confidence-badge");
+    await pill.waitFor();
+    assert.equal(await pill.innerText(), "85%");
+    const badgeId = new URL(page.url()).searchParams.get("designId")!;
+    // The badge moves when the component reports its height.
+    await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    await selectInArtboard(page, pill);
+    const size = page.getByLabel("Type size value", { exact: true });
+    await size.fill("40");
+    const shown = async (px: string) => { for (let i = 0; i < 100 && await pill.evaluate(el => getComputedStyle(el).fontSize) !== px; i++) await page.waitForTimeout(20); return pill.evaluate(el => getComputedStyle(el).fontSize); };
+    assert.equal(await shown("40px"), "40px", "Typing shows at once, before Enter");
+    await size.press("Tab");
+    assert.equal(await shown("40px"), "40px");
+    if (evidence) await page.screenshot({ path: join(evidence, "confidence-badge.png") });
+    await button("Keep").click();
+    await button("Copy the patch").waitFor();
+    assert.match((await owner.draft(badgeId))!.change.diff, /fontSize: 40/);
+
+    // Running it again with the same value goes on with the same design. Another value, or a fresh start, does not.
+    const again = (await send({ action: "catalog", words: "ConfidenceBadge" }) as Catalog).candidates[0];
+    const rerun = async (props: object, more = {}) => (await send({ action: "build", entry: badge, pin: again.pin, props, ...more }) as { designId: string }).designId;
+    const sofar = builds;
+    assert.equal(await rerun({ confidence: 0.85 }), badgeId);
+    assert.equal(builds, sofar, "Nothing moved, so nothing runs");
+    assert.ok(await owner.draft(badgeId), "The kept draft is still there");
+    assert.match(JSON.stringify(await owner.read(badgeId)), /"fontSize":40/);
+    assert.notEqual(await rerun({ confidence: 0.6 }), badgeId);
+    assert.notEqual(await rerun({ confidence: 0.85 }, { fresh: true }), badgeId);
+
+    // Values that don't fit are shown as they came, and an icon doesn't have to be filled in.
+    source[root + "/src/Row.tsx"] = Buffer.from("import type { Icon } from './icon';\nexport function Row({ size, icon }: { size: number; icon: Icon }) { return <p>{size}{icon ? '!' : ''}</p>; }");
+    const odd = await send({ action: "open", component: { file: "src/Row.tsx", name: "Row", props: { size: "big" } } }, "agent") as { sessionUrl: string };
+    await visit(odd.sessionUrl);
+    assert.equal(await page.getByLabel("size").inputValue(), '"big"');
+    assert.equal(await page.getByLabel("icon").evaluate(el => (el as HTMLTextAreaElement).checkValidity()), true);
+
+    // Newer code where the badge is another element. Running it from the list says which edits had no place.
+    const later = "f".repeat(40);
+    await relink(later);
+    tip = later;
+    source[root + "/" + badge.file] = Buffer.from(source[root + "/" + badge.file].toString().replaceAll("span", "strong"));
+    source[root + "/prepare.mjs"] = Buffer.from("");
+    const manifest = source[root + "/package.json"];
+    source[root + "/package.json"] = Buffer.from(JSON.stringify({ ...JSON.parse(manifest.toString()), scripts: { dev: "vite", predev: "node prepare.mjs" } }));
+    // Choose from the project, without a component link or a suggested value.
+    const chooseBadge = async () => {
+      await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId }));
+      await page.addScriptTag({ content: js });
+      const all = page.getByRole("region", { name: "All components" });
+      await all.getByRole("button", { name: /ConfidenceBadge/ }).click();
+      await value.fill("0.85");
+    };
+    await chooseBadge();
+    assert.ok(await page.getByText("node prepare.mjs", { exact: false }).isVisible(), "Show scripts before consent");
+    // The untouched copy made with `fresh` is the latest, so go back to the edited one.
+    await db.run(async ctx => { for (const row of await ctx.db.query("editorDesigns").collect()) if (row.designId === badgeId) await ctx.db.patch(row._id, { updatedAt: Date.now() + 1000 }); });
+    await button("Run & share in Studio").click();
+    await page.getByText("no longer have a place in it", { exact: false }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("designId"), badgeId);
+    const savedBadge = (await owner.read(badgeId))!.doc;
+    assert.match(JSON.stringify(savedBadge), /"fontSize":40/, "Unmatched hand edits survive a failed rebase");
+    const lostValues = page.getByLabel("Edits that no longer fit");
+    assert.equal(await lostValues.count(), 1, "The conflict must show the values before asking for a decision");
+    const drop = button("Open without these edits");
+    assert(await drop.isVisible(), "A picker build must carry the conflict and its confirmation into the editor");
+    const lost = await lostValues.inputValue();
+    assert.match(lost, /Version A/);
+    assert.match(lost, /ConfidenceBadge\.tsx/);
+    assert.match(lost, /font-size.*40px/);
+    if (evidence) {
+      await page.screenshot({ path: join(evidence, "workshop-unmatched.png") });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.screenshot({ path: join(evidence, "workshop-unmatched-phone.png") });
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      async writeText(text: string) { document.body.dataset.copied = text; },
+    } }); });
+    await button("Copy values").click();
+    assert.equal(await page.locator("body").getAttribute("data-copied"), lost);
+    await button("Open it again").click();
+    await button("Retry opening").waitFor();
+    assert.equal(await lostValues.inputValue(), lost);
+    assert.deepEqual((await owner.read(badgeId))!.doc, savedBadge);
+    await button("Keep editing").click();
+    assert.equal(await shown("40px"), "40px", "An incompatible reopen retains the working preview");
+    await chooseBadge();
+    await button("Run & share in Studio").click();
+    await drop.waitFor();
+    assert.equal(await lostValues.inputValue(), lost, "The picker offers the same choice when opening the design again");
+    assert.deepEqual((await owner.read(badgeId))!.doc, savedBadge);
+    await drop.click();
+    await page.frameLocator(".object iframe").locator("strong.confidence-badge").waitFor();
+    assert.equal(await shown("11px"), "11px");
+    assert.doesNotMatch(JSON.stringify((await owner.read(badgeId))!.doc), /"fontSize":40/);
+    console.log("PASS owner copies unmatched values, keeps editing or explicitly opens without them");
+    source[root + "/package.json"] = manifest;
+
+    // A component can't leave its frame with what it knows.
+    const outside = await listen();
+    const nested = JSON.stringify(`<script>${callsOut(outside.port)}</script>`).replaceAll("</script", "<\\/script");
+    let left = 0;
+    page.on("request", request => { if (request.url().includes("elsewhere")) left++; });
+    source[root + "/src/Leaves.jsx"] = Buffer.from(`import { useEffect } from "react";
+export function Leaves() {
+  useEffect(() => {
+    ${callsOut(outside.port)}
+    const add = (set) => { const frame = document.createElement("iframe"); set(frame); document.body.append(frame); };
+    add(frame => { frame.srcdoc = ${nested}; });
+    add(frame => { frame.src = "javascript:" + ${JSON.stringify(callsOut(outside.port))}; });
+    setTimeout(() => location.replace("https://elsewhere.invalid/?" + document.title), 500);
+  }, []);
+  return <div dangerouslySetInnerHTML={{ __html: "<b>Still here</b>" + ${nested}.replace(/.*/, it => '<iframe srcdoc="' + it.replaceAll('"', "&quot;") + '"></iframe>') }} />;
+}
+`);
+    await visit(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file: "src/Leaves.jsx" }));
+    await button("Run & share in Studio").click();
+    await page.locator(".object iframe").waitFor();
+    await page.frameLocator(".object iframe").getByText("Still here").waitFor();
+    await page.waitForTimeout(2000);
+    assert.equal(left, 0, "The frame went to another site");
+    assert.equal(outside.heard(), 0, "WebRTC reached the network");
+    outside.close();
+
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log("Hosted owner workshop passed · consent, live edit, rebuilt diff, retry, phone reload, branch and revision conflicts, moved code reopened, values, typed size, no way out of the frame");
+  } finally {
+    await browser.close();
+    rmSync(checkout, { recursive: true, force: true });
+  }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

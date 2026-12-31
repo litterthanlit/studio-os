@@ -1,0 +1,313 @@
+// The editor's document: which code is open, and what a hand or an agent changed on top of it.
+// It never holds source text. No DOM and no Node, so the editor, a chat host and a server run the same rules.
+import { organized, suggest, type Organized } from "./groups";
+import { longhands } from "./properties";
+import type { FileChanges, Lost } from "./source/change";
+import { cssOf, stateCss, whyNot, type Style } from "./style";
+
+/** The JSX element that draws a part: file, component, tag and which one of those. Every copy it draws has this id. */
+export type PartId = string;
+export type Part = {
+  name: string;
+  tag: string;
+  file: string;
+  line: number;
+  parent: PartId | null;
+  /** Signature of the JSX at this address, absent on older designs. */
+  identity?: string;
+  /** A structural container whose opening tag is unique within this parent. */
+  box?: string;
+  /** Unqualified content hash for finding copies even when their count changes. */
+  repeated?: string;
+  /** Its words are written out in the code. */
+  words?: true;
+  /** Its classes are put together while the app runs, so a style can't be written there. */
+  made?: true;
+};
+export type PartEdit = { style: Style; text?: string };
+export type Edits = Record<PartId, PartEdit>;
+export type Variant = { id: string; name: string; edits: Edits };
+export type Capture = { id: string; name: string; at: number; edits: Edits };
+/** How this app's styles are written, so an edit can be written the same way. */
+export type Look = {
+  tailwind: boolean;
+  /** From version 4 on, `p-4!` is how a class says it is important. Before that it was `!p-4`. */
+  v4: boolean;
+  /** One step of Tailwind's spacing, in pixels. */
+  step: number;
+  radii: Record<string, number>;
+  /** The properties each class name sets: always, from some screen size, or in some state. */
+  classes: Record<string, { base?: string[]; screen?: string[]; state?: string[] }>;
+};
+export type Drawn = { props?: Record<string, unknown>; example?: string };
+export type Source = {
+  repo: string | null;
+  commit: string | null;
+  /** The app's folder in the repo. Paths below are relative to it. */
+  root: string;
+  entry: { file: string; name: string };
+  /** What each file with a part in it was when it was opened, as sha256. */
+  files: Record<string, string>;
+  look: Look;
+  /** What it is drawn with, so the same thing can be opened again. */
+  drawn?: Drawn;
+};
+export type EditorDoc = { version: 1; source: Source; parts: Record<PartId, Part>; variants: Variant[]; active: string; captures: Capture[] } & Organized;
+
+export type Op =
+  /** `null` goes back to what the code says. */
+  | { op: "style"; part: PartId; set: Record<string, unknown>; variant?: string }
+  | { op: "text"; part: PartId; text: string | null; variant?: string }
+  /** A separate idea, so the version in someone's hands stays as it is. */
+  | { op: "variant"; id: string; name: string; from?: string }
+  /** A suggestion for the layers list. Only the person can take it. */
+  | { op: "group"; name: string; parts: PartId[] };
+export type Applied = { doc: EditorDoc; applied: Op[]; refused: { op: unknown; why: string }[] };
+
+export const MAX_VARIANTS = 12;
+const MAX_TEXT = 2000;
+export const NO_LOOK: Look = { tailwind: false, v4: false, step: 0, radii: {}, classes: {} };
+const ID = /^[A-Za-z0-9][\w-]{0,63}$/;
+
+type Plain = Record<string, unknown>;
+const plain = (it: unknown): it is Plain => typeof it === "object" && it !== null && !Array.isArray(it);
+const has = (it: object, key: string) => Object.prototype.hasOwnProperty.call(it, key);
+const copy = <T>(it: T): T => JSON.parse(JSON.stringify(it)) as T;
+/** Key order isn't a change. */
+const text = (it: unknown): string | undefined => JSON.stringify(it, (_, v) => (plain(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+export const same = (a: unknown, b: unknown) => a === b || text(a) === text(b);
+
+export const newDoc = (source: Source, parts: Record<PartId, Part>): EditorDoc => ({ version: 1, source, parts, variants: [{ id: "a", name: "Version A", edits: {} }], active: "a", captures: [] });
+export const activeOf = (doc: EditorDoc): Variant => doc.variants.find((v) => v.id === doc.active) ?? doc.variants[0];
+
+/** Groups such as padding and hover are set a field at a time. A list or a color is one value. */
+const nested = (field: string, value: unknown): value is Plain => (field === "padding" || field === "states" || field === "hover" || field === "active" || field === "focus") && plain(value);
+
+function put(style: Plain, set: Plain): Plain {
+  const next = { ...style };
+  for (const [field, value] of Object.entries(set)) {
+    if (value === null || value === undefined) delete next[field];
+    else if (nested(field, value)) {
+      const inner = put(plain(next[field]) ? (next[field] as Plain) : {}, value);
+      if (Object.keys(inner).length) next[field] = inner;
+      else delete next[field];
+    } else next[field] = value;
+  }
+  return next;
+}
+
+/** An edit with nothing in it is no edit. */
+export function setEdit(edits: Edits, part: PartId, { style = {}, text }: { style?: Record<string, unknown>; text?: string | null }): Edits {
+  const was = edits[part] ?? { style: {} };
+  const next: PartEdit = { style: put(was.style as Plain, style) as Style };
+  const words = text === undefined ? was.text : (text ?? undefined);
+  if (words !== undefined) next.text = words;
+  const rest = { ...edits };
+  delete rest[part];
+  return Object.keys(next.style).length || next.text !== undefined ? { ...rest, [part]: next } : rest;
+}
+
+/** Only remove values written from this version, even if a different one is active when the write finishes. */
+export function afterWrite(doc: EditorDoc, reviewed: EditorDoc, unresolved: Lost[]): EditorDoc {
+  if (!same(doc.source, reviewed.source)) return doc;
+  const from = activeOf(reviewed);
+  return { ...doc, variants: doc.variants.map((variant) => {
+    if (variant.id !== from.id) return variant;
+    let edits = variant.edits;
+    for (const [part, was] of Object.entries(from.edits)) {
+      const now = edits[part];
+      if (!now) continue;
+      const left = new Set(unresolved.filter((u) => u.part === part).flatMap((u) => longhands(u.property)));
+      if (left.has("everything")) continue;
+      const style: Record<string, null> = {};
+      for (const [field, value] of Object.entries(was.style)) {
+        if (!same(value, now.style[field as keyof Style])) continue;
+        const one = { [field]: value };
+        const fields = [...Object.keys(cssOf(one)), ...stateCss(one).flatMap(([state, css]) => Object.keys(css).map((p) => `${p} on ${state}`))];
+        if (fields.length && fields.flatMap(longhands).every((p) => !left.has(p))) style[field] = null;
+      }
+      const clearText = was.text !== undefined && was.text === now.text && !left.has("words");
+      edits = setEdit(edits, part, { style, ...(clearText ? { text: null } : {}) });
+    }
+    return { ...variant, edits };
+  }) };
+}
+
+/** Anyone's edits, checked. What can't be used is refused by itself, and the rest still goes in. */
+export function applyOps(doc: EditorDoc, ops: unknown): Applied {
+  const applied: Op[] = [];
+  const refused: Applied["refused"] = [];
+  let next = doc;
+  for (const raw of Array.isArray(ops) ? ops : [ops]) {
+    const why = refusal(next, raw);
+    if (why) {
+      refused.push({ op: raw, why });
+      continue;
+    }
+    const op = raw as Op;
+    if (op.op === "group") {
+      const it = suggest(next, op.name, op.parts);
+      if ("why" in it) {
+        refused.push({ op: raw, why: it.why });
+        continue;
+      }
+      next = it.doc;
+    } else if (op.op === "variant") {
+      const from = next.variants.find((v) => v.id === (op.from ?? next.active))!;
+      next = { ...next, variants: [...next.variants, { id: op.id, name: op.name.trim(), edits: copy(from.edits) }] };
+    } else {
+      const id = op.variant ?? next.active;
+      const change = op.op === "style" ? { style: op.set } : { text: op.text };
+      next = { ...next, variants: next.variants.map((v) => (v.id === id ? { ...v, edits: setEdit(v.edits, op.part, change) } : v)) };
+    }
+    applied.push(op);
+  }
+  return { doc: next, applied, refused };
+}
+
+function refusal(doc: EditorDoc, op: unknown): string | undefined {
+  if (!plain(op)) return "An edit has to be an object with an “op”.";
+  if (op.op === "variant") {
+    if (typeof op.id !== "string" || !ID.test(op.id)) return "A version needs an id of letters, numbers and dashes.";
+    if (typeof op.name !== "string" || !op.name.trim() || op.name.length > 60) return "A version needs a name of up to 60 characters.";
+    if (doc.variants.some((v) => v.id === op.id)) return `There is already a version “${op.id}”.`;
+    if (op.from !== undefined && !doc.variants.some((v) => v.id === op.from)) return `There is no version “${String(op.from)}”.`;
+    return doc.variants.length >= MAX_VARIANTS ? `There are already ${MAX_VARIANTS} versions.` : undefined;
+  }
+  if (op.op === "group") {
+    if (typeof op.name !== "string" || !op.name.trim() || op.name.length > 60) return "A group needs a name of up to 60 characters.";
+    return Array.isArray(op.parts) && op.parts.every((id) => typeof id === "string") ? undefined : "A group needs a list of part ids.";
+  }
+  if (op.op !== "style" && op.op !== "text") return `There is no edit called “${String(op.op)}”.`;
+  if (typeof op.part !== "string" || !has(doc.parts, op.part)) return `There is no part “${String(op.part)}” in this component.`;
+  if (op.variant !== undefined && !doc.variants.some((v) => v.id === op.variant)) return `There is no version “${String(op.variant)}”.`;
+  if (op.op === "text") return op.text === null || (typeof op.text === "string" && op.text.length <= MAX_TEXT) ? undefined : "Words have to be text.";
+  return plain(op.set) && Object.keys(op.set).length ? whyNot(op.set) : "A style edit needs a “set” with at least one field.";
+}
+
+/** Only decides which class an edit replaces, and the exact change is looked at before anything is written. */
+function lookFrom(raw: unknown): Look {
+  if (!plain(raw) || !plain(raw.classes) || !plain(raw.radii)) return NO_LOOK;
+  const names = (it: unknown) => (Array.isArray(it) ? it.filter((p): p is string => typeof p === "string") : undefined);
+  const classes: Look["classes"] = {};
+  for (const [name, sets] of Object.entries(raw.classes)) if (plain(sets)) classes[name] = Object.fromEntries((["base", "screen", "state"] as const).flatMap((when) => (names(sets[when])?.length ? [[when, names(sets[when])!]] : [])));
+  return { tailwind: raw.tailwind === true, v4: raw.v4 === true, step: Number(raw.step) || 0, radii: Object.fromEntries(Object.entries(raw.radii).filter((e): e is [string, number] => typeof e[1] === "number")), classes };
+}
+
+/** A document from storage or another process, or nothing when it isn't one. Edits the editor can't use are dropped. */
+export function parseDoc(raw: unknown): EditorDoc | undefined {
+  if (!plain(raw) || raw.version !== 1 || !plain(raw.source) || !plain(raw.parts) || !Array.isArray(raw.variants)) return;
+  const { repo, commit, root, entry, files } = raw.source;
+  const maybe = (it: unknown) => it === null || typeof it === "string";
+  const words = (it: unknown) => plain(it) && Object.values(it).every((v) => typeof v === "string");
+  if (!maybe(repo) || !maybe(commit) || typeof root !== "string" || !words(entry) || !words(files) || typeof (entry as Plain).file !== "string" || typeof (entry as Plain).name !== "string") return;
+  const look = lookFrom(raw.source.look);
+  const { props, example } = plain(raw.source.drawn) ? raw.source.drawn : {};
+  const drawn: Drawn = { ...(plain(props) ? { props } : {}), ...(typeof example === "string" ? { example } : {}) };
+  const parts: EditorDoc["parts"] = {};
+  for (const [id, p] of Object.entries(raw.parts)) {
+    if (!plain(p) || typeof p.name !== "string" || typeof p.tag !== "string" || typeof p.file !== "string" || typeof p.line !== "number" || !maybe(p.parent)) return;
+    parts[id] = { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent as string | null,
+      ...(typeof p.identity === "string" && /^[\w-]{22}$/.test(p.identity) ? { identity: p.identity } : {}),
+      ...(typeof p.box === "string" && /^[\w-]{22}$/.test(p.box) ? { box: p.box } : {}),
+      ...(typeof p.repeated === "string" && /^[\w-]{22}$/.test(p.repeated) ? { repeated: p.repeated } : {}),
+      ...(p.words === true ? { words: true } : {}), ...(p.made === true ? { made: true } : {}) };
+  }
+  const clean = (edits: unknown): Edits => {
+    let next: Edits = {};
+    for (const [part, edit] of Object.entries(plain(edits) ? edits : {})) {
+      if (!plain(edit)) continue;
+      const style = Object.fromEntries(Object.entries(plain(edit.style) ? edit.style : {}).filter(([field, value]) => value !== null && !whyNot({ [field]: value })));
+      next = setEdit(next, part, { style, ...(typeof edit.text === "string" && edit.text.length <= MAX_TEXT ? { text: edit.text } : {}) });
+    }
+    return next;
+  };
+  const named = (it: unknown): it is Plain & { id: string; name: string } => plain(it) && typeof it.id === "string" && ID.test(it.id) && typeof it.name === "string";
+  const variants = raw.variants.filter(named).map((v) => ({ id: v.id, name: v.name, edits: clean(v.edits) }));
+  if (!variants.length || new Set(variants.map((v) => v.id)).size !== variants.length) return;
+  return {
+    version: 1,
+    source: { repo: repo as string | null, commit: commit as string | null, root, entry: entry as Source["entry"], files: files as Source["files"], look, ...(Object.keys(drawn).length ? { drawn } : {}) },
+    parts,
+    variants,
+    active: variants.some((v) => v.id === raw.active) ? (raw.active as string) : variants[0].id,
+    captures: (Array.isArray(raw.captures) ? raw.captures : []).filter(named).map((c) => ({ id: c.id, name: c.name, at: Number(c.at) || 0, edits: clean(c.edits) })),
+    ...organized(parts, raw),
+  };
+}
+
+/** A plain container was called “Group” before layers could be grouped. Work saved then still finds it. */
+const titleOf = ({ name }: Part) => (name === "Group" ? "Box" : name);
+
+/** The folder can prove exactly which file contents its last patch connected.
+ * Only a fresh build supplies this evidence. Never take it from a saved draft. */
+export type BuiltDoc = EditorDoc & { approvedFiles?: FileChanges };
+
+/** Puts saved work on the code as it is now. A place in the code that holds something else gets no edits, and is named. */
+export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc, keptFiles?: FileChanges) {
+  const left = new Set<string>();
+  const missing: string[] = [];
+  // A new wrapper and the box it wraps can have the same opening tag
+  // and position. Never prefer that address to a full match elsewhere.
+  const key = (id: PartId, part: Part) => id.slice(0, id.lastIndexOf(".")) + ":" + (part.repeated ?? part.identity);
+  const identities = (doc: EditorDoc) => new Set(Object.entries(doc.parts).map(([id, part]) => key(id, part)));
+  let before: Set<string> | undefined, after: Set<string> | undefined;
+  const stays = (id: PartId) => {
+    const [was, now] = [has(saved.parts, id) ? saved.parts[id] : undefined, has(fresh.parts, id) ? fresh.parts[id] : undefined];
+    if (!was || !now || was.file !== now.file || was.tag !== now.tag || was.parent !== now.parent) return false;
+    if (titleOf(was) === titleOf(now)) {
+      // A legacy design can establish continuity only for an unchanged file.
+      const hash = saved.source.files[was.file];
+      if (was.identity && now.identity ? was.identity === now.identity : hash && hash === fresh.source.files[now.file]) return true;
+      if (was.identity && now.identity && was.box && was.box === now.box) {
+        before ??= identities(saved);
+        after ??= identities(fresh);
+        if (!after.has(key(id, was)) && !before.has(key(id, now))) return true;
+      }
+    }
+    // changeFor checks part IDs and order. The owner can apply its exact
+    // patch outside Studio, even after the process that built it exits.
+    return [approvedFiles, keptFiles].some(files => {
+      const patch = files?.[was.file];
+      return !!patch && patch.before === saved.source.files[was.file] && patch.after === fresh.source.files[now.file];
+    });
+  };
+  const still = ({ name, edits }: Variant, capture = false) => Object.fromEntries(Object.entries(edits).filter(([id, edit]) => {
+    if (stays(id)) return true;
+    const part = has(saved.parts, id) ? saved.parts[id] : undefined;
+    left.add(part?.name ?? id);
+    const where = part ? `${part.name} <${part.tag}> (${part.file}:${part.line})` : id;
+    missing.push([capture ? `Capture “${name}”` : name, where, ...linesOf(edit)].join(" · "));
+    return false;
+  }));
+  const grouped = (groups: Organized["groups"]) => Object.fromEntries(Object.entries(groups ?? {}).map(([id, it]) => [id, { ...it, parts: it.parts.filter(stays) }]));
+  const tidy = organized(fresh.parts, { groups: grouped(saved.groups), suggested: grouped(saved.suggested) });
+  for (const [id, { name }] of Object.entries(saved.groups ?? {})) if (!tidy.groups?.[id]) left.add(`the group “${name}”`);
+  const doc = { ...fresh, variants: saved.variants.map((v) => ({ ...v, edits: still(v) })), active: saved.active, captures: saved.captures.map((c) => ({ ...c, edits: still(c, true) })), ...tidy };
+  const values = missing.join("\n");
+  const message = "Studio couldn’t match these edits to the new code. Your previous design is still saved. Copy any values you need before opening without them.";
+  const conflict = values ? message + "\n" + values : undefined;
+  return { doc, left: [...left], conflict, message, values };
+}
+
+export const linesOf = ({ style, text }: PartEdit): string[] => [
+  ...Object.entries(cssOf(style)).map(([k, v]) => `${k}: ${v}`),
+  ...stateCss(style).flatMap(([state, css]) => Object.entries(css).map(([k, v]) => `on ${state}, ${k}: ${v}`)),
+  ...(text !== undefined ? [`words: ${JSON.stringify(text)}`] : []),
+];
+
+/** What is open and what was changed, for an agent that can't see the screen. Names and words come from the project. */
+export function describe(doc: EditorDoc, selection?: { part?: PartId | null } | null): string {
+  const { source, parts } = doc;
+  const variant = activeOf(doc);
+  const path = (file: string) => [source.root, file].filter(Boolean).join("/");
+  const where = (id: PartId) => (has(parts, id) ? `${parts[id].name} <${parts[id].tag}> (${path(parts[id].file)}:${parts[id].line}, part ${id})` : `${id} (not in this code any more)`);
+  const changed = Object.entries(variant.edits);
+  return [
+    `Open: ${source.entry.name} in ${path(source.entry.file)}${source.repo ? `, ${source.repo}` : ""}${source.commit ? ` at ${source.commit.slice(0, 8)}` : ""}.`,
+    `Version: ${variant.name} (${variant.id})${doc.variants.length > 1 ? `, one of ${doc.variants.length}` : ""}.`,
+    ...(selection?.part ? [`Selected: ${where(selection.part)}.`] : []),
+    changed.length ? "Changed, for every copy each element draws:" : "Nothing is changed yet.",
+    ...changed.flatMap(([id, edit]) => [`- ${where(id)}`, ...linesOf(edit).map((line) => `  ${line}`)]),
+  ].join("\n");
+}

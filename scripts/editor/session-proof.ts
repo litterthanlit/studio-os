@@ -1,0 +1,358 @@
+/** Hand edits and agent edits on one saved design. Real rules and Convex functions, no network. */
+import assert from "node:assert/strict";
+import { chatHost, type SyncReply } from "../../lib/editor/chat";
+import { afterWrite, newDoc, NO_LOOK, type BuiltDoc } from "../../lib/editor/document";
+import type { EditorRemote } from "../../lib/editor/host";
+import { serverHost } from "../../lib/editor/local";
+import { fill, matter, strip, type MatterDoc } from "../../lib/editor/matter";
+import { diff, patch, type Json } from "../../lib/editor/patch";
+import { designRequest, designSession, type DesignRecord, type DesignRequest, type DesignStore } from "../../lib/editor/session";
+import { testDesigns } from "./store";
+
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const until = async (what: string, ready: () => unknown) => {
+  for (let i = 0; i < 200; i++) { if (ready()) return; await wait(20); }
+  assert.fail("Timed out: " + what);
+};
+
+function patches() {
+  let seed = 7;
+  const pick = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  const value = (deep: number): Json => {
+    const kind = pick(deep ? 6 : 4);
+    if (kind === 0) return pick(9);
+    if (kind === 1) return "s" + pick(4);
+    if (kind === 2) return null;
+    if (kind === 3) return [pick(3), pick(3)];
+    if (kind === 4) return Object.fromEntries(Array.from({ length: pick(4) }, () => ["k" + pick(5), value(deep - 1)]));
+    return [...new Set(Array.from({ length: 1 + pick(4) }, () => pick(6)))].map((id) => ({ id: "i" + id, v: value(deep - 1) }));
+  };
+  for (let i = 0; i < 3000; i++) {
+    const [a, b] = [{ x: value(3), y: value(2) }, { x: value(3), y: value(2) }];
+    assert.deepEqual(patch(a, diff(a, b)), b);
+  }
+  const poisoned = patch({ a: 1 }, [{ path: ["__proto__", "bad"], value: true }, { path: ["constructor", "prototype", "bad"], value: true }]);
+  assert.equal(({} as { bad?: boolean }).bad, undefined);
+  assert.deepEqual(poisoned, { a: 1 });
+}
+
+function resetEdits() {
+  for (const list of ["variants", "captures"]) {
+    const version = (edits: Json) => ({ [list]: [{ id: "a", edits }] });
+    const before = version({ title: { style: { fontSize: 24 } } });
+    const emptied = version({});
+    const reset = diff(before, emptied);
+    const subtitle = { style: { opacity: 0.6 } };
+    const concurrent = version({ title: { style: { fontSize: 24, gap: 8 } }, subtitle });
+    const expected = version({ title: { style: { gap: 8 } }, subtitle });
+    assert.deepEqual(patch(concurrent, reset), expected, "Clearing the last edit preserves new properties and parts");
+    assert.deepEqual(patch(emptied, diff(before, concurrent)), expected, "Either save can land first");
+    assert.deepEqual(patch(before, reset), emptied, "An empty part edit disappears");
+    const words = version({ title: { style: {}, text: "One" } });
+    const styled = version({ title: { style: { gap: 8 }, text: "One" } });
+    assert.deepEqual(patch(before, diff(before, words)), words);
+    assert.deepEqual(patch(version({ title: { style: { gap: 8 } } }), diff(emptied, words)), styled);
+    assert.deepEqual(patch(styled, diff(words, emptied)), version({ title: { style: { gap: 8 } } }));
+    assert.deepEqual(patch(styled, diff(styled, words)), words, "Clearing a style preserves text");
+    assert.deepEqual(patch(words, diff(words, emptied)), emptied);
+  }
+  console.log("PASS clearing the final property leaves concurrent part and style edits intact");
+}
+
+async function largeReset() {
+  const designId = "large-reset", projectId = "test", file = "List.jsx";
+  const ids = Array.from({ length: 81 }, (_, i) => file + "#List.span." + i);
+  const doc = newDoc({ entry: { file, name: "List" }, files: {}, repo: null, commit: null, root: "", look: NO_LOOK },
+    Object.fromEntries(ids.map(id => [id, { name: "Item", tag: "span", file, parent: null, line: 1 }])));
+  const reset = structuredClone(doc);
+  for (const id of ids) doc.variants[0].edits[id] = { style: {
+    fontSize: 24, gap: 8, opacity: 0.6, borderRadius: 4, padding: { left: 3 },
+  } };
+  let record: DesignRecord = { designId, revision: 1, kind: "component", selection: null,
+    hand: {}, agent: {}, notes: [], doc: doc as unknown as Json };
+  const store: DesignStore = {
+    latest: async () => designId, read: async () => record, head: async () => record, async select() {},
+    async write(next) { record = next; return true; },
+  };
+  const sync = (args: object) => designSession(store, designRequest.parse({ action: "sync", designId, projectId, ...args })) as Promise<SyncReply>;
+  const batches: number[] = [];
+  let pending = 0;
+  const host = chatHost<typeof doc>({
+    start: { doc, revision: 1 },
+    document: { designId, title: "List", strip: d => d, fill: d => d, changes: () => [], property: path => path },
+    draft: { restore: d => d, save(base, current) { pending = diff(base as unknown as Json, current as unknown as Json).length; } },
+    link: {
+      tell() {}, ask: async () => false,
+      async sync(args) {
+        batches.push(args.steps?.length ?? 0);
+        const reply = await sync(args);
+        if (batches.length === 1) throw new Error("Lost reply");
+        return reply;
+      },
+    },
+  });
+  try {
+    host.onRemote(update => host.commit(update.onto(host.current()!)));
+    host.commit(reset);
+    await host.retry();
+    assert.equal(batches[0], 400, "Reset must fit the sync request limit");
+    assert.equal(pending, 405, "A lost reply keeps the entire backup");
+    const last = ids.at(-1)!;
+    await sync({ revision: 1, steps: [{ path: ["variants", "a", "edits", last, "style", "fontWeight"], value: 700 }] });
+    await host.retry();
+    assert.equal(pending, 5, "Only acknowledged deletions leave the backup");
+    await host.settle(host.current()!);
+    assert.deepEqual(batches, [400, 400, 5]);
+    assert.equal(pending, 0);
+    assert.deepEqual(host.current()!.variants[0].edits, { [last]: { style: { fontWeight: 700 } } });
+    assert.deepEqual(record.doc, host.current());
+    const restored = structuredClone(doc);
+    restored.variants[0].edits[last].style.fontWeight = 700;
+    host.commit(restored);
+    assert.equal(pending, 405, "Undo restores every property cleared by Reset");
+    await host.settle(restored);
+    assert.deepEqual(batches.slice(3), [400, 5]);
+    assert.equal(pending, 0);
+    assert.deepEqual(record.doc, restored, "Undo reaches the server with the concurrent edit intact");
+    console.log("PASS large reset and Undo fit sync limits and preserve a concurrent edit across a lost reply");
+  } finally { host.close(); }
+}
+
+// Replies are read loosely here, the way an agent would.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Reply = Record<string, any>;
+
+async function localRename() {
+  const file = "Panel.jsx", part = file + "#Panel.h1.1";
+  const fresh = (name: string, hash: string): BuiltDoc => newDoc({
+    repo: null, root: "", entry: { file, name: "default" }, commit: null, files: { [file]: hash }, look: NO_LOOK,
+  }, { [part]: { name, file, tag: "h1", line: 1, parent: null, words: true } });
+  let page = fresh("Title", "a");
+  let stored: string | null = null;
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const originalFetch = globalThis.fetch;
+  try {
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+      getItem: () => stored, setItem: (_: string, value: string) => { stored = value; },
+    } });
+    globalThis.fetch = async () => Response.json({ doc: page, html: "<h1>Preview</h1>" });
+    const host = serverHost("local");
+    const { doc } = await host.load();
+    doc.variants[0].edits = { [part]: { style: {}, text: "New" } };
+    const edits = { [part]: { style: { fontSize: 35 } } };
+    doc.variants.push({ id: "b", name: "Other", edits });
+    doc.captures.push({ id: "c", name: "Backup", at: 1, edits });
+    host.commit(afterWrite(doc, doc, []));
+    for (const [name, before, after] of [["New", "a", "b"], ["Title", "b", "a"]]) {
+      page = { ...fresh(name, after), approvedFiles: { [file]: { before, after } } };
+      await host.load(true);
+      // The next process has no in-memory Write or Undo receipt.
+      page = fresh(name, after);
+      const resumed = (await serverHost("restart").load()).doc;
+      assert.deepEqual([resumed.variants[1].edits, resumed.captures[0].edits], [edits, edits]);
+      assert.equal(resumed.parts[part].name, name);
+    }
+    console.log("PASS local drafts survive restart after an approved rename and Undo");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+}
+
+async function main() {
+  await localRename();
+  patches();
+  resetEdits();
+  await largeReset();
+  const { store, as, ownerId, otherId, projectId } = await testDesigns();
+  const run = async (input: Record<string, unknown>) =>
+    designSession(store, designRequest.parse({ projectId, ...input }) as DesignRequest) as Promise<Reply>;
+
+  const opened = await run({ action: "open" });
+  const { designId } = opened;
+  assert.equal((await run({ action: "open" })).designId, designId, "opening again resumes");
+  assert.equal(JSON.stringify(opened.doc).includes('"form"'), false, "typed sample values stay on the device");
+  const id = opened.doc.boards[0].id as string;
+  const saved = async () => (await store.read(designId))!.doc as unknown as MatterDoc;
+  const described = async (part: string) => (await run({ action: "read" })).design.parts.find((p: { id: string }) => p.id === part);
+  const pad = (n: number) => ({ top: n, right: n, bottom: n, left: n });
+
+  // The agent reads, the person changes padding, then the agent writes from its older read.
+  const read = await run({ action: "read" });
+  await run({ action: "sync", designId, revision: read.revision, selection: { id: "person", label: "Recipient" },
+    steps: [{ path: ["boards", id, "style", "person", "pad"], value: 30 }] });
+  const mixed = await run({ action: "edit", designId, revision: read.revision, note: "Calmer recipient", ops: [
+    { op: "style", part: "person", set: { padding: 8, background: "#E3EBFF" } },
+    { op: "style", part: "person", set: { background: "url(https://evil.invalid)" } },
+    { op: "style", part: "nope", set: { gap: 1 } },
+    { op: "text", part: "send-label", text: "Send it" },
+  ] });
+  assert.deepEqual(mixed.keptHandEdits, ["Recipient padding"]);
+  assert.equal(mixed.refused.length, 2, "one bad op leaves the good ones standing");
+  assert.equal(mixed.design.selected.id, "person", "the agent can read what is selected");
+  const person = await described("person");
+  assert.deepEqual([person.style.padding, person.style.background], [pad(30), "#E3EBFF"]);
+  assert.equal((await described("send-label")).text, "Send it");
+
+  // After seeing it, the agent may change it. The person then drags without having seen that yet. The person wins.
+  const before = mixed.revision;
+  const seen = await run({ action: "edit", designId, revision: before, note: "Tighter", ops: [{ op: "style", part: "person", set: { padding: { left: 12 } } }] });
+  assert.equal(seen.keptHandEdits, undefined);
+  assert.deepEqual((await described("person")).style.padding, { ...pad(30), left: 12 });
+  const late = await run({ action: "sync", designId, revision: before, steps: [{ path: ["boards", id, "style", "person", "pad"], value: 26 }] });
+  assert.ok(late.doc, "the panel hears about the agent's edit in the same reply");
+  assert.equal(late.note, "Tighter");
+  assert.deepEqual((await described("person")).style.padding, pad(26));
+
+  // A lost reply is sent again. Nothing changes twice.
+  const again = await run({ action: "sync", designId, revision: before, steps: [{ path: ["boards", id, "style", "person", "pad"], value: 26 }] });
+  assert.equal(again.revision, late.revision);
+  assert.equal((await run({ action: "sync", designId, revision: again.revision })).doc, undefined, "a quiet poll carries no document");
+
+  // Ten saves at once all land.
+  await Promise.all(Array.from({ length: 5 }, (_, i) => run({ action: "sync", designId, revision: again.revision,
+    steps: [{ path: ["boards", id, "style", ["card", "wallet", "amount", "person", "send"][i]!, "opacity"], value: 90 - i }] })));
+  const all = (await saved()).boards[0]!.style;
+  assert.deepEqual([all.card!.opacity, all.wallet!.opacity, all.amount!.opacity, all.person!.opacity, all.send!.opacity], [90, 89, 88, 87, 86]);
+
+  // A separate idea keeps the first one intact.
+  const latest = await run({ action: "read" });
+  await run({ action: "edit", designId, revision: latest.revision, note: "Another idea", ops: [
+    { op: "variant", id: "calm", name: "Calm" }, { op: "layout", order: ["person", "wallet", "amount", "activity"], gap: 24, columns: 1 },
+  ] }).catch((error) => assert.fail(error));
+  const two = await saved();
+  assert.deepEqual([two.boards.length, two.index, two.boards[1]!.layout.gap, two.boards[0]!.layout.gap], [2, 1, 24, 16]);
+
+  await assert.rejects(run({ action: "sync", designId, revision: 1, steps: [{ path: ["boards"], value: 4 }] }), /can open/);
+  await assert.rejects(designSession(as(otherId), { action: "read", projectId }), /FORBIDDEN/);
+  await assert.rejects(designSession(as(ownerId, "wrong"), { action: "read", projectId }));
+  assert.throws(() => designRequest.parse({ action: "edit", projectId, designId, revision: 1, note: "", ops: [] }));
+  const fresh = await run({ action: "open", fresh: true });
+  assert.notEqual(fresh.designId, designId);
+  assert.equal((await run({ action: "open", designId })).revision, (await run({ action: "read", designId })).revision);
+
+  await panel(run, designId, id);
+  await duringGesture();
+  console.log("PASS · hand and agent edits, stale reads, lost replies, races, refusals and access · real Convex functions in memory");
+}
+/** A request started before a drag can finish in the middle of it. Neither
+ * the remote edit nor a queued model notification may interrupt the hand. */
+async function duringGesture() {
+  const events = new EventTarget();
+  const pointer = (type: string, pointerId: number) => events.dispatchEvent(Object.assign(new Event(type), { pointerId }));
+  Reflect.set(globalThis, "window", events);
+  Reflect.set(globalThis, "document", new EventTarget());
+  let release!: () => void;
+  const reply = new Promise<void>(done => { release = done; });
+  let calls = 0, tells = 0, received = 0;
+  const doc = { size: 12, color: "red" };
+  const host = chatHost({
+    start: { doc, revision: 1 },
+    document: { designId: "test", title: "Test", strip: d => d, fill: d => d, changes: () => [], property: path => path },
+    link: {
+      async sync() {
+        if (++calls === 1) {
+          await reply;
+          return { revision: 2, doc: { size: 18, color: "blue" } };
+        }
+        return { revision: 3 };
+      },
+      tell() { tells++; }, ask: async () => assert.fail("Asked during a drag"),
+    },
+  });
+  try {
+    host.onRemote(update => { received++; update.onto(host.current()!); });
+    host.mention("Queued just before pointerdown");
+    host.commit({ ...doc, size: 14 });
+    await until("request in flight", () => calls);
+    pointer("pointerdown", 1);
+    pointer("pointerdown", 2);
+    release();
+    pointer("pointerup", 2);
+    assert.equal(await host.ask("Hello"), false);
+    await wait(600);
+    assert.deepEqual([calls, tells, received], [1, 0, 0]);
+    pointer("pointerup", 1);
+    host.commit({ ...doc, size: 27 });
+    await until("delayed reply and notification", () => received && tells && calls >= 2);
+    assert.deepEqual(host.current(), { size: 27, color: "blue" });
+    console.log("PASS in-flight edit and model context wait for the last pointer, hand wins");
+  } finally {
+    host.close();
+    Reflect.deleteProperty(globalThis, "window");
+    Reflect.deleteProperty(globalThis, "document");
+  }
+}
+
+/** The panel's side, against the same server, with replies that arrive late or never. */
+async function panel(run: (input: Record<string, unknown>) => Promise<Reply>, designId: string, id: string) {
+  let fail = 0, gate: Promise<void> | undefined, savedRevision = 0;
+  const told: string[] = [];
+  const heard: EditorRemote<MatterDoc>[] = [];
+  const host = chatHost<MatterDoc>({
+    document: { designId, title: "Send money", strip, fill, changes: matter.changes, property: matter.property },
+    link: {
+      async sync(args) {
+        const reply = await run({ action: "sync", designId, ...args });
+        if (args.steps?.length) {
+          savedRevision = reply.revision;
+          await gate;
+        }
+        if (fail-- > 0) throw new Error("lost");
+        return reply as SyncReply;
+      },
+      tell: (text) => told.push(text), ask: async () => true,
+    },
+  });
+  const change = (doc: MatterDoc, edit: (board: MatterDoc["boards"][0]) => void) => {
+    const next = structuredClone(doc);
+    edit(next.boards.find((b) => b.id === id)!);
+    return next;
+  };
+  try {
+    let screen = (await host.load()).doc;
+    assert.ok(screen.boards[0]!.form, "sample values come back on this device");
+    screen = { ...change(screen, (b) => { b.style.wallet!.radius = 33; }), index: 0 };
+    host.commit(screen);
+    host.select({ id: "wallet", label: "Wallet card" });
+    await until("the agent hears about the hand edit", () => told.some((t) => /Selected: Wallet/.test(t) && /since your last edit:\n- Balance card, radius: 17px to 33px/.test(t)));
+
+    // The agent changes the screen while a save is in flight and the person keeps going.
+    let open!: () => void;
+    gate = new Promise((done) => { open = done; });
+    const at = (await run({ action: "read", designId })).revision;
+    host.onRemote((update) => heard.push(update));
+    screen = change(screen, (b) => { b.layout.gap = 20; });
+    host.commit(screen);
+    // The agent can only read a committed revision. Hold its acknowledgement
+    // in flight, without racing the database write or trapping a quiet poll.
+    await until("the save commits before its reply", () => savedRevision === at + 1);
+    await run({ action: "edit", designId, revision: at + 1, note: "Bluer", ops: [{ op: "style", part: "wallet", variant: id, set: { background: "#B8CBFF", padding: 40 } }] });
+    screen = change(screen, (b) => { b.style.wallet!.pad = 11; });
+    host.commit(screen);
+    open(); gate = undefined;
+    await until("the edit reaches the panel", () => heard.length);
+    assert.equal(heard[0]!.note, "Bluer");
+    screen = heard[0]!.onto(screen);
+    const mine = screen.boards.find((b) => b.id === id)!;
+    assert.deepEqual([mine.style.wallet!.fill, mine.style.wallet!.pad, mine.deep?.wallet?.style.padding, mine.layout.gap], ["#B8CBFF", 11, undefined, 20]);
+    host.commit(screen);
+
+    // Two lost replies. The edit is retried until it is saved, and the person is told meanwhile.
+    fail = 2;
+    const states: string[] = [];
+    host.onStatus((s) => states.push(s));
+    screen = change(screen, (b) => { b.style.wallet!.opacity = 72; });
+    host.commit(screen);
+    await wait(50);
+    for (let i = 0; i < 500 && states.at(-1) !== "saved"; i++) await wait(20);
+    assert.ok(states.includes("offline"));
+    assert.equal(states.at(-1), "saved");
+    const wallet = (await run({ action: "read", designId })).design;
+    assert.ok(wallet);
+    const end = (await run({ action: "open", designId })).doc as MatterDoc;
+    assert.deepEqual(diff(end as unknown as Json, strip(screen) as unknown as Json), [], "screen and server agree");
+  } finally { host.close(); }
+}
+main().catch((error) => { console.error(error); process.exitCode = 1; });

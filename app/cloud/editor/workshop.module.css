@@ -1,0 +1,297 @@
+.editor, .stage {
+  --page: #f2f2f2;
+  --panel: #fff;
+  --ink: #171717;
+  --secondary: #656565;
+  --subtle: #f5f5f5;
+  --line: #e6e6e6;
+  --accent: var(--accent-text, #4b57db);
+  --issue: #a42a25;
+  color-scheme: light;
+  position: fixed;
+  z-index: 1;
+  inset: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 14px/1.5 var(--font-geist-sans, Geist), system-ui, sans-serif;
+  letter-spacing: -.015em;
+  overflow: hidden;
+}
+
+:global([data-theme="dark"]) :is(.editor, .stage) {
+  --page: #0b0b0b;
+  --panel: #1a1a1a;
+  --ink: #fafafa;
+  --secondary: #b8b8b8;
+  --subtle: #252525;
+  --line: #363636;
+  --accent: var(--accent-text, #acb5ff);
+  --issue: #ffaaa4;
+  color-scheme: dark;
+}
+
+.editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.stage, .editor { font-family: GeistSans, system-ui, sans-serif; }
+.frame { grid-area: 2 / 1; min-width: 0; min-height: 0; position: relative; }
+.stage {
+  display: flex;
+  box-sizing: border-box;
+  padding: 12px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.picker, .status {
+  width: min(100%, 536px);
+  min-width: 0;
+  margin: auto;
+}
+/* Keep the search field still while results arrive or the user types. */
+.picker { margin-top: 0; }
+.box, .status {
+  box-sizing: border-box;
+  background: var(--panel);
+  padding: 20px;
+  border-radius: 22px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 6%), 0 8px 24px -8px rgb(0 0 0 / 10%);
+}
+.nav, .nav a, .box button, .search, .search > div, .box .row, .status > a, .status button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nav { flex-wrap: wrap; gap: 0 12px; padding: 0 8px; }
+.editor .nav {
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  padding: 0 12px;
+  justify-content: space-between;
+}
+.nav a, .status > a {
+  text-decoration: none;
+  color: inherit;
+  font-weight: 500;
+  border-radius: 8px;
+  min-height: 44px;
+}
+.nav a:hover, .status > a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.nav [role] { color: var(--secondary); font-size: 13px; }
+.nav [role=alert] { padding-bottom: 8px; }
+.nav .notice[role] { display: flex; align-items: center; gap: 8px; padding: 0; overflow-wrap: anywhere; }
+.notice button, .notice a, .warning button {
+  min-height: 44px;
+  padding: 0 4px;
+  flex: none;
+  background: none;
+  border: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.notice button:focus-visible, .warning :is(summary, button):focus-visible, .files:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.status > a { display: inline-flex; color: var(--accent); margin-right: 16px; }
+.status .nav { padding: 0; }
+.stage h1, .box h2 { font-weight: 550; letter-spacing: -.025em; margin: 0; }
+.stage h1 { font-size: 18px; line-height: 1.35; }
+.stage h1:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+.box h2 { font-size: 13px; margin: 20px 0 6px; color: var(--secondary); }
+.stage p, .box details, .list small, .box .back { color: var(--secondary); }
+.stage p { margin: 12px 0; }
+.box .repo, .box .file { margin: 4px 0 0; font-size: 13px; }
+.box .file { color: var(--ink); }
+.box .search { margin: 20px 0; }
+.stage button, .box input, .box select, .box textarea, .search > div {
+  box-sizing: border-box;
+  border: 0;
+  background: var(--subtle);
+  color: inherit;
+  font: inherit;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+}
+.stage button { font-weight: 500; }
+.search > div { padding: 0 0 0 12px; flex: 1; min-width: 0; }
+.search > div button { width: 44px; justify-content: center; padding: 0; }
+.search input { background: transparent; padding: 0 4px 0 0; box-shadow: none; }
+.box input, .box select, .box textarea {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  font-size: 16px;
+}
+.box input::placeholder, .box textarea::placeholder { opacity: 1; color: var(--secondary); }
+.stage button, .stage summary { cursor: pointer; }
+.stage button:disabled { cursor: wait; opacity: 1; background: var(--secondary); color: var(--panel); }
+.stage :is(button, input, select, textarea, summary, a):focus-visible, .nav a:focus-visible,
+.search > div:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.stage .search input:focus-visible { outline: none; }
+.stage svg, .nav svg { flex: none; }
+.search > div > svg, .row > svg { color: var(--secondary); }
+.box .back { background: none; padding: 0; margin-bottom: 8px; }
+.list {
+  padding: 4px;
+  margin: 0 -12px;
+  max-height: min(42dvh, 360px);
+  overflow-y: auto;
+  list-style: none;
+}
+.list:empty { display: none; }
+.box .row {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 60px;
+  gap: 12px;
+  padding: 10px 8px;
+  justify-content: space-between;
+  background: transparent;
+  border-radius: 12px;
+  text-align: left;
+  text-decoration: none;
+  color: inherit;
+  font-weight: 550;
+  scroll-margin-block: 4px;
+}
+.row > span:first-of-type { min-width: 0; flex: 1; }
+.row[aria-disabled=true] { cursor: default; }
+.row:not([aria-disabled=true]):is(:hover, :focus-visible) { background: var(--subtle); }
+.list small, .box code { display: block; font-size: 13px; font-weight: 400; }
+.row .problem { display: flex; gap: 6px; margin-top: 6px; color: var(--issue); }
+.problem svg { margin-top: 3px; }
+.reopen { font-size: 13px; font-weight: 500; text-align: right; }
+.box code { margin-top: 8px; }
+.box summary { padding: 12px 0; font-weight: 500; color: var(--ink); }
+.omitted { margin: 16px 0; background: var(--subtle); padding: 12px 14px; border-radius: 12px; }
+.omitted p { margin: 4px 0 8px; }
+.files {
+  max-height: 16dvh;
+  overflow: auto;
+  margin: 0;
+  padding-left: 18px;
+  font: 13px/1.5 ui-monospace, monospace;
+  color: var(--ink);
+}
+.files bdi { white-space: pre-wrap; }
+.shared {
+  box-sizing: border-box;
+  width: min(100% - 24px, 460px);
+  margin: auto;
+  padding: 24px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  box-shadow: 0 0 0 1px var(--line), 0 8px 24px -8px rgb(0 0 0 / 10%);
+  overflow-wrap: anywhere;
+}
+.shared::backdrop { background: rgb(0 0 0 / 40%); }
+.shared h2 { margin: 0; font-size: 18px; line-height: 1.35; font-weight: 550; letter-spacing: -.025em; }
+.shared p { margin: 12px 0; color: var(--secondary); }
+.choices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.choices button {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--subtle);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.choices button:last-child { background: var(--ink); color: var(--panel); }
+.choices button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Share the frame's row so a wrapping project bar never covers the notice.
+   Leave the editor's own toolbar clear, too. */
+.warning {
+  --toolbar-space: 76px;
+  grid-area: 2 / 1;
+  place-self: start center;
+  z-index: 1;
+  box-sizing: border-box;
+  margin-top: var(--toolbar-space);
+  max-width: min(calc(100% - 24px), 510px);
+  max-height: min(40dvh, 100% - var(--toolbar-space) - 12px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0 16px;
+  box-shadow: 0 8px 24px -8px rgb(0 0 0 / 10%);
+}
+/* On phones Edit and Interact move to a second row. */
+.editor:has(.frame :global(.mobiletools)) .warning {
+  --toolbar-space: calc(max(env(safe-area-inset-top), 8px) + 116px);
+}
+.warning[role=alert] { padding-block: 10px; color: var(--issue); }
+.warning summary { cursor: pointer; color: var(--ink); font-weight: 500; padding: 12px 0; }
+.warning pre { white-space: pre-wrap; color: var(--ink); font-size: 13px; }
+/* The editor's own error dialog or preview retry takes precedence. */
+.editor:has(.frame [role=dialog] [role=alert], .frame :global(.code-retry)) .frame .notice,
+.editor:has(.nav [role=alert], .frame [role=dialog], .frame [role=alert]) .warning { display: none; }
+/* In the editor the way back is two quiet icons before the title. A notice hangs under the top row, where it can wrap. */
+.frame .nav { flex: none; flex-wrap: nowrap; gap: 0; padding: 0; margin-left: -8px; background: none; border: 0; }
+.frame .nav a { justify-content: center; width: 36px; min-height: 36px; border-radius: 10px; color: var(--secondary); }
+.frame .nav a:hover { background: var(--subtle); color: var(--ink); }
+.frame .nav > a > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.frame .nav > [role] {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(100%, 510px);
+  padding: 2px 14px;
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line), 0 8px 24px -8px rgb(0 0 0 / 10%);
+}
+.frame .nav > [role=status] { padding-block: 8px; }
+/* On a phone the tools have a row of their own under the top row, so a notice hangs under both. */
+.editor:has(.frame :global(.mobiletools)) .frame .nav > [role] { top: 116px; }
+.frame .nav .notice a { width: auto; color: var(--accent); }
+.values { border: 0; margin: 24px 0 0; padding: 0; min-width: 0; }
+.values legend { padding: 0; font-weight: 550; }
+.values p { margin: 4px 0 16px; }
+.value { display: grid; gap: 6px; margin-bottom: 12px; }
+.value span { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; font-weight: 550; }
+.value code { margin: 0; color: var(--secondary); overflow-wrap: anywhere; }
+.value textarea { resize: vertical; font-family: ui-monospace, monospace; }
+.box .run, .search > button {
+  justify-content: center;
+  color: var(--panel);
+  background: var(--ink);
+  padding-inline: 16px;
+}
+.box .run { width: 100%; margin-top: 16px; }
+.box p[role=alert], .stage [role=alert] > p, .nav [role=alert] { color: var(--issue); }
+.stage p button { display: inline-flex; color: var(--ink); margin-top: 4px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .stage button, .stage input { transition: none; }
+}
+
+@media (min-width: 600px) {
+  .stage { padding: 36px 32px; }
+  .box, .status { padding: 28px; }
+  .editor > .nav { padding: 0 20px; justify-content: start; gap: 20px; }
+  .box input, .box select, .box textarea { font-size: 14px; }
+  .box .row { padding-inline: 12px; }
+  .list { margin-inline: -16px; }
+}

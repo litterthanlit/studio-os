@@ -32,11 +32,33 @@ const BLOCKED_EXACT_FILENAMES = new Set([
   "bun.lockb",
 ]);
 
+/** Private keys and the stores that hold them, by the names tools give them. */
+export const KEY_FILE = /(?:^|\/)(?:id_(?:rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*\.(?:pem|key|p12|p8|pfx|jks|keystore|ppk))(?:\/|$)/i;
+
+/** The original Cloud Play exclusions. Play doesn't have an omitted-files UI. */
+export function privateCloudPath(path: string) {
+  return KEY_FILE.test(path) || /(?:^|\/)(?:\.env[^/]*|\.npmrc|\.netrc|\.ssh)(?:\/|$)/i.test(path);
+}
+
+/** Match credential stores and common download names, including environment
+ * suffixes and provider-generated IDs. Keep ordinary components and styles. */
+export function likelySecretPath(path: string) {
+  const name = path.replace(/\\/g, "/").toLowerCase();
+  if (privateCloudPath(name) ||
+      /(?:^|\/)(?:\.pypirc|\.aws|\.azure|\.gnupg|\.kube|\.pgpass|\.htpasswd|\.git-credentials|\.config\/(?:gcloud|gh)|\.docker\/config\.json)(?:\/|$)/.test(name))
+    return true;
+  const file = name.slice(name.lastIndexOf("/") + 1).replace(/\.(?:bak|backup|old|orig)$/, "");
+  if (/\.(?:[jt]sx|s?css|sass|less|styl(?:us)?|pcss|postcss)$/.test(file) ||
+      /(?:^|\.)env\.[cm]?[jt]s$/.test(file)) return false;
+  if (/(?:^|\.)env(?:\.|$)/.test(file) || /^\.?(?:secrets?|credentials?)(?:\.[\w-]+)*$/.test(file) ||
+      /^(?:service[._ -]?account(?:[._ -]?key)?|client[._ -]?secret|private[._ -]?key)$/.test(file)) return true;
+  if (!/\.(?:json\w*|ya?ml|toml|ini|properties|conf|config|xml|plist|txt|csv)$/.test(file)) return false;
+  return /(?:^|\/)(?:secrets?|credentials?)\//.test(name) ||
+    /(?:^|[._ -])(?:secrets?|credentials?|api[._ -]?keys?|private[._ -]?keys?)(?:[._ -]|$)/.test(file) ||
+    /service[._ -]?account|firebase[._ -]?adminsdk|client[._ -]?secret|google[._ -]?credentials/.test(file);
+}
+
 const BLOCKED_EXTENSIONS = new Set([
-  ".pem",
-  ".key",
-  ".p12",
-  ".pfx",
   ".png",
   ".jpg",
   ".jpeg",
@@ -124,7 +146,7 @@ export function isBlockedSecretPath(path: string): boolean {
     normalized = normalized.slice(2);
   }
   normalized = normalized.replace(/\/+$/, "");
-  if (!normalized) return true;
+  if (!normalized || KEY_FILE.test(normalized)) return true;
 
   const segments = normalized.split("/");
   for (const seg of segments) {
@@ -132,7 +154,6 @@ export function isBlockedSecretPath(path: string): boolean {
     const lower = seg.toLowerCase();
     if (BLOCKED_DIR_SEGMENTS.has(lower)) return true;
     if (lower === ".env" || lower.startsWith(".env.")) return true;
-    if (lower.startsWith("id_rsa") || lower.startsWith("id_ed25519")) return true;
     if (BLOCKED_EXACT_FILENAMES.has(lower)) return true;
   }
 

@@ -1,0 +1,419 @@
+/** Owner consent for an exact set of edits on a particular design and source revision. */
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { changedFiles } from "../../lib/editor/source/rebuild";
+import { changeFor, hashOf, type Change } from "../../lib/editor/source/write";
+import { designPart, readFile as readParts } from "../../lib/editor/source/read";
+import { openParts } from "../../lib/editor/source/open";
+import { serverHost } from "../../lib/editor/local";
+import { test } from "node:test";
+import { hostedRequest, hostedSession, type WorkshopServices } from "../../lib/editor/cloud/session";
+import { cloudStore } from "../../lib/editor/cloud/store";
+import { carry, newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
+import { testStore } from "../cloud/test-store";
+
+const file = "src/Panel.jsx", first = "a".repeat(40), second = "b".repeat(40);
+const source = { entry: { file, name: "Panel" }, files: { [file]: "0".repeat(64) }, look: NO_LOOK,
+  repo: "test/reopen", commit: first, root: "" };
+const files = Object.fromEntries(["package.json", "package-lock.json"].map(p => [p, readFileSync("scripts/cloud/runner/vite/" + p)]));
+const title = { name: "Title", file, tag: "h1", line: 2, parent: null };
+const gone = { name: "Subtitle", file, tag: "p", line: 3, parent: null };
+const retained = { style: { fontSize: 45 } };
+const missing = { text: "Small print", style: { opacity: 0.75 } };
+type Conflict = { message: string; values: string; confirmation: string };
+
+for (const captured of [false, true]) test("reopen after losing only a " + (captured ? "captured edit" : "version edit"), async () => {
+  const { db, auth, project, projectId } = await testStore(first, source.repo);
+  const store = cloudStore(auth as never, project);
+  const saved = newDoc(source, { title, gone });
+  saved.variants[0].edits = { title: retained };
+  saved.captures.push({ id: "c1", at: 123, name: "First pass", edits: { title: retained } });
+  (captured ? saved.captures : saved.variants)[0].edits.gone = missing;
+  const { designId } = await store.create({ doc: saved, html: "<h1>Previous</h1>" }, await store.link());
+  const pin = async (lastSyncedRef: string) => db.run(async ctx => {
+    const { linkedRepo } = (await ctx.db.get(projectId))!;
+    await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef } });
+  });
+  await pin(second);
+  const services: WorkshopServices = {
+    store, origin: "https://studio.invalid", role: "owner", head: async link => link.baseSha,
+    source: async () => ({ ...files, [file]: Buffer.from("export function Panel() { return <h1>New</h1> }") }),
+    build: async ({ commit }) => ({ doc: newDoc({ ...source, commit }, { title }), html: "<h1>New</h1>" }),
+  };
+  const open = async (without?: string, role: WorkshopServices["role"] = "owner") => {
+    const send = (shared?: string) => hostedSession({ ...services, role },
+      hostedRequest.parse({ action: "page", projectId, designId, again: true, without, shared })) as
+      Promise<{ consent?: { confirmation: string }; conflict?: Conflict; doc?: EditorDoc; revision?: number }>;
+    const first = await send();
+    return first.consent ? send(first.consent.confirmation) : first;
+  };
+  const before = await store.page(designId);
+  const review = (await open()).conflict!;
+  assert(review);
+  assert.match(review.message, /Subtitle/);
+  assert.match(review.values, captured ? /First pass/ : /Version A/);
+  assert.match(review.values, /Subtitle/);
+  assert.match(review.values, /Small print/);
+  assert.match(review.values, /opacity.*0\.75/);
+  assert.doesNotMatch(review.values, /Title|45/);
+  assert.match(review.confirmation, /^[a-f0-9]{64}$/);
+  await assert.rejects(open(review.confirmation, "agent"), /signed-in owner/);
+  assert.deepEqual((await open("0".repeat(64))).conflict, review);
+  assert.deepEqual(await store.page(designId), before);
+
+  // A concurrent hand edit and a new checkout both require a fresh choice.
+  const path = [captured ? "captures" : "variants", captured ? "c1" : "a", "edits", "gone", "text"];
+  await hostedSession(services, { action: "sync", designId, projectId, revision: 1, steps: [{ path, value: "Newer words" }] });
+  const changed = (await open(review.confirmation)).conflict!;
+  assert.match(changed.values, /Newer words/);
+  assert.notEqual(changed.confirmation, review.confirmation);
+  await pin("c".repeat(40));
+  const latest = (await open(changed.confirmation)).conflict!;
+  assert.notEqual(latest.confirmation, changed.confirmation);
+  assert.equal((await store.page(designId)).page, before.page);
+  assert.equal((await store.read(designId))!.revision, 2);
+
+  const opened = await open(latest.confirmation);
+  assert.equal(opened.conflict, undefined);
+  assert.equal(opened.revision, 3);
+  assert.deepEqual(opened.doc!.variants[0].edits, { title: retained });
+  assert.deepEqual(opened.doc!.captures, [{ id: "c1", at: 123, name: "First pass", edits: { title: retained } }]);
+  assert.equal(opened.doc!.source.commit, "c".repeat(40));
+  assert.deepEqual((await store.read(designId))!.doc, opened.doc);
+  assert.notEqual((await store.page(designId)).page, before.page);
+});
+
+for (const scope of ["script", "workspace", "revision"]) test("reopen requires consent before a changed " + scope, async () => {
+  const root = "apps/shop";
+  const { db, auth, project, projectId } = await testStore(first, source.repo, root);
+  const store = cloudStore(auth as never, project);
+  const drawn = (commit: string) => ({ doc: newDoc({ ...source, root, commit }, { title }), html: "<h1>Panel</h1>" });
+  const { designId } = await store.create(drawn(first), await store.link());
+  const pin = (lastSyncedRef: string) => db.run(async ctx => {
+    const { linkedRepo } = (await ctx.db.get(projectId))!;
+    await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef } });
+  });
+  const archive: Record<string, Buffer> = { [root + "/" + file]: Buffer.from("export function Panel(){return <h1>New</h1>}") };
+  if (scope === "workspace") {
+    for (const dir of ["", "apps/shop/", "packages/content/", "packages/labels/"]) {
+      archive[dir + "package.json"] = readFileSync("scripts/editor/next-workspace/" + dir + "package.json");
+    }
+    archive["package-lock.json"] = readFileSync("scripts/editor/next-workspace/package-lock.json");
+  } else {
+    const pkg = JSON.parse(files["package.json"].toString());
+    if (scope === "script") {
+      pkg.scripts.predev = "node generate.js";
+      archive[root + "/generate.js"] = Buffer.from("console.log('prepare')");
+    }
+    archive[root + "/package.json"] = Buffer.from(JSON.stringify(pkg));
+    archive[root + "/package-lock.json"] = files["package-lock.json"];
+  }
+  let starts = 0, builds = 0;
+  const services: WorkshopServices = {
+    store: { ...store, start: async () => { starts++; } }, role: "owner", origin: "https://studio.invalid",
+    head: async link => link.baseSha, source: async () => archive,
+    build: async ({ commit }) => { builds++; return drawn(commit); },
+  };
+  const page = (shared?: string) => hostedSession(services, hostedRequest.parse({
+    action: "page", projectId, designId, again: true, shared,
+  })) as Promise<{ consent?: { commit: string; prepare: string[]; workspaces: string[]; confirmation: string } }>;
+  await pin(second);
+  const { consent } = await page();
+  assert.equal(starts, 0, "No build charge before consent for " + scope);
+  assert.equal(builds, 0);
+  assert.equal(consent?.commit, second);
+  assert.deepEqual(consent.prepare, scope === "script" ? ["generate.js"] : []);
+  assert.deepEqual(consent.workspaces, scope === "workspace" ? [root, "packages/content", "packages/labels"] : []);
+  await pin("c".repeat(40));
+  const changed = await page(consent.confirmation);
+  assert.ok(changed.consent);
+  assert.notEqual(changed.consent.confirmation, consent.confirmation);
+  assert.equal(starts, 0);
+  assert.equal(builds, 0);
+  await page(changed.consent.confirmation);
+  assert.equal(starts, 1);
+  assert.equal(builds, 1);
+  await hostedSession(services, { action: "page", projectId, designId, at: 0 });
+  assert.equal(starts, 1, "Opening saved work never starts a build");
+});
+
+test("owner reopens A without editing after B, hosted handoff cannot silently resume B", async () => {
+  const { db, auth, project, projectId } = await testStore(first, source.repo);
+  const actingUserId = (await db.run(ctx => ctx.db.get(projectId)))!.ownerId;
+  const store = cloudStore(auth as never, project);
+  const agent = cloudStore(db as never, { ...project, actingUserId });
+  const create = (name: string) => store.link().then(link => store.create({
+    doc: newDoc({ ...source, entry: { file, name } }, { title }), html: "<h1>" + name + "</h1>",
+  }, link));
+  const services: WorkshopServices = {
+    store, origin: "https://studio.invalid", role: "owner", head: async link => link.baseSha,
+    source: async () => ({ ...files, [file]: Buffer.from("export function Panel(){return <h1>Panel</h1>}") }),
+    build: async () => assert.fail("A saved design at this commit needs no build"),
+  };
+  const chat = (args: object) => hostedSession({ ...services, role: "agent", store: agent },
+    hostedRequest.parse({ projectId, ...args })) as Promise<{ designId?: string; sessionUrl?: string }>;
+  const a = await create("Panel");
+  assert.equal((await chat({ action: "open" })).designId, a.designId);
+  const b = await create("Other");
+  assert.equal(await agent.latest(), b.designId);
+  const catalog = await hostedSession(services, { action: "catalog", projectId, words: "Panel" }) as { candidates: { pin: string }[] };
+  const chosen = await hostedSession(services, { action: "build", projectId, entry: source.entry,
+    pin: catalog.candidates[0].pin, props: {} }) as { designId: string };
+  assert.equal(chosen.designId, a.designId);
+  await assert.rejects(chat({ action: "open" }), /designId/);
+  await assert.rejects(chat({ action: "read" }), /designId/);
+  assert.equal((await chat({ action: "open", component: source.entry })).designId, a.designId);
+  await create("Panel");
+  await assert.rejects(chat({ action: "open", component: source.entry }), /designId/);
+  const exact = await chat({ action: "open", designId: chosen.designId });
+  assert.equal(exact.designId, a.designId);
+  assert.equal(new URL(exact.sessionUrl!).searchParams.get("designId"), a.designId);
+});
+
+test("same-kind JSX insertions and reorders never move saved edits to a different element", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "studio-carry-"));
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const fetch = globalThis.fetch;
+  try {
+    mkdirSync(join(folder, "src"));
+    symlinkSync(resolve("node_modules"), join(folder, "node_modules"), "dir");
+    for (const [path, bytes] of Object.entries(files)) writeFileSync(join(folder, path), bytes);
+    const render = async (rows: string[], commit: string, extra = "", heading = "a") => {
+      const jsx = extra + `export function Panel({a,b,c}) {return <main><strong>{${heading}}</strong>` +
+        rows.map(key => `<img src={${key}}/><input name="${key}"/><div><i>{${key}}</i></div>` +
+          `<button onClick={${key}}>{${key}}</button><span>{${key}}</span><section data-key="${key}"><input/></section>`).join("") +
+        '<footer>Still here</footer></main>}';
+      writeFileSync(join(folder, file), jsx);
+      const { doc } = await openParts({ folder, file, name: "Panel", repo: source.repo, commit }, "void 0");
+      return { doc, jsx, html: "<main>Preview</main>" };
+    };
+    const original = await render(["a", "b"], first);
+    const id = (tag: string) => file + "#Panel." + tag;
+    const edited = ["img.1", "input.1", "div.1", "button.1", "span.1", "input.2"].map(id);
+    const stable = id("footer.1");
+    const edits = Object.fromEntries([...edited, stable].map(part => [part, retained]));
+    original.doc.variants[0].edits = edits;
+    original.doc.captures.push({ name: "Start", id: "c", at: 1, edits });
+    const inserted = await render(["c", "a", "b"], second);
+    const swapped = await render(["b", "a"], second);
+    const unrelated = await render(["a", "b"], second, '// Moved\nexport const Other = () => <img src="logo"/>;\n', "b");
+    const { db, auth, project, projectId } = await testStore(first, source.repo);
+    const store = cloudStore(auth as never, project);
+    const { designId } = await store.create(original, await store.link());
+    const previous = await store.read(designId);
+    await db.run(async ctx => {
+      const { linkedRepo } = (await ctx.db.get(projectId))!;
+      await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: second } });
+    });
+    let stored = JSON.stringify(original.doc);
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+      getItem: () => stored, setItem: (_: string, value: string) => { stored = value; },
+    } });
+    const local = serverHost("local");
+    globalThis.fetch = async () => Response.json(original);
+    await local.load();
+    let without: string | undefined;
+    for (const built of [inserted, swapped]) {
+      const moved = carry(built.doc, original.doc);
+      assert.deepEqual(Object.keys(moved.doc.variants[0].edits), [stable], "Only the unchanged footer still matches");
+      assert.deepEqual(Object.keys(moved.doc.captures[0].edits), [stable]);
+      assert.match(moved.conflict!, /45px/);
+      globalThis.fetch = async () => Response.json(built);
+      await assert.rejects(local.load(true, without), error => {
+        const { conflict } = error as { conflict?: Conflict };
+        assert.ok(conflict, "Local reopen asks before dropping unmatched edits");
+        assert.match(conflict.values, /45px/);
+        assert.notEqual(conflict.confirmation, without, "An older choice cannot confirm a different rebuild");
+        without = conflict.confirmation;
+        return true;
+      });
+      assert.deepEqual(JSON.parse(stored), original.doc, "Local draft kept for review");
+      const services: WorkshopServices = {
+        store, role: "owner", origin: "https://studio.invalid", head: async link => link.baseSha,
+        source: async () => ({ ...files, [file]: Buffer.from(built.jsx) }), build: async () => built,
+      };
+      const reopen = (shared?: string) => hostedSession(services, hostedRequest.parse({
+        action: "page", designId, projectId, again: true, shared,
+      })) as Promise<{ consent?: { confirmation: string }; conflict?: Conflict }>;
+      const { consent } = await reopen();
+      const { conflict } = await reopen(consent!.confirmation);
+      assert.match(conflict!.values, /Capture “Start”/);
+      assert.match(conflict!.values, /Version A/);
+      assert.doesNotMatch(conflict!.values, /Still here/);
+      assert.deepEqual(await store.read(designId), previous, "Hosted conflict preserves the original revision");
+    }
+    assert.deepEqual(Object.keys((await local.load(true, without)).doc.variants[0].edits), [stable]);
+    assert.deepEqual(Object.keys(JSON.parse(stored).captures[0].edits), [stable]);
+    stored = JSON.stringify(original.doc);
+    globalThis.fetch = async () => Response.json(unrelated);
+    assert.deepEqual((await local.load(true)).doc.variants[0].edits, edits, "Unrelated same-file code does not prompt");
+  } finally {
+    globalThis.fetch = fetch;
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("identical fields between labels in a root fragment can't switch roles", () => {
+  function form(a: string, b: string) {
+    const { parts } = readParts(`export function Panel(){return <><label>${a}</label><input/><label>${b}</label><input/></>}`, file);
+    return newDoc(source, Object.fromEntries(parts.map(part => [part.id, part])));
+  }
+  const doc = form("Email", "Phone");
+  doc.variants[0].edits = { [file + "#Panel.input.1"]: retained };
+  assert.match(carry(form("Phone", "Email"), doc).conflict ?? "", /45px/);
+});
+
+test("reordering identical field fragments bound to different variables needs review", () => {
+  function form(first: string, last: string, extra = "") {
+    const field = (name: string) => `const ${name} = <><input/><small>Required</small></>;`;
+    const jsx = `export function Panel(){${extra}${field(first)}${field(last)}
+      return <form><label>Email{email}</label><label>Phone{phone}</label></form>}`;
+    const { parts } = readParts(jsx, file);
+    return newDoc(source, Object.fromEntries(parts.map(part => [part.id, part])));
+  }
+  const doc = form("email", "phone");
+  doc.variants[0].edits = { [file + "#Panel.input.1"]: retained };
+  assert.match(carry(form("phone", "email"), doc).conflict ?? "", /45px/);
+  assert.equal(carry(form("email", "phone", "const other = 1;"), doc).conflict, undefined);
+});
+
+const partId = (tag: string) => file + "#Panel." + tag + ".1";
+const heading = partId("h1");
+const original = 'export function Panel(){return <section><h1>Plan</h1><p>One word</p></section>}';
+function fromCode(jsx: string, commit = first) {
+  const { parts } = readParts(jsx, file);
+  return newDoc({ ...source, commit, files: { [file]: hashOf(jsx) } },
+    Object.fromEntries(parts.map(part => [part.id, designPart(part, false)])));
+}
+function styleAll(doc: EditorDoc, part: string) {
+  doc.variants[0].edits = { [part]: retained };
+  doc.variants.push({ id: "b", name: "Other", edits: { [part]: { style: { opacity: 0.6 } } } });
+  doc.captures.push({ id: "c", name: "Saved", at: 1, edits: { [part]: { style: { fontSize: 22 } } } });
+  return doc;
+}
+
+test("a unique container keeps all versions and captures when its paragraph changes", () => {
+  const saved = styleAll(fromCode(original), partId("section"));
+  saved.variants[0].edits[partId("section")] = { style: { padding: { top: 16 } } };
+  const moved = carry(fromCode(original.replace("One word", "Another word"), second), saved);
+  assert.equal(moved.conflict, undefined);
+  assert.deepEqual(moved.doc.variants, saved.variants);
+  assert.deepEqual(moved.doc.captures, saved.captures);
+});
+
+test("matching a box still requires a unique address on both sides or matching contents", () => {
+  const panel = (body: string) => fromCode(`export function Panel(){return <main>${body}</main>}`);
+  const first = "<section><p>A</p></section>", last = first.replace(">A", ">B");
+  for (const [before, after] of [[first, last + first], [first + last, last], [first + last, last + first],
+    [first, first.replace("<section>", '<section id="other">')]]) {
+    assert.match(carry(panel(after), styleAll(panel(before), partId("section"))).conflict ?? "", /45px/);
+  }
+  const row = (key: string) => `<article data-key="${key}"><section><p>${key}</p></section></article>`;
+  assert.match(carry(panel(row("b") + row("a")), styleAll(panel(row("a") + row("b")), partId("section"))).conflict ?? "", /45px/);
+  const title = styleAll(fromCode(original), heading);
+  assert.match(carry(fromCode(original.replace("Plan", "Delete")), title).conflict ?? "", /45px/);
+});
+
+for (const scenario of ["after sync", "after a further edit", "after a concurrent reopen"]) test("hosted reopen recognizes the exact Keep patch " + scenario, async () => {
+  const { db, auth, project, projectId } = await testStore(first, source.repo);
+  const store = cloudStore(auth as never, project);
+  const saved = styleAll(fromCode(original), heading);
+  const { designId } = await store.create({ doc: saved, html: "<h1>Plan</h1>" }, await store.link());
+  let jsx = original;
+  const services: WorkshopServices = {
+    store, role: "owner", origin: "https://studio.invalid", head: async link => link.baseSha,
+    source: async () => ({ ...files, [file]: Buffer.from(jsx) }),
+    build: async ({ files, commit }) => ({ doc: fromCode(Buffer.from(files[file]).toString(), commit), html: "<h1>Plan</h1>" }),
+  };
+  const request = (args: object) => hostedSession(services, hostedRequest.parse({ projectId, designId, ...args }));
+  const earlier = await store.read(designId);
+  const { kept } = await request({ action: "keep", revision: 1, lost: [] }) as { kept: Change };
+  assert(kept.ok);
+  if (scenario === "after a concurrent reopen") {
+    assert(await store.reopen(earlier!, { doc: saved, html: "<h1>Plan</h1>" }, await store.link()));
+  }
+  if (scenario === "after a further edit") {
+    await request({ action: "sync", revision: 1, steps: [{ path: ["captures", "c", "edits", heading, "style", "fontSize"], value: 25 }] });
+    saved.captures[0].edits[heading].style.fontSize = 25;
+    assert.equal(await store.draft(designId), undefined, "A stale draft never becomes current again");
+  }
+  const exact = changedFiles({ [file]: original }, kept, "").get(file)!;
+  assert.match(exact, /fontSize: 45/);
+  await db.run(async ctx => {
+    const { linkedRepo } = (await ctx.db.get(projectId))!;
+    await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: second } });
+  });
+  const reopen = async () => {
+    const ask = (shared?: string) => request({ action: "page", again: true, shared }) as
+      Promise<{ consent?: { confirmation: string }; conflict?: Conflict; doc?: EditorDoc }>;
+    return ask((await ask()).consent!.confirmation);
+  };
+  jsx = exact.replace("Plan", "Another heading");
+  assert.match((await reopen()).conflict!.values, /45px/);
+  assert.deepEqual((await store.read(designId))!.doc, saved);
+  jsx = exact;
+  const result = await reopen();
+  assert.equal(result.conflict, undefined, "The kept change itself is safe");
+  assert.deepEqual(result.doc!.variants[1], saved.variants[1]);
+  assert.deepEqual(result.doc!.captures, saved.captures);
+  assert.equal(result.doc!.source.commit, second);
+});
+
+test("a standalone editor restart recognizes a kept patch without a Write receipt", async () => {
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const fetch = globalThis.fetch;
+  try {
+    const values = new Map<string, string>();
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+      getItem: (key: string) => values.get(key), setItem: (key: string, value: string) => values.set(key, value),
+    } });
+    const saved = styleAll(fromCode(original), heading);
+    const change = changeFor(saved, { [file]: original });
+    assert(change.ok);
+    let doc = fromCode(original);
+    globalThis.fetch = async path => Response.json(path === "/keep" ? change : { doc, html: "<h1>Plan</h1>" });
+    const host = serverHost("local");
+    await host.load();
+    host.commit(saved);
+    assert((await host.keep(saved)).ok);
+    const exact = changedFiles({ [file]: original }, change, "").get(file)!;
+    doc = fromCode(exact.replace("Plan", "Delete"));
+    await assert.rejects(serverHost("other").load(), /45px/);
+    doc = fromCode(exact);
+    const restarted = (await serverHost("next").load()).doc;
+    assert.deepEqual(restarted.variants[1], saved.variants[1]);
+    assert.deepEqual(restarted.captures, saved.captures);
+    doc = fromCode("// unrelated change after reopen\n" + exact);
+    assert.deepEqual((await serverHost("again").load()).doc.captures, saved.captures);
+  } finally {
+    globalThis.fetch = fetch;
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
+
+test("an original box moved inside a new wrapper or between parents cannot lend its style to a replacement", () => {
+  const panel = (body: string) => fromCode(`export function Panel(){return <main>${body}</main>}`);
+  const a = "<div><p>A</p></div>", b = "<div><p>B</p></div>";
+  const nested = `<div><h1>B</h1>${a}</div>`;
+  const rows = (left: string, right: string) => `<section>${left}</section><aside>${right}</aside>`;
+  for (const [before, after] of [
+    [a, nested], [nested, a], [rows(a, b), rows(b, a)], [a, `<div>${a}${a}</div>`],
+    [rows(a, a), rows(nested, a)],
+  ]) {
+    const saved = styleAll(panel(before), partId("div"));
+    assert.match(carry(panel(after), saved).conflict ?? "", /45px/, after);
+  }
+});
+
+test("a box’s own editable words are distinct from its children", () => {
+  const panel = (words: string, label: string) => fromCode(`export function Panel(){return <div>${words}<small>${label}</small></div>}`);
+  const saved = panel("Plan", "Version");
+  saved.variants[0].edits = { [partId("div")]: { style: {}, text: "Subscribe" } };
+  assert.match(carry(panel("Cancel", "Version"), saved).conflict ?? "", /Subscribe/);
+  assert.equal(carry(panel("Plan", "Revision"), saved).conflict, undefined);
+});

@@ -1,0 +1,86 @@
+// What the editor and the running component say to each other, over one MessagePort. The component's page is on
+// an origin of its own, so neither side can reach into the other.
+import type { PartId } from "../document";
+import type { Declarations, Style } from "../style";
+import type { InteractionState } from "@/lib/canvas/interaction-states";
+
+export const PROTOCOL = 1;
+
+export type Box = { x: number; y: number; w: number; h: number };
+/** One copy of a part on screen, counted from the top of the page. */
+export type Spot = { part: PartId; copy: number };
+/** One copy of a part as the browser draws it: where it is, what it looks like and the words it holds itself. */
+export type Mark = Spot & { box: Box; css: Declarations; text: string };
+export type Shown = { part: PartId; css: Declarations; states: [InteractionState, Declarations][]; text?: string };
+
+export type ToPage =
+  /** Everything that differs from the code. `live` is true while a hand is moving, when the app's own easing would lag. */
+  | { type: "show"; seq: number; shown: Shown[]; live: boolean }
+  /** What is at a point. */
+  | { type: "at"; seq: number; x: number; y: number }
+  /** How the browser draws these properties on the first copy of each part. */
+  | { type: "read"; seq: number; ask: Record<PartId, string[]> }
+  | { type: "select"; spot: Spot | null; state: InteractionState | null }
+  /** Everything on the page as it would be with these edits. What is on screen stays as it is. */
+  | { type: "scan"; seq: number; shown: Shown[] }
+  /** Say where these parts are, now and whenever they move. Only for a page that said it can. */
+  | { type: "watch"; parts: PartId[] }
+  /** Light or dark, without starting the component again. */
+  | { type: "theme"; theme: "light" | "dark" };
+
+export type FromPage =
+  /** `watches` is missing on a page saved before it could. */
+  | { type: "ready"; protocol: number; watches?: true }
+  /** A frame with these edits has been drawn. */
+  | { type: "drawn"; seq: number }
+  | { type: "size"; width: number; height: number }
+  /** From the innermost part outwards. A component's use comes right after the element it draws. One is `lent` when the
+   *  component drops what it is given where it is used, so only Studio knows the two belong together. */
+  | { type: "at"; seq: number; path: (Spot & { box: Box; lent?: true })[] }
+  /** A part that isn't on screen is left out. */
+  | { type: "read"; seq: number; values: Record<PartId, Record<string, string>> }
+  /** Where the selected part's copies are, and how the browser draws the selected one. Comes again whenever
+   *  it changes. `drives` is whether any words inside take their size and color from it. `reads` is the
+   *  color of its words and the one behind them, when that is one color. */
+  | { type: "selected"; part: PartId; copy: number; boxes: Box[]; look: Style; text: string; drives: { size: boolean; ink: boolean }; reads?: { ink: string; on: string } }
+  | { type: "gone"; part: PartId }
+  /** `more` when the page holds more than Studio looks at. */
+  | { type: "scan"; seq: number; marks: Mark[]; more: boolean }
+  /** Every copy of each watched part. One that isn't on screen is left out. */
+  | { type: "watched"; boxes: Record<PartId, Box[]> }
+  | { type: "problem"; message: string };
+
+/* The component is someone's running code, and everything it loads runs with it. What comes back is read as strictly as
+   anything from outside: the shapes above, finite numbers, and no more than a real page would send. */
+const LONG = 2_000, MANY = 5_000, NEVER = new Set(["__proto__", "constructor", "prototype"]);
+type Plain = Record<string, unknown>;
+const plain = (it: unknown): it is Plain => typeof it === "object" && it !== null && !Array.isArray(it) && Object.keys(it).every((k) => !NEVER.has(k));
+const short = (it: unknown, most = LONG): it is string => typeof it === "string" && it.length <= most;
+const count = (it: unknown): it is number => Number.isInteger(it) && (it as number) >= 0;
+const list = <T>(it: unknown, is: (one: unknown) => one is T): it is T[] => Array.isArray(it) && it.length <= MANY && it.every(is);
+const table = (it: unknown, is: (one: unknown) => boolean): it is Plain => plain(it) && Object.keys(it).length <= MANY && Object.entries(it).every(([k, v]) => k.length <= LONG && is(v));
+const isHex = (it: unknown): it is string => typeof it === "string" && /^#[\dA-F]{6}$/.test(it);
+const isBox = (it: unknown): it is Box => plain(it) && [it.x, it.y, it.w, it.h].every(Number.isFinite);
+const isSpot = (it: unknown): it is Spot & { box: Box } => plain(it) && short(it.part) && Number.isInteger(it.copy) && isBox(it.box);
+const isMark = (it: unknown): it is Mark => isSpot(it) && short((it as Plain).text) && table((it as Plain).css, (v) => short(v));
+const isLook = (it: unknown): boolean => table(it, (v) => short(v) || Number.isFinite(v) || table(v, (inner) => Number.isFinite(inner)));
+
+export function fromPage(it: unknown): FromPage | undefined {
+  if (!plain(it)) return;
+  const fine = {
+    ready: () => count(it.protocol) && (it.watches === undefined || it.watches === true),
+    drawn: () => count(it.seq),
+    size: () => Number.isFinite(it.width) && Number.isFinite(it.height),
+    at: () => count(it.seq) && list(it.path, isSpot),
+    read: () => count(it.seq) && table(it.values, (v) => table(v, (value) => short(value))),
+    selected: () => short(it.part) && list(it.boxes, isBox) && count(it.copy) && it.copy < it.boxes.length && isLook(it.look) && plain((it.look as Plain).padding)
+      && short(it.text, 100_000) && plain(it.drives) && typeof it.drives.size === "boolean" && typeof it.drives.ink === "boolean"
+      && (it.reads === undefined || (plain(it.reads) && isHex(it.reads.ink) && isHex(it.reads.on))),
+    gone: () => short(it.part),
+    scan: () => count(it.seq) && list(it.marks, isMark) && typeof it.more === "boolean",
+    watched: () => table(it.boxes, (v) => list(v, isBox)),
+    problem: () => short(it.message, 10_000),
+  } satisfies Record<FromPage["type"], () => boolean>;
+  if (typeof it.type !== "string" || !Object.hasOwn(fine, it.type) || !fine[it.type as FromPage["type"]]()) return;
+  return it as FromPage;
+}

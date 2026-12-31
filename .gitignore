@@ -22,6 +22,8 @@
 /build
 /packages/*/dist/
 /public/helper/
+/proof-output/
+/public/share/editor-proof/
 
 # misc
 .DS_Store

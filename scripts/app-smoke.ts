@@ -1,6 +1,6 @@
 /**
  * Opens the built app in a real browser, backed by a throwaway Convex deployment on this machine:
- * sign up, create a project, draw on the canvas, find the work again from a second browser.
+ * sign up, save a canvas, then edit and reopen a component from a connected project.
  * It catches a page that builds and typechecks but does not start.
  *
  * Run both, in two terminals:
@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -20,6 +21,7 @@ import { chromium, type Page } from "playwright";
 import sharp from "sharp";
 import { api } from "../convex/_generated/api";
 import { withDecodedCanvasState } from "../lib/canvas/canvas-state-codec";
+import { connectProject, projectJourney } from "./editor/project-journey";
 
 const FAILURE_SCREENSHOT = ".next/app-smoke-failure.png";
 const NOTE = "Saved by the app smoke test";
@@ -57,14 +59,16 @@ async function localConvexUrl(): Promise<string> {
 function configureDeployment(): void {
   const convexEnv = (args: string[], input?: string) =>
     execFileSync("npx", ["convex", "env", ...args], { encoding: "utf8", input });
-  const present = convexEnv(["list"]);
-  const setMissing = (name: string, dotenv: string) => {
-    if (!new RegExp(`^${name}=`, "m").test(present)) convexEnv(["set"], dotenv);
-  };
-  setMissing("JWKS", execFileSync("node", ["scripts/generate-convex-auth-keys.mjs"], { encoding: "utf8" }));
-  process.env.CONVEX_INTERNAL_API_SECRET =
-    /^CONVEX_INTERNAL_API_SECRET=(.+)$/m.exec(present)?.[1] ?? randomBytes(24).toString("hex");
-  setMissing("CONVEX_INTERNAL_API_SECRET", `CONVEX_INTERNAL_API_SECRET=${process.env.CONVEX_INTERNAL_API_SECRET}\n`);
+  // The CLI can default to either names or dotenv lines. Reuse this local
+  // deployment on repeat runs without reading its signing keys.
+  const present = new Set(convexEnv(["list", "--names-only"]).trim().split(/\r?\n/));
+  if (!present.has("JWKS")) convexEnv(["set"], execFileSync("node", ["scripts/generate-convex-auth-keys.mjs"], { encoding: "utf8" }));
+  const secret = "CONVEX_INTERNAL_API_SECRET";
+  if (present.has(secret)) process.env[secret] = convexEnv(["get", secret]).trim();
+  else {
+    process.env[secret] = randomBytes(24).toString("hex");
+    convexEnv(["set"], `${secret}=${process.env[secret]}\n`);
+  }
 }
 
 async function freePort(): Promise<number> {
@@ -75,7 +79,25 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-async function walkThrough(page: Page, base: string, convexUrl: string): Promise<void> {
+const account = () => ({ email: `smoke-${Date.now()}@example.test`, password: randomBytes(12).toString("hex") });
+
+async function signUp(page: Page, base: string, next = "/home", who = account()) {
+  await page.goto(`${base}/auth/login?next=${encodeURIComponent(next)}`);
+  const password = page.getByPlaceholder("Password (8+ characters)");
+  const create = page.getByRole("button", { name: "Create account" });
+  // The password form replaces the magic-link form once the page learns that email is not set up,
+  // and hydration clears text typed before it.
+  await password.waitFor();
+  await until("An enabled Create account button", 15, async () => {
+    await page.getByPlaceholder("you@example.com").fill(who.email);
+    await password.fill(who.password);
+    return create.isEnabled();
+  });
+  await create.click();
+  await page.waitForURL(base + next);
+}
+
+async function walkThrough(page: Page, base: string, convexUrl: string) {
   const step = async (name: string, action: () => Promise<unknown>) => {
     const started = Date.now();
     try {
@@ -87,21 +109,8 @@ async function walkThrough(page: Page, base: string, convexUrl: string): Promise
     console.log(`ok  ${name} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
   };
 
-  await step("sign up", async () => {
-    await page.goto(`${base}/auth/login?next=/home`);
-    const password = page.getByPlaceholder("Password (8+ characters)");
-    const create = page.getByRole("button", { name: "Create account" });
-    // The password form replaces the magic-link form once the page learns that email is not set up,
-    // and hydration clears text typed before it.
-    await password.waitFor();
-    await until("An enabled Create account button", 15, async () => {
-      await page.getByPlaceholder("you@example.com").fill(`smoke-${Date.now()}@example.test`);
-      await password.fill(randomBytes(12).toString("hex"));
-      return create.isEnabled();
-    });
-    await create.click();
-    await page.waitForURL(`${base}/home`);
-  });
+  const owner = account();
+  await step("sign up", () => signUp(page, base, "/home", owner));
 
   await step("create a blank project", async () => {
     await page.getByRole("button", { name: /^Start from a repo/ }).click();
@@ -178,6 +187,7 @@ async function walkThrough(page: Page, base: string, convexUrl: string): Promise
     await assert.rejects(visitorPage.getByText(NOTE).first().waitFor({ timeout: 5_000 }), /Timeout/, "the note leaked");
     await visitor.close();
   });
+  return owner;
 }
 
 async function main() {
@@ -186,13 +196,14 @@ async function main() {
   execFileSync("npm", ["run", "build"], { stdio: "inherit" });
 
   const base = `http://localhost:${await freePort()}`;
-  const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", new URL(base).port], { stdio: "inherit" });
+  const start = () => spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", new URL(base).port], { stdio: "inherit" });
+  let server = start();
   const browser = await chromium.launch({ executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined });
   try {
     await until("An answer from the app", 30, async () => (await fetch(base)).ok);
     if (process.env.STUDIO_CLOUD_ENABLED !== "1") {
       for (const path of ["/cloud?project=app-smoke", "/oauth/pair?request=0123456789abcdef",
-        "/api/cloud", "/api/agent/cloud", "/api/oauth/pair"]) {
+        "/cloud/editor?projectId=app-smoke", "/api/cloud/editor", "/api/cloud", "/api/agent/cloud", "/api/oauth/pair"]) {
         const method = path.startsWith("/api/") ? "POST" : "GET";
         const response = await fetch(base + path, { method, redirect: "manual" });
         assert.equal(response.status, 404, `${method} ${path} should be unavailable with cloud off`);
@@ -200,7 +211,30 @@ async function main() {
     }
     const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
     page.setDefaultTimeout(20_000);
-    await walkThrough(page, base, convexUrl);
+    const owner = await walkThrough(page, base, convexUrl);
+    const projectId = await connectProject(page, base, convexUrl);
+    // Keep the same origin and sign-in while turning on the editor for this local process.
+    const stopped = once(server, "exit");
+    server.kill();
+    await stopped;
+    process.env.STUDIO_EDITOR_ENABLED = process.env.STUDIO_CLOUD_ENABLED = "1";
+    process.env.STUDIO_CLOUD_RUNNER = "vercel";
+    server = start();
+    await until("The editor-enabled app", 30, async () => (await fetch(base)).ok);
+    const visitor = account();
+    const createVisitor = (tab: Page, origin: string, next: string) => signUp(tab, origin, next, visitor);
+    const signBackIn = async (tab: Page, as: "owner" | "visitor") => {
+      const { email, password } = as === "owner" ? owner : visitor;
+      await tab.getByPlaceholder("Password (8+ characters)").waitFor();
+      await tab.getByPlaceholder("you@example.com").fill(email);
+      await tab.getByPlaceholder("Password (8+ characters)").fill(password);
+      await tab.getByRole("button", { name: "Sign in", exact: true }).click();
+      await tab.waitForURL(base + "/home");
+    };
+    await projectJourney(page, base, projectId, createVisitor, signBackIn).catch(async error => {
+      await page.screenshot({ path: FAILURE_SCREENSHOT }).catch(() => {});
+      throw error;
+    });
     console.log("app smoke passed");
   } finally {
     await browser.close();

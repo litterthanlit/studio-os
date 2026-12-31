@@ -394,7 +394,9 @@ async function living(browser: Browser) {
   try {
     // The builder changes a number in their editor.
     await drag(page, "Top", 100);
-    const top = (await out())[1];
+    // The app draws the last step of the drag in a later frame, and later still on a busy computer.
+    let top = NaN;
+    await shows(([, at]) => at === top || ((top = at), false), "The dragged word has to come to rest");
     writeFileSync(file, readFileSync(file, "utf8").replace("40.5", "60.5"));
     await shows(([size, at]) => size === 60.5 && at === top, "An edit in the editor has to show, and the other word has to stay");
     await keepIt();

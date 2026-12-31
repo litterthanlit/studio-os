@@ -5,7 +5,7 @@ import { applyEdits } from "../../lib/cloud/edits";
 import { takesLook } from "../../lib/editor/source/accept";
 import { placesIn, readable, type Sources } from "../../lib/editor/source/places";
 import { readFile } from "../../lib/editor/source/read";
-import { pageFor, pageRoute } from "../../lib/editor/cloud/pages";
+import { pageFor, pageRoute, savedRoute } from "../../lib/editor/cloud/pages";
 import { rootOf } from "../../lib/editor/source/root";
 import { changeFor, hashOf } from "../../lib/editor/source/write";
 
@@ -355,4 +355,6 @@ for (const mount of ["createRoot(el).render(<App />)", "const app = <App />;\nRe
 }
 assert.deepEqual(["pages/index.tsx", "pages/docs/page.tsx", "src/pages/docs/index.js", "app/page.tsx", "src/app/(shop)/docs/page.tsx", "app/docs/layout.tsx"].map(pageRoute),
   ["/", "/docs/page", "/docs", "/", "/docs", undefined], "Only the App Router calls a file page");
+assert.deepEqual([{ file: "app/docs/page.tsx", name: "default" }, { file: "app/docs/page.tsx", name: "Contents" }, { file: "src/App.jsx", name: "App", route: "/" }].map(savedRoute),
+  ["/docs", undefined, "/"], "Work on a part of a page isn't the page");
 console.log("Places, only here and shared rules passed");

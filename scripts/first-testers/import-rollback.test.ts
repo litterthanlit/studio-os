@@ -4,6 +4,7 @@ import { test, type TestContext } from "node:test";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import { convexTest } from "convex-test";
+import { createBlankProjectWithUniqueSlug } from "../../components/new-project/ExistingRepoView";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import schema from "../../convex/schema";
@@ -53,7 +54,7 @@ async function setup(t: TestContext) {
   });
   const expire = () => db.finishAllScheduledFunctions(() => t.mock.timers.tick(30 * 60 * 1000));
   const run = (after: (name: string, id: Id<"projects">) => Promise<void>, signal?: AbortSignal, beforeSave?: () => void,
-    options: { failIfRepoExists?: boolean; onPublished?: (id: Id<"projects">) => void; onRecovered?: () => void;
+    options: { name?: string; failIfRepoExists?: boolean; onPublished?: (id: Id<"projects">) => void; onRecovered?: () => void;
       onConfirm?: () => void } = {}) => {
     const client = {
       async query(fn: FunctionReference<"query">, args: Record<string, unknown>) {
@@ -78,6 +79,62 @@ async function setup(t: TestContext) {
   };
   return { db, owner, run, expire };
 }
+
+for (const length of [79, 80]) {
+  test(`Start blank in a fresh browser keeps the suffix for names with ${length} letters`, async t => {
+    const { owner } = await setup(t);
+    const name = "a".repeat(length);
+    const first = await owner.mutation(api.projects.upsertBySlug, { slug: name, name, brief: "Original" });
+    const attempts: string[] = [];
+    const second = await createBlankProjectWithUniqueSlug({
+      name, baseSlug: name, takenSlugs: new Set(), color: "#222222",
+      upsert(args) {
+        attempts.push(args.slug);
+        return owner.mutation(api.projects.upsertBySlug, args);
+      },
+    });
+    const expected = "a".repeat(78) + "-2";
+    assert.deepEqual(attempts, [name, expected]);
+    assert.equal(second.slug, expected);
+    assert.notEqual(second.convexProjectId, first);
+    const saved = await owner.query(api.projects.getBySlug, { slug: second.slug });
+    assert.equal(saved?.slug, second.slug);
+    assert.equal(saved?._id, second.convexProjectId);
+    assert.equal((await owner.query(api.projects.getBySlug, { slug: name }))?.brief, "Original");
+  });
+}
+
+test("Start blank skips known names and offline drafts when a long suffix reaches two digits", async t => {
+  const { owner } = await setup(t);
+  const prefix = "b".repeat(77);
+  const name = prefix + "-ab";
+  const takenSlugs = new Set([name, ...Array.from({ length: 8 }, (_, i) => prefix + "-" + (i + 2))]);
+  saveUnifiedCanvas(prefix + "-10", createEmptyCanvas());
+  const attempts: string[] = [];
+  const created = await createBlankProjectWithUniqueSlug({
+    name, baseSlug: name, takenSlugs, color: "#222222",
+    upsert(args) {
+      attempts.push(args.slug);
+      return owner.mutation(api.projects.upsertBySlug, args);
+    },
+  });
+  assert.deepEqual(attempts, [prefix + "-11"]);
+  assert.equal(created.slug, prefix + "-11");
+  assert.equal((await owner.query(api.projects.getBySlug, { slug: created.slug }))?.slug, created.slug);
+});
+
+test("Repo import keeps the same suffix on a colliding 80-letter name across browser and cloud", async t => {
+  const { owner, run, expire } = await setup(t);
+  const name = "c".repeat(80);
+  const first = await owner.mutation(api.projects.upsertBySlug, { slug: name, name });
+  const { projectId } = await run(async () => {}, undefined, undefined, { name });
+  await expire();
+  assert.equal(projectId, "c".repeat(78) + "-2");
+  const saved = await owner.query(api.projects.getBySlug, { slug: projectId });
+  assert.equal(saved?.slug, projectId);
+  assert.notEqual(saved?._id, first);
+  assert.equal(getProjectById(projectId)?.convexProjectId, saved?._id);
+});
 
 for (const failure of ["Cancel", "dropped reply", "normal reply"]) {
   test("a second tab keeps its changes after the import commits · " + failure, async t => {

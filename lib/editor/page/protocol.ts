@@ -51,7 +51,8 @@ export type FromPage =
   | { type: "scan"; seq: number; marks: Mark[]; more: boolean }
   /** Every copy of each watched part. One that isn't on screen is left out. */
   | { type: "watched"; boxes: Record<PartId, Box[]> }
-  | { type: "problem"; message: string };
+  /** `blank` says whether nothing but the reason is on the page. Pages built before it was sent leave it out. */
+  | { type: "problem"; message: string; blank?: boolean };
 
 /* The component is someone's running code, and everything it loads runs with it. What comes back is read as strictly as
    anything from outside: the shapes above, finite numbers, and no more than a real page would send. */

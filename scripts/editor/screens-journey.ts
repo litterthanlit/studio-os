@@ -388,6 +388,17 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await shot("page-stopped");
     await page.getByRole("link", { name: "Components", exact: true }).click();
     await pages.getByRole("button", { name: /Home/ }).getByText("Didn’t open last time").waitFor();
+
+    // While the code stays the same, one new build is all it gets, however often it is opened.
+    await page.evaluate(() => localStorage.removeItem("studio:stopped"));
+    const tried = built.length;
+    for (const _ of [1, 2, 3]) {
+      await pages.getByRole("button", { name: /Home/ }).click();
+      await page.getByRole("button", { name: "Build it again" }).waitFor();
+      await page.getByRole("link", { name: "Components", exact: true }).click();
+      await pages.getByRole("button", { name: /Home/ }).getByText("Didn’t open last time").waitFor();
+    }
+    assert.equal(built.length, tried + 1, "A page that stopped is rebuilt once, not on every opening");
     writeFileSync(home, good);
     await page.evaluate(() => localStorage.removeItem("studio:stopped"));
     const before = built.length;
@@ -426,5 +437,22 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await heading.waitFor();
     assert.equal(built.length, ran + 1);
     console.log("ok  repairing a stopped page on newer code asks first");
+
+    // Something small that is there isn't a stopped page, even when a request of its own fails.
+    writeFileSync(home, `"use client";
+import { useEffect } from "react";
+export default function Home() { useEffect(() => { setTimeout(() => Promise.reject(Error("No price")), 700); }, []); return <button>Buy tea</button>; }`);
+    await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/", fresh: "1" }));
+    await consent.click();
+    const buy = page.frameLocator(".object iframe").getByRole("button", { name: "Buy tea" });
+    await buy.waitFor();
+    const small = page.url(), once = built.length;
+    await page.goto(small);
+    await buy.waitFor();
+    await page.getByRole("button", { name: "Retry preview" }).waitFor();
+    await page.waitForTimeout(1500);
+    assert.equal(built.length, once, "A small page that works is never rebuilt by itself");
+    assert.equal(await page.getByRole("button", { name: "Build it again" }).count(), 0);
+    console.log("ok  a small page that works isn't taken for a stopped one");
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }

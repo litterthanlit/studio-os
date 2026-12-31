@@ -86,6 +86,9 @@ const everyPage = placesIn(shell, true).reachOf(["src/ui/Hero.tsx#Hero.h1.1", "s
 assert.deepEqual(everyPage.clear, [], "Every page has the header");
 assert.deepEqual(everyPage.places.map((p) => [p.title, p.draw?.file]), [["Menu", "src/app/menu/page.tsx"], ["Orders", undefined]]);
 assert.deepEqual(everyPage.of, ["Header"], "The hero stays on Home");
+const twice = placesIn({ ...shell, "src/app/menu/page.tsx": `import Header from "../../ui/Header";\nexport default function Menu() { return <main><Header /></main>; }` }, true)
+  .reachOf(["src/ui/Header.tsx#Header.header.1"], homePage);
+assert.deepEqual(twice.places.find((p) => p.title === "Menu")!.uses.map((use) => use.file), ["src/app/menu/page.tsx", "src/app/layout.tsx"], "Its own use and the one its layout brings");
 const waiting = placesIn({ ...shell, "src/app/layout.tsx": shell["src/app/layout.tsx"].replace("default function", "default async function") }, true)
   .reachOf(["src/ui/Header.tsx#Header.header.1"], homePage);
 assert(waiting.places.every((p) => !p.draw), "A layout that isn't drawn can't be compared");

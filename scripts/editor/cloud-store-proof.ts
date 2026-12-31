@@ -129,6 +129,11 @@ async function proof() {
   assert.equal(await about(another.designId), true);
   await designSession(owner(), { projectId, action: "sync", designId: another.designId, revision: revision + 1, steps: diff(more, edited) });
   assert.equal(await about(another.designId), false, "Undoing everything leaves nothing to continue");
+  const moment = structuredClone(edited);
+  (moment as unknown as EditorDoc).captures = [{ id: "c1", name: "Calm", at: 1, edits: {} }];
+  await designSession(owner(), { projectId, action: "sync", designId: another.designId, revision: revision + 2, steps: diff(edited, moment) });
+  assert.equal(await about(another.designId), true, "A saved moment is worth going back to");
+  await designSession(owner(), { projectId, action: "sync", designId: another.designId, revision: revision + 3, steps: diff(moment, edited) });
   assert.equal(previous.designId, filled, "The same export with other values still has its own link");
   console.log("PASS recent exports follow edits, exclude samples, and require the signed-in owner even on a shared project");
   await assert.rejects(owner().keep(designId, 1, changed), /REVISION_CONFLICT/);
@@ -264,6 +269,7 @@ async function groupRecovery() {
     online = true;
     await host.retry();
     assert.deepEqual((await store.read(designId))!.doc, grouped);
+    assert.equal((await store.recent()).find(it => it.designId === designId)!.edited, true, "So is a group someone made");
     assert.equal(storage.size, 0, "Only acknowledgement clears the pending group");
     host.close();
     for (const edited of [rename(grouped, "sum", "Totals"), accept(grouped, ["sum"]), ungroup(grouped, ["sum"])]) {

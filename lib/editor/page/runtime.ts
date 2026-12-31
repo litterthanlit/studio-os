@@ -93,7 +93,7 @@ export function start(hosted = false, fontFallback = false) {
     }
     if (notice.textContent !== (stopped ? failed : empty)) {
       notice.textContent = stopped ? failed : empty;
-      say({ type: "problem", message: notice.textContent });
+      say({ type: "problem", message: notice.textContent, blank: true });
     }
     return Math.ceil(notice.getBoundingClientRect().height);
   }
@@ -569,7 +569,7 @@ export function start(hosted = false, fontFallback = false) {
   document.head.append(sheet, forced);
   const problem = (message: string) => {
     stopped = true;
-    say({ type: "problem", message: hosted ? failed : message });
+    say({ type: "problem", message: hosted ? failed : message, blank: !!notice });
   };
   addEventListener("error", (e) => problem(String(e.message || "The component stopped.")));
   addEventListener("unhandledrejection", (e) => problem(String((e.reason as Error)?.message ?? e.reason)));

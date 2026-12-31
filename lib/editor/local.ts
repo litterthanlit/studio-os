@@ -19,14 +19,18 @@ export type CodeHost = EditorHost<EditorDoc, Kept> & {
 
 export function serverHost(key: string): CodeHost {
   const ask = async (name: string, body: object = {}) => {
-    let response: Response;
+    const signal = AbortSignal.timeout(["open", "keep", "draw"].includes(name) ? 240_000 : 20_000);
+    let response: Response, it;
     try {
-      response = await fetch(`/${name}`, { method: "POST", headers: { "content-type": "application/json", "x-studio-key": key }, body: JSON.stringify(body) });
+      response = await fetch(`/${name}`, { method: "POST", signal, headers: { "content-type": "application/json", "x-studio-key": key }, body: JSON.stringify(body) });
+      it = await response.json();
     } catch {
-      throw new Error("Studio stopped running on this computer. Start it again. Your edits are saved in this browser.");
+      const problem = signal.aborted ? "Studio took too long to respond." : "Lost the connection to Studio on this computer.";
+      const next = name === "write" || name === "undo" ? "Check your files and reopen the code before trying again."
+        : "Check that Studio is running and try again.";
+      throw new Error(problem + " " + next);
     }
-    const it = await response.json();
-    if (!response.ok) throw new Error(it.why ?? "Studio couldn't do that.");
+    if (!response.ok) throw new Error(it?.why ?? "Studio couldn't do that. Try again.");
     return it;
   };
   let drafts: EditorHost<EditorDoc | undefined>;

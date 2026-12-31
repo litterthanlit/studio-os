@@ -126,19 +126,22 @@ async function bundle() {
     "next/navigation": "export const useRouter = () => ({}), useSearchParams = () => new URLSearchParams(location.search)",
     "@/components/new-project-modal": "export const useNewProjectModal = () => ({})",
     "./ProjectPlay": "export const ProjectPlay = () => null",
-    "@/convex/_generated/api": "export const api = { users: { current: 'user' }, projects: { listMine: 'list', deleteProject: 'delete' } }",
+    "@/convex/_generated/api": `export const api = { users: { current: 'user' }, canvasPresence: {},
+      projects: { getBySlug: 'get', listMine: 'list', deleteProject: 'delete' } }`,
     "@/lib/convex/is-configured": "export const isConvexConfigured = () => true",
     "convex/react": `
       export const useConvex = () => ({ url: location.origin });
       export const useConvexAuth = () => ({ isAuthenticated: true, isLoading: false });
-      export const useQueries = () => ({user: {_id: window.account}});
-      export const useQuery = key => key === "user" ? window.account && {_id: window.account} : window.projects;
-      export const useMutation = name => async ({projectId}) => {
-        if (name !== "delete") return;
+      export const useQueries = args => ({user: {_id: window.account}, canvas: args.canvas && window.canvasDoc});
+      export const useQuery = (key, args) => args === "skip" ? undefined : key === "user" ? window.account && {_id: window.account}
+        : key === "get" ? window.projects[0] ?? null : key === "list" ? window.projects : null;
+      const noop = async () => {};
+      const remove = async ({projectId}) => {
         if (window.fail) throw new Error("CONVEX private diagnostic");
         window.removed.push(projectId);
         return { deleted: true };
-      };`,
+      };
+      export const useMutation = name => name === "delete" ? remove : noop;`,
     "@convex-dev/auth/react": "export const useAuthToken = () => 'fixture', useConvexAuth = () => ({})",
     "convex/browser": "export class ConvexHttpClient {}",
     "./Workshop": `
@@ -171,13 +174,22 @@ async function bundle() {
       import {createRoot} from "react-dom/client";
       import {HomeClient} from "./app/(dashboard)/home/home-client";
       import {Owner} from "./app/cloud/editor/Owner";
+      import {CanvasProvider, useCanvas} from "./lib/canvas/canvas-context";
+      import {createEmptyCanvas, createCodeItem} from "./lib/canvas/unified-canvas-state";
+      window.canvasDoc = {state: {...createEmptyCanvas(), items: [createCodeItem({id:"item", x:0, y:0})]},
+        revision: 1, updatedAt: 1, lastSavedAt: 1};
+      function Canvas() {
+        return useCanvas().initialReconcileDone ? <p>{window.projects.length ? "Canvas loaded" : "Lookup empty"}</p> : null;
+      }
       window.account = "owner";
       window.removed = [];
       window.projects = [{_id:"cloud", slug:"studio", ownerId:"owner", name:"Tea", preview:{rects:[]}}];
       const root = createRoot(document.querySelector("#app"));
+      window.unmount = () => root.unmount();
       window.show = patch => {
         Object.assign(window, patch);
-        root.render(location.pathname === "/home" ? <HomeClient /> : <Owner query={location.search.slice(1)} />);
+        root.render(location.pathname === "/home" ? <HomeClient /> : location.pathname === "/canvas"
+          ? <CanvasProvider projectId="studio"><Canvas /></CanvasProvider> : <Owner query={location.search.slice(1)} />);
       };
       window.show({});
     `, resolveDir: process.cwd(), loader: "tsx" },
@@ -256,6 +268,36 @@ test("Home deletes the confirmed project and only that project", async suite => 
       assert.equal(await home.evaluate(id => localStorage.getItem("studio-os:canvas-v3:" + id), id), "mine");
     }
   });
+  for (const first of ["storage", "subscription"]) {
+    await suite.test(`closing an old canvas cannot put deleted work back (${first} first)`, async t => {
+      const { home, ask, confirm, dialog } = await open();
+      t.after(() => home.context().close());
+      const canvas = await home.context().newPage();
+      await canvas.goto(origin + "/canvas");
+      await canvas.getByText("Canvas loaded").waitFor();
+      const cached = () => home.evaluate(() => localStorage.getItem("studio-os:canvas-v3:studio"));
+      assert(await cached(), "The signed-in canvas starts with a browser cache");
+      await home.evaluate(() => {
+        localStorage.setItem('studio:removed:["another","cloud"]', "1");
+        localStorage.setItem('studio:removed:["owner","sibling"]', "1");
+      });
+      if (first === "subscription") {
+        // The signed-in lookup can disappear before Home receives its reply.
+        await canvas.evaluate("window.show({projects: []})");
+      }
+      await canvas.getByText(first === "subscription" ? "Lookup empty" : "Canvas loaded").waitFor();
+      await home.bringToFront();
+      await ask();
+      await confirm();
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(await cached(), null, "A remotely opened canvas has no local project card");
+      await canvas.bringToFront();
+      await canvas.getByRole("heading", { name: "This project was deleted" }).waitFor();
+      await canvas.getByRole("link", { name: "View my projects" }).waitFor();
+      await canvas.evaluate("window.unmount()");
+      assert.equal(await cached(), null, "Unmount must not write a deleted canvas again");
+    });
+  }
   await suite.test("deleting also clears the signed-in owner's open and closed editor backups", async t => {
     const { home, ask, confirm, dialog } = await open();
     t.after(() => home.context().close());

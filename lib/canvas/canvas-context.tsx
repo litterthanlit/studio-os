@@ -28,6 +28,7 @@ import { useAuthToken } from "@convex-dev/auth/react";
 import { useMutation, useQueries, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
+import { projectRemoved, watchProjectRemoval } from "@/lib/project-deletion";
 import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
 import {
   canvasReducer,
@@ -625,6 +626,28 @@ export function CanvasProvider({
   const convexSyncEnabled = isConvexCanvasSyncConfigured() && Boolean(currentUser);
   const { projectId: convexProjectId, isResolved: projectLookedUp } =
     useConvexProjectIdStatus(projectId, convexSyncEnabled);
+  // The subscription can lose its result before the other tab's deletion
+  // event arrives. Remember the signed-in lookup, never infer it from a slug.
+  const ownerId = currentUser?._id;
+  type Binding = { slug: string; ownerId: string; projectId: string };
+  const opened = useRef<Binding | null>(null);
+  const [removed, setRemoved] = useState<Binding>();
+  useEffect(() => {
+    if (ownerId && convexProjectId) {
+      opened.current = { slug: projectId, ownerId, projectId: convexProjectId };
+    }
+    const binding = opened.current;
+    if (!binding || binding.slug !== projectId || (ownerId && binding.ownerId !== ownerId)) {
+      opened.current = null;
+      return;
+    }
+    return watchProjectRemoval(binding.ownerId, binding.projectId, () => setRemoved(binding));
+  }, [convexProjectId, ownerId, projectId]);
+  // pagehide and unmount can run before the storage event is delivered.
+  const wasDeleted = useCallback(() => {
+    const binding = opened.current;
+    return binding?.slug === projectId && projectRemoved(binding.ownerId, binding.projectId);
+  }, [projectId]);
   const localOnly = !convexSyncEnabled || !convexProjectId;
   const [askingAgain, setAskingAgain] = useState(false);
   const [askedAgainFor, setAskedAgainFor] = useState<string | null>(null);
@@ -834,11 +857,12 @@ export function CanvasProvider({
   // stale revision found at hydration to be corrected (e.g. recreated cloud
   // document), but never roll back a newer revision written by another tab.
   const canUpdateCache = useCallback((revision: number, stored = loadCanvasSyncMetadata(projectId)) => {
+    if (wasDeleted()) return false;
     if (!stored || stored.revision <= revision) return true;
     const initial = initialLocalMetaRef.current;
     return stored.revision === initial?.revision &&
       (stored.savedAt === initial.savedAt || hasPreReconcileUserEditRef.current);
-  }, [projectId]);
+  }, [projectId, wasDeleted]);
 
   // Edits made before the cloud answers must upload on a later visit if this one never connects.
   // Only a cache the cloud confirmed can be marked for upload: a drifted one would replace
@@ -853,6 +877,7 @@ export function CanvasProvider({
 
   const flushConvexSave = useCallback(async () => {
     if (!convexSyncEnabled || !convexProjectId) return;
+    if (wasDeleted()) return;
     if (!hasInitialReconciledRef.current) return;
     if (convexWriteBlockedRef.current || convexPermanentErrorRef.current) return;
     if (pendingAdoptedHashRef.current !== null) return;
@@ -1211,7 +1236,7 @@ export function CanvasProvider({
         }
       }
     }
-  }, [canUpdateCache, clearConvexRetryTimer, convexProjectId, convexSyncEnabled, getCurrentPersistHash, projectId, resetConvexRetryState, saveCanvasMutation]);
+  }, [canUpdateCache, clearConvexRetryTimer, convexProjectId, convexSyncEnabled, getCurrentPersistHash, projectId, resetConvexRetryState, saveCanvasMutation, wasDeleted]);
 
   // Initial reconciliation once local hydration is committed and remote canvas is available.
   useEffect(() => {
@@ -1712,10 +1737,10 @@ export function CanvasProvider({
   }, [flushLocalAndConvexNow]);
 
   const flushLocalDraft = useCallback(() => {
-    if (!localOnly || !hasUnstoredEdit()) return true;
+    if (!localOnly || !hasUnstoredEdit() || wasDeleted()) return true;
     flushLocalAndConvexNow(true);
     return !hasUnstoredEdit();
-  }, [flushLocalAndConvexNow, hasUnstoredEdit, localOnly]);
+  }, [flushLocalAndConvexNow, hasUnstoredEdit, localOnly, wasDeleted]);
 
   // Nothing else holds a browser-only edit, so ask before closing the tab when it can't be stored.
   useEffect(() => {
@@ -2089,8 +2114,6 @@ export function CanvasProvider({
   const noCloudCopy =
     !isConvexCanvasSyncConfigured() || signedOut || (projectLookedUp && !convexProjectId);
   const savedCanvasLoaded = isHydrated && (initialReconcileDone || noCloudCopy);
-  // Losing access to a canvas that is already open belongs to the page's error screen.
-  if (remoteError && initialReconcileDone) throw remoteError;
   const savedCanvasFailed = remoteError !== null;
   // Someone who asked again hears how it goes, even with this browser's copy on the canvas.
   const waitsForSavedCanvas =
@@ -2117,6 +2140,15 @@ export function CanvasProvider({
     [agentPresence, canvasState, dispatchGuarded, flushLocalDraft, initialReconcileDone, isHydrated, queueEmbedPick, reducerState, savedCanvasLoaded, savedCanvasWait],
   );
 
+  if (removed?.slug === projectId && (!ownerId || ownerId === removed.ownerId) &&
+      (!convexProjectId || convexProjectId === removed.projectId)) {
+    return <main role="alert">
+      <h1>This project was deleted</h1>
+      <a href="/home">View my projects</a>
+    </main>;
+  }
+  // Other failures on an already open canvas belong to the page's error screen.
+  if (remoteError && initialReconcileDone) throw remoteError;
   return (
     <CanvasStoreProvider state={canvasState} dispatch={dispatchGuarded}>
       <CanvasContext.Provider value={contextValue}>

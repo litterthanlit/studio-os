@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { convexTest } from "convex-test";
+import { api } from "../../convex/_generated/api";
+import schema from "../../convex/schema";
+import type { ReferenceItem } from "../../lib/canvas/unified-canvas-state";
+import type { RenderInput } from "../../lib/cloud/types";
+import { analyzeRepoFiles } from "../../lib/repo/analyze-repo";
+import { createProjectFromAnalysis, saveRepoBootstrap } from "../../lib/repo/create-project-from-analysis";
+import { filterAllowlistedPaths } from "../../lib/repo/repo-file-filter";
+import type { ScreenCase } from "./journey-apps";
+
+/** Only identity and the GitHub App grant are fixtures. Import from the pinned
+ * archive through the file selector, analyzer, project bootstrap and canvas save. */
+export async function importProject(
+  { repo, commit, root = "", route }: ScreenCase,
+  files: RenderInput["files"],
+  capture: () => Promise<ReferenceItem[]>,
+) {
+  const db = convexTest(schema, {
+    "/convex/_generated/api.ts": () => import("../../convex/_generated/api"),
+    "/convex/editorDesigns.ts": () => import("../../convex/editorDesigns"),
+    "/convex/githubRepos.ts": () => import("../../convex/githubRepos"),
+    "/convex/projects.ts": () => import("../../convex/projects"),
+    "/convex/users.ts": () => import("../../convex/users"),
+  });
+  const serviceSecret = (process.env.CONVEX_INTERNAL_API_SECRET = crypto.randomUUID());
+  const userId = await db.run(ctx => ctx.db.insert("users", { status: "active" }));
+  const auth = db.withIdentity({ subject: userId });
+  const installationId = 17;
+  await auth.mutation(api.githubRepos.upsertInstallationForServer, {
+    serviceSecret, userId, installationId, accountLogin: repo.split("/")[0], accountType: "User",
+    ownAccount: true, repositorySelection: "selected", permissionsSnapshot: { contents: "read", metadata: "read" },
+  });
+
+  function analyze(snapshot: RenderInput["files"], ref: string) {
+    const allPaths = Object.keys(snapshot);
+    const { selected } = filterAllowlistedPaths(allPaths, root);
+    return analyzeRepoFiles({
+      source: "github", fullName: repo, defaultBranch: "main", rootPath: root, ref,
+      githubRepoId: 20, installationId, allPaths,
+      files: selected.map(path => ({ path, content: Buffer.from(snapshot[path]).toString("utf8") })),
+    });
+  }
+  const analysis = analyze(files, commit);
+  let items: ReferenceItem[] = [];
+  const { projectId: slug } = await createProjectFromAnalysis(analysis, {
+    convex: auth as never, failIfRepoExists: true, references: async () => {
+      items = await capture();
+      return items;
+    },
+  });
+  const row = await auth.query(api.projects.getBySlug, { slug });
+  assert(row);
+  const projectId = row._id;
+  const snapshot = await auth.query(api.githubRepos.getProjectRepoSnapshot, { projectId });
+  assert(snapshot);
+  assert.equal(snapshot.linkedRepo?.lastSyncedRef, commit);
+  assert.deepEqual(snapshot.routes, analysis.routes);
+  if (route) assert(snapshot.routes.some(it => it.path === route), "Import did not discover " + route);
+  console.log("Imported", repo, analysis.framework, analysis.tailwindVersion, route ?? "component");
+  const resync = (updated: RenderInput["files"], tip: string) =>
+    saveRepoBootstrap(auth as never, projectId, analyze(updated, tip));
+  return { auth, resync, project: { projectId, serviceSecret }, projectId, items, slug };
+}

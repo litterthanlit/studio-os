@@ -2,8 +2,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { Browser, Locator } from "playwright";
-import { api } from "../../convex/_generated/api";
-import { createEmptyCanvas } from "../../lib/canvas/unified-canvas-state";
 import { applyEdits, CloudError } from "../../lib/cloud/edits";
 import { editorInput } from "../../lib/cloud/runner/editor-plan";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
@@ -13,7 +11,8 @@ import { cloudStore } from "../../lib/editor/cloud/store";
 import { component } from "../../lib/editor/component";
 import { DesignError } from "../../lib/editor/session";
 import { buildCaptureReferences } from "../../lib/repo/setup-steps";
-import { testStore } from "../cloud/test-store";
+import { importProject } from "./journey-import";
+import { checkPatch } from "./journey-patch";
 import { launchBrowser, selectInArtboard } from "./browser";
 import { editScreen } from "./journey-canvas";
 import { apps, checkout, type ScreenCase } from "./journey-apps";
@@ -36,14 +35,37 @@ async function journey(browser: Browser, app: ScreenCase) {
   const { framework } = plan;
   assert(framework === "vite" || framework === "next");
   const path = root ? root + "/" + file : file;
-  const { db, auth, project, projectId } = await testStore(commit, repo, root);
-  const store = cloudStore(auth as never, project);
   let head = { files, commit };
   let builds = 0, keeps = 0;
   const faults = app === fixture;
   let disconnected = faults, expired = faults, lostPage = faults, lostKeep = faults;
   let unavailable = false;
   const stalled = Promise.withResolvers<void>();
+  const build: WorkshopServices["build"] = input => {
+    builds++;
+    return testBuild(input, plan.workspaces, /unrelated-sibling/, { framework, measure() {} });
+  };
+  const { resync, auth, project, projectId, items, slug } = await importProject(app, files, async () => {
+    if (!route) return [];
+    // The import captures a local render instead of visiting the public site.
+    const copy = await build({ repo, commit, rootPath: root, files, wanted: { file, name: "default" } });
+    const shot = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      // Like the real editor, commit a top-level site before creating an
+      // opaque srcdoc frame. Chrome can abort in SiteInstance on about:blank.
+      const captureUrl = origin + "/capture";
+      await shot.route("**/*", req => req.request().url() === captureUrl
+        ? req.fulfill({ contentType: "text/html", body: '<!doctype html><iframe width="1420" height="880" sandbox="allow-scripts"></iframe>' })
+        : req.abort());
+      await shot.goto(captureUrl);
+      await shot.locator("iframe").evaluate((el, html) => { (el as HTMLIFrameElement).srcdoc = html; }, copy.html);
+      await shot.frameLocator("iframe").locator(selector).waitFor({ timeout: 12_000 });
+      const jpeg = await shot.screenshot({ type: "jpeg", quality: 60 });
+      return buildCaptureReferences([{ path: route, imageUrl: "data:image/jpeg;base64," + jpeg.toString("base64"),
+        width: 1440, height: 900 }], "https://fixture.invalid");
+    } finally { await shot.close(); }
+  });
+  const store = cloudStore(auth as never, project);
   const services: WorkshopServices = {
     role: "owner", origin, store, head: async () => head.commit,
     source: async () => {
@@ -56,8 +78,7 @@ async function journey(browser: Browser, app: ScreenCase) {
         await stalled.promise;
         throw new CloudError("The sandbox expired. Try again.", 503);
       }
-      builds++;
-      return testBuild(input, plan.workspaces, /unrelated-sibling/, { framework, measure() {} });
+      return build(input);
     },
   };
   const bundle = await ownerPage(true, true);
@@ -88,26 +109,10 @@ async function journey(browser: Browser, app: ScreenCase) {
   const first = await tab();
   try {
     if (route) {
-      // The import captures a local render instead of visiting the public site.
-      const copy = await services.build({ repo, commit, rootPath: root, files, wanted: { file, name: "default" } });
-      const shot = await context.newPage();
-      // Like the real editor, commit a top-level site before creating an
-      // opaque srcdoc frame. Chrome can abort in SiteInstance on about:blank.
-      const captureUrl = origin + "/capture";
-      await shot.route("**/*", req => req.request().url() === captureUrl
-        ? req.fulfill({ contentType: "text/html", body: '<!doctype html><iframe width="1420" height="880" sandbox="allow-scripts"></iframe>' })
-        : req.abort());
-      await shot.goto(captureUrl);
-      await shot.locator("iframe").evaluate((el, html) => { (el as HTMLIFrameElement).srcdoc = html; }, copy.html);
-      await shot.frameLocator("iframe").locator(selector).waitFor({ timeout: 12_000 });
-      const jpeg = await shot.screenshot({ type: "jpeg", quality: 60 });
-      await shot.close();
-      const items = buildCaptureReferences([{ path: route, imageUrl: "data:image/jpeg;base64," + jpeg.toString("base64"),
-        width: 1440, height: 900 }], "https://fixture.invalid");
-      await auth.mutation(api.projects.saveCanvas, { projectId, expectedRevision: 0, state: JSON.stringify({ ...createEmptyCanvas(), items }) });
       const [screen] = await store.screens();
       assert.equal(screen.route, route);
-      await editScreen(first.page, projectId, items[0]);
+      assert(screen.image === items[0].imageUrl, "The imported screen lost its picture");
+      await editScreen(first.page, projectId, items[0], slug);
     } else await first.page.goto(origin + editorPath(projectId, { file, name: "default" }));
     if (faults) {
       await first.page.getByText(/Connection lost/).waitFor();
@@ -117,7 +122,7 @@ async function journey(browser: Browser, app: ScreenCase) {
     if (faults) {
       await first.page.getByText(/Building Home/).waitFor();
       stalled.resolve();
-      await first.page.getByText(/sandbox expired/).waitFor();
+      await first.page.getByText(/preview expired.*Try again/i).waitFor();
       await first.button("Try again").click();
     }
     await first.page.locator(".object iframe, [role=alert]").first().waitFor(deadline);
@@ -185,7 +190,10 @@ async function journey(browser: Browser, app: ScreenCase) {
     assert.deepEqual(draft.change.unresolved, []);
     assert.deepEqual(draft.change.edits.map(edit => edit.path), [path]);
     const after = applyEdits(files, { rootPath: root, paths: [path] }, draft.change.edits);
-    await expectSize(second.page.frameLocator('iframe[title="Built with the change"]').locator(selector), 43);
+    checkPatch(path, doc.parts[part].line, files[path], after[path], draft.change.diff);
+    const rebuilt = second.page.frameLocator('iframe[title="Built with the change"]').locator(selector);
+    await expectSize(rebuilt, 43);
+    assert.equal(await rebuilt.getAttribute("data-studio-part"), part);
     assert.equal(builds, route ? 3 : 2);
     console.log("Kept", repo, size, "→ 43", draft.change.lines);
     await second.button("Keep editing").click();
@@ -193,10 +201,7 @@ async function journey(browser: Browser, app: ScreenCase) {
     // Hosted Keep only makes a patch. Simulate a separate source change and sync.
     const tip = "b".repeat(40);
     head = { files: { ...files, [path]: Buffer.concat([files[path], Buffer.from("\n// unrelated update\n")]) }, commit: tip };
-    await db.run(async ctx => {
-      const { linkedRepo } = (await ctx.db.get(projectId))!;
-      await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: tip } });
-    });
+    await resync(head.files, tip);
     assert.notDeepEqual(after[path], files[path]);
     assert.equal(draft.change.lines.length, 1, "The patch must touch only the selected source line");
     await second.page.reload();

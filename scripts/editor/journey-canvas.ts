@@ -7,11 +7,11 @@ import { origin } from "./owner-browser";
 /** Mount the production canvas Edit action with the imported picture already
  * selected. Only the surrounding project, sign-in and canvas hooks are fixtures.
  * The app smoke suite also selects the card in the full signed-in canvas. */
-export async function editScreen(page: Page, projectId: string, item: ReferenceItem) {
+export async function editScreen(page: Page, projectId: string, item: ReferenceItem, slug: string) {
   const fixtures: Record<string, string> = {
     "@convex-dev/auth/react": 'export const useAuthToken = () => "fixture-token"',
     "@/hooks/use-studio-projects": `export const useStudioProjects = () => ({
-      signedIn: true, projects: [{ id: "flora", source: "convex", cloudEligible: true, convexProjectId: window.projectId }]
+      signedIn: true, projects: [{ id: window.slug, source: "convex", cloudEligible: true, convexProjectId: window.projectId }]
     })`,
     "@/lib/repo/use-repo-snapshot": "export const useRepoSnapshot = () => ({})",
     "@/lib/canvas/canvas-context": `export const useCanvas = () => ({
@@ -26,7 +26,7 @@ export async function editScreen(page: Page, projectId: string, item: ReferenceI
     stdin: { contents: `
       import { createRoot } from "react-dom/client";
       import { EditScreen, LiveScreens } from "./app/canvas-v1/components/LiveScreens";
-      createRoot(document.querySelector("main")).render(<LiveScreens projectId="flora" editorEnabled>
+      createRoot(document.querySelector("main")).render(<LiveScreens projectId={window.slug} editorEnabled>
         <img width="400" src={window.item.imageUrl} /><EditScreen item={window.item}/>
       </LiveScreens>);
     `, resolveDir: process.cwd(), loader: "tsx" },
@@ -39,16 +39,16 @@ export async function editScreen(page: Page, projectId: string, item: ReferenceI
       builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({ contents: fixtures[path] }));
     } }],
   });
-  const canvas = origin + "/canvas?project=flora";
+  const canvas = origin + "/canvas?" + new URLSearchParams({ project: slug });
   await page.route(canvas, request => request.fulfill({ contentType: "text/html", body: "<main></main>" }));
   await page.route(origin + "/api/cloud", request => request.fulfill({ json: { recent: [] } }));
   await page.goto(canvas);
-  await page.evaluate(data => { Object.assign(window, data); }, { projectId, item });
+  await page.evaluate(data => { Object.assign(window, data); }, { projectId, item, slug });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.getByTestId("edit-selected-screen").click();
   await page.waitForURL(/\/cloud\/editor\?/);
   const params = new URL(page.url()).searchParams;
   assert.equal(params.get("item"), item.id);
   assert.equal(params.get("route"), item.captureSourceRoute);
-  assert.equal(params.get("canvas"), "flora");
+  assert.equal(params.get("canvas"), slug);
 }

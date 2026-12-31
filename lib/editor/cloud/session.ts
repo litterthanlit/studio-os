@@ -27,13 +27,14 @@ const entry = z.object({
   name: z.string().max(80).regex(/^(?:default|[A-Z]\w*)$/),
 }).strict();
 const projectId = z.string().min(1).max(128);
+const confirmation = z.string().regex(/^[a-f0-9]{64}$/);
 const ownerInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("recent"), projectId }).strict(),
   z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default("") }).strict(),
   z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64),
     props: propValues.default({}), fresh: z.boolean().optional() }).strict(),
   pageRequest.omit({ page: true }).extend({ projectId, again: z.literal(true), at: z.literal(0).default(0),
-    without: z.string().regex(/^[a-f0-9]{64}$/) }),
+    without: confirmation.optional(), shared: confirmation.optional() }),
 ]);
 export const hostedRequest = z.union([ownerInput, designRequest]);
 type Input = z.infer<typeof hostedRequest>;
@@ -46,7 +47,7 @@ export type Catalog = {
   repo: string; root: string; commit: string; candidates: Candidate[];
   /** The app's own scripts, which run before the build. */
   prepare: string[];
-  install: string; workspaces: string[]; omitted: string[]; next: boolean; more: boolean;
+  install: string; workspaces: string[]; sharedFiles: string[]; omitted: string[]; next: boolean; more: boolean;
 };
 
 type Files = RenderInput["files"];
@@ -109,7 +110,7 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
     const { props, issue } = read.get(it.file)!(it.name);
     return { ...it, props, ...(plan.framework === "next" && issue ? { problem: issues[issue] } : {}) };
   });
-  return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install,
+  return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install, sharedFiles: plan.sharedFiles,
     prepare: plan.generators, workspaces: plan.workspaces, omitted: plan.omitted, next: plan.framework === "next" };
 }
 
@@ -164,6 +165,12 @@ function missingEdits(record: DesignRecord, next: EditorDoc, link: CloudLink, me
     confirmation: digest([record.designId, record.revision, link, lost]),
   };
 }
+
+/** Styles above the app that the newer code reads, for the owner to agree to before a build. */
+export type SharedConsent = { files: string[]; folder: string; confirmation: string };
+const sharedConsent = (designId: string, link: CloudLink, plan: ReturnType<typeof editorInput>["plan"]): SharedConsent => ({
+  files: plan.sharedFiles, folder: link.rootPath, confirmation: digest([designId, link, plan.pin]),
+});
 
 /** Builds a saved component from the project's commit now, and puts the edits made so far on it. */
 async function reopen(services: WorkshopServices, designId: string, link: CloudLink, built: Built, without?: string) {
@@ -307,8 +314,15 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       const record = await store.read(input.designId);
       if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
       const link = await store.link();
-      const { files, plan: { omitted } } = await ownerSource(services, link);
-      const built = await build(services, link, files, drawing(component.parse(record.doc)), omitted);
+      const { files, plan } = await ownerSource(services, link);
+      const { omitted, sharedFiles } = plan;
+      const saved = component.parse(record.doc);
+      // The picker asked about the commit this design was built from. Newer code can name other files or change these.
+      if (sharedFiles.length && saved.source.commit !== link.baseSha) {
+        const consent = sharedConsent(input.designId, link, plan);
+        if (!("shared" in input) || input.shared !== consent.confirmation) return { consent, omitted };
+      }
+      const built = await build(services, link, files, drawing(saved), omitted);
       const { conflict, initial } = await reopen(services, input.designId, link, built,
         "without" in input ? input.without : undefined);
       return conflict ? { conflict, omitted } : { ...initial, omitted };

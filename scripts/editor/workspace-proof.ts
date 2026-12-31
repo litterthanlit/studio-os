@@ -71,6 +71,10 @@ async function proof() {
   const snapshot = await unpackEditor(archive(), root);
   const plan = prepareEditor(snapshot, root);
   assert.deepEqual(plan.workspaces, [root, "packages/ui", "packages/colors"]);
+  const config = Buffer.from('import fs from "node:fs"; fs.readFileSync("../../unrelated/styles.css")');
+  const scoped = prepareEditor({ ...files, [root + "/vite.config.js"]: config }, root);
+  assert.deepEqual(scoped.sharedFiles, []);
+  assert.equal(scoped.sources["unrelated/styles.css"], undefined);
   assert.deepEqual(Object.keys(plan.sources).sort(), [
     "apps/tea/package.json", "apps/tea/src/Checkout.jsx", "packages/colors/package.json",
     "packages/colors/token.css", "packages/ui/index.ts", "packages/ui/package.json",

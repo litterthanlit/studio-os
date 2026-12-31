@@ -41,6 +41,18 @@ export function Card(){ return <button>{${key === "label" ? key : key + "()"}}</
     assert.match(page.main, /Browser label/);
     assert.doesNotMatch(page.main, /studio-server:|next\/headers|node:fs/);
     for (const key of ["session", "load", "secret", "native"]) await assert.rejects(build(key), { message: issues.server });
+
+    // Parsing imported .js as JSX must still run the app's server-only checks.
+    writeFileSync(join(folder, "Child.js"), '"use server"; export async function Child() { return <span>Private</span> }');
+    writeFileSync(join(folder, file), 'import { Child } from "./Child.js";\nexport function Card() { return <Child/> }');
+    await assert.rejects(openParts({ folder, file, next: true }, ""), { message: issues.server });
+
+    // Next compiles JSX even when the app's tsconfig keeps it for another tool.
+    writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ compilerOptions: { jsx: "preserve", allowJs: true }, include: ["**/*.js", "**/*.tsx"] }));
+    writeFileSync(join(folder, "Child.js"), 'export function Child() { return <mark>Kept in JavaScript</mark> }');
+    const kept = await openParts({ folder, file, next: true }, "");
+    assert.match(kept.page.main, /Kept in JavaScript/);
+    assert.doesNotMatch(kept.page.main, /<mark>/);
   } finally {
     process.env = env;
     rmSync(folder, { recursive: true, force: true });

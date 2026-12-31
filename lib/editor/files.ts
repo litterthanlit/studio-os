@@ -1,10 +1,10 @@
 // Designs kept in a folder on this computer, one file each, for a Studio that runs next to the code.
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { EditorDoc } from "./document";
-import type { DesignRecord, DesignStore } from "./session";
+import { DesignError, type DesignRecord, type DesignStore } from "./session";
 
 export function fileStore(app: string, home = join(homedir(), ".studio-os", "designs")): DesignStore & { key: string } {
   const folder = join(home, createHash("sha256").update(app).digest("hex").slice(0, 16));
@@ -21,12 +21,20 @@ export function fileStore(app: string, home = join(homedir(), ".studio-os", "des
   return {
     key: readFileSync(secret, "utf8"),
     async latest(about) {
-      const ids = readdirSync(folder).filter((f) => f.endsWith(".json")).map((f) => ({ id: f.slice(0, -5), when: statSync(join(folder, f)).mtimeMs })).sort((a, b) => b.when - a.when);
-      if (!about) return ids[0]?.id;
-      return ids.find(({ id }) => {
-        const entry = (read(id)?.doc as unknown as EditorDoc | undefined)?.source?.entry;
-        return entry?.file === about.file && entry.name === about.name;
-      })?.id;
+      // Reopening an unchanged design does not touch its file. Modification
+      // times cannot tell a chat which of several designs the person chose.
+      let found: string | undefined;
+      for (const file of readdirSync(folder)) {
+        if (!file.endsWith(".json")) continue;
+        const id = file.slice(0, -5);
+        if (about) {
+          const entry = (read(id)?.doc as unknown as EditorDoc | undefined)?.source?.entry;
+          if (entry?.file !== about.file || entry.name !== about.name) continue;
+        }
+        if (found) throw new DesignError("Several local designs match. Use the designId from the selected editor or ask which design to use.", 409);
+        found = id;
+      }
+      return found;
     },
     head: async (id) => read(id),
     read: async (id) => read(id),

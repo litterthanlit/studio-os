@@ -41,7 +41,7 @@ const component = z.object({
   name: z.string().max(80).optional().describe("The export to draw, when the file has more than one."),
   props: z.record(z.string(), z.unknown()).optional().describe("Plain values to draw it with."),
   example: z.string().max(20_000).optional().describe("When plain values aren’t enough: a TSX module beside that file whose default export shows the component in use. It is never written to the project."),
-}).describe("The component to open. Omit to go on with the last one.");
+}).describe("The component to open. Omit when using a designId or resuming the only saved design.");
 
 type Consent = { needsConsent: true; sessionUrl: string; next: string };
 type OpenReply = (DesignSnapshot & { sessionUrl?: string }) | Consent;
@@ -123,7 +123,7 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
     {
       title: "Read the open design",
       description: "What the person sees now: their selection, pins, current values, hand edits, part ids and the revision to edit from.",
-      inputSchema: { projectId: project, designId: design.optional().describe(hosted ? "Use the selected designId. Omit only if there is just one design." : "Omit for the latest design.") },
+      inputSchema: { projectId: project, designId: design.optional().describe(hosted || components ? "Use the selected designId. Omit only if there is just one design." : "Omit for the latest design.") },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args, extra) => withContext(extra, (context) =>

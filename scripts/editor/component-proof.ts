@@ -63,6 +63,28 @@ async function connect(app: ReturnType<typeof project>) {
 
 const heading = "src/Team.tsx#Team.h1.1", list = "src/Team.tsx#Team.ul.1";
 
+/** Reopening an unchanged design must not make an implicit read point at a different one. */
+async function handoff() {
+  const studio = await connect(project());
+  try {
+    const component = { file: "src/Team.tsx", name: "Team" };
+    const a = await studio.agent("open_design_editor", { component });
+    assert.equal((await studio.agent("read_open_design")).designId, a.designId, "A single local design is unambiguous");
+    const b = await studio.agent("open_design_editor", { component, fresh: true });
+    assert.notEqual(a.designId, b.designId);
+    const reopened = await studio.agent("open_design_editor", { designId: a.designId });
+    assert.deepEqual([reopened.designId, reopened.revision], [a.designId, a.revision]);
+    for (const tool of ["read_open_design", "open_design_editor"]) {
+      const implicit = await studio.raw(tool);
+      assert(implicit.failed, `${tool} must ask which design to use, got ${implicit.it.designId === b.designId ? "B" : "A"}`);
+      assert.match(implicit.it.error, /several.*designId/i);
+    }
+    assert.equal((await studio.raw("open_design_editor", { component })).failed, true, "Two designs can show the same component");
+    for (const { designId } of [a, b]) assert.equal((await studio.agent("read_open_design", { designId })).designId, designId);
+    console.log("PASS · local stdio tools ask which saved design to use after reopening an unchanged design");
+  } finally { await studio.close(); }
+}
+
 /** A second tab rebuilt the same server's component with a different heading at the same part ID. */
 async function standalone() {
   const app = project();
@@ -592,6 +614,7 @@ async function grouping(browser: Browser) {
 async function main() {
   let browser: Browser | undefined;
   try {
+    if (!process.argv[2] || process.argv[2] === "handoff") await handoff();
     if (!process.argv[2] || process.argv[2] === "standalone") await standalone();
     if (!process.argv[2] || process.argv[2] === "scope" || process.argv[2] === "writes") await onlyHere();
     for (const test of ["undo", "late", "switch", "during", "rename"] as const) {

@@ -51,7 +51,7 @@ import { nameOf } from "../../lib/editor/differences";
 import * as grouping from "../../lib/editor/groups";
 import { openFrame, shownIn, SILENT } from "../../lib/editor/frame";
 import { B, clamp, ic } from "./controls";
-import { Layers as LayersPanel } from "./Layers.jsx";
+import { Layers as LayersPanel, layerName } from "./Layers.jsx";
 import { Segmented } from "./Segmented";
 import { changed, isUse, nodeOf, pick, scopesOf } from "./parts.mjs";
 import { useGlide, useSelectionGlide, useStable } from "./smooth.mjs";
@@ -378,6 +378,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const hasdraft = !!kept && kept.doc === current.current;
   const count = Object.keys(variant.edits).length;
   const part = spot && doc.parts[spot.part];
+  const partLabel = part && layerName(doc, spot.part);
   const mine = spot ? variant.edits[spot.part] : undefined;
   const scopes = spot && scopesOf(path, spot.part);
   const touched = [...new Set([...Object.keys(variant.edits), ...(spot ? [spot.part, ...(scopes ? [scopes.own.part] : NONE)] : NONE)])];
@@ -551,7 +552,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     pop(null);
     setEach(null);
     if (next) fold(false);
-    host.select(next && { id: next.part, label: doc.parts[next.part].name });
+    host.select(next && { id: next.part, label: layerName(doc, next.part) });
   };
   effect(() => {
     line.current?.send({ type: "select", spot, state: STATES[forced] });
@@ -1608,7 +1609,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
           request={request}
           waiting={asked}
           canAsk={!!host.designId}
-          inside={inside ? "“" + doc.parts[inside].name.replace(/[“”]/g, "") + "”" : title}
+          inside={inside ? "“" + layerName(doc, inside).replace(/[“”]/g, "") + "”" : title}
           act={layerHand}
           point={point}
           top={top}
@@ -1624,14 +1625,14 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       {panelOn && !compare && (
         <aside
           className="inspector full-rail"
-          aria-label={part.name}
+          aria-label={partLabel}
           style={{ "--rail-width": railWidth + "px", top }}
         >
           {!mobile && !snug && <div {...rail.handleProps} aria-label="Resize inspector panel" className="rail-resize" />}
           <div className="inshead">
             <div className="selector" data-menu="">
               <B onClick={() => menu("part")} label="Select part" aria-expanded={popup === "part"}>
-                <span>{part.name}</span>
+                <span>{partLabel}</span>
                 {ic(ChevronDown, 14)}
               </B>
               <p>{about(part, look, words)}{seen?.boxes.length > 1 ? ", " + seen.boxes.length + " on screen" : ""}</p>
@@ -1640,7 +1641,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                   <small>From the outside in</small>
                   {path.filter((s) => !s.lent).reverse().map((s) => (
                     <B key={s.part} onClick={() => select(s)}>
-                      {doc.parts[s.part].name}
+                      {layerName(doc, s.part)}
                       {s.part === spot.part && ic(Check, 15)}
                     </B>
                   ))}
@@ -1684,7 +1685,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                 </div>
                 <FullInspector
                   key={variant.id + spot.part}
-                  node={nodeOf(spot.part, part.name, seen.look, mine, words ? seen.text : "")}
+                  node={nodeOf(spot.part, partLabel, seen.look, mine, words ? seen.text : "")}
                   zoom={G.factor}
                   dragging={!!gesture && !gesture.scrub}
                   onScrub={(on) => {

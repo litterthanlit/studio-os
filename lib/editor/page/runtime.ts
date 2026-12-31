@@ -445,6 +445,27 @@ export function start(hosted = false, fontFallback = false) {
     return { marks, more: all.length > MOST };
   }
 
+  /** One short group can use the browser's exact selectors. For a flex
+   * stack, walk the page once per frame instead of once per child. */
+  function watchedBoxes() {
+    const groups = new Map<string, Element[]>(watched.map(part => [part, []]));
+    if (groups.size < 8) {
+      for (const part of groups.keys()) groups.set(part, every(part));
+    } else {
+      const names = [PART, USE, LENT];
+      for (const element of document.querySelectorAll(`[${PART}],[${USE}],[${LENT}]`)) {
+        for (const name of names) {
+          const part = element.getAttribute(name);
+          const copies = part === null ? undefined : groups.get(part);
+          // A single element can name a part in more than one attribute.
+          if (copies && copies.at(-1) !== element) copies.push(element);
+        }
+      }
+    }
+    return Object.fromEntries([...groups].map(([part, copies]) => [part, copies.map(boxOf).filter(b => b.w && b.h)])
+      .filter(([, found]) => found.length));
+  }
+
   /** Says where the selected part is now, if anything about that is new. */
   function look() {
     if (!port) return;
@@ -459,7 +480,7 @@ export function start(hosted = false, fontFallback = false) {
       say(now);
     }
     if (watched.length) {
-      const boxes = Object.fromEntries(watched.map((part) => [part, every(part).map(boxOf).filter((b) => b.w && b.h)]).filter(([, found]) => found.length));
+      const boxes = watchedBoxes();
       const text = JSON.stringify(boxes);
       if (text !== where) {
         where = text;

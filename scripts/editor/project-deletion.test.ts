@@ -268,6 +268,55 @@ test("Home deletes the confirmed project and only that project", async suite => 
       assert.equal(await home.evaluate(id => localStorage.getItem("studio-os:canvas-v3:" + id), id), "mine");
     }
   });
+  await suite.test("a pagehide save cannot slip in between cache deletion and the removal marker", async t => {
+    const { home, ask, confirm, dialog } = await open();
+    t.after(() => home.context().close());
+    await home.evaluate(() => {
+      localStorage.setItem("studio-os:canvas-v3:cloud", "cached");
+      const remove = Storage.prototype.removeItem;
+      Storage.prototype.removeItem = function(key) {
+        remove.call(this, key);
+        if (key === "studio-os:canvas-v3:cloud" && !localStorage.getItem('studio:removed:["owner","cloud"]')) {
+          localStorage.setItem(key, "old tab flush");
+        }
+      };
+    });
+    await ask();
+    await confirm();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await home.evaluate(() => localStorage.getItem("studio-os:canvas-v3:cloud")), null);
+  });
+  await suite.test("after cloud deletion, retry just the failed browser cleanup", async t => {
+    const { home, ask, confirm, dialog } = await open();
+    t.after(() => home.context().close());
+    const journal = 'studio:unsaved:["owner","cloud","one"]:closed';
+    await home.evaluate(key => {
+      localStorage.setItem(key, "draft");
+      localStorage.setItem("studio-os:canvas-v3:cloud", "cached");
+      const remove = Storage.prototype.removeItem;
+      Storage.prototype.removeItem = function(item) {
+        if (item === key) {
+          Storage.prototype.removeItem = remove;
+          throw new Error("storage unavailable");
+        }
+        remove.call(this, item);
+      };
+    }, journal);
+    await ask();
+    await confirm();
+    assert.match(await dialog.getByRole("alert").innerText(), /browser.*try again/i);
+    assert.equal(await home.evaluate(() => localStorage.getItem("studio-os:canvas-v3:cloud")), null);
+    assert.equal(await home.evaluate(key => localStorage.getItem(key), journal), "draft");
+    // The card is now gone from listMine. Keep a way to retry without
+    // submitting another server request or dropping the ownership check.
+    await home.evaluate("window.show({ projects: [] })");
+    await home.locator('button[aria-label="Delete Tea"]').waitFor({ state: "detached" });
+    assert.equal(await dialog.getByRole("button", { name: "Try again" }).count(), 1);
+    await dialog.getByRole("button", { name: "Try again" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(await home.evaluate("window.removed"), ["cloud"]);
+    assert.equal(await home.evaluate(key => localStorage.getItem(key), journal), null);
+  });
   for (const first of ["storage", "subscription"]) {
     await suite.test(`closing an old canvas cannot put deleted work back (${first} first)`, async t => {
       const { home, ask, confirm, dialog } = await open();

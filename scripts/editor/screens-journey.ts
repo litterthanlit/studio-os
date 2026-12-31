@@ -204,7 +204,12 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.reload();
     await page.getByText("Edited in Studio, not in your code yet").first().waitFor();
     assert.equal(new URL(base + await editLink.getAttribute("href")).searchParams.get("designId"), design);
-    await screen("/wholesale").click();
+    const nextScreen = screen("/wholesale");
+    assert(await nextScreen.evaluate(el => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return document.elementFromPoint(x + width / 2, y + height / 2) === el;
+    }), "The inspector must not cover the next screen after returning");
+    await nextScreen.click();
     await page.waitForFunction(() => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes("wholesale"));
     assert(!(await editLink.getAttribute("href"))!.includes("designId"), "Another page's work never opens in its place");
     await screen("/pricing").click();

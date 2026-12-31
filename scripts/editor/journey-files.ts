@@ -1,0 +1,67 @@
+/** Real loopback server and real writes in a disposable copy. No GitHub or app server. */
+import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { serveEditor } from "../../lib/editor/source/serve";
+import { editorPage } from "../../prototypes/matter-editor/page.mjs";
+import { launchBrowser, selectInArtboard } from "./browser";
+import { expectSize } from "./owner-browser";
+
+async function filesJourney() {
+  const folder = mkdtempSync(join(tmpdir(), "studio-files-"));
+  const file = "src/Checkout.jsx";
+  cpSync("scripts/cloud/runner/vite", folder, { recursive: true });
+  symlinkSync(resolve("node_modules"), join(folder, "node_modules"), "dir");
+  const read = () => readFileSync(join(folder, file), "utf8");
+  const original = read();
+  const html = await editorPage({ entry: "code.jsx", title: "Checkout", connect: "'self'" });
+  const server = await serveEditor({ folder, file, name: "default" }, () => html);
+  const browser = await launchBrowser();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(15_000);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const title = page.frameLocator(".object iframe").locator("h1");
+  let writes = 0, undos = 0;
+  page.on("request", req => {
+    if (req.url().endsWith("/write")) writes++;
+    if (req.url().endsWith("/undo")) undos++;
+  });
+  try {
+    await page.goto(server.url);
+    await title.waitFor();
+    await page.waitForTimeout(500);
+    await selectInArtboard(page, title);
+    const field = page.getByLabel("Type size value", { exact: true });
+    await field.fill("43");
+    await field.press("Enter");
+    await expectSize(title, 43);
+    await page.reload();
+    await expectSize(title, 43);
+    await button("Keep").click();
+    await button("Approve").click();
+    assert.equal(read(), original);
+    // The write lands, but the build that would normally show it fails.
+    await page.route("**/open", req => req.abort(), { times: 1 });
+    await button("Write to my files").click();
+    await page.getByText(/Lost the connection/).first().waitFor();
+    assert.equal(writes, 1);
+    assert.equal(read(), original.replace("<h1>", "<h1 style={{ fontSize: 43 }}>"));
+    const undo = button("Undo this change");
+    assert.equal(await undo.count(), 1, "The receipt must survive a failed post-write build");
+    await undo.click();
+    await page.getByText(/Taken back in src/).waitFor();
+    await expectSize(title, 52);
+    assert.equal(undos, 1);
+    assert.equal(read(), original);
+    console.log("PASS local write, failed reopen, exact undo");
+  } catch (error) {
+    console.error((await page.locator("body").innerText()).slice(-800));
+    throw error;
+  } finally {
+    await browser.close();
+    await server.close();
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+filesJourney().catch(error => { console.error(error); process.exitCode = 1; });

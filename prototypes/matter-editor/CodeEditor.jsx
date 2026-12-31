@@ -1045,6 +1045,11 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
         return open("moved");
       }
       const was = rows;
+      // The file write has already succeeded. Its undo receipt must not
+      // depend on a second build, which can fail or lose its connection.
+      show("");
+      setKept(null);
+      if (host.undo) setWrote({ what: it.note, rows: was, receipt: it.receipt });
       // The chat server already reconciled its copy. A browser-only draft lives here.
       const fresh = await again(it.saved ? undefined : afterWrite(current.current, kept.doc,
         kept.unresolved.map(({ part, field }) => ({ part, property: field }))));

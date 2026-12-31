@@ -6,7 +6,21 @@ The owner still reviews the install plan and starts a fresh, nonpersistent sandb
 
 Saved package installs are **off by default**. To enable them, set `STUDIO_EDITOR_SAVED_INSTALLS=1` on the Studio web server that handles `/api/cloud/editor`. Only the exact value `1` enables reuse for component builds, rebuilds and Keep. The existing [storage and cleanup requirements](#expiry-and-deletion) still apply.
 
-Unset the variable or set it to `0` to turn reuse off. Each new build runs the ordinary `npm ci` with install scripts disabled and package protection intact. The editor skips storage reservations and never creates or mounts a Vercel Drive, even if a saved install exists. Existing installs still expire on schedule and are retired when the project is deleted.
+Unset the variable or set it to `0` to turn reuse off. Each new build does an [ordinary install](#an-ordinary-install) with install scripts disabled and package protection intact. The editor skips storage reservations and never creates or mounts a Vercel Drive, even if a saved install exists. Existing installs still expire on schedule and are retired when the project is deleted.
+
+## An ordinary install
+
+A Next.js page seldom needs everything in its lockfile. [Studio chooses](../lib/cloud/runner/editor-packages.ts) the packages that the page, its layouts and its styles ask for, plus everything those packages need. [Its installer](../lib/cloud/runner/tools/editor/packages.mjs) unpacks the same public tarballs that npm would, checks each one against the lockfile’s SHA-512, runs no scripts and adds no `.bin` links. The lockfile is still validated in full first. The builder’s own packages arrive the same way.
+
+It falls back in three steps:
+
+- Code that Studio can’t follow, such as a computed import, a Sass file or an `@source` inside `node_modules`, gets every package in the lockfile.
+- If the installer fails or takes more than 30 seconds, `npm ci --ignore-scripts` does the whole install on the same machine.
+- If the build asks for a package that was left out, or fails while any was left out, Studio throws that result away. It starts once more on a new machine with `npm ci`. The person never sees the page without its layout for this reason.
+
+Vite apps and apps with a `predev` step always use `npm ci`, because their own tools can look for anything.
+
+On a stand-in app with 692 lockfile entries, two processor cores and an empty cache, a build with the simulated machine went from 24.4 to 6.0 seconds (two runs each, 31 December 2026). The page was the same byte for byte. A real Vercel Sandbox has not been measured. Run `npx tsx --conditions=import --test scripts/editor/quick-install-proof.ts` to check the fallbacks.
 
 ## Opening the editor
 
@@ -66,9 +80,9 @@ The Drive holds one compressed file. Reading a single file avoids issuing filesy
 ## How reuse stays private
 
 1. The existing browser owner checks, branch check, build budget, secret filter, workspace selection, lock validation and preparation checks run first. The web server derives the scope from the authenticated owner, Studio project, GitHub repository and installation, and app root. Convex checks the unscoped owner and current project link again on reservation and publication. A client cannot supply a drive name to the editor.
-2. The fingerprint includes the original effective lockfile bytes, the exact validated install metadata, selected workspaces, framework, builder manifest and lock, image, npm arguments and clean environments. A source change that selects a different dependency tree also invalidates it. The VM separately compares Node version, ABI, platform, architecture, glibc and effective npm configuration including the npm version. Only a digest of those settings leaves the VM.
+2. The fingerprint includes the original effective lockfile bytes, the exact validated install metadata, the packages chosen for the page, selected workspaces, framework, builder manifest and lock, image, npm arguments and clean environments. A source change that selects a different dependency tree also invalidates it. The VM separately compares Node version, ABI, platform, architecture, glibc and effective npm configuration including the npm version. Only a digest of those settings leaves the VM.
 3. Convex reserves a random drive for one writer. Another opener during installation uses an independent normal install. A published entry supports concurrent read-only snapshot mounts. Late writers and failed readers can retire only their own generation.
-4. On a miss, the two Next.js installs still use separate accounts and `npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org`. Only stripped install metadata is present while the public registry is accessible. The runner confirms deny-all networking before archiving or uploading source. It archives only selected `node_modules` directories, skips hidden npm locks and never follows workspace links. Project files, npm download caches, credentials, generators and build output stay out.
+4. On a miss, the two Next.js installs still use separate accounts and the [ordinary install](#an-ordinary-install). npm runs as `npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org`. Only stripped install metadata is present while the public registry is accessible. The runner confirms deny-all networking before archiving or uploading source. It archives only selected `node_modules` directories, skips hidden npm locks and never follows workspace links. Project files, npm download caches, credentials, generators and build output stay out.
 5. The writer streams tar through Zstandard into a partial file, then renames it. SHA-256 covers the archive bytes and the generation-specific key. The server reads a small receipt before any component code runs and publishes it only after the SDK confirms a stopped VM. A reader checks size and verifies a local copy against the receipt before decompression. It stages the tree privately and removes partial results on failure. Bad data, missing storage, expiry and failed saves all allow ordinary installation or completion.
 6. The runner shields any confirmed mount behind a root-only directory. It changes package ownership to root and removes write and set-ID bits. Root-owned sticky ancestors prevent the app from replacing the installed directories while leaving room for source and generated assets. Once the tree is protected, `studioapp` gets its own empty `node_modules/.cache` (0700) in each selected app or workspace, including on an ordinary install with storage disabled. The archive excludes those directories. Failure to establish permissions stops the build before any app files arrive. The build still runs offline as `studioapp`.
 

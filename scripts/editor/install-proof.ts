@@ -28,7 +28,7 @@ assert.equal(Object.keys(packages(eslint)).length, 51, "The generated ESLint con
 assert.deepEqual(packages(eslint), chosen);
 assert(plan(eslint).sources[prefix + "eslint.config.mjs"]);
 assert.deepEqual(packages({ [prefix + "prettier.config.cjs"]: Buffer.from('module.exports = require("style-guide")') }), chosen);
-assert.equal(plan().install, "npm " + installArgs.join(" "));
+assert(plan().install.endsWith("npm " + installArgs.join(" ")));
 assert(installArgs.includes("--ignore-scripts"));
 assert.equal(plan().sources[lockfile], files[lockfile]);
 assert.equal(plan().sources[manifest], files[manifest]);
@@ -69,6 +69,8 @@ async function failedInstalls() {
       async update() { events.push("network change"); },
       async writeFiles(files: { path: string }[]) { uploads.push(...files.map(file => file.path)); },
       async runCommand({ cmd, args, cwd }: { cmd: string; args: string[]; cwd: string }) {
+        // Studio's own installer has already given up on both.
+        if (args.includes("/vercel/sandbox/packages.mjs")) return { wait: async () => ({ exitCode: 1 }) };
         if (!args.includes("ci")) return { wait: async () => ({ exitCode: 0 }) };
         const job = cwd.endsWith("/studio") ? "builder" : "app";
         assert.equal(cmd, job === "app" ? "runuser" : "env");
@@ -91,7 +93,7 @@ async function failedInstalls() {
       undefined, undefined, { component: { file: "app/page.tsx" }, accept: () => assert.fail() });
     await assert.rejects(build, failed === "app" ? /Install failed/ : /offline component builder/);
     assert.deepEqual(events, ["builder", "app", "finished", "stop"]);
-    assert.equal(uploads.length, 4);
+    assert.deepEqual(uploads.splice(4), ["packages.mjs", "packages.json", "builder.json"].map(name => "/vercel/sandbox/" + name));
     assert(uploads.every(path => /\/package(-lock)?\.json$/.test(path)));
   }
   console.log("PASS either Next install failing drains both jobs, sends no source and stops one sandbox");

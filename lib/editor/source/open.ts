@@ -1,7 +1,7 @@
 // Runs one real component from a repo. Vite builds the component and its styles into a single page that
 // needs no server, and every element in that page carries the name of the code that draws it.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { isAbsolute, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ownFile } from "@/packages/instrument/src/app";
 import { newDoc, NO_LOOK, type EditorDoc, type Part } from "../document";
@@ -36,12 +36,14 @@ export type Opening = {
   next?: boolean;
   /** Approved workspace directories, relative to the app in the VM. */
   packages?: string[];
+  /** Installed paths of the app's packages that aren't there, relative to the app. The page doesn't seem to need them. */
+  left?: string[];
 };
 export type Opened = { doc: EditorDoc; html: string };
 /** What a build gives back before its page is written. Whoever shows the page writes it. */
 export type OpenedParts = { doc: EditorDoc; page: PageParts };
 
-type Plugin = { name: string; enforce?: "pre"; resolveId?(id: string): string | undefined; load?(id: string): string | undefined; transform?(this: { resolve(from: string, by: string): Promise<{ id: string } | null> }, code: string, id: string): Promise<{ code: string; map: null } | undefined> };
+type Plugin = { name: string; enforce?: "pre"; resolveId?(id: string, importer?: string): string | undefined; load?(id: string): string | undefined; transform?(this: { resolve(from: string, by: string): Promise<{ id: string } | null> }, code: string, id: string): Promise<{ code: string; map: null } | undefined> };
 type Config = Record<string, unknown> & { plugins?: unknown[] };
 type Output = { type: "chunk" | "asset"; fileName: string; code?: string; source?: string | Uint8Array; isEntry?: boolean };
 type Vite = { rolldownVersion?: string; build(config: object): Promise<unknown>; loadConfigFromFile(env: object, file: undefined, root: string): Promise<{ config: Config } | null> };
@@ -83,14 +85,20 @@ export async function openComponent(opening: Opening): Promise<Opened> {
   return { doc, html: writePage(page) };
 }
 
+type Tried = { way: With; /** Something was drawn around it. */ around: boolean; /** It asked for a package that was left out. */ short: boolean };
+
 /** Draws a page inside the app's own layouts, and any component inside the app's own providers. What can't be bundled is left out. */
 async function build(opening: Opening, runtime?: string): Promise<OpenedParts> {
   let first: unknown;
   for (const way of opening.next ? ["layouts", "providers", "nothing"] as const : ["providers", "nothing"] as const) {
-    const tried = { way, around: false };
+    const tried: Tried = { way, around: false, short: false };
     try {
-      return await draw(opening, runtime, tried);
+      const opened = await draw(opening, runtime, tried);
+      if (tried.short) throw new ComponentIssue("packages");
+      return opened;
     } catch (error) {
+      // Drawing it with less around it would hide that a package is missing. The runner installs them all and asks again.
+      if (tried.short || (opening.left?.length && !(error instanceof ComponentIssue && /^(?:async|server|empty)$/.test(error.issue)))) throw new ComponentIssue("packages");
       first ??= error;
       // Nothing was around it, or the component itself is the reason.
       if (!tried.around || (error instanceof ComponentIssue && (error.issue === "async" || error.issue === "empty"))) throw error;
@@ -99,7 +107,7 @@ async function build(opening: Opening, runtime?: string): Promise<OpenedParts> {
   throw first;
 }
 
-async function draw({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "", next, packages }: Opening, runtime: string | undefined, tried: { way: With; around: boolean }): Promise<OpenedParts> {
+async function draw({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "", next, packages, left = [] }: Opening, runtime: string | undefined, tried: Tried): Promise<OpenedParts> {
   const folder = realpathSync(at);
   if (ownFile(folder, join(folder, file)) !== file || !/\.[jt]sx$/.test(file) || !existsSync(join(folder, file))) throw new Error(`${file} isn't a component in this app.`);
   const entry = name ?? exportOf(readFileSync(join(folder, file), "utf8"), file);
@@ -146,6 +154,21 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
       return { code: read.marked, map: null };
     },
   };
+  const absent = new Set(left.map((path) => join(folder, path)));
+  /** Notices a request that a full install would have answered, even one the code would quietly do without. */
+  const short: Plugin = {
+    name: "studio-packages",
+    enforce: "pre",
+    resolveId(id, importer) {
+      const name = /^(?:@[^/]+\/)?[^./\0@][^/]*/.exec(id)?.[0];
+      if (!absent.size || !name) return undefined;
+      for (let dir = importer && isAbsolute(importer) ? dirname(importer.split("?")[0]) : folder; ; dir = dirname(dir)) {
+        const at = join(dir, "node_modules", name);
+        if (absent.has(at)) tried.short = true;
+        if (absent.has(at) || existsSync(at) || dir === dirname(dir)) return undefined;
+      }
+    },
+  };
   const beside = join(folder, dirname(file), "studio-example.tsx");
   const start: Plugin = {
     name: "studio-entry",
@@ -176,7 +199,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
     mode: "production",
     logLevel: "error",
     publicDir: false,
-    plugins: [mark, start, quietServices, ...plugins],
+    plugins: [...(absent.size ? [short] : []), mark, start, quietServices, ...plugins],
     resolve: resolving ?? { alias: aliasesOf(folder) },
     // Next puts this name in every browser bundle, and code written for it expects it there.
     define: { "process.env.NODE_ENV": '"production"', ...(define as object | undefined) },

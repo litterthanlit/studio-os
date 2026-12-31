@@ -42,7 +42,7 @@ function join(from: string, step: string) {
 }
 
 /** Which of the app's files an import means. A package's own files aren't the app's. */
-function resolver(files: Sources) {
+export function resolver(files: Sources) {
   const has = (path: string | undefined) => (path === undefined ? undefined : ENDS.map((end) => path + end).find((p) => Object.hasOwn(files, p) && !p.endsWith(".json")));
   const aliases: [string, string, string[]][] = [];
   let base: string | undefined;

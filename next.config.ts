@@ -13,7 +13,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/cloud/editor": ["./prototypes/matter-editor/*.css"],
     "/api/cloud/editor": ["./build/editor-runner.mjs", "./lib/cloud/runner/tools/editor/package*.json",
-      "./lib/cloud/runner/tools/editor/install.mjs"],
+      "./lib/cloud/runner/tools/editor/install.mjs", "./lib/cloud/runner/tools/editor/packages.mjs"],
     "/api/cloud": ["./lib/cloud/runner/capture.mjs", "./lib/cloud/runner/tools/*", "./lib/cloud/layout-live/extract.mjs", "./packages/instrument/src/page/runtime.ts", "./packages/instrument/src/page/still.ts"],
   },
   outputFileTracingExcludes: {

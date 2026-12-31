@@ -6,6 +6,7 @@ import { z } from "zod";
 import { driveName, maxArchiveBytes, type InstallReceipt, type InstallSlot, type InstallStore } from "../../editor/cloud/install";
 import { digest } from "../edits";
 import type { RenderInput } from "../types";
+import type { PackageList } from "./editor-packages";
 import type { prepareEditor } from "./editor-plan";
 import { installArgs } from "./plan";
 
@@ -16,7 +17,8 @@ export const sandboxImage = "vercel/sandbox/node:24";
 // accounts. The verifier then observes the very same Node and npm as the app.
 const env = ["PATH=/usr/local/bin:/usr/bin:/bin", "NEXT_TELEMETRY_DISABLED=1", "CI=1"];
 export const appEnvironment = ["HOME=/home/studioapp", ...env];
-export const builderInstall = (dir: string) => ["-i", "HOME=" + dir, "TMPDIR=" + dir, ...env, "npm", ...installArgs];
+export const asBuilder = (dir: string, command: string[]) => ["-i", "HOME=" + dir, "TMPDIR=" + dir, ...env, ...command];
+export const builderInstall = (dir: string) => asBuilder(dir, ["npm", ...installArgs]);
 export const driveParent = "/studio-install";
 export class MissingInstallDrive extends Error {}
 const drive = driveParent + "/data";
@@ -37,6 +39,9 @@ async function optional<T>(call: () => Promise<T>) {
   } finally { clearTimeout(timer); }
 }
 
+/** Studio's own installer, which takes the place of npm for a lock that has already been checked. */
+export const installer = () => readFile(join(base(), "packages.mjs"));
+
 export async function builderFiles(tools: string) {
   return Promise.all(["package.json", "package-lock.json"].map(async name => ({
     path: tools + "/" + name, content: await readFile(join(base(), name)),
@@ -46,17 +51,17 @@ export async function builderFiles(tools: string) {
 // Keep both the original lock (including elided entries) and the precise
 // metadata selected after all validation. The consent pin additionally covers
 // sources and is deliberately independent of the install.
-export function installKey(files: RenderInput["files"], plan: Plan, builder: BuilderFile[]) {
+export function installKey(files: RenderInput["files"], plan: Plan, builder: BuilderFile[], chosen: PackageList | undefined) {
   const lock = (plan.workspaces.length ? "" : plan.prefix) + "package-lock.json";
-  return digest(["editor-npm-v1", sandboxImage, plan.prefix, plan.framework, plan.workspaces, sha(files[lock]),
+  return digest(["editor-npm-v2", chosen ?? null, sandboxImage, plan.prefix, plan.framework, plan.workspaces, sha(files[lock]),
     plan.metadata, installArgs, appEnvironment, builder.length && builderInstall(posix.dirname(builder[0].path)),
     builder.map(file => [file.path, sha(file.content)])]);
 }
 
-export async function editorInstall(files: RenderInput["files"], plan: Plan, builder: BuilderFile[], store?: InstallStore) {
+export async function editorInstall(files: RenderInput["files"], plan: Plan, builder: BuilderFile[], chosen: PackageList | undefined, store?: InstallStore) {
   // Only an explicit web-server opt-in can reserve storage. Package protection
   // still runs on ordinary installs, even when a previous generation exists.
-  const key = store && process.env.STUDIO_EDITOR_SAVED_INSTALLS === "1" ? installKey(files, plan, builder) : undefined;
+  const key = store && process.env.STUDIO_EDITOR_SAVED_INSTALLS === "1" ? installKey(files, plan, builder, chosen) : undefined;
   const roots = plan.workspaces.length ? ["project", ...plan.workspaces.map(dir => "project/" + dir)]
     : ["project" + (plan.prefix ? "/" + plan.prefix.slice(0, -1) : "")];
   if (builder.length) roots.push("studio");

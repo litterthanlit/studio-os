@@ -257,7 +257,9 @@ export function prepareEditor(input: Files, root: string, excluded: string[] = [
   const omitted = [...new Set(skipped.filter(path => validPath(path) && (inScope(path) || styles?.requested.has(path))))].sort();
   if (Buffer.byteLength(JSON.stringify(omitted)) > 1_000_000)
     throw new CloudError("Too many possible secret files to list. Choose a smaller app root before building.", 413);
-  const install = "npm " + installArgs.join(" ");
+  const npm = "npm " + installArgs.join(" ");
+  const install = dependency !== "next" || generators.length ? npm
+    : "Studio unpacks the public packages this page needs from your lockfile, checks each one and runs no install scripts.\nIf that can’t work: " + npm;
   const pin = digest([root, dependency, install, generators, metadata, fingerprint,
     ...sharedFiles.map(path => [path, createHash("sha256").update(sources[path]).digest("hex")])]);
   return { kind: "component" as const, route: "/", prefix, framework: dependency, sources, workspaces, sharedFiles, omitted,

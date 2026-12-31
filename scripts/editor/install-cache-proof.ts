@@ -10,6 +10,7 @@ import zlib from "node:zlib";
 import type { Sandbox } from "@vercel/sandbox";
 import { buildHostedComponent } from "../../lib/cloud/runner/editor";
 import { appEnvironment, builderFiles, editorInstall, installKey } from "../../lib/cloud/runner/editor-install";
+import { choosePackages } from "../../lib/cloud/runner/editor-packages";
 import { prepareEditor } from "../../lib/cloud/runner/editor-plan";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import type { InstallReceipt, InstallStore } from "../../lib/editor/cloud/install";
@@ -72,30 +73,32 @@ for (const framework of ["vite", "next"] as const) test(framework + " starts in 
   }
 });
 
+type Plan = ReturnType<typeof prepareEditor>;
+const keyOf = (files: Parameters<typeof installKey>[0], plan: Plan, builder: Parameters<typeof installKey>[2]) => installKey(files, plan, builder, choosePackages(plan, "app/page.tsx")?.list);
 test("the full lock, chosen tree, builder and install settings must match", async () => {
   const { files, file } = fixture("fresh-next");
   const builder = await builderFiles(tools);
   const plan = prepareEditor(files, "");
-  const key = installKey(files, plan, builder);
+  const key = keyOf(files, plan, builder);
   const sourceEdit = { ...files, [file]: Buffer.from(files[file] + "\n// new source") };
-  assert.equal(installKey(sourceEdit, prepareEditor(sourceEdit, ""), builder), key);
+  assert.equal(keyOf(sourceEdit, prepareEditor(sourceEdit, ""), builder), key);
   const full = { ...files, [file]: Buffer.from('import "next/server";\n' + files[file]) };
-  assert.notEqual(installKey(full, prepareEditor(full, ""), builder), key);
+  assert.notEqual(keyOf(full, prepareEditor(full, ""), builder), key);
   const changed = JSON.parse(files[lock].toString());
   changed.packages["node_modules/next"].license = "another value";
   const edited = { ...files, [lock]: Buffer.from(JSON.stringify(changed)) };
   const elided = prepareEditor(edited, "");
   assert.deepEqual(elided.metadata, plan.metadata);
-  assert.notEqual(installKey(edited, elided, builder), key, "Even a change to an omitted entry invalidates the install");
-  assert.notEqual(installKey(files, plan, [builder[0], { ...builder[1], content: Buffer.from("changed") }]), key);
+  assert.notEqual(keyOf(edited, elided, builder), key, "Even a change to an omitted entry invalidates the install");
+  assert.notEqual(keyOf(files, plan, [builder[0], { ...builder[1], content: Buffer.from("changed") }]), key);
   appEnvironment.push("NPM_CONFIG_INCLUDE=dev");
-  try { assert.notEqual(installKey(files, plan, builder), key); }
+  try { assert.notEqual(keyOf(files, plan, builder), key); }
   finally { appEnvironment.pop(); }
   const workspace = fixture("next-workspace");
   const before = prepareEditor(workspace.files, workspace.root);
   const newLock = { ...workspace.files, [lock]: Buffer.from(workspace.files[lock] + "\n") };
-  assert.notEqual(installKey(workspace.files, before, builder),
-    installKey(newLock, prepareEditor(newLock, workspace.root), builder));
+  assert.notEqual(keyOf(workspace.files, before, builder),
+    keyOf(newLock, prepareEditor(newLock, workspace.root), builder));
 
   let reservations = 0, starts = 0;
   await assert.rejects(buildHostedComponent({ files: { ...files, [lock]: Buffer.from("{}") },
@@ -105,7 +108,7 @@ test("the full lock, chosen tree, builder and install settings must match", asyn
   assert.equal(reservations + starts, 0, "Validation precedes both cache access and sandbox creation");
 
   const published: (InstallReceipt | undefined)[] = [];
-  const writer = await editorInstall(files, plan, builder, {
+  const writer = await editorInstall(files, plan, builder, choosePackages(plan, "app/page.tsx")?.list, {
     async reserve() { return { drive }; },
     async finish(_, receipt) { published.push(receipt); },
   });

@@ -22,6 +22,7 @@ export type EditorBuildInput = {
   signal?: AbortSignal;
 };
 
+const leftOut = z.strictObject({ issue: z.literal("packages") });
 const properties = z.array(z.string().max(128)).max(256).optional();
 const result = z.object({
   page: z.object({ html: z.string(), body: z.string(), styles: z.array(z.string()), runtime: z.string(), scripts: z.array(z.string()).max(64), main: z.string().min(1) }),
@@ -140,11 +141,18 @@ export async function buildHostedComponent(
   const props = Object.keys(wanted.props ?? {}).length ? wanted.props : undefined;
   const component = { file, name, ...(props ? { props } : {}) };
   let built: Built | undefined;
-  await runIsolated({ files: input.files, rootPath, signal, route: "/", theme: "light", reducedMotion: true },
+  let short = false;
+  const run = (npm: boolean) => runIsolated({ files: input.files, rootPath, signal, route: "/", theme: "light", reducedMotion: true },
     create, undefined, undefined, {
-      component, installs: input.installs,
-      accept(raw, files) { built = checked({ ...input, rootPath, files }, { file, name }, raw, props); },
+      component, installs: input.installs, npm,
+      accept(raw, files) {
+        short = !npm && leftOut.safeParse(raw).success;
+        if (!short) built = checked({ ...input, rootPath, files }, { file, name }, raw, props);
+      },
     });
+  await run(false);
+  // The VM is offline by the time a page asks for a package that was left out, so the whole install needs a fresh one.
+  if (short) await run(true);
   if (!built) throw new CloudError("The app did not return an editable component.", 422);
   return built;
 }

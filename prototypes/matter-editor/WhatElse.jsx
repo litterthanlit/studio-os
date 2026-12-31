@@ -222,7 +222,7 @@ export function WhatElse({ Live, reach: { reach, pages, waits, show, drawing, ch
       {waits && !!drawable.length && (
         <>
           <B className="soft full" i={Eye} onClick={() => show(reach)}>Show before and after</B>
-          <p>{waits}</p>
+          <p>{waits} Keep may use another run per screen to check your change.</p>
         </>
       )}
       {!waits && canDraw && visible.map((p) => (
@@ -339,7 +339,7 @@ export function PlacesReview({ Live, rows, width, theme, check, cost }) {
       {check && (
         <>
           <B className="soft full" i={Eye} onClick={check}>Check these places</B>
-          <p className="minor">{cost}</p>
+          <p className="minor">Studio may build two previews per screen, before and after. {cost}</p>
         </>
       )}
       <p className="minor">Compared at {width} px wide, just after each screen opens.</p>

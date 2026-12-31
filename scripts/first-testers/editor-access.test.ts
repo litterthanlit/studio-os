@@ -126,6 +126,41 @@ test("one review draws a shared screen just once before and once after, even wit
   check();
 });
 
+for (const same of [true, false]) {
+  test("Keep uses inspector consent only for the approved screens, " + (same ? "same set" : "different set"), async t => {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    const calls: string[] = [];
+    const { button, check } = await savedScreen(page, {
+      edited: true, shared: true, draw: async ({ places, change }) => {
+        calls.push(...places.map(p => p.name + " " + (change ?? "before")));
+      },
+    });
+    // The edit belongs to the heading. Selecting its parent includes Billing
+    // in the inspector but Keep only needs to check Pricing.
+    await page.getByRole("treeitem").nth(same ? 1 : 0).click();
+    const ask = button("Show before and after");
+    await ask.waitFor();
+    const notice = await page.locator(".inspector .else").innerText();
+    await ask.click();
+    await page.locator(".else-place iframe").first().waitFor({ state: "attached" });
+    await button("Keep").click();
+    let reviewNotice = "";
+    if (!same) {
+      const approve = button("Check these places");
+      await approve.waitFor();
+      assert.deepEqual(calls, ["Billing before"]);
+      reviewNotice = await page.locator(".else-review").innerText();
+      await approve.click();
+    }
+    await page.locator('.else-review[aria-busy="false"]').waitFor();
+    assert.deepEqual(calls, [...(same ? [] : ["Billing before"]), "Pricing before", "Pricing first"]);
+    assert.match(notice, /Keep may use another run per screen/);
+    if (!same) assert.match(reviewNotice, /two previews per screen/);
+    check();
+  });
+}
+
 for (const next of ["selection", "page", "source"] as const) {
   test("building one shared screen never approves a different " + next, async t => {
     const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });

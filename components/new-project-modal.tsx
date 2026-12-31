@@ -1,5 +1,7 @@
 "use client";
 
+import { SendFeedback } from "@/components/send-feedback";
+
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
@@ -424,13 +426,16 @@ function NewProjectModalInner({
           <LogoMark size={26} />
           <span className="text-[14px] font-medium">Studio OS</span>
         </span>
-        <button
-          type="button"
-          onClick={close}
-          className={cn("flex h-11 items-center rounded-panel bg-shell-input px-4 text-[13px] text-shell-text transition-opacity hover:opacity-80 sm:h-9", FOCUS)}
-        >
-          Exit
-        </button>
+        <div className="flex items-center gap-2">
+          <SendFeedback screen="import" compact="phone" />
+          <button
+            type="button"
+            onClick={close}
+            className={cn("flex h-11 items-center rounded-panel bg-shell-input px-4 text-[13px] text-shell-text transition-opacity hover:opacity-80 sm:h-9", FOCUS)}
+          >
+            Exit
+          </button>
+        </div>
       </header>
 
       <div className="flex flex-1 flex-col items-center justify-center gap-6 px-4 pt-2 pb-10 sm:pb-16" onClick={closeOnBackdrop}>

@@ -1,5 +1,7 @@
 "use client";
 
+import { SendFeedback } from "@/components/send-feedback";
+
 import { navigateEditor, reportEditor } from "./CanvasBridge";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, Component } from "lucide-react";
@@ -73,6 +75,7 @@ function ProjectNav({ visit, host, notice, problem, conflict, warning, checking,
   return <nav className={styles.nav} aria-label="Studio">
     <a href={visit.canvas ? canvasPath(visit) : "/home#" + projectAnchor(visit.projectId)} title={back} onClick={leave}><ArrowLeft size={16} aria-hidden /><span>{back}</span></a>
     {host && <a href={pathFrom(visit)} title="Components" onClick={leave}><Component size={16} aria-hidden /><span>Components</span></a>}
+    <SendFeedback screen="editor" compact={!!host} />
     {saving && <span role="status">Saving…</span>}
     {notice === "signin" || notice === "account" || problem === signIn ? <span role="alert" className={styles.notice}>
       {notice === "account" ? "Use the account that opened this design." : "Keep this tab open while you sign in."}

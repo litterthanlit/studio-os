@@ -1,5 +1,7 @@
 "use client";
 
+import { SendFeedback } from "@/components/send-feedback";
+
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuthActions } from "@convex-dev/auth/react";
@@ -40,6 +42,7 @@ function LoginUnconfigured() {
           Studio can’t connect to the sign-in service. Try again later.
         </p>
         <button type="button" className="shell-focus min-h-11 px-4 underline" onClick={() => location.reload()}>Try again</button>
+        <SendFeedback screen="signIn" />
       </div>
     </div>
   );
@@ -505,10 +508,8 @@ function LoginContent() {
         </AnimatePresence>
       </div>
 
-      <div className="absolute bottom-5 left-0 right-0 text-center">
-        <span className="text-[10px] font-medium uppercase tracking-[0.2em] text-text-muted">
-          Studio OS
-        </span>
+      <div className="mt-6 text-center text-text-secondary">
+        <SendFeedback screen="signIn" />
       </div>
     </div>
   );

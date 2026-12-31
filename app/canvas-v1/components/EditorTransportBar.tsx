@@ -1,5 +1,7 @@
 "use client";
 
+import { SendFeedback } from "@/components/send-feedback";
+
 /**
  * EditorTransportBar — quiet floating bottom dock for canvas tools and Direction (K).
  */
@@ -187,6 +189,7 @@ export function EditorTransportBar({
         </button>
       )}
 
+      {showAllTools && <SendFeedback screen="canvas" compact />}
       <DockDivider />
 
       {/* Direction / Prompt Drawer toggle (K) */}

@@ -1,7 +1,10 @@
 "use client";
 
+import { SendFeedback } from "@/components/send-feedback";
+
 import * as React from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import { Moon, Search, Settings, Sun } from "lucide-react";
 import { LogoMark } from "@/components/navigation/logo-mark";
@@ -18,6 +21,7 @@ function openCommandPalette() {
 /** The shell's only chrome: logo, search, theme, settings and account. It replaces the floating sidebar on dashboard pages. */
 export function ShellTopBar() {
   const profile = useUserDisplayProfile();
+  const path = usePathname();
   const { resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = React.useState(false);
   React.useEffect(() => setMounted(true), []);
@@ -36,6 +40,7 @@ export function ShellTopBar() {
       </Link>
 
       <nav aria-label="Account and tools" className="flex items-center gap-1">
+        {path === "/home" && <SendFeedback screen="projects" compact="phone" />}
         <button
           type="button"
           onClick={openCommandPalette}

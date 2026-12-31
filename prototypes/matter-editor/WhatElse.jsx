@@ -13,49 +13,55 @@ const CHECKING = { checking: true, places: NONE, clear: NONE, of: NONE, parts: N
 const plural = (n, one) => n + " " + one + (n === 1 ? "" : "s");
 const list = (all) => (all.length < 2 ? (all[0] ?? "") : all.slice(0, -1).join(", ") + " and " + all.at(-1));
 const isUseId = (id) => /#[^.]+\.[A-Z]/.test(id);
+const targets = (reach) => JSON.stringify(reach.places.map((p) => p.draw && [p.draw.file, p.draw.name]));
 
 /**
  * Where these parts also show, and the pages to show it with. The code is read when the parts or the code change, and
  * a page is built once for as long as the code stays the same, so nothing is built during a drag.
  */
-export function useReach(host, html, parts) {
+export function useReach(host, html, source, parts) {
   const [answer, setAnswer] = state(null);
   const [attempt, retry] = state(0);
-  const [pages, setPages] = state({});
+  const [, refresh] = state(0);
   const [drawing, setDrawing] = state(false);
-  const [asked, ask] = state(false);
-  const held = ref({ html, pages: {}, reach: new Map() });
-  if (held.current.html !== html) held.current = { html, pages: {}, reach: new Map() };
+  const [asked, ask] = state(null);
+  // Two revisions can draw identical HTML while their other screens differ.
+  const page = React.useMemo(() => ({ pages: {}, pending: new Map(), reach: new Map() }), [host, html, source]);
+  const needsConsent = React.useCallback((it) =>
+    host.drawAsked && (asked?.page !== page || asked.targets !== targets(it)), [host, page, asked]);
   const key = [...parts].sort().join("\n");
   const drawn = React.useCallback(async (places) => {
-    const mine = held.current;
-    const need = [...new Map(places.filter((p) => p.draw && !mine.pages[keyOf(p.draw)]).map((p) => [keyOf(p.draw), p.draw])).values()];
+    const { pages, pending } = page;
+    const entries = [...new Map(places.filter((p) => p.draw && !pages[keyOf(p.draw)]).map((p) => [keyOf(p.draw), p.draw])).values()];
+    // The inspector and Keep share each baseline build, even before it finishes.
+    const need = entries.filter((entry) => !pending.has(keyOf(entry)));
     if (need.length) {
-      const made = await host.draw(need.map(({ file, name }) => ({ file, name })));
-      need.forEach((entry, i) => (mine.pages[keyOf(entry)] = made[i] ?? { ok: false, why: "Studio only draws the first " + made.length + " places here." }));
+      const request = host.draw(need.map(({ file, name }) => ({ file, name }))).then((made) => {
+        need.forEach((entry, i) => (pages[keyOf(entry)] = made[i] ?? { ok: false, why: "Studio only draws the first " + made.length + " places here." }));
+      }).finally(() => need.forEach((entry) => pending.delete(keyOf(entry))));
+      need.forEach((entry) => pending.set(keyOf(entry), request));
     }
-    if (held.current === mine) setPages({ ...mine.pages });
-    return mine.pages;
-  }, [host]);
+    await Promise.all(entries.map((entry) => pending.get(keyOf(entry))));
+    refresh((n) => n + 1);
+    return pages;
+  }, [host, page]);
   const reachOf = React.useCallback(async (ids) => {
-    const mine = held.current;
     const key = [...ids].sort().join("\n");
-    if (!mine.reach.has(key)) mine.reach.set(key, host.reach(ids));
-    const request = mine.reach.get(key);
+    if (!page.reach.has(key)) page.reach.set(key, host.reach(ids));
+    const request = page.reach.get(key);
     try {
       const reach = await request;
       // Keep can retry a check that failed while reopening the page. That
       // result also belongs in the inspector, but only for the same parts.
-      setAnswer((old) => old?.page === mine && old.key === key && old.reach.failed ? { ...old, reach } : old);
+      setAnswer((old) => old?.page === page && old.key === key && old.reach.failed ? { ...old, reach } : old);
       return reach;
     } catch (error) {
-      if (mine.reach.get(key) === request) mine.reach.delete(key);
+      if (page.reach.get(key) === request) page.reach.delete(key);
       throw error;
     }
-  }, [host]);
+  }, [host, page]);
   effect(() => {
     if (!host.reach || !key) return setAnswer(null);
-    const page = held.current;
     let here = true;
     const failed = (error) => here && setAnswer({ page, key, reach: {
       ...CHECKING, checking: false, failed: error.message || "Studio couldn’t check the other screens. Try again.",
@@ -63,7 +69,7 @@ export function useReach(host, html, parts) {
     reachOf(key.split("\n")).then(async (it) => {
       if (!here) return;
       setAnswer({ page, key, reach: it });
-      if (!host.draw || (host.drawAsked && !asked) || !it.places.length) return;
+      if (!host.draw || needsConsent(it) || !it.places.length) return;
       setDrawing(true);
       await drawn(it.places.slice(0, 12)).finally(() => here && setDrawing(false));
     }).catch(failed);
@@ -71,14 +77,15 @@ export function useReach(host, html, parts) {
       here = false;
       setDrawing(false);
     };
-  }, [host, html, key, asked, drawn, reachOf, attempt]);
-  const current = answer?.page === held.current && answer.key === key;
+  }, [host, page, key, needsConsent, drawn, reachOf, attempt]);
+  const current = answer?.page === page && answer.key === key;
   const reach = !host.reach || !key ? null : current ? answer.reach : CHECKING;
   const checkAgain = () => {
     setAnswer(null);
     retry((n) => n + 1);
   };
-  return { reach, pages, drawing, draw: drawn, reachOf, checkAgain, show: () => ask(true), waits: !asked && host.drawAsked };
+  const show = (it) => ask({ page, targets: targets(it) });
+  return { reach, pages: page.pages, drawing, draw: drawn, reachOf, checkAgain, show, needsConsent, waits: reach && needsConsent(reach) && host.drawAsked };
 }
 
 /** One part of another screen, close up. The whole screen runs behind it, so it is that screen and not a copy of the part. */
@@ -214,7 +221,7 @@ export function WhatElse({ Live, reach: { reach, pages, waits, show, drawing, ch
       )}
       {waits && !!drawable.length && (
         <>
-          <B className="soft full" i={Eye} onClick={show}>Show before and after</B>
+          <B className="soft full" i={Eye} onClick={() => show(reach)}>Show before and after</B>
           <p>{waits}</p>
         </>
       )}

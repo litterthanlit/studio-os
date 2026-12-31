@@ -382,7 +382,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const mine = spot ? variant.edits[spot.part] : undefined;
   const scopes = spot && scopesOf(path, spot.part);
   const touched = [...new Set([...Object.keys(variant.edits), ...(spot ? [spot.part, ...(scopes ? [scopes.own.part] : NONE)] : NONE)])];
-  const others = useReach(host, html, touched);
+  const others = useReach(host, html, doc.source, touched);
   const [rows, setRows] = state(null);
   const [later, setLater] = state(null);
   const [wrote, setWrote] = state(opened.written ?? null);
@@ -964,7 +964,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   };
   /** The review opens at once, and each place is added to it as it is checked. */
   const looking = ref(0);
-  const lookAround = async (doc, change, unresolved, ask = !others.waits) => {
+  const lookAround = async (doc, change, unresolved, allowed) => {
     const mine = ++looking.current;
     const active = () => mine === looking.current && doc === current.current && !gone.current;
     const tell = (next) => active() && setRows(next);
@@ -973,11 +973,12 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     setLater(null);
     tell([here]);
     try {
-      let reach = await others.reachOf(Object.keys(activeOf(doc).edits));
+      let reach = allowed ?? await others.reachOf(Object.keys(activeOf(doc).edits));
       if (!active()) return;
-      if (!ask && reach.places.some((p) => p.draw)) {
+      if (!allowed && others.needsConsent(reach) && reach.places.some((p) => p.draw)) {
+        const requested = reach;
         reach = { ...reach, places: reach.places.map((p) => (p.draw ? { ...p, draw: undefined, why: "Studio hasn’t drawn it yet." } : p)) };
-        setLater(() => () => (others.show(), lookAround(doc, change, unresolved, true)));
+        setLater(() => () => active() && (others.show(requested), lookAround(doc, change, unresolved, requested)));
       }
       const pages = await others.draw(reach.places.slice(0, 12));
       if (!active()) return;

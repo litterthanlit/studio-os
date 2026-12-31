@@ -37,6 +37,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
   };
   let stops = 0;
   const installs: string[] = [];
+  const fallback = new Set<string>();
   let finished = 0;
   const times: BuildTimes = { lockEntries: 0, appMs: 0, toolsMs: 0, viteMs: 0, installWallMs: 0,
     hit: false, saveMs: 0, restoreMs: 0, protectMs: 0, archiveBytes: 0 };
@@ -51,6 +52,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
       const appInstall = Object.hasOwn(input.files, "package-lock.json") ? project : project + "/" + input.rootPath;
       const expected = options?.framework === "vite" ? [appInstall] : [home + "/studio", appInstall];
       assert.deepEqual(installs, times.hit ? [] : expected);
+      assert.equal(fallback.size, 0, "A failed quick install must finish through npm before upload");
       assert.equal(finished, installs.length, "Every install must finish before isolation and upload");
       this.networkPolicy = networkPolicy;
     },
@@ -150,14 +152,25 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
       } else if (run[0] === "npm" || quick) {
         assert.notEqual(this.networkPolicy, "deny-all");
         if (!quick) assert.deepEqual(run.slice(1), installArgs);
-        if (quick && options?.npm) return { wait: async () => ({ exitCode: 1 }) };
-        installs.push(cwd);
+        if (quick || !fallback.delete(cwd)) installs.push(cwd);
         const start = performance.now();
         firstInstall ||= start;
         // The runner starts both installs from a clean environment. npm leaves packages out when this one says production.
         const env = { ...process.env, NODE_ENV: "test" as const, ...(options?.cold && { npm_config_cache: local(cwd) + "-cache" }) };
-        if (quick) await execute(node, run.slice(1).map(local), { cwd: local(cwd), env: { ...env, NODE_USE_ENV_PROXY: "1" }, timeout: 65_000 });
-        else await execute("npm", installArgs, { cwd: local(cwd), env, timeout: 90_000 });
+        if (quick) {
+          // Exercise the same process exit in forced-fallback tests as a real installer timeout.
+          const args = options?.npm ? ["-e", "process.exit(1)"] : run.slice(1).map(local);
+          try {
+            await execute(node, args, { cwd: local(cwd), env: { ...env, NODE_USE_ENV_PROXY: "1" }, timeout: 65_000 });
+          } catch (error) {
+            // execFile rejects on exit. The Sandbox SDK reports it through wait().
+            // A refused start or killed process still has to fail the build.
+            const { code, killed } = error as { code?: string | number; killed?: boolean };
+            if (killed || typeof code !== "number" || code <= 0) throw error;
+            fallback.add(cwd);
+            return { wait: async () => ({ exitCode: code }) };
+          }
+        } else await execute("npm", installArgs, { cwd: local(cwd), env, timeout: 90_000 });
         finished++;
         times[cwd === project ? "appMs" : "toolsMs"] = performance.now() - start;
         times.installWallMs = performance.now() - firstInstall;
@@ -195,6 +208,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
         temp = join(base, "sandbox" + (machines + 1));
         session.networkPolicy = { allow: ["registry.npmjs.org"] };
         installs.length = sources.length = finished = firstInstall = 0;
+        fallback.clear();
         guarded = locked = false;
       }
       assert.deepEqual(config.networkPolicy, session.networkPolicy);

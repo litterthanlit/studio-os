@@ -1,6 +1,6 @@
 # Studio OS
 
-**Turn the app someone is building into an instrument they can play.** A designer should be able to point at something, try three ideas from their coding agent in place, shape one by hand and keep it in code. They should also be able to start by playing, before they know what to ask for.
+**Build software visually. Your app is like an instrument, and Studio is the designer’s best friend.** A designer should be able to point at something, try three ideas from their coding agent in place, shape one by hand and keep it in code. They should also be able to start by playing, before they know what to ask for.
 
 [VISION.md](VISION.md) describes the experience we’re building toward. Keep the current work order here. [README](README.md) explains what someone can use today. [Design](DESIGN.md) covers interaction and appearance. [Regression checks](docs/regression-checks.md) protect existing workflows.
 
@@ -19,11 +19,11 @@
 
 Give someone a project they know. Ask them to change how it feels. Avoid naming a tool, a file or a sequence of clicks.
 
-- **Artwork.** In Solar Wind Breath, find the live scene, change the glow, move around it without changing the controls, save a moment and reopen it. Can the person explain what was saved?
 - **Product UI.** In an unfamiliar app, ask for a calmer screen. Try three ideas, combine one header with another layout and adjust spacing by hand. Resume from a second authorized host. Check that the selected app, version and hand edits survived.
+- **Artwork.** In Solar Wind Breath, find the live scene, change the glow, move around it without changing the controls, save a moment and reopen it. Can the person explain what was saved?
 - **Trust.** Change the source while an idea is open. The owner's edit must survive. Check the approved version independently and report any behavior the visual check missed.
 
-Record the first request for help, time to first useful change and whether the builder came back voluntarily. Test with ten builders. The provisional signal is four completing a second distinct decision within 14 days. Track implementation reviews separately. Count embedded and full-screen use equally. Separate real host runs from simulations.
+Record the first request for help, time to first useful change and whether the designer came back voluntarily. Test with ten designers. The provisional signal is four completing a second distinct decision within 14 days. Track implementation reviews separately. Count embedded and full-screen use equally. Separate real host runs from simulations.
 
 ## Where to work
 
@@ -39,6 +39,7 @@ Record the first request for help, time to first useful change and whether the b
 ## Working in this repo
 
 - [README](README.md) covers setup. [GitHub deployment](docs/deploy/github.md) covers operator configuration. The files under `extensions/` ship to agents using the product.
+- The [landing page](components/marketing-cursor/cursor-site.tsx) says only what the [README](README.md) says works today, limits included. Its [demo](components/marketing-cursor/idea-demo.tsx) is a working copy of the helper’s panel, so change both together. The sample app in it is Varna Weather Galaxy from the maker’s Data Art repo, on its real record. Run `npm run proof:landing` for changes here, and `npm run landing:pictures` when the sample app’s look changes.
 - Follow [DESIGN.md](DESIGN.md) and [design tokens](lib/design/tokens.ts) for UI changes. Convex owns signed-in project state. The browser holds drafts and cache.
 - Run the relevant `proof:*` scripts in [package.json](package.json). Use `npm run proof:session-continuity` and `npm run proof:repo-invariants` for guide, link and MCP documentation changes.
 - Full checks are `npm run verify` and `STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:all`. For sign-in, routing, layout or canvas start-up changes, also run `npm run smoke:app` ([setup](README.md#continuous-integration)). For capture and visual review changes, also run `npm run proof:onboarding`, `npm run proof:impl-review`, `npm run proof:helper`, `npm run proof:ideas` and `npm run proof:instrument` with screenshots enabled. Report skipped checks separately.

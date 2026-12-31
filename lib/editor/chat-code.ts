@@ -7,9 +7,9 @@ import type { CodeHost } from "./local";
 import type { Entry, Reach } from "./reach";
 import type { DrawnPlace } from "./session";
 import type { Kept } from "./source/change";
-import { unpack, type Done, type PagePiece } from "./workshop";
+import { unpack, type Done, type PagePiece, type Written } from "./workshop";
 
-type First = PagePiece & { doc: EditorDoc; revision: number; note?: string };
+type First = PagePiece & { doc: EditorDoc; revision: number; sourceRevision?: number; note?: string };
 export type ChatCodeHost = Omit<ChatHost<EditorDoc>, "keep" | "load"> & CodeHost & {
   continueInStudio?(doc: EditorDoc): Promise<void>;
 };
@@ -31,11 +31,14 @@ export function chatCodeHost(
   const codeOf = ({ source }: EditorDoc) => JSON.stringify([source.commit, source.files]);
   let drawn = "";
   const open = async (again: boolean, without?: string) => {
-    const choice = without && "reviewOnly" in destination ? { without } : {};
-    const first = await call("app_load_design", again ? { again, ...choice } : {}) as First;
+    const choice = without && !("openStudio" in destination)
+      ? { without, ...("key" in destination ? { key: destination.key } : {}) } : {};
+    const reply = await call("app_load_design", again ? { again, ...choice } : {});
+    if ("conflict" in reply) throw Object.assign(new Error("Review unmatched edits."), { conflict: reply.conflict });
+    const first = reply as First;
     const html = await whole(first);
     // A newer page is not a newer document. What the person did while it loaded stays, and saves as usual.
-    if (again || !drawn) host.restart(first.doc, first.revision);
+    if (again || !drawn) host.restart(first.doc, first.revision, first.sourceRevision);
     drawn = codeOf(first.doc);
     return { html, note: first.note };
   };
@@ -90,8 +93,8 @@ export function chatCodeHost(
   return {
     ...review,
     ...elsewhere(step),
-    async undo() {
-      const it = await step("undo", {}) as Done;
+    async undo(receipt) {
+      const it = await step("undo", { receipt }) as Done;
       if (it.ok) host.mention(`The person took their last change back out of the code. ${it.note}.`);
       return it;
     },
@@ -102,8 +105,8 @@ export function chatCodeHost(
     },
     next: {
       label: "Write to my files",
-      async run(change) {
-        const it = await step("write", { change }) as Done;
+      async run(change, lost = []) {
+        const it = await step("write", { change, lost }) as Written;
         if (it.ok) host.mention(`The person wrote their approved change to the code. ${it.note}.`);
         return it;
       },

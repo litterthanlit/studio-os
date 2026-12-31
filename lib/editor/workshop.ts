@@ -1,12 +1,14 @@
-import type { Drawn, EditorDoc, PartId } from "./document";
+import type { BuiltDoc, Drawn, EditorDoc, PartId } from "./document";
 import type { Drawing, Entry, Reach } from "./reach";
 import type { Kept, Lost } from "./source/change";
 
 /** Which component to open, as someone would say it. */
 export type Wanted = Drawn & { file: string; name?: string };
-export type Built = { doc: EditorDoc; html: string; /** The path it answers, for a page whose file name doesn't say. */ route?: string };
+export type Built = { doc: BuiltDoc; html: string; /** The path it answers, for a page whose file name doesn't say. */ route?: string };
 export type Found = { file: string; names: string[] };
 export type Done = { ok: true; note: string } | { ok: false; why: string };
+export type Review = { designId: string; revision: number };
+export type Written = { ok: true; note: string; receipt: string; unresolved: Lost[]; saved?: boolean } | { ok: false; why: string };
 
 /**
  * Where a component's code is and can be built. The editor's rules never read
@@ -21,17 +23,17 @@ export interface Workshop {
   /** The code this document's parts are written in, as it is now. */
   code(doc: EditorDoc): Promise<Record<string, string>>;
   /** Works out the exact change and builds a copy with it. Nothing in the project changes. */
-  keep(doc: EditorDoc, lost: Lost[]): Promise<Kept>;
+  keep(doc: EditorDoc, lost: Lost[], review?: Review): Promise<Kept>;
   /** The owner's yes to exactly the change with this id. */
-  approve(change: string, reason: string): Promise<Done>;
+  approve(change: string, reason: string, review?: Review): Promise<Done>;
   /** Makes an approved change in the code. */
-  write(change: string): Promise<Done>;
+  write(change: string, review?: Review): Promise<Written>;
   /** Everywhere else these parts show, read from the code. Runs nothing. */
   reach?(parts: PartId[], here: Entry): Promise<Reach>;
   /** Builds other places from the code as it is, or as a kept change would make it. One that fails says why by itself. */
   draw?(places: Entry[], change?: string): Promise<Drawing[]>;
   /** Takes back the last change that was written, in one step, if nobody touched those files since. */
-  undo?(): Promise<Done>;
+  undo?(designId: string, receipt?: string): Promise<Done>;
 }
 
 /** A chat app can drop a reply of more than about 150,000 characters, so a page travels in pieces. */
@@ -59,6 +61,7 @@ export function pages(most = 32) {
     put,
     /** The page that shows this design, for as long as its document is about the same code. */
     async show(design: string, { doc, html }: Built) { current.set(design, { page: await put(html), source: JSON.stringify(doc.source) }); },
+    forget(design: string) { current.delete(design); },
     shown(design: string, doc: EditorDoc) {
       const it = current.get(design);
       return it && held.has(it.page) && it.source === JSON.stringify(doc.source) ? it.page : undefined;

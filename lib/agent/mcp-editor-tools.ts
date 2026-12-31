@@ -18,7 +18,7 @@ export const editorInstructions = [
 /** Added where a project's own components can be opened. */
 export const componentInstructions = "This Studio opens components from the person’s own code. If they name one, find its file with find_component and pass it to open_design_editor. If it needs data to look right, pass plain props, or a short example that shows it in use. read_open_design includes the code, so read it before choosing values. Only the person can keep, approve and write a change, in the editor. Don’t say the code changed until they have. To help them tidy the layers list, use op group once for each set of layers that belong together. These are suggestions. The person accepts, changes or dismisses them, and neither the code nor the look changes.";
 
-export const hostedEditorInstructions = "For a project's component, use open_design_editor with words from the request or a known component file. If it asks for values, pass plain props. If needsConsent, share sessionUrl and wait for the owner to choose and run it in Studio. Once they have, reopen without fresh or words to resume their design. Share sessionUrl if the editor can't open in chat. Only the signed-in owner can Keep and review in Studio. No chat tool here builds the project or writes code.";
+export const hostedEditorInstructions = "For a project's component, use open_design_editor with words from the request or a known component file. If it asks for values, pass plain props. If needsConsent, share sessionUrl and wait for the owner to choose and run it in Studio. Resume with the designId from the selected editor link. If several designs match, ask for that link before opening or reading. Share sessionUrl if the editor can't open in chat. Only the signed-in owner can Keep and review in Studio. No chat tool here builds the project or writes code.";
 
 const ENDPOINT = "/api/agent/editor";
 const project = z.string().trim().min(1).max(128).optional().describe("Omit when the connection is bound to a project. Otherwise use list_projects.");
@@ -41,10 +41,10 @@ const component = z.object({
   name: z.string().max(80).optional().describe("The export to draw, when the file has more than one."),
   props: z.record(z.string(), z.unknown()).optional().describe("Plain values to draw it with."),
   example: z.string().max(20_000).optional().describe("When plain values aren’t enough: a TSX module beside that file whose default export shows the component in use. It is never written to the project."),
-}).describe("The component to open. Omit to go on with the last one.");
+}).describe("The component to open. Omit when using a designId or resuming the only saved design.");
 
 type Consent = { needsConsent: true; sessionUrl: string; next: string };
-type OpenReply = (DesignSnapshot & { sessionUrl?: string }) | Consent;
+type OpenReply = (DesignSnapshot & { sessionUrl?: string; needsReview?: boolean }) | Consent;
 
 type Helpers = Pick<McpAppToolHelpers<StudioOsMcpContext>, "callStudioApi" | "resolveProjectId" | "withContext"> & {
   /**
@@ -67,8 +67,8 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
     "open_design_editor",
     {
       title: "Open Studio",
-      description: "Open a live design in this conversation so the person can edit it by hand while you both work on it. Resumes the latest design unless fresh is true. " + (hosted
-        ? "Resume an owner-built component or return a link for the owner to choose and run it in Studio."
+      description: "Open a live design in this conversation so the person can edit it by hand while you both work on it. " + (hosted
+        ? "Resume a unique owner-built component by designId or matching file, or return a link for the owner to choose and run it in Studio."
         : components
         ? "Opens one real component from the project, running, and turns edits into a change to its code."
         : "This Studio opens a sample money transfer screen here. It does not open the project’s own code. Say so."),
@@ -106,7 +106,9 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
         if (hosted && reply.kind !== "component") throw new Error("Studio couldn't find the project's component.");
         const { doc, ...rest } = reply;
         opened = { ...rest, doc, projectId };
-        return { ...rest, projectId, open: true, next: "The editor is showing this design. Use edit_open_design to change it in place." };
+        return { ...rest, projectId, open: true, next: reply.needsReview
+          ? "The code changed. Wait for the person to review unmatched edits in the editor before making changes."
+          : "The editor is showing this design. Use edit_open_design to change it in place." };
       });
       if (!opened) return result;
       if ("needsConsent" in opened) return { ...result, structuredContent: opened };
@@ -123,7 +125,7 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
     {
       title: "Read the open design",
       description: "What the person sees now: their selection, pins, current values, hand edits, part ids and the revision to edit from.",
-      inputSchema: { projectId: project, designId: design.optional().describe("Omit for the latest design.") },
+      inputSchema: { projectId: project, designId: design.optional().describe(hosted || components ? "Use the selected designId. Omit only if there is just one design." : "Omit for the latest design.") },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args, extra) => withContext(extra, (context) =>
@@ -189,13 +191,18 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
       callStudioApi(context, ENDPOINT, { ...args, action: "find", projectId: resolveProjectId(context, args.projectId) })),
   );
   panelTool("app_load_design", "Used by the open editor to load the running component.", {
-    ...(!hosted ? { again: z.boolean().optional() } : {}), page: z.string().optional(), at: z.number().int().nonnegative().optional(),
-  }, () => "page", ({ page }) => ({ page }));
+    ...(!hosted ? { again: z.boolean().optional(), without: z.string().optional(), key: z.string().optional() } : {}),
+    page: z.string().optional(), at: z.number().int().nonnegative().optional(),
+  }, ({ without, key }) => {
+    if (without !== undefined && (!components || key !== components.key))
+      throw new Error("Only the person can do this, in the editor.");
+    return "page";
+  }, ({ page }) => ({ page }));
   if (!components || hosted) return;
   panelTool("app_keep_design", "Used by the open editor when the person keeps, approves, writes or takes back their change, and to show where else it reaches.", {
     key: z.string(), step: z.enum(["keep", "approve", "write", "undo", "reach", "draw"]), revision: z.number().int().nonnegative().optional(),
     lost: z.array(z.object({ part: z.string(), property: z.string() })).max(400).optional(),
-    change: z.string().optional(), reason: z.string().optional(),
+    change: z.string().optional(), reason: z.string().optional(), receipt: z.string().optional(),
     parts: z.array(z.string()).max(400).optional(), places: z.array(z.object({ file: z.string(), name: z.string() })).max(12).optional(),
   }, ({ step, key }) => {
     if (key !== components.key) throw new Error("Only the person can do this, in the editor.");

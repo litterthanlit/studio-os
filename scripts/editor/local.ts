@@ -12,7 +12,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { componentInstructions, editorInstructions, registerEditorTools } from "../../lib/agent/mcp-editor-tools";
 import type { StudioOsMcpContext } from "../../lib/agent/mcp-tool-registry";
 import { fileStore } from "../../lib/editor/files";
-import { designRequest, designSession, type DesignStore } from "../../lib/editor/session";
+import { DesignError, designRequest, designSession, type DesignStore } from "../../lib/editor/session";
 import { folderWorkshop } from "../../lib/editor/source/folder";
 import { pages } from "../../lib/editor/workshop";
 
@@ -36,7 +36,12 @@ export function localServer(app: string, store: DesignStore & { key: string } = 
     async callStudioApi<T>(_: StudioOsMcpContext, __: string, body: unknown) {
       const input = designRequest.safeParse(body);
       if (!input.success) throw new Error(`${input.error.issues[0]?.path.join(".")}: ${input.error.issues[0]?.message}`);
-      return await designSession(store, input.data, { code }) as T;
+      try { return await designSession(store, input.data, { code }) as T; }
+      catch (error) {
+        if (input.data.action === "page" && error instanceof DesignError && error.conflict)
+          return { conflict: error.conflict } as T;
+        throw error;
+      }
     },
     async withContext(_, run) {
       try { return { content: text(await run({ apiBase: "", headers: {} } as StudioOsMcpContext)) }; }

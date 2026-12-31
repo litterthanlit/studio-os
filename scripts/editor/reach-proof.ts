@@ -66,6 +66,12 @@ async function open(browser: Browser, html: string, it: ReturnType<typeof projec
   page.on("pageerror", (e) => problems.push(e.message));
   page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
   page.on("request", (r) => r.method() === "POST" && asked.push(new URL(r.url()).pathname));
+  // A slow first build can still be opening when the editor's hit area mounts.
+  if (size.width === 390) await page.route("**/open", async route => {
+    const reply = await route.fetch();
+    await new Promise(resolve => setTimeout(resolve, 900));
+    await route.fulfill({ response: reply });
+  });
   await page.goto(server.url);
   const main = page.frameLocator(".object iframe");
   const pick = async (words: string) => {
@@ -247,7 +253,9 @@ async function oneScreen(browser: Browser, html: string) {
   await at.close();
 
   const phone = await open(browser, html, project(), "components/Button.jsx", { width: 390, height: 844 });
-  await phone.page.waitForTimeout(600);
+  await phone.main.locator("button").waitFor();
+  await phone.page.getByText("Opening component…").waitFor({ state: "hidden" });
+  assert.ok(await phone.main.locator("button").isVisible(), "The mobile component must be ready before selection");
   await phone.page.locator(".code-hit").click();
   const panel = phone.page.getByRole("region", { name: "What else changes?" });
   await panel.getByText("Button is also in 4 other places.").waitFor();

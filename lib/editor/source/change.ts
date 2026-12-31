@@ -6,7 +6,10 @@ import type { PartId } from "../document";
 export type Files = Record<string, string | Uint8Array>;
 export type Lost = { part: PartId; property: string };
 export type Unresolved = { part: PartId; name: string; field: string; why: string };
+/** Exact file transitions from a checked JSX patch. These confer no write permission. */
+export type FileChanges = Record<string, { before: string; after: string }>;
 export type Change = {
+  keptFiles?: FileChanges;
   ok: true;
   edits: CloudEdit[];
   diff: string;

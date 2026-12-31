@@ -5,12 +5,12 @@ import { join, relative } from "node:path";
 import { ownFile } from "@/packages/instrument/src/app";
 import { writeAll } from "@/packages/instrument/src/keep";
 import type { EditorDoc } from "../document";
-import type { Built, Found, Wanted, Workshop } from "../workshop";
-import type { Drawing } from "../reach";
+import type { Built, Found, Review, Wanted, Workshop } from "../workshop";
+import type { Drawing, Entry } from "../reach";
 import { componentsIn, openComponent } from "./open";
 import { placesIn, readable, type Sources } from "./places";
 import { changedFiles, inCopy, openChanged } from "./rebuild";
-import { changeFor, pathIn, type Change, type Files } from "./write";
+import { changeFor, hashOf, pathIn, type Change, type Files } from "./write";
 
 export type AppFolder = {
   folder: string;
@@ -26,11 +26,22 @@ const SKIP = new Set(["node_modules", "dist", "build", "out", "coverage", "publi
 
 export function folderWorkshop({ folder: at, root = "", repo = null, commit = () => null }: AppFolder): Workshop {
   const folder = realpathSync(at);
-  const kept = new Map<string, { change: Change; files: Files }>();
-  const approved = new Set<string>();
+  const local = { designId: crypto.randomUUID(), revision: 0 };
+  const kept = new Map<string, { change: Change; files: Files; forwarding: Entry[]; review: Review; approved: boolean }>();
+  const reviewed = (id: string, { designId, revision }: Review) => {
+    const it = kept.get(id);
+    return it && it.review.designId === designId && it.review.revision === revision ? it : undefined;
+  };
   /** What the last write changed, to put it back in one step. */
-  let written: Parameters<typeof writeAll>[1] | undefined;
-  const open = (wanted: Wanted): Promise<Built> => openComponent({ ...wanted, folder, root, repo, commit: commit() });
+  let written: { designId: string; receipt: string; files: Parameters<typeof writeAll>[1] } | undefined;
+  let approvedFiles: Built["doc"]["approvedFiles"];
+  const remember = (files: Parameters<typeof writeAll>[1]) => {
+    approvedFiles = Object.fromEntries(files.map(({ file, before, after }) => [file, { before: hashOf(before), after: hashOf(after) }]));
+  };
+  const open = async (wanted: Wanted): Promise<Built> => {
+    const built = await openComponent({ ...wanted, folder, root, repo, commit: commit() });
+    return approvedFiles ? { ...built, doc: { ...built.doc, approvedFiles } } : built;
+  };
   const read = (doc: EditorDoc) => Object.keys(doc.source.files).filter((file) => ownFile(folder, join(folder, file)) === file && existsSync(join(folder, file)));
 
   /** The app's own files, with nothing in them run. */
@@ -68,24 +79,33 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
     },
     open,
     code: async (doc) => Object.fromEntries(read(doc).map((file) => [file, readFileSync(join(folder, file), "utf8")])),
-    async keep(doc, lost) {
+    async keep(doc, lost, review = local) {
       const files: Files = Object.fromEntries(read(doc).map((file) => [pathIn(root, file), readFileSync(join(folder, file))]));
-      const change = changeFor(doc, files, lost, places());
+      const forwarding: Entry[] = [];
+      const change = changeFor(doc, files, lost, places(), (component) => forwarding.push(component));
       if (!change.ok || !change.edits.length) return change;
       const { entry, drawn } = doc.source;
       const { html } = await openChanged({ ...entry, ...drawn, folder, root, repo, commit: doc.source.commit }, files, change);
-      kept.set(change.id, { change, files });
+      // Two versions can have the same diff. Each review needs its own approval.
+      const id = crypto.randomUUID();
+      kept.set(id, { change, files, forwarding, review, approved: false });
       for (const old of [...kept.keys()].slice(0, -20)) kept.delete(old);
-      return { ...change, html };
+      return { ...change, id, html };
     },
-    async approve(id) {
-      if (!kept.has(id)) return { ok: false, why: "Keep this version again first." };
-      approved.add(id);
+    async approve(id, _reason, review = local) {
+      const it = reviewed(id, review);
+      if (!it) return { ok: false, why: "Keep this version again first." };
+      it.approved = true;
       return { ok: true, note: "Approved" };
     },
-    async write(id) {
-      const it = approved.has(id) ? kept.get(id) : undefined;
-      if (!it) return { ok: false, why: "Approve this change first." };
+    async write(id, review = local) {
+      const it = reviewed(id, review);
+      if (!it?.approved) return { ok: false, why: "Keep and approve the current version first." };
+      // Another caller can start passing a style without changing either file in the patch.
+      if (it.forwarding.length && !it.forwarding.every(places().canForwardStyle)) {
+        it.approved = false;
+        return { ok: false, why: "This style could now affect another place. Nothing was written. Keep and review the change again." };
+      }
       const after = changedFiles(it.files, it.change, root);
       const files = [...after].map(([path, text]) => {
         const file = relative(root || ".", path);
@@ -93,9 +113,12 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
       });
       const why = writeAll(folder, files);
       if (why) return { ok: false, why };
-      approved.delete(id);
-      written = files;
-      return { ok: true, note: `Written to ${[...after.keys()].join(", ")}` };
+      it.approved = false;
+      const receipt = crypto.randomUUID();
+      written = { designId: review.designId, receipt, files };
+      remember(files);
+      const unresolved = it.change.unresolved.map(({ part, field }) => ({ part, property: field }));
+      return { ok: true, receipt, unresolved, note: `Written to ${[...after.keys()].join(", ")}` };
     },
     reach: async (parts, here) => places().reachOf(parts, here),
     async draw(entries, id) {
@@ -114,11 +137,14 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
       };
       return it ? inCopy(folder, root, it.files, it.change, all) : all(folder);
     },
-    async undo() {
-      if (!written) return { ok: false, why: "There is nothing to take back." };
-      const why = writeAll(folder, written.map((it) => ({ ...it, before: it.after, after: it.before })));
-      if (why) return { ok: false, why: `Someone changed ${written.map((it) => it.file).join(" or ")} after Studio wrote it, so nothing was taken back.` };
-      const files = written.map((it) => pathIn(root, it.file));
+    async undo(designId, receipt) {
+      if (!written || written.designId !== designId || written.receipt !== receipt)
+        return { ok: false, why: "That change is no longer the last write. Nothing was taken back." };
+      const reverse = written.files.map((it) => ({ ...it, before: it.after, after: it.before }));
+      const why = writeAll(folder, reverse);
+      if (why) return { ok: false, why: `Someone changed ${written.files.map((it) => it.file).join(" or ")} after Studio wrote it, so nothing was taken back.` };
+      const files = written.files.map((it) => pathIn(root, it.file));
+      remember(reverse);
       written = undefined;
       return { ok: true, note: `Taken back in ${files.join(", ")}` };
     },

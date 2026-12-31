@@ -1,11 +1,13 @@
 import type { ChatDraft } from "../chat";
 import { hasEditTargets } from "../component";
-import { parseDoc, type EditorDoc } from "../document";
+import { parseDoc, same, type EditorDoc } from "../document";
 import { diff, patch, type Step } from "../patch";
 
 export type DraftWarning = { message: string; pending?: string };
-type Pending = { commit: string | null; steps: Step[]; unmatched?: true };
-const fields = ({ variants, active, captures }: EditorDoc) => ({ variants, active, captures });
+type Pending = { commit: string | null; revision?: number; steps: Step[]; unmatched?: true };
+const fields = ({ variants, active, captures, groups, suggested }: EditorDoc) => ({
+  variants, active, captures, ...(groups && { groups }), ...(suggested && { suggested }),
+});
 const unavailable = "This tab can’t back up edits. Keep it open until Studio saves them.";
 
 /** Transient, per-tab hand edits only. Never persist the complete design,
@@ -25,7 +27,7 @@ export function ownerDraft(
     } : undefined);
   }
   return {
-    restore(doc) {
+    restore(doc, sourceRevision = 1) {
       let raw: string | null;
       try { raw = sessionStorage.getItem(key); }
       catch { warn({ message: unavailable }); return doc; }
@@ -34,24 +36,28 @@ export function ownerDraft(
       try {
         const saved: Pending[] = JSON.parse(raw);
         if (!Array.isArray(saved)) throw new Error();
-        previous = saved.filter(item => item.commit !== doc.source.commit || item.unmatched);
+        const matches = (item: Pending) => item.commit === doc.source.commit && !item.unmatched &&
+          (item.revision ?? 1) >= sourceRevision;
+        previous = saved.filter(item => !matches(item));
         report();
-        const entry = saved.find(item => item.commit === doc.source.commit && !item.unmatched);
+        const entry = saved.find(matches);
         if (!entry) return doc;
         // Treat storage as untrusted. Never patch source or part metadata.
         if (!Array.isArray(entry.steps) || !entry.steps.every(step =>
           Array.isArray(step.path) && step.path.every(s => typeof s === "string") &&
-          ["variants", "active", "captures"].includes(step.path[0]))) throw new Error();
+          ["variants", "active", "captures", "groups", "suggested"].includes(step.path[0]))) throw new Error();
         const edits = patch(fields(doc), entry.steps);
         const checked = parseDoc({ ...doc, ...edits });
-        if (!checked || !hasEditTargets(checked, entry.steps)) {
+        // Parsing can silently drop groups with missing or incompatible parts.
+        if (!checked || !hasEditTargets(checked, entry.steps) ||
+            !same(edits.groups ?? {}, checked.groups ?? {}) || !same(edits.suggested ?? {}, checked.suggested ?? {})) {
           // Keep the incompatible values available, and continue backing up
           // new work on the current design in a separate entry.
           previous.push({ ...entry, unmatched: true });
           report();
           return doc;
         }
-        const local = { ...doc, ...fields(checked) };
+        const local = { ...checked, source: doc.source, parts: doc.parts };
         if (!diff(fields(doc), fields(local)).length) {
           this.save(doc, doc); // The previous save landed but its reply was lost.
           return doc;
@@ -63,10 +69,10 @@ export function ownerDraft(
         return doc;
       }
     },
-    save(base, current) {
+    save(base, current, revision) {
       if (blocked) return;
       const steps = diff(fields(base), fields(current));
-      const saved = steps.length ? [...previous, { commit: base.source.commit, steps }] : previous;
+      const saved = steps.length ? [...previous, { commit: base.source.commit, revision, steps }] : previous;
       const next = saved.length ? JSON.stringify(saved) : null;
       if (next === last) return;
       try {

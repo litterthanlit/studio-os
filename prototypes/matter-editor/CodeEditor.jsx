@@ -41,6 +41,7 @@ import { before as was, checkChange, unresolvedFrom } from "../../lib/editor/che
 import { unreadable } from "../../lib/editor/contrast";
 import {
   activeOf,
+  afterWrite,
   applyOps,
   linesOf,
   same,
@@ -203,6 +204,35 @@ function LostValues({ values }) {
   );
 }
 
+// A cold open has no previous page to show behind the conflict screen.
+// Keep the editor unmounted until the person resolves it.
+export function OpeningConflict({ host, initial, ready }) {
+  const [issue, report] = state(initial);
+  // Neither the chat card nor the editor is mounted to receive other tabs'
+  // saves. Consume them here so a stale choice can return the updated values.
+  effect(() => host.onRemote(update => host.commit(update.onto(host.current()))), [host]);
+  const [busy, setBusy] = state(false);
+  const reopen = async (without) => {
+    setBusy(true);
+    try { ready(await host.load(true, without)); }
+    catch (error) { report(error.conflict ?? { ...issue, message: error.message }); }
+    finally { setBusy(false); }
+  };
+  return <main className="wide light">
+    <div className="scrim">
+      <div className="dialog reopen" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div className="title"><h2 id="modal-title">Some edits no longer fit</h2></div>
+        <p role="alert">{issue.message}</p>
+        {issue.values && <LostValues key={issue.confirmation} values={issue.values} />}
+        <div className="foot code-choices">
+          <B className="ink" i={RotateCcw} disabled={busy} onClick={() => reopen()}>Retry opening</B>
+          {issue.confirmation && <B disabled={busy} onClick={() => reopen(issue.confirmation)}>Open without these edits</B>}
+        </div>
+      </div>
+    </div>
+  </main>;
+}
+
 /** Where a group is on screen. When every layer is drawn as often as the others, such as in a list, there is one frame for each time. */
 function framesOf(parts, places) {
   const found = parts.map((id) => places[id]).filter(Boolean);
@@ -336,7 +366,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const entry = doc.source.entry.name;
   const title = entry !== "default" ? entry : pageName(doc.source.entry.file) ?? doc.source.entry.file.split("/").pop().replace(/\.\w+$/, "");
   const shown = React.useMemo(() => (orig ? NONE : shownIn(doc)), [doc, orig]);
-  const hasdraft = !!kept && same(kept.edits, variant.edits);
+  const hasdraft = !!kept && kept.doc === current.current;
   const count = Object.keys(variant.edits).length;
   const part = spot && doc.parts[spot.part];
   const mine = spot ? variant.edits[spot.part] : undefined;
@@ -370,6 +400,11 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     future.current = [];
   };
   const put = (next, how) => {
+    if (kept && next !== kept.doc) {
+      setKept(null);
+      approve(false);
+      show((open) => open === "review" ? "" : open);
+    }
     if (how === "drag") {
       if (!first.current) {
         first.current = current.current;
@@ -885,7 +920,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
         ...result.unresolved,
         ...(checked ? unresolvedFrom(mineNow, checked.lost) : []),
       ];
-      setKept({ edits, change: result, checked, unresolved });
+      setKept({ doc: mineNow, edits, change: result, checked, unresolved });
       setRows(null);
       if (host.reach && host.draw && result.html && result.edits.length) lookAround(mineNow, result, unresolved);
       approve(false);
@@ -976,9 +1011,10 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     note("Opened on newer code");
   };
   const sayYes = async () => {
+    if (kept.doc !== current.current) return;
     try {
       await host.approve(kept.change.id, why);
-      approve(true);
+      if (kept.doc === current.current) approve(true);
     } catch (error) {
       note(error.message);
     }
@@ -993,22 +1029,20 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     }
   };
   const goOn = async () => {
+    if (!approved || kept.doc !== current.current) return;
     setBusy(host.next.label);
     try {
-      const it = await host.next.run(kept.change.id);
+      const it = await host.next.run(kept.change.id, kept.checked?.lost);
       if (!it.ok) {
         setTrouble(it.why);
         return open("moved");
       }
-      // The code says it now. What it couldn't say stays an edit.
-      const left = new Set(kept.unresolved.map((u) => u.part));
-      const edits = Object.fromEntries(
-        Object.entries(kept.edits).filter(([id]) => left.has(id)),
-      );
       const was = rows;
-      const fresh = await again(withActive(current.current, edits));
+      // The chat server already reconciled its copy. A browser-only draft lives here.
+      const fresh = await again(it.saved ? undefined : afterWrite(current.current, kept.doc,
+        kept.unresolved.map(({ part, field }) => ({ part, property: field }))));
       if (fresh?.note || !fresh || !host.undo) note(fresh?.note ?? it.note);
-      if (fresh && host.undo) await lookAgain(was, "after", { note: it.note, html: fresh.html });
+      if (fresh && host.undo) await lookAgain(was, "after", { note: it.note, html: fresh.html, receipt: it.receipt });
     } catch (error) {
       note(error.message);
     } finally {
@@ -1017,7 +1051,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   };
 
   /** From the files, not from the copy that was approved. `want` is what every place should look like now. */
-  const lookAgain = async (was, want, { note: what, html: now }) => {
+  const lookAgain = async (was, want, { note: what, html: now, receipt }) => {
     setWrote({ what, back: want === "before", rows: was, busy: true });
     let said = "";
     try {
@@ -1029,12 +1063,12 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     } catch (error) {
       said = "Studio couldn’t check it again. " + error.message;
     }
-    setWrote({ what, said, back: want === "before", rows: was });
+    setWrote({ what, said, receipt, back: want === "before", rows: was });
   };
   const takeBack = async () => {
     setBusy("Taking it back");
     try {
-      const it = await host.undo();
+      const it = await host.undo(wrote.receipt);
       if (!it.ok) return setWrote({ ...wrote, said: it.why, back: true });
       const was = wrote.rows;
       const fresh = await again();
@@ -1886,7 +1920,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
               >
                 <B onClick={() => show("")}>Keep editing</B>
                 {approved && host.next ? (
-                  <B className="ink" i={FileCode2} disabled={!!busy} onClick={goOn}>
+                  <B className="ink" i={FileCode2} disabled={!hasdraft || !!busy} onClick={goOn}>
                     {host.next.label}
                   </B>
                 ) : approved || !host.approve ? (

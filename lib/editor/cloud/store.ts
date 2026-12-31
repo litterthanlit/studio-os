@@ -8,7 +8,7 @@ import { digest } from "@/lib/cloud/edits";
 import { component } from "../component";
 import type { EditorDoc } from "../document";
 import type { Json } from "../patch";
-import type { DesignHead, DesignRecord, DesignSnapshot, DesignState, DesignStore } from "../session";
+import { DesignError, sourceRevisionFor, type DesignHead, type DesignRecord, type DesignSnapshot, type DesignState, type DesignStore } from "../session";
 import type { Change } from "../source/change";
 import { PIECE, type Built, type PagePiece } from "../workshop";
 import type { InstallStore } from "./install";
@@ -42,9 +42,15 @@ export const packedPage = async (html: string) => (await compress(html)).toStrin
 
 export function designStore(db: Client, access: Access & { cloud?: boolean }) {
   return {
-    latest: async (about?: About) => (await db.query(api.editorDesigns.head, {
-      ...access, file: about?.file, name: about?.name, ...(about?.props ? { drawn: drawnKey(about.props) } : {}),
-    }))?.designId,
+    async latest(about?: About, requireUnique = false) {
+      const match = await db.query(api.editorDesigns.head, {
+        ...access, file: about?.file, name: about?.name, ...(about?.props ? { drawn: drawnKey(about.props) } : {}),
+      });
+      if (requireUnique && match && (!("ambiguous" in match) || match.ambiguous)) {
+        throw new DesignError("Several designs may match. Ask for the selected Studio editor link and use its designId.", 409);
+      }
+      return match?.designId;
+    },
     head: async (designId) => (await db.query(api.editorDesigns.head, { ...access, designId })) as DesignHead | null ?? undefined,
     async read(designId) {
       const row = await db.query(api.editorDesigns.read, { ...access, designId });
@@ -52,8 +58,8 @@ export function designStore(db: Client, access: Access & { cloud?: boolean }) {
       const { state, ...head } = row;
       return { ...(head as DesignHead), ...(JSON.parse(state) as DesignState) };
     },
-    write: ({ designId, kind, revision, doc, hand, agent, notes }, expected) =>
-      db.mutation(api.editorDesigns.write, { ...access, designId, kind, revision, expected, state: JSON.stringify({ doc, hand, agent, notes }) }),
+    write: ({ designId, kind, revision, doc, hand, agent, notes, sourceRevision }, expected) =>
+      db.mutation(api.editorDesigns.write, { ...access, designId, kind, revision, expected, state: JSON.stringify({ doc, hand, agent, notes, sourceRevision }) }),
     async select(designId, selection) {
       await db.mutation(api.editorDesigns.select, { ...access, designId, selection });
     },
@@ -88,17 +94,20 @@ export function cloudStore(db: Client, access: Access) {
       return { ...snapshot(designId, 1, doc), initial: { page: saved.page, text: saved.packed, doc, revision: 1 } };
     },
     /** Puts a saved design on a fresh build of its component. Resolves nothing when an edit landed meanwhile. */
-    async reopen({ designId, revision, hand, agent, notes }: DesignRecord, built: Built, pin: CloudLink) {
-      const saved = await packed(built, { hand, agent, notes });
+    async reopen(record: DesignRecord, built: Built, pin: CloudLink) {
+      const { designId, revision, hand, agent, notes } = record;
+      const sourceRevision = sourceRevisionFor(record, built.doc);
+      const saved = await packed(built, { hand, agent, notes, sourceRevision });
       const done = await db.mutation(api.editorDesigns.reopen, { ...access, pin, designId, expected: revision, ...saved });
-      return done ? { ...snapshot(designId, revision + 1, built.doc),
-        initial: { page: saved.page, text: saved.packed, doc: built.doc, revision: revision + 1 } } : undefined;
+      return done ? { ...snapshot(designId, revision + 1, built.doc), sourceRevision,
+        initial: { page: saved.page, text: saved.packed, doc: built.doc, revision: revision + 1, sourceRevision } } : undefined;
     },
     async page(designId: string, page?: string, at = 0): Promise<PagePiece & Partial<DesignSnapshot>> {
       const row = await db.query(api.editorDesigns.page, { ...access, designId, page, at });
       if (!("state" in row)) return row;
       const { text, next } = row;
-      return { ...snapshot(designId, row.revision, JSON.parse(row.state).doc), text, page: row.page, ...(next ? { next } : {}) };
+      const { doc, sourceRevision } = JSON.parse(row.state);
+      return { ...snapshot(designId, row.revision, doc), sourceRevision, text, page: row.page, ...(next ? { next } : {}) };
     },
     async keep(designId: string, revision: number, { html, ...change }: Change & { html: string }, whole = false): Promise<Change & PagePiece> {
       const page = crypto.randomUUID(), packed = await packedPage(html);

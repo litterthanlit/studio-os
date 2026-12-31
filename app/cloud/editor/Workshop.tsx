@@ -10,16 +10,17 @@ import { tidied } from "@/lib/editor/groups";
 import type { EditorLoad } from "@/lib/editor/host";
 import { ownerDraft, type DraftWarning } from "@/lib/editor/cloud/draft";
 import { projectAnchor } from "@/lib/editor/cloud/link";
-import type { ReopenConflict, Screen } from "@/lib/editor/cloud/session";
+import type { ReopenConflict, Screen, SharedConsent } from "@/lib/editor/cloud/session";
 import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
 import { OmittedFiles, Picker } from "./Picker";
 import type { Pictures } from "./Pages";
+import { SharedStyles } from "./SharedStyles";
 import { signIn } from "./request";
 import { canvasPath, hasStopped, noteStopped, pathFrom, visitIn, type Visit } from "./visit";
 import styles from "./workshop.module.css";
 
 export type Post = (input: { action: string; [key: string]: unknown }, signal?: AbortSignal) => Promise<object>;
-type DesignInfo = { designId: string; conflict?: ReopenConflict; omitted?: string[]; /** Its page was just built. */ fresh?: boolean };
+type DesignInfo = { designId: string; shared?: string; conflict?: ReopenConflict; omitted?: string[]; /** Its page was just built. */ fresh?: boolean };
 export type Built = DesignInfo & { initial?: object };
 type Props = { ownerId: string; visit: Visit; post: Post };
 type Session = { onOpened?(): void; notice?: "signin" | "account" | "retry"; checking?: boolean };
@@ -38,7 +39,9 @@ function ProjectNav({ visit, host, notice, problem }: {
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
   useEffect(() => host?.onStatus(status => {
+    setConflict(status === "conflict");
     if (status === "saved") setError("");
   }), [host]);
   async function save(target?: string) {
@@ -68,14 +71,15 @@ function ProjectNav({ visit, host, notice, problem }: {
     {notice === "signin" || notice === "account" || problem === signIn ? <span role="alert" className={styles.notice}>
       {notice === "account" ? "Use the account that opened this design." : "Keep this tab open while you sign in."}
       <a href="/auth/login?next=/home" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Sign in</a>
-    </span> : (notice === "retry" || error || problem) && <span role="alert" className={styles.notice}>
+    </span> : conflict ? <span role="alert" className={styles.notice}>{host?.saved()}</span> :
+    (notice === "retry" || error || problem) && <span role="alert" className={styles.notice}>
       {error || (notice === "retry" ? "Studio couldn’t confirm access." : "Not saved yet. " + problem)}
       <button disabled={saving} onClick={() => void save()}>{notice === "retry" ? "Try again" : "Retry saving"}</button>
     </span>}
   </nav>;
 }
 
-function Design({ ownerId, visit, designId, post, conflict, initial, fresh = false, omitted = [], onOpened, notice, checking }:
+function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, initial, fresh = false, omitted = [], onOpened, notice, checking }:
   Props & DesignInfo & Session & { initial: RefObject<object | undefined> }) {
   const { projectId } = visit;
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
@@ -93,12 +97,33 @@ function Design({ ownerId, visit, designId, post, conflict, initial, fresh = fal
     if (!worth) noteStopped(designId);
     return worth;
   };
+  const [asking, ask] = useState<SharedConsent & { answer(agreed: boolean): void }>();
   useEffect(() => {
     let closed = false;
     const controller = new AbortController();
+    // Kept for this tab, so a second choice about lost edits doesn't ask about the same files again.
+    let shared = agreedPlan;
+    const agree = (consent: SharedConsent) => new Promise<boolean>(resolve => {
+      const answer = (agreed: boolean) => {
+        controller.signal.removeEventListener("abort", stop);
+        ask(undefined);
+        resolve(agreed);
+      };
+      const stop = () => answer(false);
+      controller.signal.addEventListener("abort", stop);
+      ask({ ...consent, answer });
+    });
     const call = async (action: string, args: object) => {
       try {
-        const reply = await post({ ...args, projectId, designId, action }, controller.signal);
+        const send = () => post({ ...args, ...("again" in args && shared && { shared }), projectId, designId, action }, controller.signal);
+        let reply = await send();
+        // The code can move again while the list is open. Show each new list.
+        while (!closed && action === "page" && "consent" in reply) {
+          const consent = reply.consent as SharedConsent;
+          if (!await agree(consent)) throw new Error("Studio didn’t open the newer code. Your design and edits are unchanged.");
+          shared = consent.confirmation;
+          reply = await send();
+        }
         if (!closed && action === "sync") report("");
         if (!closed && "omitted" in reply && Array.isArray(reply.omitted)) exclude(reply.omitted);
         if (action === "page" && "conflict" in reply) {
@@ -138,7 +163,7 @@ function Design({ ownerId, visit, designId, post, conflict, initial, fresh = fal
       }
     });
     return () => { closed = true; controller.abort(); host.close(); };
-  }, [ownerId, projectId, designId, post, conflict, initial, onOpened, attempt]);
+  }, [ownerId, projectId, designId, post, conflict, agreedPlan, initial, onOpened, attempt]);
 
   if (error) return <Status alert>
     <h1>Couldn’t open this design</h1>
@@ -167,6 +192,7 @@ function Design({ ownerId, visit, designId, post, conflict, initial, fresh = fal
         <button onClick={() => exclude([])}>Dismiss</button>
       </details>
     </div>)}
+    {asking && notice !== "account" && <SharedStyles key={asking.confirmation} {...asking} />}
   </div>;
 }
 

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { ownerPage } from "./owner-page";
 import { expectSize } from "./owner-browser";
 import { hostedRequest, hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
@@ -22,10 +22,10 @@ async function main() {
   const source = Object.fromEntries(["package.json", "package-lock.json", "index.html", file].map(path =>
     [root + "/" + path, readFileSync(join("scripts/cloud/runner/vite", path))]));
   const before = source[root + "/" + file].toString();
-  const folder = mkdtempSync(join(tmpdir(), "studio-editor-"));
+  const checkout = mkdtempSync(join(tmpdir(), "studio-editor-")), folder = join(checkout, root);
   const browser = await launchBrowser();
   try {
-    mkdirSync(join(folder, "src"));
+    mkdirSync(join(folder, "src"), { recursive: true });
     symlinkSync(resolve("node_modules"), join(folder, "node_modules"), "dir");
     let tip = commit, builds = 0;
     let during: (() => Promise<void>) | undefined;
@@ -33,8 +33,10 @@ async function main() {
       store: owner, origin, role: "owner", source: async () => source, head: async () => tip,
       build: async ({ files, repo, commit, rootPath, wanted }) => {
         builds++;
-        for (const [path, bytes] of Object.entries(files))
-          writeFileSync(join(folder, path.slice(rootPath.length + 1)), bytes);
+        for (const [path, bytes] of Object.entries(files)) {
+          mkdirSync(dirname(join(checkout, path)), { recursive: true });
+          writeFileSync(join(checkout, path), bytes);
+        }
         await during?.();
         return openComponent({ folder, repo, commit, root: rootPath, ...wanted });
       },
@@ -161,6 +163,10 @@ async function main() {
     await relink(newer);
     tip = newer;
     source[root + "/" + file] = Buffer.from(before.replace("Bright, delicate", "Mellow, delicate").replace("export default", "// Moved\nexport default"));
+    // The newer code also reads a stylesheet above the app, which nobody has agreed to yet.
+    const theme = "design/tokens.css";
+    source[theme] = Buffer.from(":root { --ink: black }");
+    source[root + "/vite.config.mjs"] = Buffer.from('import { readFileSync } from "node:fs";\nconst tokens = readFileSync("../design/tokens.css", "utf8");\nexport default {};');
     await assert.rejects(send({ action: "read", designId }, "agent"), /LINK_CHANGED/);
     await assert.rejects(send({ action: "page", designId, again: true }, "agent"), /signed-in owner/);
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -170,8 +176,33 @@ async function main() {
     await button("Keep").click();
     await page.getByText("Your edits are saved.", { exact: false }).waitFor();
     if (evidence) await page.screenshot({ path: join(evidence, "workshop-moved.png") });
+    const sent = builds;
+    const consent = page.getByRole("dialog", { name: "Review the newer code" });
     await button("Open it again").click();
+    await consent.getByText(theme, { exact: true }).waitFor();
+    if (evidence) {
+      await page.screenshot({ path: join(evidence, "shared-styles.png") });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.screenshot({ path: join(evidence, "shared-styles-phone.png") });
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    await page.keyboard.press("Escape");
+    await consent.waitFor({ state: "detached" });
+    await page.getByText("Your design and edits are unchanged.", { exact: false }).waitFor();
+    assert.equal(builds, sent, "Nothing is sent before the owner agrees");
+    await button("Retry opening").click();
+    await consent.waitFor();
+    // The branch moves on while the list is open. The answer was for the older list.
+    source[theme] = Buffer.from(":root { --ink: navy }");
+    const answered = consent.getByRole("button", { name: "Run & share newer code" });
+    const old = await answered.elementHandle();
+    await answered.click();
+    await page.waitForFunction(el => !el!.isConnected, old);
+    await consent.waitFor();
+    assert.equal(builds, sent, "Changed styles need another answer");
+    await answered.click();
     await page.frameLocator(".object iframe").getByText("Mellow, delicate", { exact: false }).waitFor();
+    assert.equal(builds, sent + 1);
     for (let i = 0; i < 100 && await title.evaluate(el => getComputedStyle(el).fontSize) !== "30px"; i++) await page.waitForTimeout(30);
     assert.equal(await title.evaluate(el => getComputedStyle(el).fontSize), "30px", "The edit moved onto the new code");
     await button("Keep").click();
@@ -205,6 +236,11 @@ async function main() {
 `);
     const link = await send({ action: "open", component: { ...badge, props: { confidence: 0.5 } } }, "agent") as { sessionUrl: string };
     const visit = async (url: string) => { await page.goto(url); await page.addScriptTag({ content: js }); await button("Run and open").waitFor().catch(async () => assert.fail(await page.locator("body").innerText())); };
+    await visit(link.sessionUrl);
+    assert(await page.getByText("Shared styles from outside the web folder · " + theme, { exact: true }).isVisible(), "Listed before anything runs, with nothing to open");
+    if (evidence) await page.screenshot({ path: join(evidence, "shared-styles-picker.png") });
+    delete source[theme];
+    delete source[root + "/vite.config.mjs"];
     await visit(link.sessionUrl);
     const value = page.getByLabel("confidence");
     assert.equal(await value.inputValue(), "0.5");
@@ -279,8 +315,7 @@ async function main() {
       await value.fill("0.85");
     };
     await chooseBadge();
-    await page.getByText("What runs").click();
-    await page.getByText("node prepare.mjs").waitFor();
+    assert.ok(await page.getByText("node prepare.mjs", { exact: false }).isVisible(), "Show scripts before consent");
     // The untouched copy made with `fresh` is the latest, so go back to the edited one.
     await db.run(async ctx => { for (const row of await ctx.db.query("editorDesigns").collect()) if (row.designId === badgeId) await ctx.db.patch(row._id, { updatedAt: Date.now() + 1000 }); });
     await button("Run and open").click();
@@ -356,7 +391,7 @@ export function Leaves() {
     console.log("Hosted owner workshop passed · consent, live edit, rebuilt diff, retry, phone reload, branch and revision conflicts, moved code reopened, values, typed size, no way out of the frame");
   } finally {
     await browser.close();
-    rmSync(folder, { recursive: true, force: true });
+    rmSync(checkout, { recursive: true, force: true });
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

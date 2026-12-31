@@ -1,6 +1,8 @@
 // The editor's document: which code is open, and what a hand or an agent changed on top of it.
 // It never holds source text. No DOM and no Node, so the editor, a chat host and a server run the same rules.
 import { organized, suggest, type Organized } from "./groups";
+import { longhands } from "./properties";
+import type { FileChanges, Lost } from "./source/change";
 import { cssOf, stateCss, whyNot, type Style } from "./style";
 
 /** The JSX element that draws a part: file, component, tag and which one of those. Every copy it draws has this id. */
@@ -11,6 +13,12 @@ export type Part = {
   file: string;
   line: number;
   parent: PartId | null;
+  /** Signature of the JSX at this address, absent on older designs. */
+  identity?: string;
+  /** A structural container whose opening tag is unique within this parent. */
+  box?: string;
+  /** Unqualified content hash for finding copies even when their count changes. */
+  repeated?: string;
   /** Its words are written out in the code. */
   words?: true;
   /** Its classes are put together while the app runs, so a style can't be written there. */
@@ -99,6 +107,32 @@ export function setEdit(edits: Edits, part: PartId, { style = {}, text }: { styl
   return Object.keys(next.style).length || next.text !== undefined ? { ...rest, [part]: next } : rest;
 }
 
+/** Only remove values written from this version, even if a different one is active when the write finishes. */
+export function afterWrite(doc: EditorDoc, reviewed: EditorDoc, unresolved: Lost[]): EditorDoc {
+  if (!same(doc.source, reviewed.source)) return doc;
+  const from = activeOf(reviewed);
+  return { ...doc, variants: doc.variants.map((variant) => {
+    if (variant.id !== from.id) return variant;
+    let edits = variant.edits;
+    for (const [part, was] of Object.entries(from.edits)) {
+      const now = edits[part];
+      if (!now) continue;
+      const left = new Set(unresolved.filter((u) => u.part === part).flatMap((u) => longhands(u.property)));
+      if (left.has("everything")) continue;
+      const style: Record<string, null> = {};
+      for (const [field, value] of Object.entries(was.style)) {
+        if (!same(value, now.style[field as keyof Style])) continue;
+        const one = { [field]: value };
+        const fields = [...Object.keys(cssOf(one)), ...stateCss(one).flatMap(([state, css]) => Object.keys(css).map((p) => `${p} on ${state}`))];
+        if (fields.length && fields.flatMap(longhands).every((p) => !left.has(p))) style[field] = null;
+      }
+      const clearText = was.text !== undefined && was.text === now.text && !left.has("words");
+      edits = setEdit(edits, part, { style, ...(clearText ? { text: null } : {}) });
+    }
+    return { ...variant, edits };
+  }) };
+}
+
 /** Anyone's edits, checked. What can't be used is refused by itself, and the rest still goes in. */
 export function applyOps(doc: EditorDoc, ops: unknown): Applied {
   const applied: Op[] = [];
@@ -173,7 +207,11 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
   const parts: EditorDoc["parts"] = {};
   for (const [id, p] of Object.entries(raw.parts)) {
     if (!plain(p) || typeof p.name !== "string" || typeof p.tag !== "string" || typeof p.file !== "string" || typeof p.line !== "number" || !maybe(p.parent)) return;
-    parts[id] = { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent as string | null, ...(p.words === true ? { words: true } : {}), ...(p.made === true ? { made: true } : {}) };
+    parts[id] = { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent as string | null,
+      ...(typeof p.identity === "string" && /^[\w-]{22}$/.test(p.identity) ? { identity: p.identity } : {}),
+      ...(typeof p.box === "string" && /^[\w-]{22}$/.test(p.box) ? { box: p.box } : {}),
+      ...(typeof p.repeated === "string" && /^[\w-]{22}$/.test(p.repeated) ? { repeated: p.repeated } : {}),
+      ...(p.words === true ? { words: true } : {}), ...(p.made === true ? { made: true } : {}) };
   }
   const clean = (edits: unknown): Edits => {
     let next: Edits = {};
@@ -201,23 +239,55 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
 /** A plain container was called “Group” before layers could be grouped. Work saved then still finds it. */
 const titleOf = ({ name }: Part) => (name === "Group" ? "Box" : name);
 
+/** The folder can prove exactly which file contents its last patch connected.
+ * Only a fresh build supplies this evidence. Never take it from a saved draft. */
+export type BuiltDoc = EditorDoc & { approvedFiles?: FileChanges };
+
 /** Puts saved work on the code as it is now. A place in the code that holds something else gets no edits, and is named. */
-export function carry(fresh: EditorDoc, saved: EditorDoc): { doc: EditorDoc; left: string[] } {
+export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc, keptFiles?: FileChanges) {
   const left = new Set<string>();
+  const missing: string[] = [];
+  // A new wrapper and the box it wraps can have the same opening tag
+  // and position. Never prefer that address to a full match elsewhere.
+  const key = (id: PartId, part: Part) => id.slice(0, id.lastIndexOf(".")) + ":" + (part.repeated ?? part.identity);
+  const identities = (doc: EditorDoc) => new Set(Object.entries(doc.parts).map(([id, part]) => key(id, part)));
+  let before: Set<string> | undefined, after: Set<string> | undefined;
   const stays = (id: PartId) => {
     const [was, now] = [has(saved.parts, id) ? saved.parts[id] : undefined, has(fresh.parts, id) ? fresh.parts[id] : undefined];
-    return !!was && !!now && was.tag === now.tag && titleOf(was) === titleOf(now) && was.parent === now.parent;
+    if (!was || !now || was.file !== now.file || was.tag !== now.tag || was.parent !== now.parent) return false;
+    if (titleOf(was) === titleOf(now)) {
+      // A legacy design can establish continuity only for an unchanged file.
+      const hash = saved.source.files[was.file];
+      if (was.identity && now.identity ? was.identity === now.identity : hash && hash === fresh.source.files[now.file]) return true;
+      if (was.identity && now.identity && was.box && was.box === now.box) {
+        before ??= identities(saved);
+        after ??= identities(fresh);
+        if (!after.has(key(id, was)) && !before.has(key(id, now))) return true;
+      }
+    }
+    // changeFor checks part IDs and order. The owner can apply its exact
+    // patch outside Studio, even after the process that built it exits.
+    return [approvedFiles, keptFiles].some(files => {
+      const patch = files?.[was.file];
+      return !!patch && patch.before === saved.source.files[was.file] && patch.after === fresh.source.files[now.file];
+    });
   };
-  const still = (edits: Edits) => Object.fromEntries(Object.entries(edits).filter(([id]) => {
+  const still = ({ name, edits }: Variant, capture = false) => Object.fromEntries(Object.entries(edits).filter(([id, edit]) => {
     if (stays(id)) return true;
-    left.add(has(saved.parts, id) ? saved.parts[id].name : id);
+    const part = has(saved.parts, id) ? saved.parts[id] : undefined;
+    left.add(part?.name ?? id);
+    const where = part ? `${part.name} <${part.tag}> (${part.file}:${part.line})` : id;
+    missing.push([capture ? `Capture “${name}”` : name, where, ...linesOf(edit)].join(" · "));
     return false;
   }));
   const grouped = (groups: Organized["groups"]) => Object.fromEntries(Object.entries(groups ?? {}).map(([id, it]) => [id, { ...it, parts: it.parts.filter(stays) }]));
   const tidy = organized(fresh.parts, { groups: grouped(saved.groups), suggested: grouped(saved.suggested) });
   for (const [id, { name }] of Object.entries(saved.groups ?? {})) if (!tidy.groups?.[id]) left.add(`the group “${name}”`);
-  const doc = { ...fresh, variants: saved.variants.map((v) => ({ ...v, edits: still(v.edits) })), active: saved.active, captures: saved.captures.map((c) => ({ ...c, edits: still(c.edits) })), ...tidy };
-  return { doc, left: [...left] };
+  const doc = { ...fresh, variants: saved.variants.map((v) => ({ ...v, edits: still(v) })), active: saved.active, captures: saved.captures.map((c) => ({ ...c, edits: still(c, true) })), ...tidy };
+  const values = missing.join("\n");
+  const message = "Studio couldn’t match these edits to the new code. Your previous design is still saved. Copy any values you need before opening without them.";
+  const conflict = values ? message + "\n" + values : undefined;
+  return { doc, left: [...left], conflict, message, values };
 }
 
 export const linesOf = ({ style, text }: PartEdit): string[] => [

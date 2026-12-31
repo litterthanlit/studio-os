@@ -6,7 +6,7 @@ import type { EditorRemote } from "../../lib/editor/host";
 import { serverHost } from "../../lib/editor/local";
 import { fill, matter, strip, type MatterDoc } from "../../lib/editor/matter";
 import { diff, patch, type Json } from "../../lib/editor/patch";
-import { designRequest, designSession, type DesignRequest } from "../../lib/editor/session";
+import { designRequest, designSession, type DesignRecord, type DesignRequest, type DesignStore } from "../../lib/editor/session";
 import { testDesigns } from "./store";
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -59,6 +59,57 @@ function resetEdits() {
   console.log("PASS clearing the final property leaves concurrent part and style edits intact");
 }
 
+async function largeReset() {
+  const designId = "large-reset", projectId = "test", file = "List.jsx";
+  const ids = Array.from({ length: 81 }, (_, i) => file + "#List.span." + i);
+  const doc = newDoc({ entry: { file, name: "List" }, files: {}, repo: null, commit: null, root: "", look: NO_LOOK },
+    Object.fromEntries(ids.map(id => [id, { name: "Item", tag: "span", file, parent: null, line: 1 }])));
+  const reset = structuredClone(doc);
+  for (const id of ids) doc.variants[0].edits[id] = { style: {
+    fontSize: 24, gap: 8, opacity: 0.6, borderRadius: 4, padding: { left: 3 },
+  } };
+  let record: DesignRecord = { designId, revision: 1, kind: "component", selection: null,
+    hand: {}, agent: {}, notes: [], doc: doc as unknown as Json };
+  const store: DesignStore = {
+    latest: async () => designId, read: async () => record, head: async () => record, async select() {},
+    async write(next) { record = next; return true; },
+  };
+  const sync = (args: object) => designSession(store, designRequest.parse({ action: "sync", designId, projectId, ...args })) as Promise<SyncReply>;
+  const batches: number[] = [];
+  let pending = 0;
+  const host = chatHost<typeof doc>({
+    start: { doc, revision: 1 },
+    document: { designId, title: "List", strip: d => d, fill: d => d, changes: () => [], property: path => path },
+    draft: { restore: d => d, save(base, current) { pending = diff(base as unknown as Json, current as unknown as Json).length; } },
+    link: {
+      tell() {}, ask: async () => false,
+      async sync(args) {
+        batches.push(args.steps?.length ?? 0);
+        const reply = await sync(args);
+        if (batches.length === 1) throw new Error("Lost reply");
+        return reply;
+      },
+    },
+  });
+  try {
+    host.onRemote(update => host.commit(update.onto(host.current()!)));
+    host.commit(reset);
+    await host.retry();
+    assert.equal(batches[0], 400, "Reset must fit the sync request limit");
+    assert.equal(pending, 405, "A lost reply keeps the entire backup");
+    const last = ids.at(-1)!;
+    await sync({ revision: 1, steps: [{ path: ["variants", "a", "edits", last, "style", "fontWeight"], value: 700 }] });
+    await host.retry();
+    assert.equal(pending, 5, "Only acknowledged deletions leave the backup");
+    await host.settle(host.current()!);
+    assert.deepEqual(batches, [400, 400, 5]);
+    assert.equal(pending, 0);
+    assert.deepEqual(host.current()!.variants[0].edits, { [last]: { style: { fontWeight: 700 } } });
+    assert.deepEqual(record.doc, host.current());
+    console.log("PASS large reset fits sync limits and preserves a concurrent edit across a lost reply");
+  } finally { host.close(); }
+}
+
 // Replies are read loosely here, the way an agent would.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Reply = Record<string, any>;
@@ -105,6 +156,7 @@ async function main() {
   await localRename();
   patches();
   resetEdits();
+  await largeReset();
   const { store, as, ownerId, otherId, projectId } = await testDesigns();
   const run = async (input: Record<string, unknown>) =>
     designSession(store, designRequest.parse({ projectId, ...input }) as DesignRequest) as Promise<Reply>;

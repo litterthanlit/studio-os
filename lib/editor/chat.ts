@@ -47,6 +47,7 @@ export type ChatHost<Doc> = EditorHost<Doc> & {
 
 // Fast while an agent is likely to answer, slower while the person edits, slowest when nobody is here.
 const ANSWER = 1_500, EDITING = 4_000, IDLE = 15_000;
+const MAX_SYNC_STEPS = 400; // designRequest and app_sync_design
 const same = (a: unknown, b: unknown) => !diff(a as Json, b as Json).length;
 
 export function chatHost<Doc>(
@@ -112,8 +113,13 @@ export function chatHost<Doc>(
 
   async function round() {
     const from = starts;
-    const sent = mine && kind.strip(mine);
-    const change = steps();
+    const waiting = steps();
+    // Resetting a version can clear hundreds of independent properties. Keep
+    // structural changes together and acknowledge only the batch actually sent.
+    const reset = waiting.length > MAX_SYNC_STEPS ? waiting.filter(({ path, value }) =>
+      value === undefined && (path[0] === "variants" || path[0] === "captures") && path[2] === "edits") : [];
+    const change = reset.length ? reset.slice(0, MAX_SYNC_STEPS) : waiting;
+    const sent = reset.length && base ? patch(base, change) : mine && kind.strip(mine);
     const pick = selectionSent ? undefined : { selection };
     if (change.length) setStatus(failures ? "offline" : "saving");
     selectionSent = true;

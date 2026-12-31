@@ -37,7 +37,7 @@ async function capture(page: Page) {
   return buildCaptureReferences(shots, site);
 }
 
-export async function screensJourney(page: Page, base: string, projectId: string, convexUrl: string) {
+export async function screenFixture(page: Page, base: string, projectId: string, convexUrl: string) {
   const auth = await page.evaluate(() =>
     Object.entries(localStorage).find(([key]) => key.startsWith("__convexAuthJWT"))?.[1]);
   const db = new ConvexHttpClient(convexUrl, { auth });
@@ -59,22 +59,21 @@ export async function screensJourney(page: Page, base: string, projectId: string
       .map(it => join(it.parentPath, it.name)).map(path => [relative(app, path), readFileSync(path)]),
   ]);
   const built: string[] = [];
-  let tip = commit;
-  let searches = 0;
-  let hold: Promise<void> | undefined, reading: Promise<void> | undefined, recalling: Promise<void> | undefined;
+  const control: { tip: string; searches: number; hold?: Promise<void>; reading?: Promise<void>; recalling?: Promise<void> } =
+    { tip: commit, searches: 0 };
   const endpoint = base + "/api/cloud/editor";
   await page.unrouteAll();
   await page.route(endpoint, async route => {
     const req = route.request();
     const { action, again } = req.postDataJSON();
-    if (action === "recent") await recalling;
-    if (action === "catalog") searches += 1;
+    if (action === "recent") await control.recalling;
+    if (action === "catalog") control.searches += 1;
     if (!again && !["catalog", "build", "reach"].includes(action)) return route.continue();
-    await (action === "build" ? hold : action === "catalog" ? reading : undefined);
+    await (action === "build" ? control.hold : action === "catalog" ? control.reading : undefined);
     const response = await editorRoute(new NextRequest(req.url(), {
       method: "POST", headers: await req.allHeaders(), body: req.postData(),
     }), {
-      head: async () => tip, source: async () => files,
+      head: async () => control.tip, source: async () => files,
       build: async ({ wanted, repo, commit }) => {
         built.push(wanted.file);
         return openComponent({ folder, ...wanted, repo, commit, next: true });
@@ -82,6 +81,11 @@ export async function screensJourney(page: Page, base: string, projectId: string
     });
     await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
   });
+  return { db, slug, folder, built, control };
+}
+
+export async function screensJourney(page: Page, base: string, projectId: string, convexUrl: string) {
+  const { db, slug, folder, built, control } = await screenFixture(page, base, projectId, convexUrl);
   const shot = async (name: string) => {
     if (!evidence) return;
     mkdirSync(evidence, { recursive: true });
@@ -149,12 +153,12 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await editor.getByRole("heading", { name: "Pricing" }).waitFor();
     await shot("confirm-page");
     const gate = Promise.withResolvers<void>();
-    hold = gate.promise;
+    control.hold = gate.promise;
     await overlayConsent.click();
     await editor.getByText("Building Pricing…").waitFor();
     await shot("building-page");
     gate.resolve();
-    hold = undefined;
+    control.hold = undefined;
     await heading.waitFor();
     assert.equal(await heading.innerText(), "Pick your pace");
     assert.deepEqual(built, ["app/pricing/page.tsx"]);
@@ -219,14 +223,14 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.unroute("**/api/cloud/editor", others);
 
     // The same page comes back with its edits, without a build and without looking for it in the code again.
-    searches = 0;
+    control.searches = 0;
     await editLink.click();
     await page.waitForURL(reopened);
     await heading.waitFor();
     for (let i = 0; i < 100 && await heading.evaluate(el => getComputedStyle(el).fontSize) !== "80px"; i++) await page.waitForTimeout(30);
     assert.equal(await heading.evaluate(el => getComputedStyle(el).fontSize), "80px");
     assert.equal(built.length, 1);
-    assert.equal(searches, 0, "Saved work opens straight from its screen");
+    assert.equal(control.searches, 0, "Saved work opens straight from its screen");
     console.log("ok  canvas screen → Edit → its own page → edit → back to that screen → reopened with the edit");
 
     // Everything the owner allowed is the same, so another page opens on a double-click with nothing to confirm.
@@ -280,14 +284,14 @@ export async function screensJourney(page: Page, base: string, projectId: string
 
     // Choosing from the editor: pages by their picture, parts by name.
     const read = Promise.withResolvers<void>();
-    reading = read.promise;
+    control.reading = read.promise;
     await editor.getByRole("link", { name: "Components", exact: true }).click();
     const pages = editor.getByRole("region", { name: "Pages" });
     // The pictures are there before the code is read.
     await pages.locator("img").nth(2).waitFor();
     await editor.getByText("Finding components…").waitFor();
     read.resolve();
-    reading = undefined;
+    control.reading = undefined;
     await pages.getByRole("button", { name: /Orders/ }).waitFor();
     // One that can't open says so on its card, and its parts are one press away.
     assert.deepEqual(await pages.getByRole("listitem").evaluateAll(cards => cards.map(card => card.firstElementChild!.lastElementChild!.firstChild!.textContent)),
@@ -312,13 +316,13 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.setViewportSize({ width: 1440, height: 900 });
     // Pressed before the saved work is known, a page waits for it instead of opening a fresh copy.
     const recalled = Promise.withResolvers<void>();
-    recalling = recalled.promise;
+    control.recalling = recalled.promise;
     await page.reload();
     await editor.getByRole("region", { name: "All components" }).getByRole("button", { name: /Shell/ }).waitFor();
     await pages.getByRole("button", { name: /Pricing/ }).click();
     await editor.getByText("Finding this page in your code…").waitFor();
     recalled.resolve();
-    recalling = undefined;
+    control.recalling = undefined;
     await page.waitForURL(reopened);
     await heading.waitFor();
     assert.equal(built.length, 2, "A page with saved work reopens it");
@@ -411,9 +415,9 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.goto(link);
     await consent.waitFor();
     // Neither does a click once the code has moved on.
-    tip = "b".repeat(40);
+    control.tip = "b".repeat(40);
     await db.mutation(api.projects.upsertBySlug, { slug: "tea-shop", name: "Flora Tea", linkedRepo: {
-      source: "github", fullName: "flora/tea-shop", githubRepoId: 20, installationId: 17, defaultBranch: "main", lastSyncedRef: tip, rootPath: "",
+      source: "github", fullName: "flora/tea-shop", githubRepoId: 20, installationId: 17, defaultBranch: "main", lastSyncedRef: control.tip, rootPath: "",
     } });
     await page.goto(canvas);
     await screen("/").click();
@@ -477,7 +481,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.getByRole("button", { name: "Build it again" }).waitFor();
     const saved = page.url(), newer = "c".repeat(40);
     writeFileSync(home, good);
-    tip = newer;
+    control.tip = newer;
     await db.mutation(api.projects.upsertBySlug, { slug: "tea-shop", name: "Flora Tea", linkedRepo: {
       source: "github", fullName: "flora/tea-shop", githubRepoId: 20, installationId: 17, defaultBranch: "main", lastSyncedRef: newer, rootPath: "",
     } });

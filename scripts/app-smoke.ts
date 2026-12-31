@@ -260,6 +260,10 @@ async function main() {
       await page.screenshot({ path: FAILURE_SCREENSHOT }).catch(() => {});
       throw error;
     });
+    if (process.env.STUDIO_EDITOR_TIMINGS === "1") {
+      const { screenTiming } = await import("./editor/measure-screen");
+      await screenTiming(page, base, convexUrl);
+    }
     console.log("app smoke passed");
   } finally {
     await browser.close();

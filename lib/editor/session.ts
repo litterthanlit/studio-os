@@ -149,7 +149,7 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
       const kind = kindOf(current.kind);
       const result = kind.applyOps(current.doc, input.ops);
       // Hand edits made after the agent's last read win, property by property.
-      const unseen = since(current.hand, input.revision).map(kind.property);
+      const unseen = handSince(current.hand, input.revision).map(kind.property);
       const steps = diff(current.doc, result.doc);
       const held = steps.filter((step) =>
         reach(current.doc, step).map(kind.property).some((path) => unseen.some((mine) => touches(mine, path))));
@@ -196,14 +196,14 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     // Include these same paths on a late poll. The person can start a
     // gesture before the reply arrives, even when no steps were sent.
     const newer = current.kind === "component" && input.revision < current.revision
-      ? since(current.hand, input.revision) : [];
+      ? handSince(current.hand, input.revision) : [];
     if (steps.length && newer.length && diff(current.doc, doc).some(step => newer.some(path => touches(path, step.path))))
       throw new DesignError(HAND_CHANGED, 409);
     if (steps.length && current.kind === "component" && !hasEditTargets(doc as EditorDoc, steps as Step[]))
       throw new DesignError("The code or version changed. Reload to review your unsaved edits.", 409);
     return {
       doc,
-      hand: mark(current.hand, steps, current.revision + 1), agent: current.agent, notes: current.notes,
+      hand: mark(current.hand, steps, current.revision + 1, true), agent: current.agent, notes: current.notes,
       extra: { refused: [], kept: [], ...(newer.length && { hand: newer }) },
     };
   });
@@ -362,17 +362,32 @@ function short(files: Record<string, string>) {
 const since = (paths: Record<string, number>, revision: number) =>
   Object.entries(paths).filter(([, at]) => at > revision).map(([path]) => JSON.parse(path) as string[]);
 
-function mark(paths: Record<string, number>, steps: readonly { path: string[] }[], revision: number) {
-  const next = { ...paths };
+// An empty path covers everything. Once we forget individual hand edits,
+// an older tab must review the latest version before replacing any of them.
+// Older full histories have no marker, so use their oldest retained revision.
+const oldestUnknown = (paths: Record<string, number>) =>
+  paths["[]"] ?? (Object.keys(paths).length >= MAX_PATHS ? Math.min(...Object.values(paths)) : 0);
+const handSince = (paths: Record<string, number>, revision: number) =>
+  revision < oldestUnknown(paths) ? [[]] : since(paths, revision);
+
+function mark(paths: Record<string, number>, steps: readonly { path: string[] }[], revision: number, hand = false) {
+  if (!steps.length) return paths;
+  const next = new Map(Object.entries(paths).map(([key, at]) => [key, { path: JSON.parse(key) as string[], at }]));
+  const floor = hand ? oldestUnknown(paths) : 0;
+  next.delete("[]");
   for (const { path } of steps) {
     // Setting a whole part replaces what was recorded inside it.
-    for (const key of Object.keys(next)) {
-      const old = JSON.parse(key) as string[];
-      if (old.length >= path.length && touches(path, old)) delete next[key];
+    for (const [key, { path: old }] of next) {
+      if (old.length >= path.length && touches(path, old)) next.delete(key);
     }
-    next[JSON.stringify(path)] = revision;
+    next.set(JSON.stringify(path), { path, at: revision });
   }
-  return Object.fromEntries(Object.entries(next).sort((a, b) => b[1] - a[1]).slice(0, MAX_PATHS));
+  const recent = [...next].sort((a, b) => b[1].at - a[1].at);
+  const capped = hand && (floor > 0 || recent.length >= MAX_PATHS);
+  const limit = MAX_PATHS - Number(capped);
+  const result = Object.fromEntries(recent.slice(0, limit).map(([key, { at }]) => [key, at]));
+  if (capped) result["[]"] = Math.max(floor, recent[limit]?.[1].at ?? 0);
+  return result;
 }
 
 type Extra = { refused: { op: unknown; why: string }[]; kept: string[]; hand?: string[][] };

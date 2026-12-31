@@ -52,7 +52,39 @@ async function checkRebuild(owner: DesignStore, agent: DesignStore, projectId: s
   assert.deepEqual("hand" in merged ? merged.hand : undefined, [sizePath], "Exclude this request's own writes");
 }
 
+async function longSession() {
+  const { auth, project, projectId } = await testStore("a".repeat(40));
+  const store = cloudStore(auth as never, project);
+  const pin = await store.link();
+  const file = "src/List.tsx";
+  const parts = Array.from({ length: 201 }, (_, i) => "item" + i);
+  const doc = newDoc({ entry: { file, name: "List" }, files: {}, look: NO_LOOK,
+    root: "", repo: pin.repoKey, commit: pin.baseSha },
+    Object.fromEntries(parts.map(id => [id, { name: id, tag: "span", file, parent: null, line: 4 }])));
+  const { designId } = await store.create({ doc, html: "<main>List</main>" }, pin);
+  const changes = parts.flatMap(part => Object.entries({ fontSize: 24, gap: 8, opacity: 0.6, borderRadius: 4 })
+    .map(([key, value]) => ({ path: ["variants", "a", "edits", part, "style", key], value })));
+  const sync = (revision: number, steps: typeof changes) => designSession(store, {
+    action: "sync", designId, projectId, revision, steps,
+  });
+  // The hand history is capped at 800 entries. A disconnected tab and a
+  // stale agent can both still have a copy from before that window.
+  await sync(1, changes.slice(0, 4));
+  await sync(2, changes.slice(4, 404));
+  await sync(3, changes.slice(404));
+  const after = (await store.read(designId))!;
+  assert(Object.keys(after.hand).length <= 800);
+  await assert.rejects(sync(1, [{ ...changes[0], value: 42 }]), /another tab/i);
+  await designSession(store, { action: "edit", projectId, designId, revision: 1, note: "Old copy",
+    ops: [{ op: "style", part: parts[0], set: { fontSize: 64 } }] });
+  assert.deepEqual(await store.read(designId), after);
+  await sync(after.revision, [{ ...changes[0], value: 42 }]);
+  assert.equal((await store.read(designId))!.revision, after.revision + 1);
+  console.log("PASS stale writes cannot replace hand edits after 800 fields");
+}
+
 async function proof() {
+  await longSession();
   const sha = "a".repeat(40);
   const { db, auth, project, projectId, installId, otherId } = await testStore(sha, "owner/demo", "client");
   const ownerId = (await db.run(ctx => ctx.db.get(projectId)))!.ownerId;

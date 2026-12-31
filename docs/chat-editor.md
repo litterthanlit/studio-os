@@ -83,7 +83,8 @@ Select a part that belongs to a shared component and Studio lists every other pl
 | Studio says so when | What you see |
 | --- | --- |
 | A screen loads its data on a server | The piece of that screen that holds the shared component, if it can run on its own. Otherwise the screen is named under **Not checked**. |
-| A layout or a loading screen uses the component | Its name and the reason, under **Not checked** |
+| A layout uses the component | On the owner's Studio page, every page inside that layout, drawn with it. Beside a chat, or when the layout waits for the server, those pages are listed under **Not checked** |
+| A loading or error screen uses the component | Its name and the reason, under **Not checked** |
 | There are more than 12 places (4 on the hosted page) | The rest by name, under **Not checked** |
 | A name can only be known while the app runs, such as `components[kind]` | Nothing. This is a gap. |
 

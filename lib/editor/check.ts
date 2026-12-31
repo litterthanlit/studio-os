@@ -128,8 +128,11 @@ export async function checkPlace({ before, after, shown = [], parts = [], width 
     if (wrong.length) return { state: "differs", words: `The built version isn’t what you saw. ${sentence(wrong)}` };
     const changes = real(differences(was.marks, now.marks));
     const seen = !parts.length || was.marks.some((m) => parts.includes(m.part) && m.box.w && m.box.h);
-    if (!changes.length && !seen) return { state: "unchecked", words: "It isn’t on screen when this opens, so look at it yourself." };
-    const more = was.more || now.more ? " Only the first 1,500 elements were compared." : loose ? " This screen keeps moving, so positions weren’t compared." : "";
+    const limit = was.more || now.more ? "Only the first 1,500 elements were compared." : "";
+    if (!changes.length && !seen) return { state: "unchecked", words: limit
+      ? limit + " Open this screen to check the rest."
+      : "It isn’t on screen when this opens, so look at it yourself." };
+    const more = limit ? " " + limit : loose ? " This screen keeps moving, so positions weren’t compared." : "";
     return { state: changes.length ? "changes" : "same", words: sentence(changes) + more };
   } catch (error) {
     return { state: "unchecked", words: (error as Error).message };

@@ -29,12 +29,14 @@ const runtime = buildSync({
   entryPoints: ["lib/editor/page/runtime.ts"], bundle: true, globalName: "StudioEditable",
   format: "iife", write: false, minify: true,
 }).outputFiles[0].text + ";StudioEditable.start(true)";
-const screen = (heading: "Orders" | "Tea plans", faded = false, collapsed = false) => writePage({
+type Layout = "collapsed" | "long";
+const screen = (heading: "Orders" | "Tea plans", faded = false, layout?: Layout) => writePage({
   html: "", body: "", scripts: [], styles: ["h1{font-size:32px}" + (faded ? "main{opacity:0.8}" : "")], runtime,
   main: `
     const root = document.querySelector("#root");
-    const open = () => root.innerHTML='<main data-studio-part="${card}"><h1 data-studio-part="${headingId}">${heading}</h1></main>';
-    if (${collapsed}) {
+    const items = '<span data-studio-part="${file}#Card.span.1"></span>'.repeat(${layout === "long" ? 1499 : 0});
+    const open = () => root.innerHTML='<main data-studio-part="${card}">'+items+'<h1 data-studio-part="${headingId}">${heading}</h1></main>';
+    if (${layout === "collapsed"}) {
       root.innerHTML='<main data-studio-part="${card}"><button>Open orders</button></main>';
       root.querySelector("button").onclick = open;
     } else open();`,
@@ -54,7 +56,7 @@ after(async () => browser?.close());
 type Drawing = { places: { name: string; file: string }[]; change?: string };
 async function savedScreen(page: Page, options: {
   edited?: boolean;
-  collapsed?: boolean;
+  layout?: Layout;
   baseline?: string;
   shared?: boolean;
   screens?: (parts: string[]) => string[];
@@ -67,7 +69,7 @@ async function savedScreen(page: Page, options: {
   const saved = structuredClone(doc);
   saved.parts[headingId].name = "“Orders”";
   if (options.edited) saved.variants[0].edits[headingId] = { style: {}, text: "Tea plans" };
-  const { designId } = await store.create({ doc: saved, html: options.collapsed ? screen("Orders", false, true) : html }, await store.link());
+  const { designId } = await store.create({ doc: saved, html: options.layout ? screen("Orders", false, options.layout) : html }, await store.link());
   const owner = await serveOwner(page, bundle, async body => {
     const { action, parts, again } = body as { action: string; parts: string[]; again?: boolean };
     if (action === "page") {
@@ -108,10 +110,10 @@ async function savedScreen(page: Page, options: {
       ok: true, id: faded ? "second" : "first", edits: [{ path: file, find, replace }],
       diff: "-" + find + "\n+" + replace, unresolved: [], notes: [], lines: [{ path: file, line: 2 }],
     };
-    return { kept, page: "test", text: gzipSync(screen("Tea plans", faded, options.collapsed)).toString("base64") };
+    return { kept, page: "test", text: gzipSync(screen("Tea plans", faded, options.layout)).toString("base64") };
   });
   await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, designId }));
-  if (options.collapsed) {
+  if (options.layout === "collapsed") {
     await owner.button("Use the app (I)").click();
     await page.frameLocator(".object iframe").getByRole("button", { name: "Open orders" }).click();
     await owner.button("Edit (E)").click();
@@ -123,7 +125,7 @@ async function savedScreen(page: Page, options: {
 test("Keep marks a text-only edit unchecked when the heading only appears after a click", async t => {
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
   t.after(() => page.close());
-  const { title, button, check } = await savedScreen(page, { collapsed: true });
+  const { title, button, check } = await savedScreen(page, { layout: "collapsed" });
   await page.getByRole("treeitem").last().click();
   const words = page.getByRole("textbox", { name: "Words", exact: true });
   await words.fill("Tea plans");
@@ -135,6 +137,22 @@ test("Keep marks a text-only edit unchecked when the heading only appears after 
   const copy = await review.innerText();
   assert.match(copy, /Not checked\s+Card\s+It isn’t on screen when this opens, so look at it yourself\./);
   assert.doesNotMatch(copy, /Built and compared with what you made|Compared at|Doesn’t match your edit/);
+  check();
+});
+
+test("Keep identifies the scan limit when a visible text-only edit falls beyond 1,500 elements", async t => {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  const { title, button, check } = await savedScreen(page, { layout: "long", edited: true });
+  await title.filter({ hasText: "Tea plans" }).waitFor();
+  assert.equal(await page.frameLocator(".object iframe").locator("[data-studio-part]").count(), 1501);
+  await button("Keep").click();
+  const review = page.getByRole("dialog");
+  await review.locator('.else-review[aria-busy="false"]').waitFor({ timeout: 40_000 });
+  const copy = await review.innerText();
+  assert.match(copy, /Not checked\s+Card\s+Only the first 1,500 elements were compared\./);
+  assert.match(copy, /Check your edit in the app/);
+  assert.doesNotMatch(copy, /isn’t on screen|Built and compared with what you made|Doesn’t match your edit/);
   check();
 });
 

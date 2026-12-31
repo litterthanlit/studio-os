@@ -19,11 +19,13 @@ export function ScreenEditor({ projectId, children }: { projectId: string; child
   const frame = useRef<HTMLIFrameElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLAnchorElement | null>(null);
+  const direct = useRef<string | undefined>(undefined);
   const current = useRef("");
   const owned = useRef(false);
 
   useEffect(() => {
     function restore() {
+      direct.current = undefined;
       const next = new URLSearchParams(location.search).get("edit");
       if (next && new URLSearchParams(next).get("canvas") === projectId) {
         current.current = next;
@@ -49,6 +51,10 @@ export function ScreenEditor({ projectId, children }: { projectId: string; child
     opener.current = link;
     const addr = new URL(location.href);
     const search = link.search.slice(1);
+    const params = new URLSearchParams(search);
+    if (!params.has("designId") && params.has("route")) {
+      direct.current = JSON.stringify([params.get("projectId"), params.get("route")]);
+    }
     addr.searchParams.set("edit", search);
     history.pushState({ studioScreen: true }, "", addr);
     owned.current = true;
@@ -123,7 +129,13 @@ export function ScreenEditor({ projectId, children }: { projectId: string; child
       event.preventDefault();
       back();
     }} className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none border-0 p-0">
-      <iframe ref={frame} title="Screen editor" className="block h-full w-full border-0" src={editor + "?" + query} />
+      <iframe ref={node => {
+        frame.current = node;
+        if (node && direct.current) {
+          node.dataset.openPage = direct.current;
+          direct.current = undefined;
+        }
+      }} title="Screen editor" className="block h-full w-full border-0" src={editor + "?" + query} />
       {slow && <div role="alert" className="absolute inset-x-0 top-0 bg-white p-3 text-center text-black">
         The editor is taking longer than usual. <button className="underline" onClick={back}>Back to canvas</button>
       </div>}

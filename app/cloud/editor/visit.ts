@@ -22,18 +22,15 @@ export const pathFrom = (visit: Visit, params: Record<string, string> = {}) =>
 export const canvasPath = (visit: Visit) =>
   "/canvas?" + new URLSearchParams({ project: visit.canvas!, ...place(visit) });
 
-const pressed = "studio:edit";
-
-/** Edit on the canvas leaves this in the tab. A link from anywhere else can't, so it never starts a build by itself. */
-export function pressEdit(projectId: string, route: string) {
-  try { sessionStorage.setItem(pressed, JSON.stringify([projectId, route])); } catch { /* The page asks before it runs. */ }
-}
+/** One click belongs to one freshly mounted editor frame. Tab storage
+ * survives Back, and a copied URL must never inherit permission to run. */
 export function takeEdit(projectId: string, route: string | null) {
-  try {
-    const left = sessionStorage.getItem(pressed);
-    sessionStorage.removeItem(pressed);
-    return left === JSON.stringify([projectId, route]);
-  } catch { return false; }
+  if (typeof window === "undefined" || !route) return false;
+  const frame = window.frameElement;
+  if (!frame) return false;
+  const requested = frame.getAttribute("data-open-page");
+  frame.removeAttribute("data-open-page");
+  return requested === JSON.stringify([projectId, route]);
 }
 
 const stopped = "studio:stopped";

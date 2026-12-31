@@ -6,7 +6,6 @@ import { useAuthToken } from "@convex-dev/auth/react";
 import { ProjectWave } from "@/components/new-project/ProjectWave";
 import { Play, GripVertical, PanelsTopLeft, Pencil, Redo2, Undo2 } from "lucide-react";
 import { ownerRequest } from "@/app/cloud/editor/request";
-import { pressEdit } from "@/app/cloud/editor/visit";
 import { playBlocked, PlayBlocked } from "@/app/cloud/PlayBlocked";
 import { usePlayCheck } from "@/app/cloud/play-check";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
@@ -391,7 +390,6 @@ export function EditScreen({ item, className, ref }: { item: CanvasItem; classNa
     onClick={event => {
       if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
       live.leave();
-      pressEdit(live.projectId, route);
     }}
     className={cn("editor-ink-button inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap px-3 text-[13px] [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:px-5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent", className)}>
     <Pencil size={14} aria-hidden /> {edited ? "Continue editing" : "Edit"}

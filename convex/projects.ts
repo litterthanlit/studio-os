@@ -68,6 +68,7 @@ async function ownerProjects(
       .withIndex("by_owner", q => q.eq("ownerId", ownerId))
       .filter(q => q.neq(q.field("status"), "deleted")).collect();
   }
+  projects = projects.filter(project => !project.preparingImport);
   const personal = new Map<number, string | null>();
   if (includeCloud && projects.some(p => p.status === "active" && p.linkedRepo?.source === "github")) {
     const installationId = projectId && projects[0]?.linkedRepo?.installationId;
@@ -125,6 +126,7 @@ export const findByLinkedRepo = query({
       if (
         !project ||
         project.status === "deleted" ||
+        project.preparingImport ||
         project.ownerId !== user._id ||
         project.linkedRepoKey !== normalizedKey
       ) {
@@ -139,7 +141,7 @@ export const findByLinkedRepo = query({
       )
       .filter((q) => q.neq(q.field("status"), "deleted"))
       .collect();
-    return matches.map(projectWithoutCreationId);
+    return matches.filter(project => !project.preparingImport).map(projectWithoutCreationId);
   },
 });
 
@@ -302,7 +304,7 @@ export const getBySlug = query({
     const user = await requireUser(ctx);
     const scopedProjectId = await getSessionProjectScope(ctx);
     const project = await findOwnedProjectBySlug(ctx, user._id, args.slug);
-    if (!project) return null;
+    if (!project || project.preparingImport) return null;
     if (scopedProjectId && project._id !== scopedProjectId) {
       throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
     }
@@ -319,6 +321,7 @@ export const upsertBySlug = mutation({
     linkedRepo: v.optional(linkedRepoValidator),
     linkedRepoKey: v.optional(v.string()),
     failIfExists: v.optional(v.boolean()),
+    prepareImport: v.optional(v.boolean()),
     failIfRepoExists: v.optional(v.boolean()),
     expectedOwnerId: v.optional(v.id("users")),
   },
@@ -328,6 +331,9 @@ export const upsertBySlug = mutation({
     const scopedProjectId = await getSessionProjectScope(ctx);
     const slug = normalizeSlug(args.slug);
     const time = now();
+    if (args.prepareImport && (!args.linkedRepo || !args.failIfExists || scopedProjectId)) {
+      throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
+    }
     const rawRepoKey = args.linkedRepoKey ?? args.linkedRepo?.repoKey;
     const repoKey = rawRepoKey ? (normalizeRepoKey(rawRepoKey) ?? rawRepoKey) : undefined;
 
@@ -349,7 +355,7 @@ export const upsertBySlug = mutation({
       if (sameTarget) {
         throw new ConvexError({
           code: "PROJECT_REPO_EXISTS",
-          projectId: sameTarget._id,
+          ...(sameTarget.preparingImport ? { preparing: true } : { projectId: sameTarget._id }),
           slug: sameTarget.slug,
           name: sameTarget.name,
         });
@@ -367,7 +373,7 @@ export const upsertBySlug = mutation({
     }
 
     if (existing) {
-      if (args.failIfExists) {
+      if (args.failIfExists || existing.preparingImport) {
         throw new ConvexError({ code: "PROJECT_SLUG_EXISTS", slug });
       }
       await ctx.db.patch(existing._id, {
@@ -390,11 +396,17 @@ export const upsertBySlug = mutation({
       color: args.color || "#4B57DB",
       visibility: "private",
       status: "active",
+      ...(args.prepareImport ? { preparingImport: true } : {}),
       ...(args.linkedRepo !== undefined ? { linkedRepo: args.linkedRepo } : {}),
       ...(repoKey !== undefined ? { linkedRepoKey: repoKey } : {}),
       createdAt: time,
       updatedAt: time,
     });
+    if (args.prepareImport) {
+      // A closed tab cannot clean up its own half-written project. Never
+      // expire a project that has become visible, even after a lost reply.
+      await ctx.scheduler.runAfter(5 * 60_000, internal.projects.expireUnfinishedImport, { projectId });
+    }
     await writeAuditLog(ctx, {
       actorId: user._id,
       action: "projects.create",
@@ -513,8 +525,37 @@ async function revokeProjectCredentialsBatch(
   return { revokedCount, hasMore };
 }
 
+async function removeProject(ctx: MutationCtx, project: Doc<"projects">) {
+  const time = now();
+  await ctx.db.patch(project._id, {
+    status: "deleted",
+    updatedAt: time,
+  });
+  await writeAuditLog(ctx, {
+    actorId: project.ownerId,
+    action: "projects.delete",
+    targetTable: "projects",
+    targetId: project._id,
+    metadata: { slug: project.slug },
+  });
+
+  const creds = await revokeProjectCredentialsBatch(ctx, project._id, time);
+  const children = await purgeProjectChildrenBatch(
+    ctx,
+    project._id,
+    PROJECT_PURGE_BATCH_LIMIT,
+  );
+  if (creds.hasMore || children.hasMore) {
+    await ctx.scheduler.runAfter(0, internal.projects.purgeDeletedProjectBatch, {
+      projectId: project._id,
+    });
+  } else {
+    await ctx.db.delete(project._id);
+  }
+}
+
 export const deleteProject = mutation({
-  args: { projectId: v.id("projects") },
+  args: { projectId: v.id("projects"), onlyIfPreparing: v.optional(v.boolean()) },
   returns: v.object({ deleted: v.boolean() }),
   handler: async (ctx, args) => {
     const user = await requireUnscopedUser(ctx);
@@ -526,34 +567,21 @@ export const deleteProject = mutation({
       throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
     }
 
-    const time = now();
-    await ctx.db.patch(project._id, {
-      status: "deleted",
-      updatedAt: time,
-    });
-    await writeAuditLog(ctx, {
-      actorId: user._id,
-      action: "projects.delete",
-      targetTable: "projects",
-      targetId: project._id,
-      metadata: { slug: project.slug },
-    });
-
-    const creds = await revokeProjectCredentialsBatch(ctx, project._id, time);
-    const children = await purgeProjectChildrenBatch(
-      ctx,
-      project._id,
-      PROJECT_PURGE_BATCH_LIMIT,
-    );
-    if (creds.hasMore || children.hasMore) {
-      await ctx.scheduler.runAfter(0, internal.projects.purgeDeletedProjectBatch, {
-        projectId: project._id,
-      });
-    } else {
-      await ctx.db.delete(project._id);
-    }
-
+    // A successful save and publication are one transaction. A late Cancel
+    // can never delete a canvas that another tab was able to open.
+    if (args.onlyIfPreparing && !project.preparingImport) return { deleted: false };
+    await removeProject(ctx, project);
     return { deleted: true };
+  },
+});
+
+export const expireUnfinishedImport = internalMutation({
+  args: { projectId: v.id("projects") },
+  returns: v.null(),
+  handler: async (ctx, { projectId }) => {
+    const project = await ctx.db.get(projectId);
+    if (project?.preparingImport && project.status === "active") await removeProject(ctx, project);
+    return null;
   },
 });
 
@@ -656,7 +684,9 @@ export const saveCanvas = mutation({
   handler: async (ctx, args) => {
     const { project } = await canWriteProject(ctx, args.projectId);
     const writer = parseCanvasWriter(args.writer) ?? "user";
-    return await persistCanvasState(ctx, project, args, writer);
+    const saved = await persistCanvasState(ctx, project, args, writer);
+    if (project.preparingImport) await ctx.db.patch(project._id, { preparingImport: undefined });
+    return saved;
   },
 });
 

@@ -253,6 +253,13 @@ export function useRepoSetup({
     } catch (err) {
       if (signal.aborted) return;
       const existing = extractExistingRepoProject(err);
+      if (existing?.preparing) {
+        setError({
+          message: "Studio is still importing this project. Check Projects when it finishes. If you closed the other tab, try again in five minutes.",
+          action: "retry",
+        });
+        return;
+      }
       if (existing && onRepoAlreadyExists) {
         onRepoAlreadyExists(existing, next);
         return;

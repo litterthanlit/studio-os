@@ -87,6 +87,8 @@ export default defineSchema({
   projects: defineTable({
     ownerId: v.id("users"),
     agentCreationId: v.optional(v.string()),
+    // Reserved for a new repository import until its first canvas save commits.
+    preparingImport: v.optional(v.boolean()),
     name: v.string(),
     slug: v.string(),
     brief: v.optional(v.string()),

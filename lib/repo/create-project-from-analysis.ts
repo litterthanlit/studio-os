@@ -79,6 +79,7 @@ export type ExistingRepoProjectConflict = {
   projectId: string;
   slug: string;
   name?: string;
+  preparing?: boolean;
 };
 
 export function extractExistingRepoProject(err: unknown): ExistingRepoProjectConflict | null {
@@ -89,12 +90,13 @@ export function extractExistingRepoProject(err: unknown): ExistingRepoProjectCon
     typeof data === "object" &&
     (data as { code?: unknown }).code === "PROJECT_REPO_EXISTS"
   ) {
-    const rec = data as { projectId?: unknown; slug?: unknown; name?: unknown };
+    const rec = data as { projectId?: unknown; slug?: unknown; name?: unknown; preparing?: unknown };
     if (typeof rec.slug === "string" && rec.slug) {
       return {
         projectId: typeof rec.projectId === "string" ? rec.projectId : rec.slug,
         slug: rec.slug,
         name: typeof rec.name === "string" ? rec.name : undefined,
+        ...(rec.preparing === true ? { preparing: true } : {}),
       };
     }
   }
@@ -164,7 +166,7 @@ export async function createProjectFromAnalysis(
   const cleanupAbortedProject = async () => {
     if (convex && convexProjectId && createdConvexProject) {
       try {
-        await convex.mutation(api.projects.deleteProject, { projectId: convexProjectId });
+        await convex.mutation(api.projects.deleteProject, { projectId: convexProjectId, onlyIfPreparing: true });
       } catch {
         // Best-effort cleanup of an aborted ghost project.
       }
@@ -237,6 +239,7 @@ export async function createProjectFromAnalysis(
             linkedRepo: analysis.linkedRepo,
             linkedRepoKey: analysis.linkedRepo.repoKey,
             failIfExists: true,
+            prepareImport: true,
             ...(sendFailIfRepoExists ? { failIfRepoExists: true } : {}),
           });
           id = candidateSlug;

@@ -83,16 +83,22 @@ export function Owner({ query }: { query: string }) {
   // Signing in from a second tab can replace the token while the live
   // subscription still reports the previous user. Check the new token itself.
   const { url } = useConvex();
-  useEffect(() => {
+  const verification = useRef<{ token: string; account: Promise<string | undefined> } | null>(null);
+  useLayoutEffect(() => {
     if (!session || !token || !checking || stopped) return;
     const controller = new AbortController();
-    void accountFor(url, token, controller.signal).catch(() => undefined).then(signedInAs => {
+    const account = accountFor(url, token, controller.signal).catch(() => undefined);
+    verification.current = { token, account };
+    void account.then(signedInAs => {
       if (controller.signal.aborted) return;
       if (!signedInAs) return setUnconfirmed(token);
       setUnconfirmed(undefined);
       setSession({ openedBy: session.openedBy, checked: token, signedInAs });
     });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      verification.current = null;
+    };
   }, [session, token, url, checking, stopped]);
   const accountId = session?.signedInAs ?? userId;
   const differentAccount = !!session && !!accountId && session.openedBy !== accountId;
@@ -107,7 +113,18 @@ export function Owner({ query }: { query: string }) {
   const post = useCallback<Post>(async (body, signal) => {
     const { token: sent, ownerId: owner } = auth.current;
     if (!sent || !owner || auth.current.differentAccount) throw new OwnerRequestError(401, "Sign in with the account that opened this design.");
-    if (auth.current.checking) throw new OwnerRequestError(503, accountIssue);
+    if (auth.current.checking) {
+      // A reopened design asks where its edits appear while the provider can
+      // still be rotating credentials. Share the bounded identity check for
+      // that read only. Never queue a write across an account change.
+      const pending = verification.current;
+      if (body.action !== "reach" || pending?.token !== sent) throw new OwnerRequestError(503, accountIssue);
+      const verified = await pending.account;
+      signal?.throwIfAborted();
+      if (!verified) throw new OwnerRequestError(503, accountIssue);
+      if (verified !== owner || auth.current.ownerId !== owner || auth.current.token !== sent || auth.current.differentAccount)
+        throw new OwnerRequestError(401, "Sign in with the account that opened this design.");
+    }
     let used = sent;
     try {
       const data = await ownerRequest(body, sent, signal).catch(async (error: unknown) => {

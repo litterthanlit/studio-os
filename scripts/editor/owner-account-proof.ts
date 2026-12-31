@@ -26,7 +26,7 @@ async function bundle() {
         constructor(url, options) { this.token = options.auth; }
         query() {
           if (window.stall) return new Promise(resolve => {
-            window.releaseLookup = () => resolve({ _id: "visitor" });
+            window.releaseLookup = (id = "visitor") => resolve({ _id: id });
             document.body.dataset.lookup = "started";
           });
           return Promise.resolve({ _id: this.token === "visitor" ? "visitor" : "owner" });
@@ -37,6 +37,15 @@ async function bundle() {
       export const Status = ({ alert, children }) => <main role={alert ? "alert" : "status"}>{children}</main>;
       export function Workshop({ ownerId, post, onOpened, checking, notice }) {
         useEffect(() => { onOpened(); }, [onOpened]);
+        window.inspectUsage = () => {
+          document.body.dataset.usage = "waiting";
+          const request = new AbortController();
+          window.cancelUsage = () => request.abort();
+          post({ action: "reach", parts: ["heading"] }, request.signal).then(
+            () => document.body.dataset.usage = "ready",
+            () => document.body.dataset.usage = "blocked"
+          );
+        };
         window.save = () => {
           document.body.dataset.save = "saving";
           const controller = new AbortController();
@@ -152,6 +161,24 @@ test("owner account checks", async suite => {
     assert.equal(await field.inputValue(), "Work in progress");
     assert.equal(await frame.locator("section").getAttribute("data-notice"), null);
   });
+
+  for (const result of ["owner", "visitor", "cancel", "timeout"]) {
+    await suite.test("a reloaded design checks other uses during login refresh • " + result, async t => {
+      const { page, frame } = await open();
+      t.after(() => page.close());
+      await frame.evaluate('window.update({ token: "replacement", stall: true })');
+      await frame.locator("body[data-lookup]").waitFor();
+      await frame.evaluate("window.inspectUsage()");
+      assert.deepEqual(await posts(frame), [], "No reach before confirming the login");
+      assert.equal(await frame.locator("body").getAttribute("data-usage"), "waiting",
+        "Opening a saved design during token rotation must not show a false account error");
+      if (result === "timeout") await page.clock.fastForward(30_000);
+      if (result === "cancel") await frame.evaluate("window.cancelUsage()");
+      await frame.evaluate(result === "visitor" ? "window.releaseLookup()" : 'window.releaseLookup("owner")');
+      await frame.locator(result === "owner" ? 'body[data-usage="ready"]' : 'body[data-usage="blocked"]').waitFor();
+      assert.deepEqual(await posts(frame), result === "owner" ? ["Bearer replacement"] : []);
+    });
+  }
 
   await suite.test("a confirmed refresh retries the save once", async t => {
     const { page, frame } = await open();

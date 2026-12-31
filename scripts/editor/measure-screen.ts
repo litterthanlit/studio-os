@@ -72,8 +72,13 @@ export async function screenTiming(owner: Page, base: string, convexUrl: string)
     const box = (await editor.locator(".tune:has(#s-font) .matter-tray").boundingBox())!;
     const move = (fraction: number, steps: number) => page.mouse.move(box.x + box.width * fraction, box.y + box.height / 2, { steps });
     await move(0.2, 1);
+    const requested: string[] = [];
+    page.on("request", req => {
+      if (req.url() === base + "/api/cloud/editor") requested.push(req.postDataJSON().action);
+    });
     await page.mouse.down();
     for (const end of [0.8, 0.2, 0.8]) await move(end, 40);
+    assert.deepEqual(requested, [], "Dragging never waits for a request or sends an intermediate value");
     await page.mouse.up();
     const [down, up, writes] = await editor.locator("body").evaluate(() => {
       const w = window as unknown as Probe;

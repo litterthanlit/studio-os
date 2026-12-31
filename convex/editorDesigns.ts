@@ -8,6 +8,7 @@ import { decodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import type { CanvasItem } from "../lib/canvas/unified-canvas-state";
 import { screenRoute } from "../lib/cloud/canvas";
 import { sameLink, type CloudLink } from "../lib/cloud/store";
+import { linesOf, type EditorDoc } from "../lib/editor/document";
 import { PIECE } from "../lib/editor/workshop";
 
 const access = { projectId: v.id("projects"), serviceSecret: v.string(), actingUserId: v.optional(v.id("users")) };
@@ -52,6 +53,9 @@ async function headOf(ctx: QueryCtx, args: Access & Key & { cloud?: boolean }) {
 const stateOf = (ctx: QueryCtx, { projectId, designId }: Key) =>
   ctx.db.query("editorDesignStates").withIndex("by_project_and_design", (q) => q.eq("projectId", projectId).eq("designId", designId)).unique();
 
+/** Undoing everything leaves nothing to go back to. A second version is worth keeping, even before it differs. */
+const isEdited = ({ variants }: EditorDoc) => variants.length > 1 || variants.some(it => Object.values(it.edits).some(edit => linesOf(edit).length));
+
 const summary = ({ designId, kind, revision, selection }: Doc<"editorDesigns">) => ({ designId, kind, revision, selection });
 const byUpdated = (ctx: QueryCtx, projectId: Id<"projects">) =>
   ctx.db.query("editorDesigns").withIndex("by_project_and_updated", q =>
@@ -67,9 +71,8 @@ export const recent = query({
     const recent = [];
     for (const row of await byUpdated(ctx, args.projectId)) {
       if (!row.component || !allowed(row)) continue;
-      const { file, name } = row.component;
-      // A design starts at revision 1. Looking at it changes nothing.
-      recent.push({ file, name, designId: row.designId, updatedAt: row.updatedAt, edited: row.revision > 1 });
+      const { file, name, edited } = row.component;
+      recent.push({ file, name, designId: row.designId, updatedAt: row.updatedAt, edited: edited ?? row.revision > 1 });
     }
     return recent;
   },
@@ -159,12 +162,14 @@ export const write = mutation({
     if (bytes(state) > MAX_STATE) fail("DESIGN_LIMIT");
     const body = await stateOf(ctx, args);
     if (!body) fail("DESIGN_MISSING");
-    if (row.component) {
+    let component = row.component;
+    if (component) {
       const saved = JSON.parse(body.state).doc, next = JSON.parse(state).doc;
       if (JSON.stringify(saved.source) !== JSON.stringify(next.source) ||
           JSON.stringify(saved.parts) !== JSON.stringify(next.parts)) fail("LINK_CHANGED");
+      component = { ...component, edited: isEdited(next) };
     }
-    await ctx.db.patch(row._id, { revision, updatedAt: Date.now() });
+    await ctx.db.patch(row._id, { revision, updatedAt: Date.now(), ...(component ? { component } : {}) });
     await ctx.db.patch(body._id, { state });
     return true;
   },
@@ -244,7 +249,7 @@ export const reopen = mutation({
     for (const old of [page, ...(kept ? [kept.page] : [])])
       for (const part of await pageRows(ctx, args, old).take(MAX_PIECES + 1)) await ctx.db.delete(part._id);
     await savePage(ctx, args, args.page, args.packed);
-    await ctx.db.patch(row._id, { component, revision: row.revision + 1, updatedAt: Date.now() });
+    await ctx.db.patch(row._id, { component: { ...component, edited: isEdited(JSON.parse(args.state).doc) }, revision: row.revision + 1, updatedAt: Date.now() });
     await ctx.db.patch(body._id, { state: args.state });
     return true;
   },

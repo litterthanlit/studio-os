@@ -8,7 +8,7 @@ import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { launchBrowser } from "./browser";
 import { journey } from "./next-journey";
 import { refusals } from "./next-errors";
-import { packageBoundaries } from "./next-packages";
+import { packageBoundaries, quietPackages } from "./next-packages";
 
 const root = "apps/shop";
 const folders = [root, "packages/content", "packages/labels"];
@@ -75,6 +75,7 @@ async function main() {
   const checkout = { files, root, repo: "test/shop", commit: "a".repeat(40), folders, forbidden };
   const browser = await launchBrowser();
   try {
+    await quietPackages(browser);
     // create-next-app 16.5.3 --yes --use-npm. Preserve its optional npm
     // aliases, Turbopack rule, fonts and the exact generated page source.
     const fresh = await fixture("scripts/editor/fresh-next", "");

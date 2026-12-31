@@ -140,7 +140,7 @@ async function hosted(browser: Browser) {
   await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, words: "checkout" }));
   await page.addScriptTag({ content: js });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
-  await button("Run & share in Studio").click();
+  await button("Run and open").click();
   const main = page.frameLocator(".object iframe").locator("button");
   await main.waitFor();
   const designId = new URL(page.url()).searchParams.get("designId")!;

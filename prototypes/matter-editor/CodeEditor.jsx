@@ -64,6 +64,8 @@ const CORNERS = [
   ["se", "bottom right", -1],
   ["sw", "bottom left", 1],
 ];
+/** A page with only the reason it stopped on it is no taller than this. */
+const NOTICE = 120;
 const STATES = {
   Default: null,
   Hover: "hover",
@@ -221,8 +223,8 @@ function framesOf(parts, places) {
 }
 
 /** `nav` is where this page came from. Only a page on Studio's own site has one.
- *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, nav?: React.ReactNode }} props */
-export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }) {
+ *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, nav?: React.ReactNode, mend?: () => boolean }} props */
+export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, mend }) {
   const rail = useRailResize({
     side: "right",
     storageKey: "studio-panel-width",
@@ -278,6 +280,10 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   const keeping = ref(false);
   const [frameProblem, setFrameProblem] = state("");
   const [frameRun, restartFrame] = state(0);
+  const [blank, setBlank] = state(false);
+  const drawnTall = ref(0);
+  const born = ref(0);
+  const blankTimer = ref(null);
   const [waiting, setWaiting] = state(false);
   const retryLoad = ref(null);
   const [showcode, code] = state(false);
@@ -508,7 +514,10 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     line.current?.send({ type: "select", spot, state: STATES[forced] });
   }, [spot, forced, html, frameRun]);
   const hear = (message) => {
-    if (message.type === "size") setSize(message);
+    if (message.type === "size") {
+      drawnTall.current = message.height;
+      setSize(message);
+    }
     else if (message.type === "watched") setPlaces(message.boxes);
     else if (message.type === "selected") {
       setSeen(message.part === spot?.part ? message : null);
@@ -516,8 +525,22 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     }
     else if (message.type === "gone") setSeen(null);
     else if (message.type === "pan") touch.pan(message.x, message.y);
-    else if (message.type === "problem") setFrameProblem(message.message);
-    else if (message.type === "ready") setFrameProblem("");
+    else if (message.type === "problem") {
+      setFrameProblem(message.message);
+      clearTimeout(blankTimer.current);
+      setBlank(false);
+      // Something can go wrong on a page that is still there. One with nothing but the reason on it never opened.
+      if (mend && message.message && message.message !== SILENT && performance.now() - born.current < 15_000)
+        blankTimer.current = setTimeout(() => {
+          if (gone.current || opening.current || drawnTall.current > NOTICE) return;
+          if (mend()) reopen();
+          else setBlank(true);
+        }, 1000);
+    }
+    else if (message.type === "ready") {
+      born.current = performance.now();
+      setFrameProblem("");
+    }
   };
   const pointAt = (e) => [
     (e.clientX - L - (G.X - (pageWidth * G.factor) / 2)) / G.factor,
@@ -733,6 +756,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   const flick = ref(0);
   const touch = useStable({
     pan: (x, y) => !first.current && panTo(([ox, oy]) => [ox + x, clamp(oy + y, Math.min(-spare, oy), Math.max(0, oy))]),
+    // Pulled past its edge, or already at it, there is nowhere left to glide.
+    out: (speed) => speed > 0 ? offset[1] >= 0 : offset[1] <= -spare,
     // Pulled past its edge, the page comes back when the finger lets go.
     rest: () => {
       if (!mobile || gone.current) return;
@@ -776,7 +801,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
         const passed = Math.min(32, now - then);
         then = now;
         speed *= Math.exp(-passed / 325);
-        if (Math.abs(speed) < 0.03 || gone.current) return touch.rest();
+        if (Math.abs(speed) < 0.03 || gone.current || touch.out(speed)) return touch.rest();
         touch.pan(0, speed * passed);
         flick.current = requestAnimationFrame(glide);
       };
@@ -1071,6 +1096,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   effect(() => host.onRemote(receive), [host, receive]);
   effect(() => {
     gone.current = false;
+    born.current = performance.now();
     return () => { gone.current = true; retryLoad.current?.(); };
   }, []);
   effect(() => {
@@ -1730,11 +1756,16 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
       )}
       {(waiting || frameProblem) ? (
         <div className="toast code-retry" role="alert">
-          {waiting ? "Couldn’t load the newer code. Showing the last preview." : frameProblem}{" "}
+          {waiting ? "Couldn’t load the newer code. Showing the last preview." : blank ? "This didn’t open." : frameProblem}{" "}
           <button onClick={() => {
             if (waiting) retryLoad.current?.();
-            else { finish(); setFrameProblem(""); restartFrame(n => n + 1); }
-          }}>Retry preview</button>
+            else {
+              finish();
+              setFrameProblem("");
+              if (blank) reopen();
+              else restartFrame(n => n + 1);
+            }
+          }}>{blank ? "Build it again" : "Retry preview"}</button>
         </div>
       ) : (busy || notice) && (
         <div className="toast" role="status">
@@ -1799,7 +1830,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
                 <p>
                   This is your own component, running. Click a part to change it, and click again to go further in.{" "}
                   {host.continueInStudio ? "Open in Studio to keep the draft and review its code." :
-                    !host.approve ? "Keep builds and checks a draft. Your repository stays unchanged." :
+                    !host.approve ? "Keep saves a draft and checks it. Your code stays as it is." :
                     "Keep works out the change to your code and builds a copy to check it. Approving it is a separate step."}
                 </p>
                 {[

@@ -189,6 +189,8 @@ export default defineSchema({
       // Which values it is drawn with, as a digest. The values are in the document.
       drawn: v.optional(v.string()),
       kept: v.optional(v.object({ revision: v.number(), page: v.string() })),
+      // Whether it holds any changes now. Unset on one saved before Studio noted it.
+      edited: v.optional(v.boolean()),
     })),
   }).index("by_project_and_design", ["projectId", "designId"])
     .index("by_project_and_updated", ["projectId", "updatedAt"]),

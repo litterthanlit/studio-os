@@ -115,7 +115,7 @@ export async function projectJourney(page: Page, base: string, projectId: string
   assert.equal(await orders.getAttribute("aria-disabled"), "true");
   assert.match(await orders.innerText(), /server/);
   await orders.press("Enter");
-  assert.equal(await page.getByRole("button", { name: "Run & share in Studio" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Run and open" }).count(), 0);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.getByText("Looking for saved work…").waitFor({ state: "hidden" });
   await shot("picker-phone");
@@ -143,7 +143,7 @@ export async function projectJourney(page: Page, base: string, projectId: string
   await page.getByRole("button", { name: "Find", exact: true }).click({ trial: true });
   await checkout.focus();
   await page.keyboard.press("Enter");
-  const consent = page.getByRole("button", { name: "Run & share in Studio" });
+  const consent = page.getByRole("button", { name: "Run and open" });
   await consent.waitFor();
   assert.equal(builds, 0, "Only confirmation runs a build");
   await page.getByRole("button", { name: "Components", exact: true }).click();

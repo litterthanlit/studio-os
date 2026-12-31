@@ -176,7 +176,7 @@ export async function refusals(browser: Browser, checkout: Checkout) {
     await wrapper.getByText("Preview child").waitFor();
     await button.click();
     await frames.last().getByText("Fail").click();
-    for (const [frame, reason] of [[first, /drew nothing/i], [frames.last(), /stopped while rendering/i]] as const) {
+    for (const [frame, reason] of [[first, /drew nothing/i], [frames.last(), /couldn’t show this/i]] as const) {
       const alert = frame.getByRole("alert");
       await alert.waitFor({ state: "visible" });
       assert.match(await alert.innerText(), reason);

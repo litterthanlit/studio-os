@@ -79,7 +79,7 @@ async function measure(browser: Browser, bundle: Awaited<ReturnType<typeof owner
     const open = async (fresh: boolean) => {
       const query = new URLSearchParams({ projectId, file, ...(fresh ? { fresh: "1" } : {}) });
       await page.goto(origin + "/cloud/editor?" + query);
-      await button("Run & share in Studio").click();
+      await button("Run and open").click();
       const openMs = await visible() - await page.evaluate(() => (window as unknown as Probe).clickAt);
       assert.equal(builds.length, fresh ? 2 : 1);
       const build = builds.at(-1)!;

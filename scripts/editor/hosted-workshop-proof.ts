@@ -74,9 +74,9 @@ async function main() {
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, words: "checkout" }));
     await page.addScriptTag({ content: js });
     const button = (name: string) => page.getByRole("button", { name, exact: true });
-    await button("Run & share in Studio").waitFor();
+    await button("Run and open").waitFor();
     assert.equal(builds, 0, "Opening the owner link cannot start the sandbox");
-    await button("Run & share in Studio").click();
+    await button("Run and open").click();
     const title = page.frameLocator(".object iframe").locator("h1");
     await title.waitFor();
     assert.equal(await button("Use the app (I)").evaluate(el => getComputedStyle(el).borderTopWidth), "0px");
@@ -204,13 +204,13 @@ async function main() {
 }
 `);
     const link = await send({ action: "open", component: { ...badge, props: { confidence: 0.5 } } }, "agent") as { sessionUrl: string };
-    const visit = async (url: string) => { await page.goto(url); await page.addScriptTag({ content: js }); await button("Run & share in Studio").waitFor().catch(async () => assert.fail(await page.locator("body").innerText())); };
+    const visit = async (url: string) => { await page.goto(url); await page.addScriptTag({ content: js }); await button("Run and open").waitFor().catch(async () => assert.fail(await page.locator("body").innerText())); };
     await visit(link.sessionUrl);
     const value = page.getByLabel("confidence");
     assert.equal(await value.inputValue(), "0.5");
     const ran = builds;
     await value.fill("");
-    await button("Run & share in Studio").click();
+    await button("Run and open").click();
     assert.equal(await value.evaluate(el => (el as HTMLInputElement).validity.valueMissing && el === document.activeElement), true);
     assert.equal(builds, ran, "Nothing runs until the value is there");
     await value.fill("0.85");
@@ -225,7 +225,7 @@ async function main() {
       await page.screenshot({ path: join(evidence, "values-phone.png") });
       await page.setViewportSize({ width: 1440, height: 900 });
     }
-    await button("Run & share in Studio").click();
+    await button("Run and open").click();
     const pill = page.frameLocator(".object iframe").locator(".confidence-badge");
     await pill.waitFor();
     assert.equal(await pill.innerText(), "85%");
@@ -283,7 +283,7 @@ async function main() {
     await page.getByText("node prepare.mjs").waitFor();
     // The untouched copy made with `fresh` is the latest, so go back to the edited one.
     await db.run(async ctx => { for (const row of await ctx.db.query("editorDesigns").collect()) if (row.designId === badgeId) await ctx.db.patch(row._id, { updatedAt: Date.now() + 1000 }); });
-    await button("Run & share in Studio").click();
+    await button("Run and open").click();
     await page.getByText("no longer have a place in it", { exact: false }).waitFor();
     assert.equal(new URL(page.url()).searchParams.get("designId"), badgeId);
     const savedBadge = (await owner.read(badgeId))!.doc;
@@ -314,7 +314,7 @@ async function main() {
     await button("Keep editing").click();
     assert.equal(await shown("40px"), "40px", "An incompatible reopen retains the working preview");
     await chooseBadge();
-    await button("Run & share in Studio").click();
+    await button("Run and open").click();
     await drop.waitFor();
     assert.equal(await lostValues.inputValue(), lost, "The picker offers the same choice when opening the design again");
     assert.deepEqual((await owner.read(badgeId))!.doc, savedBadge);
@@ -343,7 +343,7 @@ export function Leaves() {
 }
 `);
     await visit(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file: "src/Leaves.jsx" }));
-    await button("Run & share in Studio").click();
+    await button("Run and open").click();
     await page.locator(".object iframe").waitFor();
     await page.frameLocator(".object iframe").getByText("Still here").waitFor();
     await page.waitForTimeout(2000);

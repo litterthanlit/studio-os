@@ -22,7 +22,7 @@ Times are **median / p90 in seconds**. The control uses the same runner, includi
 
 The [individual measurements](editor-install-samples.csv) cover ten runs per fixture. Each run has an independent control with storage disabled, a first open that saves packages and a second open with `fresh=1` that must rebuild from the saved install. The control alternates before and after the pair. Every build gets a new directory and empty npm caches. The second build must use zero npm installs and still run Vite. Reloading the first saved URL is a separate measurement with zero builds.
 
-Open time starts at **Run & share in Studio** and ends on the first frame with the expected visible heading size and loaded fonts. It excludes the static catalog. Reload starts at navigation. Times include a simulated 40 ms per owner request. The benchmark checks the rendered icon and class in the package example, and the linked heading and final row of the large workspace.
+Open time starts at **Run and open** and ends on the first frame with the expected visible heading size and loaded fonts. It excludes the static catalog. Reload starts at navigation. Times include a simulated 40 ms per owner request. The benchmark checks the rendered icon and class in the package example, and the linked heading and final row of the large workspace.
 
 The starter is the generated Next.js app including its ESLint config. The second app actually imports lucide-react 0.574.0 and clsx 2.1.1. The workspace selects `apps/shop` and two linked packages, omits an unrelated app and adds 800 editable spans to the card.
 

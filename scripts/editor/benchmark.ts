@@ -85,7 +85,7 @@ async function measure(browser: Browser, bundle: Awaited<ReturnType<typeof owner
     const start = () => page.evaluate(() => (window as unknown as Probe).clickAt);
     const timeout = 200_000;
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file }));
-    await button("Run & share in Studio").click();
+    await button("Run and open").click();
     await page.locator(".object iframe, [role=alert]").first().waitFor({ timeout });
     if (await page.getByRole("alert").count()) assert.fail(await page.getByRole("alert").first().innerText());
     const firstMs = await painted(title, size) - await start();

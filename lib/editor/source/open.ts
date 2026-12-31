@@ -8,6 +8,7 @@ import { newDoc, NO_LOOK, type EditorDoc, type Part } from "../document";
 import { lookOf } from "./css";
 import { nextApp, providersIn, type Around, type With } from "./next";
 import { rootOf } from "./root";
+import { quietServices } from "./services";
 import { ComponentIssue } from "./issues";
 import { inspectComponents } from "./props";
 import { readFile, type ReadPart } from "./read";
@@ -175,7 +176,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
     mode: "production",
     logLevel: "error",
     publicDir: false,
-    plugins: [mark, start, ...plugins],
+    plugins: [mark, start, quietServices, ...plugins],
     resolve: resolving ?? { alias: aliasesOf(folder) },
     // Next puts this name in every browser bundle, and code written for it expects it there.
     define: { "process.env.NODE_ENV": '"production"', ...(define as object | undefined) },

@@ -14,11 +14,12 @@ import { pageFor } from "./pages";
 import { targets } from "./search";
 import { packedPage } from "./store";
 import { DesignError, designRequest, designSession, pageRequest, propValues, refreshed, type DesignRecord, type DesignRequest, type DrawnPlace } from "../session";
-import { componentsIn, passedOn } from "../source/exports";
+import { componentsIn, passedOn, sendsOn } from "../source/exports";
 import { rootOf } from "../source/root";
 import { inspectComponents, type Prop } from "../source/props";
-import { issues } from "../source/issues";
+import { issues, type Issue } from "../source/issues";
 import { placesIn, readable, type Sources } from "../source/places";
+import { quietNote } from "../source/services";
 import { changeFor, pathIn } from "../source/write";
 import type { Built } from "../workshop";
 import { drawnKey, type CloudDesignStore } from "./store";
@@ -46,6 +47,8 @@ type Entry = z.infer<typeof entry>;
 export type Candidate = Entry & { label?: string; pin: string; props: Prop[]; problem?: string;
   /** The path this page answers. A part of a page has none. */
   route?: string;
+  /** What is missing from a page that does open, because it comes from a sign-in or data service. */
+  note?: string;
   /** For a page that can't open, the parts it is made of that can. */
   parts?: string[] };
 /** A picture of a running page, taken when the project was imported or synced. */
@@ -128,19 +131,28 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
   }
   // A page that waits for a server can still be edited piece by piece.
   const pieces = new Map<string, string[]>();
-  const read = new Map<string, ReturnType<typeof inspectComponents>>();
+  const inspected = new Map<string, ReturnType<typeof inspectComponents>>();
   const inspect = ({ file, name }: Entry) => {
     const bytes = sources[prefix + file];
     // A file this long is generated. Reading it would hold up the list for everyone else.
-    if (!read.has(file)) read.set(file, bytes.length > 200_000 ? () => ({ props: [] }) : inspectComponents(Buffer.from(bytes).toString(), file));
-    return read.get(file)!(name);
+    if (!inspected.has(file)) inspected.set(file, bytes.length > 200_000 ? () => ({ props: [] }) : inspectComponents(Buffer.from(bytes).toString(), file));
+    return inspected.get(file)!(name);
   };
   let app: ReturnType<typeof placesIn> | undefined;
-  if (plan.framework === "next") for (const page of candidates) {
+  // Two folders can each have a Header. Follow the page's own imports to the one it draws.
+  const drawnIn = (file: string) => (app ??= appIn(sources, root, plan.framework === "next")).drawnIn(file);
+  const read = (file: string) => { const bytes = sources[prefix + file]; return !bytes || bytes.length > 200_000 ? "" : Buffer.from(bytes).toString(); };
+  // Following imports takes a while in a large app, so only one that uses such a service pays for it.
+  const quiet = candidates.some(it => quietNote([read(it.file)]));
+  const notes = new Map<string, string>();
+  for (const page of candidates) {
     if (!page.route) continue;
-    if (!inspect(page).issue) continue;
-    // Two folders can each have a Header. Follow the page's own imports to the one it draws.
-    const used = (app ??= appIn(sources, root, true)).drawnIn(page.file);
+    if (plan.framework !== "next" || !inspect(page).issue) {
+      const note = quiet && quietNote([page.file, ...drawnIn(page.file).map(it => it.file)].map(read));
+      if (note) notes.set(page.pin, note);
+      continue;
+    }
+    const used = drawnIn(page.file);
     pieces.set(page.pin, candidates.filter(it => !it.route && used.some(own => own.file === it.file && own.name === it.name) &&
       !inspect(it).issue).slice(0, 8).map(it => it.pin));
   }
@@ -149,9 +161,13 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
   // The page someone asked for is listed with its parts, however many others there are.
   const asked = route ? pageFor(candidates, route) : undefined;
   const wanted = new Set(asked && [asked.pin, ...pieces.get(asked.pin) ?? []]);
+  const problem = (it: (typeof candidates)[number], issue?: Issue) => plan.framework !== "next" ? undefined
+    : it.route && sendsOn(read(it.file)) ? "It only sends people on to another page."
+    : issue && (it.route ? "Its content comes from your server." : issues[issue]);
   const listed = candidates.filter((it, i) => i < 60 || wanted.has(it.pin)).map(it => {
     const { props, issue } = inspect(it);
-    return { ...it, props, ...(plan.framework === "next" && issue ? { problem: it.route && (issue === "async" || issue === "server") ? "This page gets its content from your server, so Studio can’t open it yet." : issues[issue] } : {}), ...(pieces.get(it.pin)?.length ? { parts: pieces.get(it.pin) } : {}) };
+    return { ...it, props, ...(problem(it, issue) ? { problem: problem(it, issue) } : {}),
+      ...(notes.has(it.pin) ? { note: notes.get(it.pin) } : {}), ...(pieces.get(it.pin)?.length ? { parts: pieces.get(it.pin) } : {}) };
   });
   return { repo, root, commit, candidates: listed, more: candidates.length > listed.length, install: plan.install,
     prepare: plan.generators, workspaces: plan.workspaces, omitted: plan.omitted, next: plan.framework === "next" };

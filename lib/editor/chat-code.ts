@@ -85,7 +85,7 @@ export function chatCodeHost(
     },
   });
   // Every place is a private build here, and there are only so many in an hour. The person says when.
-  if ("reviewOnly" in destination) return destination.around ? { ...review, ...elsewhere(destination.around), drawAsked: "Each place is one private build. You have 20 an hour." } : review;
+  if ("reviewOnly" in destination) return destination.around ? { ...review, ...elsewhere(destination.around), drawAsked: "Each one counts as a run of your app. You have 20 an hour." } : review;
   const step = (name: string, args: object) => call("app_keep_design", { key: destination.key, step: name, ...args });
   return {
     ...review,

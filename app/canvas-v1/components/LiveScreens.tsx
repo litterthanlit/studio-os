@@ -21,6 +21,7 @@ import type { Recent as SavedDesign } from "@/lib/editor/cloud/session";
 import { cn } from "@/lib/utils";
 import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
 
+const SavedPage = dynamic(() => import("./SavedScreen"), { ssr: false });
 const Editor = dynamic(() => import("@/app/cloud/Account").then((m) => m.Account));
 type Launch = { sessionId?: string; initialRoute?: string; legacyCapture?: true; initialIntent?: string; initialCompare?: boolean };
 type Recent = { sessionId: string; intent: string };
@@ -43,7 +44,9 @@ type Bridge = {
   editPath?: (route: string, itemId: string) => string;
   leave: () => void;
   /** Pages with work saved in the editor, by path. */
-  saved: { route: string; edited: boolean }[];
+  saved: { route: string; edited: boolean; designId: string; updatedAt: number }[];
+  /** A saved page, as it was built and with its edits. Never runs a build. */
+  page: (designId: string, signal: AbortSignal) => Promise<{ text: string; doc: unknown }>;
 };
 const Context = createContext<Bridge | undefined>(undefined);
 const Setup = createContext<string | undefined>(undefined);
@@ -82,6 +85,7 @@ function BridgeProvider({ id, canvas, name, token, version, children }: { id: st
   const [recent, setRecent] = useState<Recent[]>([]);
   const saved = useSavedPages(canvas ? id : "", token);
   const blocked = usePlayCheck(id, version, token);
+  const page = useCallback((designId: string, signal: AbortSignal) => ownerRequest({ action: "page", projectId: id, designId }, token, signal), [id, token]);
   const [boundId, setBoundId] = useState(id);
   if (boundId !== id) {
     setBoundId(id);
@@ -245,6 +249,7 @@ function BridgeProvider({ id, canvas, name, token, version, children }: { id: st
         recent,
         focus,
         saved,
+        page,
         editPath: canvas ? (route, item) => editorPath(id, { route, canvas, item }) : undefined,
         leave() { flushLocalDraft?.(); },
         start(request) {
@@ -335,7 +340,7 @@ function useSavedPages(id: string, token: string) {
     if (!id || !token) return;
     const controller = new AbortController();
     const look = () => void ownerRequest({ action: "recent", projectId: id }, token, controller.signal).then(({ recent }: { recent: SavedDesign[] }) =>
-      setSaved(recent.flatMap(({ file, edited }) => { const route = pageRoute(file); return route ? [{ route, edited: !!edited }] : []; }))).catch(() => {});
+      setSaved(recent.flatMap(({ file, edited, designId, updatedAt }) => { const route = pageRoute(file); return route ? [{ route, edited: !!edited, designId, updatedAt }] : []; }))).catch(() => {});
     look();
     // Back in the browser can bring this page back without loading it again.
     const again = (event: PageTransitionEvent) => { if (event.persisted) look(); };
@@ -347,8 +352,17 @@ function useSavedPages(id: string, token: string) {
 const useEdited = (item: CanvasItem) => {
   const live = useContext(Context);
   const route = screenRoute(item);
-  return !!live && !!route && !!pageFor(live.saved, route)?.edited;
+  const saved = live && route ? pageFor(live.saved, route) : undefined;
+  return saved?.edited ? saved : undefined;
 };
+
+/** Shows the edits where they were made, so coming back never looks as if they were lost. */
+export function SavedScreen({ item }: { item: CanvasItem }) {
+  const page = useContext(Context)?.page;
+  const { designId, updatedAt } = useEdited(item) ?? {};
+  const load = useCallback((signal: AbortSignal) => page!(designId!, signal), [page, designId]);
+  return page && designId ? <SavedPage key={designId + updatedAt} width={item.width} height={item.height} load={load} /> : null;
+}
 
 export function ScreenEdits({ item }: { item: CanvasItem }) {
   return useEdited(item) ? <span className="text-[var(--accent-text)]"> · Edited in Studio, not in your code yet</span> : null;

@@ -15,6 +15,7 @@ export default async function Page({
     step?: string;
     welcome?: string | string[];
     item?: string | string[];
+    screen?: string | string[];
     node?: string | string[];
     direction?: string | string[];
   }>;
@@ -31,6 +32,8 @@ export default async function Page({
   const rawNode = Array.isArray(params.node) ? params.node[0] : params.node;
   const rawDirection = Array.isArray(params.direction) ? params.direction[0] : params.direction;
   if (rawItem) query.set("item", rawItem);
+  // The way back from the editor, by the path of the page that was open there.
+  const screen = typeof params.screen === "string" && params.screen.length <= 256 ? params.screen : undefined;
   if (rawNode) query.set("node", rawNode);
   if (rawDirection) query.set("direction", rawDirection);
   const {
@@ -44,6 +47,7 @@ export default async function Page({
     const cleanParams = new URLSearchParams({ project: params.project });
     if (initialOpenClaude) cleanParams.set("welcome", "1");
     if (initialFocusItemId) cleanParams.set("item", initialFocusItemId);
+    if (screen) cleanParams.set("screen", screen);
     if (initialFocusItemId && initialFocusNodeId) cleanParams.set("node", initialFocusNodeId);
     if (initialFocusDirectionId) cleanParams.set("direction", initialFocusDirectionId);
     redirect(`/canvas?${cleanParams.toString()}`);
@@ -55,6 +59,7 @@ export default async function Page({
       cloudEnabled={process.env.STUDIO_CLOUD_ENABLED === "1"}
       editorEnabled={hostedEditorEnabled()}
       initialFocusItemId={initialFocusItemId}
+      initialFocusScreen={screen}
       initialFocusNodeId={initialFocusNodeId}
       initialFocusDirectionId={initialFocusDirectionId}
       initialOpenClaude={initialOpenClaude}

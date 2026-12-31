@@ -2,7 +2,7 @@
  * canvas, edits that page and returns to it. Sign-in, the canvas, Convex and
  * the owner controller are real. GitHub and the sandbox are a fixture. */
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { ConvexHttpClient } from "convex/browser";
@@ -65,9 +65,9 @@ export async function screensJourney(page: Page, base: string, projectId: string
   await page.unrouteAll();
   await page.route(endpoint, async route => {
     const req = route.request();
-    const { action } = req.postDataJSON();
+    const { action, again } = req.postDataJSON();
     if (action === "recent") await recalling;
-    if (!["catalog", "build", "reach"].includes(action)) return route.continue();
+    if (!again && !["catalog", "build", "reach"].includes(action)) return route.continue();
     await (action === "build" ? hold : action === "catalog" ? reading : undefined);
     const response = await editorRoute(new NextRequest(req.url(), {
       method: "POST", headers: await req.allHeaders(), body: req.postData(),
@@ -75,7 +75,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
       head: async () => tip, source: async () => files,
       build: async ({ wanted, repo, commit }) => {
         built.push(wanted.file);
-        return openComponent({ folder, ...wanted, repo, commit });
+        return openComponent({ folder, ...wanted, repo, commit, next: true });
       },
     });
     await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
@@ -87,7 +87,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.waitForTimeout(400);
     await page.screenshot({ path: join(evidence, name + ".png") });
   };
-  const consent = page.getByRole("button", { name: "Run & share in Studio" });
+  const consent = page.getByRole("button", { name: "Run and open" });
   const heading = page.frameLocator(".object iframe").locator("h1");
   const editLink = page.getByTestId("edit-selected-screen").first();
   const screen = (path: string) => page.getByRole("img", { name: path, exact: true }).first();
@@ -147,6 +147,13 @@ export async function screensJourney(page: Page, base: string, projectId: string
     assert.equal(await editLink.innerText(), "Continue editing");
     const bar = (await editLink.boundingBox())!;
     assert(await editLink.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [bar.x + bar.width / 2, bar.y + bar.height / 2]), "Edit is on top");
+    // And it shows that version over the picture, without a build and without its rules reaching the canvas.
+    const savedPage = page.getByTestId("saved-screen");
+    await page.locator("[data-testid=saved-screen][data-drawn]").waitFor();
+    assert.equal(await savedPage.count(), 1, "Only the edited screen is drawn again");
+    assert.equal(await savedPage.contentFrame().locator("iframe").contentFrame().locator("h1").evaluate(el => getComputedStyle(el).fontSize), "80px");
+    assert.equal(await page.locator("meta[data-studio-frames]").count(), 0);
+    assert.equal(built.length, 1);
     await shot("canvas-edited");
     assert.match((await editLink.getAttribute("href"))!, /route=%2Fpricing/, "The screen they left is selected");
 
@@ -184,6 +191,11 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await heading.getByText("Tea to take home").waitFor();
     await typed.press("Enter");
 
+    // Undoing everything leaves nothing to continue.
+    const undo = page.getByRole("button", { name: "Undo (⌘Z)" });
+    for (let i = 0; i < 50 && await undo.isEnabled(); i++) await undo.click();
+    await heading.getByText("Tea for your counter").waitFor();
+
     // Choosing from the editor: pages by their picture, parts by name.
     const read = Promise.withResolvers<void>();
     reading = read.promise;
@@ -195,12 +207,20 @@ export async function screensJourney(page: Page, base: string, projectId: string
     read.resolve();
     reading = undefined;
     await pages.getByRole("button", { name: /Orders/ }).waitFor();
-    assert.deepEqual(await pages.getByRole("button").evaluateAll(cards => cards.map(card => card.lastElementChild!.firstChild!.textContent)),
-      ["Home", "Pricing", "Wholesale", "Orders"]);
+    // One that can't open says so on its card, and its parts are one press away.
+    assert.deepEqual(await pages.getByRole("listitem").evaluateAll(cards => cards.map(card => card.firstElementChild!.lastElementChild!.firstChild!.textContent)),
+      ["Home", "Pricing", "Wholesale", "Orders detail", "Account"]);
+    assert.doesNotMatch(await pages.innerText(), /\[/);
+    const account = pages.getByRole("button", { name: /Account/ });
+    assert.match(await account.innerText(), /content comes from your server/);
+    await account.click();
+    await page.getByRole("list", { name: "Parts of Account" }).getByRole("button", { name: /Address/ }).waitFor();
+    // A page with edits shows them here too.
+    await pages.getByRole("button", { name: /Pricing/ }).locator("[data-testid=saved-screen][data-drawn]").waitFor();
     assert.equal(await pages.locator("img").count(), 3);
     assert.match(await pages.getByRole("button", { name: /Pricing/ }).innerText(), /Continue editing/);
+    assert.doesNotMatch(await pages.getByRole("button", { name: /Wholesale/ }).innerText(), /Continue editing/);
     assert.equal(await page.getByRole("region", { name: "Recent" }).getByRole("link", { name: /Pricing/ }).count(), 0, "A page is listed once");
-    await page.getByText("1 page Studio can’t open yet").waitFor();
     await page.getByRole("region", { name: "All components" }).getByRole("button", { name: /Shell/ }).waitFor();
     await shot("pages-picker");
     await page.setViewportSize({ width: 390, height: 844 });
@@ -219,6 +239,13 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.waitForURL(reopened);
     await heading.waitFor();
     assert.equal(built.length, 2, "A page with saved work reopens it");
+    // They came from Wholesale and chose Pricing, so Pricing is the screen they go back to.
+    await page.getByRole("link", { name: "Back to canvas" }).click();
+    await editLink.waitFor();
+    assert.match((await editLink.getAttribute("href"))!, /route=%2Fpricing/, "The page they were editing is selected");
+    await editLink.click();
+    await page.waitForURL(reopened);
+    await heading.waitFor();
     console.log("ok  second page without asking again, pages chosen by picture, saved work reopened");
 
     // By finger, a swipe moves the page and a tap chooses, both while editing and while using the app.
@@ -258,7 +285,8 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await touch("touchStart", [{ x: 300, y: 200 }]);
     for (const y of [240, 300, 360, 400]) await touch("touchMove", [{ x: 300, y }]);
     await touch("touchEnd", []);
-    await page.waitForTimeout(1500);
+    // It comes straight back. A glide past the edge would hold it down for a second or more.
+    await page.waitForTimeout(700);
     near(await top() - rested, 0);
     assert.equal(await page.getByLabel("Type size value", { exact: true }).count(), 0, "A swipe chooses nothing");
     await modes.getByText("Use the app", { exact: true }).click();
@@ -318,5 +346,24 @@ export async function screensJourney(page: Page, base: string, projectId: string
     assert(press.x >= 0 && press.x + press.width <= 390 && press.y + press.height <= 844 && press.height >= 32, JSON.stringify(press));
     await shot("canvas-phone");
     console.log("ok  links, newer code and pages that can't open never start a run");
+
+    // A page that stops says so, and the list says so next time. Once Studio can show it, opening it is enough.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const home = join(folder, "app/page.tsx"), good = readFileSync(home, "utf8");
+    writeFileSync(home, "export default function Home() { if (Date.now()) throw Error('No key'); return <h1>Never</h1>; }");
+    await page.goto(link);
+    await consent.click();
+    await page.getByRole("button", { name: "Build it again" }).waitFor();
+    await shot("page-stopped");
+    await page.getByRole("link", { name: "Components", exact: true }).click();
+    await pages.getByRole("button", { name: /Home/ }).getByText("Didn’t open last time").waitFor();
+    writeFileSync(home, good);
+    await page.evaluate(() => localStorage.removeItem("studio:stopped"));
+    const before = built.length;
+    await pages.getByRole("button", { name: /Home/ }).click();
+    await heading.waitFor();
+    assert.equal(built.length, before + 1);
+    assert.equal(await page.getByRole("button", { name: "Build it again" }).count(), 0);
+    console.log("ok  a page that stopped says so and is built again when Studio can show it");
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }

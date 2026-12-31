@@ -15,11 +15,11 @@ import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
 import { OmittedFiles, Picker } from "./Picker";
 import type { Pictures } from "./Pages";
 import { signIn } from "./request";
-import { canvasPath, pathFrom, visitIn, type Visit } from "./visit";
+import { canvasPath, hasStopped, noteStopped, pathFrom, visitIn, type Visit } from "./visit";
 import styles from "./workshop.module.css";
 
 export type Post = (input: { action: string; [key: string]: unknown }, signal?: AbortSignal) => Promise<object>;
-type DesignInfo = { designId: string; conflict?: ReopenConflict; omitted?: string[] };
+type DesignInfo = { designId: string; conflict?: ReopenConflict; omitted?: string[]; /** Its page was just built. */ fresh?: boolean };
 export type Built = DesignInfo & { initial?: object };
 type Props = { ownerId: string; visit: Visit; post: Post };
 type Session = { onOpened?(): void; notice?: "signin" | "account" | "retry"; checking?: boolean };
@@ -75,7 +75,7 @@ function ProjectNav({ visit, host, notice, problem }: {
   </nav>;
 }
 
-function Design({ ownerId, visit, designId, post, conflict, initial, omitted = [], onOpened, notice, checking }:
+function Design({ ownerId, visit, designId, post, conflict, initial, fresh = false, omitted = [], onOpened, notice, checking }:
   Props & DesignInfo & Session & { initial: RefObject<object | undefined> }) {
   const { projectId } = visit;
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
@@ -85,6 +85,14 @@ function Design({ ownerId, visit, designId, post, conflict, initial, omitted = [
   const [problem, report] = useState("");
   const [warning, warn] = useState<DraftWarning>();
   const [paths, exclude] = useState(omitted);
+  const newest = useRef(fresh);
+  /** A saved page can come from a Studio that couldn't show it yet. That is worth one new build, with every edit kept. */
+  const mend = () => {
+    const worth = !newest.current && !hasStopped(designId);
+    newest.current = true;
+    if (!worth) noteStopped(designId);
+    return worth;
+  };
   useEffect(() => {
     let closed = false;
     const controller = new AbortController();
@@ -145,7 +153,7 @@ function Design({ ownerId, visit, designId, post, conflict, initial, omitted = [
     {notice === "account" && <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem} />}
     <div className={styles.frame} data-component-editor="" hidden={notice === "account"}>
       <div id="app" ref={setRoot}>
-        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts}
+        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend}
           nav={notice === "account" ? undefined : <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem} />} />}
       </div>
     </div>
@@ -154,7 +162,7 @@ function Design({ ownerId, visit, designId, post, conflict, initial, omitted = [
       {warning.pending && <details><summary>Unsaved values</summary><pre>{warning.pending}</pre></details>}
     </div> : !!paths.length && <div className={styles.warning} role="status">
       <details>
-        <summary>Left out of the sandbox ({paths.length})</summary>
+        <summary>Left out of the copy ({paths.length})</summary>
         <OmittedFiles paths={paths} />
         <button onClick={() => exclude([])}>Dismiss</button>
       </details>
@@ -183,7 +191,7 @@ function usePictures(projectId: string, post: Post, wanted: boolean) {
 
 export function Workshop({ ownerId, query, post, ...session }: { ownerId: string; query: string; post: Post } & Session) {
   const params = new URLSearchParams(query);
-  const visit = visitIn(params);
+  const [visit, go] = useState(() => visitIn(params));
   const { projectId } = visit;
   const designId = params.get("designId");
   const [design, open] = useState<DesignInfo | undefined>(designId ? { designId } : undefined);
@@ -193,11 +201,13 @@ export function Workshop({ ownerId, query, post, ...session }: { ownerId: string
   return <main className={styles.stage}>
     <div className={styles.picker}>
       <ProjectNav visit={visit} />
-      <Picker {...{ ownerId, projectId, post, params, pictures }} onBuilt={({ initial: saved, ...built }) => {
+      <Picker {...{ ownerId, projectId, post, params, pictures }} onBuilt={({ initial: saved, ...built }, from) => {
         // Replace the consent link so reload always returns to the saved design.
-        window.history.replaceState(null, "", pathFrom(visit, { designId: built.designId }));
+        window.history.replaceState(null, "", pathFrom(from, { designId: built.designId }));
+        go(from);
         initial.current = saved;
-        open(built);
+        // Without its page, this is the design they saved earlier.
+        open({ ...built, fresh: !!saved });
       }} />
     </div>
   </main>;

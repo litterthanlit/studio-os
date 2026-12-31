@@ -9,6 +9,7 @@ import { UnifiedCanvasView } from "./components/UnifiedCanvasView";
 export function UnifiedCanvasPage({
   projectId,
   initialFocusItemId,
+  initialFocusScreen,
   initialFocusNodeId,
   initialFocusDirectionId,
   initialOpenClaude,
@@ -19,6 +20,8 @@ export function UnifiedCanvasPage({
 }: {
   projectId: string;
   initialFocusItemId?: string | null;
+  /** The path of the screen to start at, for a link that knows the page and not its place on the canvas. */
+  initialFocusScreen?: string;
   initialFocusNodeId?: string | null;
   initialFocusDirectionId?: string | null;
   initialOpenClaude?: boolean;
@@ -32,6 +35,7 @@ export function UnifiedCanvasPage({
     <UnifiedCanvasView
       projectId={projectId}
       initialFocusItemId={initialFocusItemId}
+      initialFocusScreen={initialFocusScreen}
       initialFocusNodeId={initialFocusNodeId}
       initialFocusDirectionId={initialFocusDirectionId}
       initialOpenClaude={initialOpenClaude}

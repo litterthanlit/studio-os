@@ -15,7 +15,7 @@ export default async function EditorPage({ searchParams }: {
   if (!hostedEditorEnabled() || !isConvexConfigured()) notFound();
   const raw = await searchParams;
   const query = new URLSearchParams();
-  for (const [key, limit] of Object.entries({ projectId: 128, designId: 64, file: 260, name: 80, words: 200, props: MAX_LINK_PROPS, fresh: 1, route: 256, canvas: 128, item: 128 })) {
+  for (const [key, limit] of Object.entries({ projectId: 128, designId: 64, file: 260, name: 80, words: 200, props: MAX_LINK_PROPS, fresh: 1, route: 256, canvas: 128, item: 128, screen: 256 })) {
     const value = raw[key];
     if (value === undefined) continue;
     if (typeof value !== "string" || value.length > limit) notFound();

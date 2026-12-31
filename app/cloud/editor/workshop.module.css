@@ -195,9 +195,10 @@
   border-radius: 14px;
 }
 .pages button:focus-visible { outline-offset: 4px; }
-.pages button > span:last-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding: 10px 2px 0; min-width: 0; }
+.pages :is(button, div) > span:last-child { font-weight: 500; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding: 10px 2px 0; min-width: 0; }
 .pages small { min-width: 0; color: var(--secondary); font-size: 13px; font-weight: 400; }
 .picture {
+  position: relative;
   display: grid;
   place-items: center;
   aspect-ratio: 16 / 10;
@@ -214,9 +215,23 @@
 .missing { display: flex; gap: 8px; }
 .box p.missing[data-parts] { color: var(--ink); }
 .missing svg { margin-top: 3px; }
-.closed { margin: 0 0 12px; padding: 0; list-style: none; }
-.closed li { padding: 8px 0; color: var(--ink); }
-.closed small { display: block; font-size: 13px; color: var(--secondary); }
+/* A page with no picture yet: a bar, a heading and two lines. */
+.blank {
+  width: 100%;
+  height: 100%;
+  opacity: .55;
+  background:
+    linear-gradient(var(--line), var(--line)) 0 0 / 100% 12%,
+    linear-gradient(var(--secondary), var(--secondary)) 13% 38% / 38% 5%,
+    linear-gradient(var(--line), var(--line)) 20% 54% / 60% 4%,
+    linear-gradient(var(--line), var(--line)) 15% 66% / 46% 4%;
+  background-repeat: no-repeat;
+}
+.latest { position: absolute; inset: 0; }
+/* It says why before anyone presses it. The words keep their full contrast. */
+.shut > div { cursor: default; }
+.shut .picture { opacity: .5; }
+.pages .shut div:hover .picture { box-shadow: 0 0 0 1px var(--line); }
 .confirm > .picture { margin-bottom: 20px; }
 .opening { text-align: center; padding-top: 12px; }
 .opening > .picture { box-shadow: 0 0 0 1px var(--line), 0 16px 48px -16px rgb(0 0 0 / 24%); margin-bottom: 24px; }

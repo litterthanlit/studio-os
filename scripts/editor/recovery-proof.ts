@@ -118,14 +118,14 @@ async function journey(browser: Browser) {
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file }));
     await button("Try again to load all components").click();
     await page.getByRole("region", { name: "All components" }).getByRole("button", { name: /Panel/ }).click();
-    const omitted = page.getByRole("list", { name: "Files left out of the sandbox" });
+    const omitted = page.getByRole("list", { name: "Files left out" });
     await omitted.waitFor();
     assert.deepEqual(await omitted.getByRole("listitem").allTextContents(), ["config/secrets.json", "public/renamed.json"]);
     console.log("PASS owner sees the omitted paths before running, without their contents");
     const caption = page.locator('[name="value:caption"]');
     await caption.fill("Private fixture value");
     // Two synchronous submissions must still start only one build.
-    await button("Run & share in Studio").evaluate(el => {
+    await button("Run and open").evaluate(el => {
       const form = (el as HTMLButtonElement).form!;
       form.requestSubmit();
       form.requestSubmit();
@@ -134,11 +134,11 @@ async function journey(browser: Browser) {
       await page.getByText(failure, { exact: false }).waitFor();
       assert.equal(await caption.inputValue(), "Private fixture value");
       assert.equal(await store.latest(), undefined, "A failed build wrote a design");
-      await button("Retry build").click();
+      await button("Try again").click();
     }
     await title.waitFor({ timeout: 100_000 });
     assert.equal(calls.filter(action => action === "build").length, 3);
-    const summary = page.getByText("Left out of the sandbox (2)");
+    const summary = page.getByText("Left out of the copy (2)");
     await summary.waitFor();
     const backgrounds = new Set<string>();
     for (const [theme, width, height] of [["dark", 390, 844], ["light", 1440, 900]] as const) {
@@ -311,7 +311,7 @@ async function journey(browser: Browser) {
     await page.frameLocator(".object iframe").getByText("New copy").waitFor({ timeout: 100_000 });
     await expectSize(title, 39);
     assert.equal(await page.evaluate(() => history.length), steps, "Reopening must not add a browser Back step");
-    await page.getByText("Left out of the sandbox (3)").click();
+    await page.getByText("Left out of the copy (3)").click();
     assert.deepEqual(await omitted.getByRole("listitem").allTextContents(),
       ["config/secrets.json", "new/service-account.json", "public/renamed.json"]);
     await button("Dismiss").click();

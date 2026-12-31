@@ -18,7 +18,9 @@ async function reserveJournal(ownerId: string, projectId: string, designId: stri
   try {
     if (!navigator.locks) return;
     const keys = Object.keys(localStorage).filter(key => key.startsWith(prefix));
-    const own = sessionStorage.getItem(prefix);
+    const pointer = sessionStorage.getItem(prefix);
+    const fallback = pointer?.startsWith("session:") ?? false;
+    const own = fallback ? pointer!.slice("session:".length) : pointer;
     if (own?.startsWith(prefix) && sessionStorage.getItem("studio:pending:" + JSON.stringify([ownerId, projectId, designId]))) keys.unshift(own);
     const claimed: string[] = [];
     // Two tabs may both have closed while offline. Recover every abandoned
@@ -37,7 +39,7 @@ async function reserveJournal(ownerId: string, projectId: string, designId: stri
       if (available) claimed.push(key);
     }
     const [key, ...others] = claimed;
-    if (key) return { prefix, key, others, inherited: !!own && own !== key };
+    if (key) return { prefix, key, others, inherited: !!own && own !== key, durable: !!own && !fallback };
   } catch { /* Session-only fallback. */ }
 }
 
@@ -52,6 +54,7 @@ export function ownerDraft(
   let previous: Pending[] = [];
   let last: string | null = null;
   let blocked = false;
+  let failed = false;
   function report() {
     warn(previous.length ? {
       message: "Some edits couldn’t be restored. You can copy their unsaved values here.",
@@ -67,7 +70,9 @@ export function ownerDraft(
       const additional: string[] = [];
       try {
         // A duplicated tab inherits sessionStorage. Only the lock holder may replay it.
-        raw = journal && journal.inherited ? null : sessionStorage.getItem(key);
+        // Back releases the lock but leaves this tab's session copy. A
+        // subsequent owner may have changed or consumed the durable entry.
+        raw = journal && (journal.inherited || journal.durable) ? null : sessionStorage.getItem(key);
         if (!raw && journal) raw = localStorage.getItem(journal.key);
         for (const other of journal?.others ?? []) {
           const value = localStorage.getItem(other);
@@ -76,8 +81,9 @@ export function ownerDraft(
         raw ??= additional.shift() ?? null;
         if (raw) {
           sessionStorage.setItem(key, raw);
-          if (journal) sessionStorage.setItem(journal.prefix, journal.key);
-        } else if (journal?.inherited) {
+          if (journal && (journal.durable || journal.inherited || localStorage.getItem(journal.key) === raw))
+            sessionStorage.setItem(journal.prefix, journal.key);
+        } else if (journal) {
           sessionStorage.removeItem(key);
           sessionStorage.removeItem(journal.prefix);
         }
@@ -136,14 +142,18 @@ export function ownerDraft(
         ...(sent && { sending: diff(fields(base), fields(sent)), after }),
       }] : previous;
       const next = saved.length ? JSON.stringify(saved) : null;
-      if (next === last && !journal?.others.length) return;
+      if (!failed && next === last && !journal?.others.length) return;
       try {
         if (next) sessionStorage.setItem(key, next);
         else sessionStorage.removeItem(key);
         if (journal) {
           if (next) {
-            sessionStorage.setItem(journal.prefix, journal.key);
+            // Keep the session copy authoritative only if durable storage fails.
+            sessionStorage.setItem(journal.prefix, "session:" + journal.key);
+            journal.durable = false;
             localStorage.setItem(journal.key, next);
+            journal.durable = true;
+            sessionStorage.setItem(journal.prefix, journal.key);
           } else {
             localStorage.removeItem(journal.key);
             sessionStorage.removeItem(journal.prefix);
@@ -152,9 +162,13 @@ export function ownerDraft(
           journal.others = [];
         }
         last = next;
+        failed = false;
         if (next && !journal && typeof window !== "undefined") warn({ message: unavailable });
         else report();
-      } catch { warn({ message: unavailable }); }
+      } catch {
+        failed = true;
+        warn({ message: unavailable });
+      }
     },
   };
 }

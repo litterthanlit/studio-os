@@ -1,3 +1,5 @@
+import { ownerDraft } from "../lib/editor/cloud/draft";
+import { newDoc, NO_LOOK } from "../lib/editor/document";
 import { takeEdit } from "../app/cloud/editor/visit";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -28,5 +30,74 @@ test("a plain or reloaded link never inherits a stale click from this tab", () =
   } finally {
     if (descriptor) Object.defineProperty(globalThis, "sessionStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+});
+
+test("Back cannot revive a durable journal another tab recovered and undid", async () => {
+  const values = () => Object.create({
+    getItem(this: Record<string, string>, name: string) { return this[name] ?? null; },
+    setItem(this: Record<string, string>, name: string, value: string) { this[name] = value; },
+    removeItem(this: Record<string, string>, name: string) { delete this[name]; },
+  });
+  const a = values(), b = values(), durable = values();
+  const keys = ["navigator", "localStorage", "sessionStorage"];
+  const before = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
+  const install = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, value });
+  try {
+    install("navigator", { locks: { request: (_: string, _options: object, callback: (lock: object) => unknown) => Promise.resolve(callback({})) } });
+    install("localStorage", durable);
+    const original = newDoc({ repo: null, root: "", commit: null, files: { "App.jsx": "a" }, entry: { file: "App.jsx", name: "default" }, look: NO_LOOK },
+      { title: { tag: "h1", name: "Title", parent: null, file: "App.jsx", line: 1 } });
+    const mine = structuredClone(original);
+    mine.variants[0].edits.title = { style: { fontSize: 41 } };
+    const open = async (session: Storage) => {
+      install("sessionStorage", session);
+      const controller = new AbortController();
+      const host = ownerDraft("owner", "project", "design", () => {});
+      await host.reserve(controller.signal);
+      return { host, close: () => controller.abort() };
+    };
+    const first = await open(a);
+    first.host.save(original, mine);
+    first.close();
+    const second = await open(b);
+    assert.deepEqual(second.host.restore(original), mine);
+    second.host.save(mine, mine);
+    second.host.save(original, original);
+    second.close();
+    assert.equal(Object.keys(durable).length, 0);
+    const returned = await open(a);
+    assert.deepEqual(returned.host.restore(original), original);
+    returned.close();
+
+    // A failed durable write still has a session-only backup. Acknowledging
+    // the edit must also clear that fallback even if the last write failed.
+    const unavailable = values();
+    Object.defineProperty(unavailable, "setItem", { value() { throw new Error("Quota exceeded"); } });
+    install("localStorage", unavailable);
+    const offline = await open(a);
+    offline.host.save(original, mine);
+    offline.close();
+    const restored = await open(a);
+    assert.deepEqual(restored.host.restore(original), mine);
+    restored.host.save(mine, original);
+    restored.host.save(original, original);
+    restored.close();
+    const clean = await open(a);
+    assert.deepEqual(clean.host.restore(original), original);
+    clean.close();
+    const stuck = await open(a);
+    stuck.host.save(original, mine);
+    stuck.host.save(mine, mine);
+    stuck.close();
+    const again = await open(a);
+    assert.deepEqual(again.host.restore(original), original);
+    again.close();
+  } finally {
+    keys.forEach((key, index) => {
+      const descriptor = before[index];
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    });
   }
 });

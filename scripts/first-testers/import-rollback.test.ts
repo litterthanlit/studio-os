@@ -12,6 +12,7 @@ import { createEmptyCanvas, loadSavedUnifiedCanvas, saveUnifiedCanvas } from "..
 import { getProjectById, saveProject } from "../../lib/project-store";
 import { analyzeRepoFiles } from "../../lib/repo/analyze-repo";
 import { createProjectFromAnalysis, extractExistingRepoProject } from "../../lib/repo/create-project-from-analysis";
+import { setupErrorFrom } from "../../lib/repo/setup-requests";
 
 const slug = "travel";
 const ownerInput = analyzeRepoFiles({
@@ -52,11 +53,13 @@ async function setup(t: TestContext) {
   });
   const expire = () => db.finishAllScheduledFunctions(() => t.mock.timers.tick(30 * 60 * 1000));
   const run = (after: (name: string, id: Id<"projects">) => Promise<void>, signal?: AbortSignal, beforeSave?: () => void,
-    options: { failIfRepoExists?: boolean; onPublished?: (id: Id<"projects">) => void; onRecovered?: () => void } = {}) => {
+    options: { failIfRepoExists?: boolean; onPublished?: (id: Id<"projects">) => void; onRecovered?: () => void;
+      onConfirm?: () => void } = {}) => {
     const client = {
       async query(fn: FunctionReference<"query">, args: Record<string, unknown>) {
         const result = await owner.query(fn, args);
         if (getFunctionName(fn) === "projects:loadCanvas") beforeSave?.();
+        if (getFunctionName(fn) === "projects:getBySlug") options.onConfirm?.();
         return result;
       },
       async mutation(fn: FunctionReference<"mutation">, args: Record<string, unknown>) {
@@ -227,4 +230,28 @@ test("a replacement under the old slug is never reported as a successful import"
   assert(replacement);
   assert.deepEqual(opened, []);
   assert.equal((await owner.query(api.projects.getBySlug, { slug }))?._id, replacement);
+});
+
+test("losing the save, cleanup and confirmation replies directs the owner to Projects without a blind retry", async t => {
+  const { owner, run, expire } = await setup(t);
+  let submissions = 0;
+  const opened: string[] = [];
+  const result = run(async name => {
+    if (name === "projects:upsertBySlug") submissions++;
+    if (name === "projects:saveCanvas" || name === "projects:deleteProject") throw Error("Reply lost");
+  }, undefined, undefined, {
+    failIfRepoExists: false,
+    onPublished: id => opened.push(id),
+    onConfirm: () => { throw Error("Internal lookup failed"); },
+  });
+  await assert.rejects(result, err => {
+    assert.deepEqual(setupErrorFrom(err), {
+      action: null, message: "Studio couldn’t confirm the save. Check Projects before importing another copy.",
+    });
+    return true;
+  });
+  await expire();
+  assert.equal(submissions, 1);
+  assert.deepEqual(opened, []);
+  assert.equal((await owner.query(api.projects.listMine, {})).length, 1);
 });

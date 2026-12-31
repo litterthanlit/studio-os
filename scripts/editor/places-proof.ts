@@ -205,6 +205,13 @@ for (const drawn of ['<App theme="dark" />', "<App></App>", "<StrictMode>\n<App 
   const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.jsx"></script>', "src/main.jsx": `import { StrictMode } from "react";\nimport { Shell } from "./Shell";\nimport App from "./App";\nimport Logo from "./Logo";\nrender(${drawn});`, "src/App.jsx": "code", "src/Shell.jsx": "code", "src/Logo.jsx": "code" };
   assert.equal(rootOf(file => app[file])?.file, "src/App.jsx", drawn);
 }
+// An index file that passes the screen on is not the screen.
+for (const [passes, name] of [['export { default as App } from "../App";', "default"], ['export * from "./more";\nexport * from "../App";', "App"], ['import Main from "../App";\nexport { Main as App };', "default"], ['export { Main as App } from "./more";', "App"], ["export function App() {}", "App"]]) {
+  const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.tsx"></script>', "src/main.tsx": 'import { App } from "./screens";\nrender(<App />);', "src/screens/index.ts": passes,
+    "src/screens/more.ts": 'export const other = 1;\nexport { App as Main } from "../App";', "src/App.tsx": "export function App() {}\nexport default App;" };
+  const at = rootOf(file => app[file]);
+  assert.deepEqual([at?.file, at?.name], [passes.includes("from") ? "src/App.tsx" : "src/screens/index.ts", name], passes);
+}
 // Only what the file puts on the page counts, however it gets there.
 for (const mount of ["createRoot(el).render(<App />)", "const app = <App />;\nReactDOM.render(app, el)", "function Root() { return <App />; }\nhydrateRoot(el, <Root />)", "const router = make([{ path: '/', element: <App /> }]);\ncreateRoot(el).render(<RouterProvider router={router} />)"]) {
   const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.jsx"></script>', "src/main.jsx": `import Loading from "./Loading";\nimport App from "./App";\nconst loading = <Loading />;\n${mount};`, "src/App.jsx": "code", "src/Loading.jsx": "code" };

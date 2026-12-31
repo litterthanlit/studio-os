@@ -60,6 +60,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
   ]);
   const built: string[] = [];
   let tip = commit;
+  let searches = 0;
   let hold: Promise<void> | undefined, reading: Promise<void> | undefined, recalling: Promise<void> | undefined;
   const endpoint = base + "/api/cloud/editor";
   await page.unrouteAll();
@@ -67,6 +68,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     const req = route.request();
     const { action, again } = req.postDataJSON();
     if (action === "recent") await recalling;
+    if (action === "catalog") searches += 1;
     if (!again && !["catalog", "build", "reach"].includes(action)) return route.continue();
     await (action === "build" ? hold : action === "catalog" ? reading : undefined);
     const response = await editorRoute(new NextRequest(req.url(), {
@@ -176,13 +178,15 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await shot("canvas-edited");
     assert.match((await editLink.getAttribute("href"))!, /route=%2Fpricing/, "The screen they left is selected");
 
-    // The same page comes back with its edits, without a build.
+    // The same page comes back with its edits, without a build and without looking for it in the code again.
+    searches = 0;
     await editLink.click();
     await page.waitForURL(reopened);
     await heading.waitFor();
     for (let i = 0; i < 100 && await heading.evaluate(el => getComputedStyle(el).fontSize) !== "80px"; i++) await page.waitForTimeout(30);
     assert.equal(await heading.evaluate(el => getComputedStyle(el).fontSize), "80px");
     assert.equal(built.length, 1);
+    assert.equal(searches, 0, "Saved work opens straight from its screen");
     console.log("ok  canvas screen → Edit → its own page → edit → back to that screen → reopened with the edit");
 
     // Everything the owner allowed is the same, so another page opens on a double-click with nothing to confirm.
@@ -208,6 +212,14 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await typed.waitFor();
     await page.keyboard.type("Tea to take home");
     await heading.getByText("Tea to take home").waitFor();
+    // The page still scrolls while the words are open.
+    const down = async () => (await page.locator(".object").boundingBox())!.y;
+    const unscrolled = await down();
+    await page.mouse.wheel(0, 40);
+    for (let i = 0; i < 50 && await down() === unscrolled; i++) await page.waitForTimeout(30);
+    assert(await down() < unscrolled, "The page scrolls while its words are being typed over");
+    assert.equal(await typed.inputValue(), "Tea to take home");
+    await page.mouse.wheel(0, -40);
     await typed.press("Enter");
 
     // Undoing everything leaves nothing to continue.

@@ -37,7 +37,7 @@ type Bridge = {
   start: (launch: Launch) => void;
   focus: () => void;
   /** The address of a screen in the component editor. Unset when this Studio can't build components. */
-  editPath?: (route: string, itemId: string) => string;
+  editPath?: (route: string, itemId: string, designId?: string) => string;
   leave: () => void;
   /** Pages with work saved in the editor, by path. */
   saved: { route: string; edited: boolean; designId: string; updatedAt: number }[];
@@ -243,7 +243,7 @@ function BridgeProvider({ id, canvas, name, token, children }: { id: string; can
         focus,
         saved,
         page,
-        editPath: canvas ? (route, item) => editorPath(id, { route, canvas, item }) : undefined,
+        editPath: canvas ? (route, item, designId) => editorPath(id, { route, canvas, item, ...(designId ? { designId } : {}) }) : undefined,
         leave() { flushLocalDraft?.(); },
         start(request) {
           flushLocalDraft?.();
@@ -360,8 +360,10 @@ export function EditScreen({ item, className, ref }: { item: CanvasItem; classNa
   const route = screenRoute(item);
   const edited = useEdited(item);
   if (!live?.editPath || !route) return null;
+  // Saved work opens by its own id, so the editor needn't read the repository to find it.
+  const designId = pageFor(live.saved, route)?.designId;
   // Load the editor as a document so its frame-src policy is in effect.
-  return <a ref={ref} href={live.editPath(route, item.id)} data-testid="edit-selected-screen" aria-label={(edited ? "Continue editing " : "Edit ") + route}
+  return <a ref={ref} href={live.editPath(route, item.id, designId)} data-testid="edit-selected-screen" aria-label={(edited ? "Continue editing " : "Edit ") + route}
     onClick={() => {
       live.leave();
       pressEdit(live.projectId, route);

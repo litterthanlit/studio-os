@@ -299,6 +299,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const [panelFailed, setPanelFailed] = state(false);
   const [each, setEach] = state(null);
   const scrubbing = ref(false);
+  const pressed = ref(false);
   const [rounding, setRounding] = state("");
   const [device, setDevice] = state(null);
   const [text, write] = state("");
@@ -763,7 +764,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   };
   const { wheel } = useStable({
     wheel: (e) => {
-      if (first.current) return;
+      // A drag holds the view still. A field that is only open for typing or a color doesn't.
+      if (first.current && pressed.current) return;
       e.preventDefault();
       const px = e.deltaMode === 1 ? 16 : 1;
       if (e.ctrlKey || e.metaKey)
@@ -1142,13 +1144,17 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     const on = () => resize(area());
     const outside = (e) => e.target.closest?.("[data-menu]") || pop(null);
     const blur = () => hold(false);
+    const press = (e) => { pressed.current = e.type === "pointerdown"; };
+    const presses = ["pointerdown", "pointerup", "pointercancel"];
     const watch = new ResizeObserver(on);
     watch.observe(root);
     window.addEventListener("pointerdown", outside);
+    for (const type of presses) window.addEventListener(type, press, true);
     window.addEventListener("blur", blur);
     return () => {
       watch.disconnect();
       window.removeEventListener("pointerdown", outside);
+      for (const type of presses) window.removeEventListener(type, press, true);
       window.removeEventListener("blur", blur);
     };
   }, []);

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import type { Page, Request, Route } from "playwright";
 import { selectInArtboard } from "./browser";
+import { HAND_CHANGED } from "../../lib/editor/host";
 
 export type SignIn = (tab: Page, as: "owner" | "visitor") => Promise<void>;
 
@@ -322,6 +323,36 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
       await login.waitFor({ state: "hidden" });
       await page.reload();
       await checkSize(38);
+    },
+
+    async "a conflict after denied access never asks to reload the only copy"() {
+      await page.goto(saved);
+      const mounted = await sameFrame();
+      await page.evaluate(() => {
+        const set = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key.startsWith("studio:pending:")) throw new DOMException("Full", "QuotaExceededError");
+          set.call(this, key, value);
+        };
+      });
+      let conflict = false;
+      await intercept(async route => {
+        const { action, steps } = route.request().postDataJSON();
+        if (action !== "sync" || !steps?.length) return route.fallback();
+        return conflict ? refused(route, 409, HAND_CHANGED) : refused(route, 403, "Project unavailable");
+      }, async () => {
+        await edit(41);
+        const retry = page.getByRole("button", { name: "Try again" });
+        await retry.waitFor();
+        await checkSize(41);
+        conflict = true;
+        await retry.click();
+        await page.getByText(/Another tab saved|Studio couldn’t save this edit/).first().waitFor();
+        await mounted();
+        await checkSize(41);
+        assert.equal(await page.getByRole("button", { name: "Reload to review" }).count(), 0);
+        await oneFailure("Copy your changes before leaving this tab.");
+      });
     },
   };
 }

@@ -41,9 +41,9 @@ function BackupNotice({ warning }: { warning: DraftWarning }) {
   </div>;
 }
 
-function ProjectNav({ visit, host, notice, problem, conflict, warning, checking }: {
+function ProjectNav({ visit, host, notice, problem, conflict, warning, checking, noBackup }: {
   visit: Visit; host?: ChatCodeHost; notice?: Session["notice"]; problem?: string;
-  conflict?: boolean; warning?: DraftWarning; checking?: boolean;
+  conflict?: boolean; warning?: DraftWarning; checking?: boolean; noBackup?: boolean;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -80,10 +80,10 @@ function ProjectNav({ visit, host, notice, problem, conflict, warning, checking 
     </span> : conflict && checking ? <span role="status">Checking your account…</span> :
     conflict ? <div role="alert" className={styles.notice}>
       <div>
-        {warning?.unavailable ? "Studio couldn’t save this edit. Copy your changes before leaving this tab." : host?.saved()}
+        {noBackup ? "Studio couldn’t save this edit. Copy your changes before leaving this tab." : host?.saved()}
         {warning && <BackupNotice warning={warning} />}
       </div>
-      {!warning?.unavailable && <button onClick={() => location.reload()}>Reload to review</button>}
+      {!noBackup && <button onClick={() => location.reload()}>Reload to review</button>}
     </div> :
     (notice === "retry" || error || problem) && <div role="alert" className={styles.notice}>
       <div>
@@ -201,10 +201,13 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
     {/* The editor holds the way back in its own top row. It is hidden while another account is signed in. */}
     {notice === "account" && <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem} />}
     <div className={styles.frame} data-component-editor="" hidden={notice === "account"}>
+      {/* A rejected sign-in can hide the private backup values. It cannot
+          make a reload safe if the live editor still holds the only copy. */}
       <div id="app" ref={setRoot}>
         {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend}
           nav={notice === "account" ? undefined : <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem}
-            conflict={saveConflict} checking={checking} warning={!checking && !notice ? warning : undefined} />} />}
+            conflict={saveConflict} checking={checking} noBackup={warning?.unavailable}
+            warning={!checking && !notice ? warning : undefined} />} />}
       </div>
     </div>
     {!checking && !notice && !problem && !saveConflict && (warning ? <div role="alert" className={styles.warning}>

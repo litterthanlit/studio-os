@@ -24,9 +24,12 @@
 - Stage 6 follow-up cleared the deletion and report privacy findings. Added an explanation of automated image analysis. Disabled the shared authorization header for reports. A signed-in regression checks both the report and authenticated project calls.
 - Keyboard users can move from Layers to words and dials and back from the project and Keep panels. Sign-in has persistent labels, visible keyboard focus and reduced motion. Import failures now bound network waits, distinguish expired access and avoid confusing missing private results with public imports.
 
+- Stage 6 follow-up now binds the lookup and project creation to the person who chose the repository (e09e160d). Account changes or Exit cancel the import (cb471562). A truncated GitHub list no longer routes a missing private URL to public import (eb9cf0f2).
+- First trial follow-up. At 390 px, repository names have room above the badges. Vertical swipes scroll without changing a value. Layers reflects edited text. A saved design waits for the account check to finish before looking up shared parts. The inspector and Keep review agree after a failed lookup recovers.
+
 ## Next
-1. Address Astra’s f6ed1f8a review. Bind a pending import to its initiating account, cancel any lookup on Exit and report an incomplete GitHub listing beyond 500 repositories.
-2. Finish keyboard, focus, contrast and motion checks in the three browsers. Run independent desktop and phone trials and repeat the six real projects. Astra reviews continue.
+1. Recheck the new modal, the code-usage check in the signed-in test and generated editor. Verify the import and touch checks together. Astra rechecks the owner and shared-part fixes.
+2. Repeat independent desktop and phone trials with the fixes, the six real projects and signed-in timing. Capture the updated pictures.
 3. Full CI on the final SHA. Keep this PR a draft.
 
 ## Decisions
@@ -62,6 +65,14 @@
 - At ffe629b1 the full signed-in local app smoke passed, including a rejected save during an overlapping edit, navigation, a 390 px swipe and a fresh canvas picture. GitHub verify stopped at a stale generated bundle. Rebuilt in f6ed1f8a and reproduced identical bytes in a clean checkout at a2a6d6ea.
 - Deletion checks passed 22/22 including 14 browser cases. Astra rechecked deletion and feedback at f6ed1f8a. GitHub picker and endpoint tests passed 13/13 with simulated responses. The previous 36 connection checks passed with the new plain-language 502 alert and a separate assertion against raw provider text.
 - The six editor accessibility cases passed in Chromium with the real Workshop and a sealed fixture at 390, 768 and 1360 px. They cover keyboard text and size edits, visible focus, motion, and axe WCAG A/AA rules on the controls and code review panel.
+
+- First-time trials at ffe629b1 used two fresh reviewers in separate Chromium profiles. They could only see screenshots and act through browser controls. Real sign-up and local Convex, production Studio, synthetic personal GitHub installation, the bundled Flora Tea source and a simulated runner. No walkthrough, source access, external handoff or human intervention. Both saw two changes in one file and confirmed they survived reload.
+  - Desktop changed the Pricing heading and the corners of three buttons. First review in 3m34s. Reopened from the canvas in 5m26s. The reviewer spotted stale Layers text and conflicting information about shared uses. The pricing example uses a three-column grid even at phone width, so it overflows on the phone.
+  - At 390 px the Home heading changed from 96 to 48 px, and the box corners from 24 to 8 px. First comparison after 2m26s, reload and second review by 3m08s. The reviewer recovered with Undo after a vertical swipe changed padding.
+- The follow-up slider proof scrolled 153 px with no edit. Tap, horizontal drag, mouse and keyboard still worked. All 13 account checks passed including a stalled read, cancellation, timeout and a replacement login. The 15 GitHub cases now include the full name and visible search hint at the modal’s actual phone width. The 36 connection checks include a mock sixth page and a limit of five GitHub reads.
+- Local Firefox at 1366 px and WebKitGTK at its minimum 447 px opened the same test app through sign-up, import, consent, type and text edits, rebuilt review and reload. Both reviewed the two changes again, returned focus to Continue editing, reopened and cleared the Edited marker with Undo all. Phone viewport inside the WebKit editor was 390 px. CI tests both engines separately at 390 px.
+- At f386921d, GitHub lint, type check and embedded bundle matched. Verification then caught the dock icon count and the popup close proof. Fixed the icon size and stroke in dfc075fd, keeping the ten tools and checking feedback as the eleventh icon. Restored the tested popup sequence with an abort guard (c13842c4). A further onboarding check found the modal one line too long.
+- At a2a6d6ea the production build passed. Local sign-up timed out under concurrent load. On the same build with fewer jobs, sign-up and the signed-in first-run checks passed. The test verifies focus, reduced motion, WCAG A/AA rules on login, home, the data page and feedback, and a report free of authorization and cookie headers.
 
 ## Needs Nick
 - After final review, decide on merge and deployment. No settings, keys or deployments changed here.

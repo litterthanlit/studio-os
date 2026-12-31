@@ -544,3 +544,36 @@ test("a box’s own editable words are distinct from its children", () => {
   assert.match(carry(panel("Cancel", "Version"), saved).conflict ?? "", /Subscribe/);
   assert.equal(carry(panel("Plan", "Revision"), saved).conflict, undefined);
 });
+
+test("lost local Write reply clears only the values in the receipt before Undo", async () => {
+  const part = file + "#Panel.h1.1";
+  const original = newDoc(source, { [part]: title });
+  const reviewed = structuredClone(original);
+  reviewed.variants[0].edits[part] = { style: { fontSize: 43, opacity: 0.6 } };
+  const draft = structuredClone(reviewed);
+  draft.variants[0].edits[part].style.opacity = 0.8;
+  const before = source.files[file], after = "1".repeat(64);
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const fetch = globalThis.fetch;
+  try {
+    let saved = JSON.stringify(draft);
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+      getItem: (key: string) => key.endsWith(":keep") ? null : saved,
+      setItem: (_: string, value: string) => { saved = value; },
+    } });
+    globalThis.fetch = async () => Response.json({
+      doc: { ...original, source: { ...source, files: { [file]: after } }, approvedFiles: { [file]: { before, after } } },
+      written: { receipt: "once", what: "Saved" }, applied: { reviewed, unresolved: [{ part, property: "opacity" }] },
+    });
+    const reopened = await serverHost("local").load();
+    assert.equal(reopened.written?.receipt, "once");
+    assert.deepEqual(reopened.doc.variants[0].edits[part].style, { opacity: 0.8 });
+    globalThis.fetch = async () => Response.json({ doc: { ...original, approvedFiles: { [file]: { before: after, after: before } } } });
+    const undone = await serverHost("local").load();
+    assert.deepEqual(undone.doc.variants[0].edits[part].style, { opacity: 0.8 });
+  } finally {
+    globalThis.fetch = fetch;
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});

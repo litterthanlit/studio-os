@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { parseDoc, same } from "../document";
+import { parseDoc, same, type EditorDoc } from "../document";
 import type { Entry } from "../reach";
 import type { Built } from "../workshop";
 import { folderWorkshop } from "./folder";
@@ -22,11 +22,15 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
   // This server and folderWorkshop have the same lifetime. Never save a
   // receipt in browser storage or restore one on a different server.
   let written: { receipt: string; what: string } | undefined;
+  // Match folderWorkshop's retained approvals by their unique review id.
+  // A lost Write response must still retire precisely the edits that landed.
+  const reviews = new Map<string, EditorDoc>();
+  let applied: { reviewed: EditorDoc; unresolved: Lost[] } | undefined;
 
   const actions: Record<string, (body: Record<string, unknown>) => Promise<unknown>> = {
     async open() {
       open = await workshop.open(opening);
-      return { ...open, written };
+      return { ...open, written, applied };
     },
     async keep({ doc: raw, lost }): Promise<Kept> {
       const theirs = parseDoc(raw);
@@ -36,19 +40,32 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
       // Another tab can reopen this component and reuse IDs for different elements.
       if (!same(theirs.source, source) || !same(theirs.parts, parts))
         return { ok: false, why: "The code changed in another tab. Your edits are still here. Reopen the component to review them." };
-      return workshop.keep({ ...theirs, source, parts }, Array.isArray(lost) ? lost.filter((l): l is Lost => typeof l?.part === "string" && typeof l.property === "string") : [], review);
+      const reviewed = { ...theirs, source, parts };
+      const result = await workshop.keep(reviewed, Array.isArray(lost) ? lost.filter((l): l is Lost => typeof l?.part === "string" && typeof l.property === "string") : [], review);
+      if (result.ok && result.edits.length) {
+        reviews.set(result.id, reviewed);
+        for (const old of [...reviews.keys()].slice(0, -20)) reviews.delete(old);
+      }
+      return result;
     },
     approve: ({ id, reason }) => workshop.approve(String(id), String(reason ?? "").slice(0, 2000), review),
     async write({ id }) {
       const result = await workshop.write(String(id), review);
-      if (result.ok) written = { receipt: result.receipt, what: result.note };
+      if (result.ok) {
+        written = { receipt: result.receipt, what: result.note };
+        const reviewed = reviews.get(String(id));
+        applied = reviewed && { reviewed, unresolved: result.unresolved };
+      }
       return result;
     },
     reach: async ({ parts }) => (open ? workshop.reach!(Array.isArray(parts) ? parts.filter((p): p is string => typeof p === "string") : [], open.doc.source.entry) : { of: [], parts: [], places: [], clear: [] }),
     draw: ({ places, change }) => workshop.draw!(entriesIn(places), typeof change === "string" ? change : undefined),
     async undo({ receipt }) {
       const result = await workshop.undo!(key, String(receipt));
-      if (result.ok && written?.receipt === receipt) written = undefined;
+      if (result.ok && written?.receipt === receipt) {
+        written = undefined;
+        applied = undefined;
+      }
       return result;
     },
   };

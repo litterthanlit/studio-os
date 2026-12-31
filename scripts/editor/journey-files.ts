@@ -66,6 +66,32 @@ async function filesJourney() {
     await expectSize(title, 52);
     assert.equal(undos, 1);
     assert.equal(read(), original);
+    // Lose the Write response itself, after the bytes have reached disk.
+    await page.reload();
+    await expectSize(title, 52);
+    await selectInArtboard(page, title);
+    await field.fill("41");
+    await field.press("Enter");
+    await expectSize(title, 41);
+    await button("Keep").click();
+    await button("Approve").click();
+    await page.route("**/write", async request => {
+      assert.equal((await request.fetch()).status(), 200);
+      await request.abort();
+    }, { times: 1 });
+    await button("Write to my files").click();
+    await page.getByText(/Lost the connection/).first().waitFor();
+    assert.equal(read(), original.replace("<h1>", "<h1 style={{ fontSize: 41 }}>"));
+    await page.reload();
+    await expectSize(title, 41);
+    await undo.click();
+    await page.getByText(/Taken back in src/).waitFor();
+    await expectSize(title, 52);
+    assert.equal(read(), original);
+    assert.equal(writes, 2);
+    assert.equal(undos, 2);
+    await page.reload();
+    await expectSize(title, 52);
     await page.close();
     await other.getByRole("button", { name: "Retry opening" }).click();
     await expectSize(other.frameLocator(".object iframe").locator("h1"), 52);

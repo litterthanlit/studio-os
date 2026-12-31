@@ -1,9 +1,9 @@
 // The editor's host when Studio runs on this computer. Drafts stay in this browser, and the server next to the code
 // opens the component, works out a change and writes it once it is approved.
-import { carry, parseDoc, type EditorDoc, type PartId } from "./document";
+import { afterWrite, carry, parseDoc, type EditorDoc, type PartId } from "./document";
 import { localHost, type EditorHost, type EditorLoad } from "./host";
 import type { Drawing, Entry, Reach } from "./reach";
-import type { FileChanges, Kept } from "./source/change";
+import type { FileChanges, Kept, Lost } from "./source/change";
 import type { Built, Done } from "./workshop";
 
 export type CodeHost = EditorHost<EditorDoc, Kept> & {
@@ -39,7 +39,9 @@ export function serverHost(key: string): CodeHost {
   return {
     kind: "local",
     async load(_again, without): Promise<EditorLoad<EditorDoc>> {
-      const { doc: fresh, html, written } = await ask("open") as Built & Pick<EditorLoad<EditorDoc>, "written">;
+      const { doc: fresh, html, written, applied } = await ask("open") as Built & Pick<EditorLoad<EditorDoc>, "written"> & {
+        applied?: { reviewed: EditorDoc; unresolved: Lost[] };
+      };
       const { repo, root, entry } = fresh.source;
       const storage = `studio-editor:${[repo, root, entry.file, entry.name].join(":")}`;
       drafts = localHost(storage, parseDoc);
@@ -47,7 +49,13 @@ export function serverHost(key: string): CodeHost {
       const { doc: saved } = await drafts.load();
       if (!saved) return { doc: fresh, revision: 0, html, written };
       const { doc: keptFiles } = await kept.load();
-      const { doc, left, conflict, message, values } = carry(fresh, saved, keptFiles);
+      // Reconcile only an exact observed transition. afterWrite preserves
+      // newer values, other variants and the fields that could not be written.
+      const changes = Object.entries(fresh.approvedFiles ?? {});
+      const landed = written && applied && changes.length && changes.every(([file, change]) =>
+        saved.source.files[file] === change.before && fresh.source.files[file] === change.after);
+      const reconciled = landed && applied ? afterWrite(saved, applied.reviewed, applied.unresolved) : saved;
+      const { doc, left, conflict, message, values } = carry(fresh, reconciled, keptFiles);
       if (conflict) {
         const snapshot = JSON.stringify([saved, fresh.source, fresh.parts]);
         if (!pending || pending.confirmation !== without || pending.snapshot !== snapshot) {

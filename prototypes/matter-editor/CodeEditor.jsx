@@ -376,7 +376,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const others = useReach(host, html, touched);
   const [rows, setRows] = state(null);
   const [later, setLater] = state(null);
-  const [wrote, setWrote] = state(null);
+  const [wrote, setWrote] = state(opened.written ?? null);
   // With room for it, it stands next to the controls, so other places are in view while a hand is on a slider.
   const roomy = !!host.reach && W >= (whole ? 1700 : docked ? 1520 : 1280);
   const apart = panelOn && roomy && !!others.reach?.places.length && !others.waits;

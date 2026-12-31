@@ -22,6 +22,8 @@ export type EditorLoad<Doc> = {
   dark?: boolean;
   /** Something the person should know about what was opened. */
   note?: string;
+  /** Only the standalone server can resume the last write after a reload. */
+  written?: { receipt: string; what: string };
 };
 
 /**

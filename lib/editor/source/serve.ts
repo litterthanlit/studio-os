@@ -19,9 +19,15 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
   // This server holds one component. The browser owns its draft.
   const review = { designId: key, revision: 0 };
   let open: Built | undefined;
+  // This server and folderWorkshop have the same lifetime. Never save a
+  // receipt in browser storage or restore one on a different server.
+  let written: { receipt: string; what: string } | undefined;
 
   const actions: Record<string, (body: Record<string, unknown>) => Promise<unknown>> = {
-    open: async () => (open = await workshop.open(opening)),
+    async open() {
+      open = await workshop.open(opening);
+      return { ...open, written };
+    },
     async keep({ doc: raw, lost }): Promise<Kept> {
       const theirs = parseDoc(raw);
       if (!theirs || !open) return { ok: false, why: "Open the component again." };
@@ -33,10 +39,18 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
       return workshop.keep({ ...theirs, source, parts }, Array.isArray(lost) ? lost.filter((l): l is Lost => typeof l?.part === "string" && typeof l.property === "string") : [], review);
     },
     approve: ({ id, reason }) => workshop.approve(String(id), String(reason ?? "").slice(0, 2000), review),
-    write: ({ id }) => workshop.write(String(id), review),
+    async write({ id }) {
+      const result = await workshop.write(String(id), review);
+      if (result.ok) written = { receipt: result.receipt, what: result.note };
+      return result;
+    },
     reach: async ({ parts }) => (open ? workshop.reach!(Array.isArray(parts) ? parts.filter((p): p is string => typeof p === "string") : [], open.doc.source.entry) : { of: [], parts: [], places: [], clear: [] }),
     draw: ({ places, change }) => workshop.draw!(entriesIn(places), typeof change === "string" ? change : undefined),
-    undo: ({ receipt }) => workshop.undo!(key, String(receipt)),
+    async undo({ receipt }) {
+      const result = await workshop.undo!(key, String(receipt));
+      if (result.ok && written?.receipt === receipt) written = undefined;
+      return result;
+    },
   };
 
   const server = createServer((request, response) => {

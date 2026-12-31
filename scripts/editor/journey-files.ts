@@ -58,6 +58,9 @@ async function filesJourney() {
     assert.equal(read(), original.replace("<h1>", "<h1 style={{ fontSize: 43 }}>"));
     const undo = button("Undo this change");
     assert.equal(await undo.count(), 1, "The receipt must survive a failed post-write build");
+    await page.reload();
+    await expectSize(title, 43);
+    assert.equal(await undo.count(), 1, "Reload after a write lost the only way to undo it");
     await undo.evaluate(el => { (el as HTMLElement).click(); (el as HTMLElement).click(); });
     await page.getByText(/Taken back in src/).waitFor();
     await expectSize(title, 52);
@@ -66,7 +69,8 @@ async function filesJourney() {
     await page.close();
     await other.getByRole("button", { name: "Retry opening" }).click();
     await expectSize(other.frameLocator(".object iframe").locator("h1"), 52);
-    console.log("PASS local write, failed reopen, exact undo and two-tab handoff");
+    assert.equal(await other.getByRole("button", { name: "Undo this change" }).count(), 0, "Undo consumed the receipt");
+    console.log("PASS local write, failed reopen, reload, exact undo and two-tab handoff");
   } catch (error) {
     if (!page.isClosed()) console.error((await page.locator("body").innerText()).slice(-800));
     throw error;

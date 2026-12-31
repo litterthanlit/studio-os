@@ -12,6 +12,7 @@ export function UnifiedCanvasPage({
   initialFocusNodeId,
   initialFocusDirectionId,
   initialOpenClaude,
+  claudeReady,
   cloudEnabled,
   editorEnabled,
   embedConfig,
@@ -21,6 +22,8 @@ export function UnifiedCanvasPage({
   initialFocusNodeId?: string | null;
   initialFocusDirectionId?: string | null;
   initialOpenClaude?: boolean;
+  /** False on a server without Claude, so nothing there offers it. */
+  claudeReady?: boolean;
   cloudEnabled?: boolean;
   editorEnabled?: boolean;
   embedConfig?: CanvasEmbedConfig;
@@ -32,6 +35,7 @@ export function UnifiedCanvasPage({
       initialFocusNodeId={initialFocusNodeId}
       initialFocusDirectionId={initialFocusDirectionId}
       initialOpenClaude={initialOpenClaude}
+      claudeReady={claudeReady}
       embedConfig={embedConfig}
     />
   );

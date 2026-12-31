@@ -13,7 +13,7 @@ import { hostedRequest, hostedSession, type WorkshopServices } from "../../lib/e
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { openComponent } from "../../lib/editor/source/open";
 import { testStore } from "../cloud/test-store";
-import { evidence, launchBrowser, openChat } from "./browser";
+import { evidence, launchBrowser, openChat, selectInArtboard } from "./browser";
 import { launch } from "./local";
 import { ownerPage } from "./owner-page";
 
@@ -148,8 +148,7 @@ async function hosted(browser: Browser) {
     await assert.rejects(send({ designId, ...body }, "agent"), /signed-in owner/);
   await assert.rejects(send({ action: "undo", designId }), /drafts only/);
   await page.waitForTimeout(500);
-  const box = (await main.boundingBox())!;
-  await page.mouse.click(box.x + 4, box.y + box.height / 2);
+  await selectInArtboard(page, main);
   const panel = page.getByRole("region", { name: "What else changes?" });
   await panel.getByText("Button is also in 5 other places.").waitFor();
   await page.waitForTimeout(500);

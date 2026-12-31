@@ -126,7 +126,12 @@ export async function screensJourney(page: Page, base: string, projectId: string
     const design = new URL(page.url()).searchParams.get("designId")!;
     const reopened = (url: URL) => url.searchParams.get("designId") === design;
     await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    const artboard = page.locator(".object iframe");
+    await page.waitForTimeout(500);
+    const at = await artboard.boundingBox();
     await selectInArtboard(page, heading);
+    await page.getByLabel("Type size value", { exact: true }).waitFor();
+    assert.deepEqual(await artboard.boundingBox(), at, "Choosing something must not move the page");
     const size = page.getByLabel("Type size value", { exact: true });
     await size.fill("80");
     await size.press("Enter");
@@ -136,6 +141,12 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.getByRole("link", { name: "Back to canvas" }).click();
     await page.waitForURL(url => url.pathname === "/canvas");
     await editLink.waitFor();
+    // The picture is of the published page, so it has to say that there is a newer version.
+    await page.getByText("Edited in Studio, not in your code yet").first().waitFor();
+    assert.equal(await editLink.innerText(), "Continue editing");
+    const bar = (await editLink.boundingBox())!;
+    assert(await editLink.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [bar.x + bar.width / 2, bar.y + bar.height / 2]), "Edit is on top");
+    await shot("canvas-edited");
     assert.match((await editLink.getAttribute("href"))!, /route=%2Fpricing/, "The screen they left is selected");
 
     // The same page comes back with its edits, without a build.
@@ -154,6 +165,14 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await heading.waitFor();
     assert.equal(await heading.innerText(), "Tea for your counter");
     assert.equal(built.length, 2);
+    await page.waitForTimeout(500);
+    await selectInArtboard(page, heading, 2);
+    const typed = page.getByRole("textbox", { name: "Words" });
+    await typed.waitFor();
+    await page.keyboard.type("Tea by the kilo");
+    assert.equal(await typed.inputValue(), "Tea by the kilo");
+    await heading.getByText("Tea by the kilo").waitFor();
+    await typed.press("Enter");
 
     // Choosing from the editor: pages by their picture, parts by name.
     const read = Promise.withResolvers<void>();
@@ -169,7 +188,8 @@ export async function screensJourney(page: Page, base: string, projectId: string
     assert.deepEqual(await pages.getByRole("button").evaluateAll(cards => cards.map(card => card.lastElementChild!.firstChild!.textContent)),
       ["Home", "Pricing", "Wholesale", "Orders"]);
     assert.equal(await pages.locator("img").count(), 3);
-    await page.getByRole("region", { name: "Recent" }).waitFor();
+    assert.match(await pages.getByRole("button", { name: /Pricing/ }).innerText(), /Continue editing/);
+    assert.equal(await page.getByRole("region", { name: "Recent" }).count(), 0, "A page is listed once");
     await page.getByText("1 page Studio can’t open yet").waitFor();
     await page.getByRole("region", { name: "All components" }).getByRole("button", { name: /Shell/ }).waitFor();
     await shot("pages-picker");
@@ -198,10 +218,21 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await consent.waitFor();
     assert.equal(built.length, 2);
     await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/account" }));
-    await page.getByText(/Account can’t open here yet/).waitFor();
+    await page.getByText(/Account gets its content from your server/).waitFor();
+    await page.getByRole("list", { name: "Parts of Account" }).getByRole("button", { name: /Address/ }).waitFor();
+    await shot("server-page");
     await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/gone" }));
     await page.getByText(/couldn’t find the code that draws \/gone/).waitFor();
     assert.equal(built.length, 2);
+
+    // On a phone the first screen fills the view, with Edit big enough to press.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(canvas);
+    await screen("/").click();
+    await editLink.waitFor();
+    const press = (await editLink.boundingBox())!;
+    assert(press.x >= 0 && press.x + press.width <= 390 && press.y + press.height <= 844 && press.height >= 32, JSON.stringify(press));
+    await shot("canvas-phone");
     console.log("ok  links, newer code and pages that can't open never start a run");
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }

@@ -147,7 +147,7 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
     assert.deepEqual(builds, [file]);
     await shot("reloaded");
     await button("Keep").click();
-    await button("Copy the patch").waitFor({ timeout: 160_000 });
+    await button("Copy for your coding agent").waitFor({ timeout: 160_000 });
     const draft = (await store.draft(design))!;
     assert.deepEqual(builds, [file, file]);
     assert.deepEqual(draft.change.unresolved, []);

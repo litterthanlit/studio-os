@@ -85,7 +85,7 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
         <OmittedFiles paths={catalog.omitted} />
       </div>}
       <details><summary>What runs</summary><code>{catalog.install}</code>
-        {catalog.next && <p>Studio installs its own pinned Vite and fonts separately with the same command. It builds just this component. The Next.js server, routes and sign-in services stay off.</p>}
+        {catalog.next && <p>Studio installs its own pinned Vite and fonts separately with the same command. {route ? "It builds this page inside the app’s own layouts." : "It builds just this component, inside the app’s own providers."} The Next.js server, other routes and sign-in services stay off.</p>}
         {catalog.prepare.map(script => <code key={script}>node {script}</code>)}
         <code>vite build</code>
         <p>Studio turns off network access before adding the app files and running {catalog.prepare.length ? "the app’s own scripts and Vite" : "Vite"}. Keep rebuilds a copy for review. Your repository stays unchanged.</p>
@@ -120,8 +120,10 @@ function useRecent(projectId: string, post: Post) {
   return { items, error, again: () => { report(""); retry(attempt + 1); } };
 }
 
-function RecentList({ params, words, catalog, catalogFailed, recent: { items, error, again } }: Pick<Props, "params"> & {
+function RecentList({ params, words, catalog, catalogFailed, shown, recent: { items, error, again } }: Pick<Props, "params"> & {
   words: string; catalog?: Catalog; catalogFailed: boolean; recent: ReturnType<typeof useRecent>;
+  /** Designs a page picture above already opens. */
+  shown: string[];
 }) {
   if (error) return <p role={catalogFailed ? undefined : "alert"}>
     {!catalogFailed && error} <StudioButton variant="secondary" aria-label={catalogFailed ? undefined : "Try again to load recent components"}
@@ -131,7 +133,7 @@ function RecentList({ params, words, catalog, catalogFailed, recent: { items, er
   const matches = items.map(item => {
     const { label, route } = catalog?.candidates.find(c => c.file === item.file && c.name === item.name) ?? {};
     return { ...item, edited: new Date(item.updatedAt).toLocaleString(), label, route };
-  }).filter(item => targets(item, words));
+  }).filter(item => !shown.includes(item.designId) && targets(item, words));
   if (!matches.length) return null;
   return <section aria-labelledby="recent-title">
     <h2 id="recent-title">Recent</h2>
@@ -165,6 +167,7 @@ export function Picker(props: Props) {
   const [route, wanted] = useState(params.get("route"));
   const [pressed, press] = useState(() => takeEdit(projectId, params.get("route")));
   const [missing, miss] = useState("");
+  const [partOf, wantedPart] = useState<Candidate>();
   const recent = useRecent(projectId, post);
   const file = params.get("file");
   const name = params.get("name");
@@ -220,11 +223,14 @@ export function Picker(props: Props) {
     choose(it);
   }
   const pages = catalog?.candidates.filter(c => c.route) ?? [];
+  const partsOf = (page?: Candidate) => catalog?.candidates.filter(c => page?.parts?.includes(c.pin)) ?? [];
   const arrive = useEffectEvent(() => {
     if (!route || !catalog || (!recent.items && !recent.error)) return;
     const page = pageFor(pages, route);
     if (!page || page.problem) {
-      miss(page?.problem ? pageTitle(route) + " can’t open here yet. " + page.problem
+      wantedPart(page);
+      miss(page?.problem ? page.parts ? pageTitle(route) + " gets its content from your server, so Studio can’t show all of it yet. You can edit these parts of it."
+        : pageTitle(route) + " can’t open here yet. " + page.problem
         : "Studio couldn’t find the code that draws " + route + ". Choose another page or a part of one.");
       return wanted(null);
     }
@@ -268,7 +274,14 @@ export function Picker(props: Props) {
       </div>
       <StudioButton type="submit" disabled={busy}>Find</StudioButton>
     </form>
-    {missing && <p role="alert" className={styles.missing}><CircleAlert size={16} aria-hidden />{missing}</p>}
+    {missing && <p role="alert" className={styles.missing} data-parts={!!partOf?.parts || undefined}><CircleAlert size={16} aria-hidden />{missing}</p>}
+    {missing && !!partsOf(partOf).length && <ul className={styles.list} aria-label={"Parts of " + pageTitle(partOf!.route!)}>
+      {partsOf(partOf).map(c => <li key={c.pin}>
+        <button type="button" className={styles.row} ref={refocus(c)} onClick={() => open(c)}>
+          <span>{title(c)}<small>{c.file}</small></span><ChevronRight size={16} aria-hidden />
+        </button>
+      </li>)}
+    </ul>}
     {!!cards.length && <section aria-labelledby="pages-title">
       <h2 id="pages-title">Pages</h2>
       <ul className={styles.pages}>
@@ -280,12 +293,13 @@ export function Picker(props: Props) {
             wanted(route);
           }}>
             <Picture route={route} pictures={pictures} />
-            <span>{pageTitle(route)}<small>{page && savedOn(page) ? "Continue editing" : route}</small></span>
+            <span>{pageTitle(route)}<small>{page && savedOn(page)?.edited ? "Continue editing" : route}</small></span>
           </button>
         </li>)}
       </ul>
     </section>}
-    {!fresh && <RecentList {...{ params, words, catalog, recent }} catalogFailed={!!error} />}
+    {!fresh && <RecentList {...{ params, words, catalog, recent }} catalogFailed={!!error}
+      shown={cards.flatMap(({ page }) => (page && savedOn(page)?.designId) || [])} />}
     <section aria-labelledby="repo-title">
       <h2 id="repo-title">All components</h2>
       {busy && <p role="status">Finding components…</p>}

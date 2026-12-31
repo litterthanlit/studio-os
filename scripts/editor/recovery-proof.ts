@@ -273,7 +273,7 @@ async function journey(browser: Browser) {
     assert.match((await store.draft(design))!.change.diff, /fontSize.*37/);
     await expectSize(title, 37);
     await button("Retry Keep").click();
-    await button("Copy the patch").waitFor();
+    await button("Copy for your coding agent").waitFor();
     assert.equal(builds, 2);
     await expectSize(page.frameLocator('iframe[title="In the code now"]').locator("h1"), 32);
     await expectSize(page.frameLocator('iframe[title="Built with the change"]').locator("h1"), 37);
@@ -292,7 +292,7 @@ async function journey(browser: Browser) {
     hold = undefined;
     await button("Keep").waitFor();
     await expectSize(title, 39);
-    assert.equal(await button("Copy the patch").count(), 0, "A late Keep covered a later edit");
+    assert.equal(await button("Copy for your coding agent").count(), 0, "A late Keep covered a later edit");
 
     moveDuringBuild = true;
     await button("Keep").click();
@@ -316,7 +316,7 @@ async function journey(browser: Browser) {
       ["config/secrets.json", "new/service-account.json", "public/renamed.json"]);
     await button("Dismiss").click();
     await button("Keep").click();
-    await button("Copy the patch").waitFor({ timeout: 100_000 });
+    await button("Copy for your coding agent").waitFor({ timeout: 100_000 });
     assert.match((await store.draft(design))!.change.diff, /fontSize.*39/);
     console.log("PASS late Keep cannot cover newer edits, branch movement and reopen on fresh code");
 

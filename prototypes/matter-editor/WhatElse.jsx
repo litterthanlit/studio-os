@@ -172,7 +172,7 @@ export function WhatElse({ Live, reach: { reach, pages, waits, show, drawing }, 
   const not = places.filter((p) => !drawable.includes(p));
   const visible = more ? drawable.slice(0, 12) : drawable.slice(0, LIVE);
   const here = isUseId(part);
-  const name = list(of.filter((n) => n !== title)) || title;
+  const names = of.filter((n) => n !== title);
   const moving = drawable.filter((p) => changing[p.id]).length;
   const settled = !dragging && visible.length > 0 && visible.every((p) => changing[p.id] !== undefined && changing[p.id] !== null);
   return (
@@ -184,7 +184,7 @@ export function WhatElse({ Live, reach: { reach, pages, waits, show, drawing }, 
         <p>Nothing. Only {title} uses this{clear.length ? ", so " + (clear.length > 3 ? "the other " + clear.length + " screens stay" : list(clear.map((c) => c.title)) + (clear.length > 1 ? " stay" : " stays")) + " as " + (clear.length > 1 ? "they are" : "it is") : ""}.</p>
       ) : (
         <p role="status">
-          {name} is also in {plural(places.length, "other place")}.{" "}
+          {list(names) || title} {names.length > 1 ? "are" : "is"} also in {plural(places.length, "other place")}.{" "}
           {!shown.length ? "" : !settled ? "" : moving ? (moving === places.length ? (moving === 1 ? "It changes too." : "All of them change too.") : plural(moving, "place") + (moving === 1 ? " changes" : " change") + " too.") : here ? "None of them change." : "None of them change so far."}
         </p>
       )}

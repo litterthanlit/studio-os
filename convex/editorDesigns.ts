@@ -68,7 +68,8 @@ export const recent = query({
     for (const row of await byUpdated(ctx, args.projectId)) {
       if (!row.component || !allowed(row)) continue;
       const { file, name } = row.component;
-      recent.push({ file, name, designId: row.designId, updatedAt: row.updatedAt });
+      // A design starts at revision 1. Looking at it changes nothing.
+      recent.push({ file, name, designId: row.designId, updatedAt: row.updatedAt, edited: row.revision > 1 });
     }
     return recent;
   },

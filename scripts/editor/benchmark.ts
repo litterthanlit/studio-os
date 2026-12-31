@@ -140,7 +140,7 @@ async function measure(browser: Browser, bundle: Awaited<ReturnType<typeof owner
     }
     const afterMiB = await heapMiB(page);
     await button("Keep").click();
-    await button("Copy the patch").waitFor({ timeout });
+    await button("Copy for your coding agent").waitFor({ timeout });
     const rebuilt = page.frameLocator('iframe[title="Built with the change"]').locator("h1");
     const original = page.frameLocator('iframe[title="In the code now"]').locator("h1");
     const keepMs = Math.max(await painted(original, size), await painted(rebuilt, 33)) - await start();

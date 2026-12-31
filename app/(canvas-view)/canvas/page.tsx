@@ -58,6 +58,7 @@ export default async function Page({
       initialFocusNodeId={initialFocusNodeId}
       initialFocusDirectionId={initialFocusDirectionId}
       initialOpenClaude={initialOpenClaude}
+      claudeReady={!!process.env.ANTHROPIC_API_KEY?.trim()}
     />
   );
 }

@@ -43,7 +43,9 @@ type Entry = z.infer<typeof entry>;
 /** `props` are the values it asks for, so the owner can fill them in before it runs. */
 export type Candidate = Entry & { label?: string; pin: string; props: Prop[]; problem?: string;
   /** The path this page answers. A part of a page has none. */
-  route?: string };
+  route?: string;
+  /** For a page that can't open, the parts it is made of that can. */
+  parts?: string[] };
 /** A picture of a running page, taken when the project was imported or synced. */
 export type Screen = { route: string; image: string };
 export type Recent = Awaited<ReturnType<CloudDesignStore["recent"]>>[number];
@@ -119,14 +121,25 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
       candidates.push({ file, name, pin, ...(label ? { label } : {}), ...(route ? { route } : {}) });
     }
   }
-  candidates.sort((a, b) => rank(a) - rank(b) || (a.route ?? a.file).length - (b.route ?? b.file).length || a.file.localeCompare(b.file));
+  // A page that waits for a server can still be edited piece by piece.
+  const pieces = new Map<string, string[]>();
+  if (plan.framework === "next") for (const page of candidates) {
+    if (!page.route) continue;
+    const source = Buffer.from(sources[prefix + page.file]).toString();
+    if (!inspectComponents(source, page.file)(page.name).issue) continue;
+    const used = new Set([...source.matchAll(/<([A-Z]\w*)/g)].map(([, name]) => name));
+    pieces.set(page.pin, candidates.filter(it => !it.route && used.has(it.label ?? it.name) &&
+      !inspectComponents(Buffer.from(sources[prefix + it.file]).toString(), it.file)(it.name).issue).slice(0, 8).map(it => it.pin));
+  }
+  const near = new Set([...pieces.values()].flat());
+  candidates.sort((a, b) => rank(a) - rank(b) || Number(near.has(b.pin)) - Number(near.has(a.pin)) || (a.route ?? a.file).length - (b.route ?? b.file).length || a.file.localeCompare(b.file));
   const read = new Map<string, ReturnType<typeof inspectComponents>>();
   const listed = candidates.slice(0, 60).map(it => {
     const bytes = sources[prefix + it.file];
     // A file this long is generated. Reading it would hold up the list for everyone else.
     if (!read.has(it.file)) read.set(it.file, bytes.length > 200_000 ? () => ({ props: [] }) : inspectComponents(Buffer.from(bytes).toString(), it.file));
     const { props, issue } = read.get(it.file)!(it.name);
-    return { ...it, props, ...(plan.framework === "next" && issue ? { problem: issues[issue] } : {}) };
+    return { ...it, props, ...(plan.framework === "next" && issue ? { problem: issues[issue] } : {}), ...(pieces.get(it.pin)?.length ? { parts: pieces.get(it.pin) } : {}) };
   });
   return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install,
     prepare: plan.generators, workspaces: plan.workspaces, omitted: plan.omitted, next: plan.framework === "next" };

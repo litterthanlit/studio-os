@@ -55,7 +55,7 @@ import { Segmented } from "./Segmented";
 import { changed, isUse, nodeOf, pick, scopesOf } from "./parts.mjs";
 import { useGlide, useSelectionGlide, useStable } from "./smooth.mjs";
 import { checkPlaces, PlacesReview, recheck, useReach, WhatElse } from "./WhatElse.jsx";
-import { isPage } from "../../lib/editor/cloud/pages";
+import { isPage, pageName } from "../../lib/editor/cloud/pages";
 
 /** Each corner of the frame, and which way is inward from it. */
 const CORNERS = [
@@ -307,12 +307,14 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   const [request, ask] = state(null);
   const [asked, setAsked] = state(false);
   const fromList = ref(false);
+  const typing = ref(false);
 
   const mobile = W < 560;
   const snug = !mobile && W < 820;
   const railWidth = snug ? 272 : rail.width;
   // A whole page opens as wide as a laptop, where its desktop layout starts. A part of one needs less room.
-  const desktop = isPage(doc.source.entry.file) ? 1440 : 816;
+  const whole = isPage(doc.source.entry.file);
+  const desktop = whole ? 1440 : 816;
   const pageWidth = device ?? (W < 820 ? 390 : desktop);
   const edit = mode === "edit";
   const compare = mode === "compare";
@@ -325,9 +327,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   const panelOn = edit && !folded && !!spot && !(single && listOn);
   const variant = activeOf(doc);
   const entry = doc.source.entry.name;
-  const title = entry !== "default" ? entry
-    // Every screen of a Next app is called page. Its folder is what people call it.
-    : (/([^/]+)\/page\.\w+$/.exec(doc.source.entry.file)?.[1].replace(/^./, (c) => c.toUpperCase()) ?? doc.source.entry.file.split("/").pop().replace(/\.\w+$/, ""));
+  const title = entry !== "default" ? entry : pageName(doc.source.entry.file) ?? doc.source.entry.file.split("/").pop().replace(/\.\w+$/, "");
   const shown = React.useMemo(() => (orig ? NONE : shownIn(doc)), [doc, orig]);
   const hasdraft = !!kept && same(kept.edits, variant.edits);
   const count = Object.keys(variant.edits).length;
@@ -340,8 +340,10 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   const [later, setLater] = state(null);
   const [wrote, setWrote] = state(null);
   // With room for it, it stands next to the controls, so other places are in view while a hand is on a slider.
-  const apart = panelOn && W >= (docked ? 1520 : 1280) && !!others.reach?.places.length && !others.waits;
-  const taken = railWidth + (apart ? 312 : 0);
+  const roomy = !!host.reach && W >= (whole ? 1700 : docked ? 1520 : 1280);
+  const apart = panelOn && roomy && !!others.reach?.places.length && !others.waits;
+  // Room for the controls is kept from the start. Choosing something never moves the page from under the pointer.
+  const taken = railWidth + (roomy ? 312 : 0);
 
   const note = (words) => {
     announce(words);
@@ -536,6 +538,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
     const found = await under(e);
     if (!found) return;
     const next = pick(found, doc.parts, spot, deeper);
+    typing.current = !!deeper;
     setHover(null);
     select(next, found);
     if (single) list(false);
@@ -544,6 +547,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   /* The layers list. Groups live in the document, so undo and saving work as they do for any edit. */
 
   const chooseLayers = (ids) => {
+    typing.current = false;
     if (ids.length > 1) {
       select(null, NONE);
       return pickSeveral(ids);
@@ -645,16 +649,17 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   // The view holds still under a drag, and makes room once the hand lets go.
   const fit = gesture?.height ?? height;
   const sheet = !mobile ? 0 : listOn ? Math.min(420, H * 0.52) : panelOn ? Math.min(324, H * 0.405) : 0;
-  const beside = panelOn && !mobile;
+  const beside = !mobile && !(single && listOn);
   const factor =
     clamp(
       Math.min(
-        (mobile ? H - 154 - sheet : H - (short ? 146 : 172)) / fit,
+        // A whole page is as wide as its window and scrolls, as it does in a browser.
+        whole ? 1 : (mobile ? H - 154 - sheet : H - (short ? 146 : 172)) / fit,
         (W - (mobile ? 34 : (beside ? taken + (snug ? 56 : 112) : 160) + (docked ? 236 : 0))) /
           pageWidth,
       ),
       // A long page stays readable and is scrolled instead.
-      mobile ? 0.3 : Math.min(0.5, 600 / pageWidth),
+      mobile ? 0.3 : whole ? 0.25 : 0.5,
       1,
     ) * zoom;
   const tall = fit * factor;
@@ -868,7 +873,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
   const copyPatch = async () => {
     try {
       await navigator.clipboard.writeText(kept.change.diff);
-      note("Copied. Give it to your agent, or use git apply");
+      note("Copied. Paste it to your coding agent and ask it to apply the change");
     } catch {
       code(true);
       note("This window blocks copying. Select the code to copy it");
@@ -1403,6 +1408,12 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
           top={top}
         />
       )}
+      {edit && !spot && !mobile && !single && !compare && !folded && !(several.length || group) && (
+        <aside className="inspector full-rail nothing-chosen" aria-label="How to edit" style={{ "--rail-width": railWidth + "px", top }}>
+          <h3>Choose something to change</h3>
+          <p>Click any part of the page. Click words twice to type over them.</p>
+        </aside>
+      )}
       {panelOn && !compare && (
         <aside
           className="inspector full-rail"
@@ -1503,6 +1514,13 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
                   <input
                     className="field code-words"
                     aria-label="Words"
+                    ref={(el) => {
+                      // Two clicks on words are how people start typing over them.
+                      if (!el || !typing.current) return;
+                      typing.current = false;
+                      el.focus({ preventScroll: true });
+                      el.select();
+                    }}
                     key={spot.part + spot.copy}
                     defaultValue={mine?.text ?? seen.text}
                     onChange={(e) => change({ op: "text", part: spot.part, text: e.target.value }, "drag")}
@@ -1745,7 +1763,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav }
                   </B>
                 ) : approved || !host.approve ? (
                   <B className="ink" i={Copy} disabled={!kept.change.diff} onClick={copyPatch}>
-                    Copy the patch
+                    Copy for your coding agent
                   </B>
                 ) : (
                   <B
@@ -1834,7 +1852,9 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
         const [name, ...value] = l.split(": ");
         const now = value.join(": ");
         return { id, name, old: was(checked, id, name), now: name === "words" ? JSON.parse(now) : now };
-      }),
+      })
+      // A gap is written as a pair, and one of the two can be what it was.
+      .filter(({ old, now }) => old !== now),
   );
   return (
     <>

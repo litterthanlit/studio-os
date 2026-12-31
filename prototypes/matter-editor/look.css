@@ -705,3 +705,20 @@ main[data-code] {
     font-size: 12px;
   }
 }
+/* Nothing is chosen yet. The room for the controls says what goes there. */
+[data-code] .nothing-chosen {
+  bottom: auto;
+  height: auto;
+  padding: 18px;
+}
+[data-code] .nothing-chosen h3 {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 550;
+}
+[data-code] .nothing-chosen p {
+  margin: 0;
+  color: var(--secondary);
+  line-height: 1.5;
+}

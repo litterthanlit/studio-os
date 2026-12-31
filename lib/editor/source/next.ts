@@ -6,6 +6,8 @@ import type { Node, Program } from "@babel/types";
 import { imageSize } from "image-size";
 import { nextTailwind } from "./next-tailwind";
 import { nextFonts } from "./next-font";
+import { isPage } from "../cloud/pages";
+import { inspectComponents } from "./props";
 import { ComponentIssue, serverImport, serverModule, type Issue } from "./issues";
 
 // These modules are bundled into the sealed page. Preserve React props, refs
@@ -40,6 +42,7 @@ const modules: Record<string, string> = {
       return createElement("img", {...getImageProps(props).props, ref});
     });
   `,
+  "next/script": `export default () => null; export const handleClientScriptLoad = () => {}, initScriptLoader = () => {};`,
   "next/navigation": `
     const idle = () => {};
     const router = {push:idle, replace:idle, refresh:idle, back:idle, forward:idle, prefetch:idle};
@@ -119,7 +122,73 @@ function browserDisabled(importer: string, id: string) {
   return false;
 }
 
-export function nextApp(folder: string, packages: string[] = []) {
+type Wrapper = { local: string; props: Record<string, string | number | boolean> };
+/** The app's own client component, and how to import it. */
+type Provider = Pick<Wrapper, "props"> & { file: string; name: string };
+
+/** The components a layout puts around its page, outermost first. One that is given a value from code is left out. */
+function wrappersOf(program: Program): Wrapper[] {
+  function find(it: Node, around: Wrapper[]): Wrapper[] | undefined {
+    const page = it.type === "JSXExpressionContainer" ? it.expression.type === "Identifier" && it.expression.name === "children"
+      : it.type === "JSXOpeningElement" && it.name.type === "JSXIdentifier" && it.name.name === "Component";
+    if (page) return around;
+    let within = around;
+    if (it.type === "JSXElement" && it.openingElement.name.type === "JSXIdentifier" && /^[A-Z]/.test(it.openingElement.name.name)) {
+      const props: Wrapper["props"] = {};
+      const literal = it.openingElement.attributes.every(a => {
+        if (a.type !== "JSXAttribute" || a.name.type !== "JSXIdentifier") return false;
+        const value = a.value?.type === "JSXExpressionContainer" ? a.value.expression : a.value;
+        if (!value) props[a.name.name] = true;
+        else if (value.type === "StringLiteral" || value.type === "NumericLiteral" || value.type === "BooleanLiteral") props[a.name.name] = value.value;
+        else return false;
+        return true;
+      });
+      if (literal) within = [...around, { local: it.openingElement.name.name, props }];
+    }
+    for (const v of Object.values(it))
+      for (const n of Array.isArray(v) ? v : [v]) {
+        const found = n && typeof n.type === "string" && find(n, within);
+        if (found) return found;
+      }
+  }
+  return find(program, []) ?? [];
+}
+
+/** What the app puts around a page, for a page that is drawn without a server. */
+export type Around = {
+  /** The layouts that hold this page, outermost first. One that waits for a server is left out. */
+  layouts: string[];
+  /** The app's own client components around the page in its root layout, outermost first. */
+  providers: Provider[];
+};
+/** How much of that to draw: the layouts and the providers, the providers alone, or nothing. */
+export type With = "layouts" | "providers" | "nothing";
+
+function layoutsOf(folder: string, file: string) {
+  const app = /^(?:src\/)?app(?=\/)/.exec(file)?.[0];
+  const pages = /^(?:src\/)?pages(?=\/)/.exec(file)?.[0];
+  const steps = app ? dirname(file).slice(app.length).split("/").filter(Boolean) : [];
+  const stems = app ? ["", ...steps].map((_, i) => join(app, ...steps.slice(0, i), "layout")) : pages ? [join(pages, "_app")] : [];
+  return stems.flatMap(stem => ["tsx", "jsx", "js"].map(ext => stem + "." + ext).filter(it => existsSync(join(folder, it))).slice(0, 1))
+    .filter(it => !inspectComponents(readFileSync(join(folder, it), "utf8"), it.replace(/\.js$/, ".jsx"))("default").issue)
+    .map(it => join(folder, it));
+}
+
+/** A layout as part of a page that already has its html and body. */
+function inBody(code: string) {
+  const cuts: { from: number; to: number; text: string }[] = [];
+  (function visit(it: Node) {
+    const name = it.type === "JSXElement" && it.openingElement.name.type === "JSXIdentifier" ? it.openingElement.name.name : "";
+    if (it.type === "JSXElement" && name === "head") return void cuts.push({ from: it.start!, to: it.end!, text: "{null}" });
+    if (it.type === "JSXElement" && it.closingElement && (name === "html" || name === "body"))
+      for (const [tag, text] of [[it.openingElement, "<>"], [it.closingElement, "</>"]] as const) cuts.push({ from: tag.start!, to: tag.end!, text });
+    for (const v of Object.values(it))
+      for (const n of Array.isArray(v) ? v : [v]) if (n && typeof n.type === "string") visit(n);
+  })(programOf(code));
+  return cuts.sort((a, b) => b.from - a.from).reduce((text, cut) => text.slice(0, cut.from) + cut.text + text.slice(cut.to), code);
+}
+
+export function nextApp(folder: string, packages: string[] = [], { file: wanted = "", draw = "nothing" as With } = {}) {
   const folders = [folder, ...packages.map(dir => resolve(folder, dir))];
   const tailwind = nextTailwind(folder);
   const fonts = nextFonts(folders);
@@ -130,8 +199,9 @@ export function nextApp(folder: string, packages: string[] = []) {
   };
   const styles: string[] = [];
   const page = { styles, scripts: [] as string[], html: "", body: "" };
-  // Only inspect the layout. Running it would also run its providers, data
-  // loading and server code. CSS imports retain their order and resolution.
+  const around: Around = { layouts: draw === "layouts" && isPage(wanted) ? layoutsOf(folder, wanted) : [], providers: [] };
+  // Only inspect the layout. Running it would also run its data loading and
+  // server code. CSS imports retain their order and resolution.
   const layout = ["app/layout", "src/app/layout", "pages/_app", "src/pages/_app"]
     .flatMap(stem => ["tsx", "jsx", "js", "ts"].map(ext => join(folder, stem + "." + ext))).find(existsSync);
   let resolveLayout: ((resolver: Resolve) => Promise<void>) | undefined;
@@ -169,6 +239,21 @@ export function nextApp(folder: string, packages: string[] = []) {
         }
       }
       if (missing.size) Object.assign(page, attributes(program, values));
+      for (const { local, props } of draw === "nothing" ? [] : wrappersOf(program)) {
+        for (const it of program.body) {
+          if (it.type !== "ImportDeclaration" || it.importKind === "type") continue;
+          const spec = it.specifiers.find(s => s.local.name === local);
+          if (!spec || spec.type === "ImportNamespaceSpecifier") continue;
+          const known = await resolver.resolve(it.source.value, layout);
+          if (!known || !/\.[jt]sx?$/.test(known.id) || known.id.includes("/node_modules/")) continue;
+          const file = realpathSync(known.id);
+          if (!folders.some(dir => file.startsWith(dir + sep))) continue;
+          // Everything under Pages Router runs in the browser. In the App Router a file says so.
+          if (!/_app\.[jt]sx?$/.test(layout) && !programOf(readFileSync(file, "utf8")).directives.some(d => d.value.value === "use client")) continue;
+          around.providers.push({ file, props, name: spec.type === "ImportDefaultSpecifier" ? "default"
+            : spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value });
+        }
+      }
     };
   }
 
@@ -224,11 +309,12 @@ export function nextApp(folder: string, packages: string[] = []) {
         const data = publicAsset(folder, url);
         return data ? before + quote + data + quote : all;
       });
+      if (around.layouts.includes(id)) result = inBody(result);
       if (result !== code) return { code: result, map: null };
     },
   };
   const css = (built: string) => [...fonts.css, built.replace(/url\(\s*(['"]?)(\/[^)'"]+)\1\s*\)/g,
     (all, _, url) => { const data = publicAsset(folder, url); return data ? "url(" + data + ")" : all; })].join("\n");
   // Vite may wrap or replace a plugin's error.
-  return { page, plugin, css, get fontFallback() { return fonts.fallback; }, failure: () => issue ?? new ComponentIssue("build") };
+  return { page, around, plugin, css, get fontFallback() { return fonts.fallback; }, failure: () => issue ?? new ComponentIssue("build") };
 }

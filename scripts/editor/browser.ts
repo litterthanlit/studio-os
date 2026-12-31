@@ -18,7 +18,7 @@ export function launchBrowser() {
 
 // Chromium may report unscaled child coordinates across a sandboxed frame.
 // Aim at the first line (a wrapped heading can have separately editable children).
-export async function selectInArtboard(page: Page, element: Locator) {
+export async function selectInArtboard(page: Page, element: Locator, clickCount = 1) {
   const box = (await page.locator(".object iframe").boundingBox())!;
   const point = await element.evaluate(el => {
     const rect = el.getBoundingClientRect();
@@ -26,7 +26,7 @@ export async function selectInArtboard(page: Page, element: Locator) {
     return { x: (rect.left + Math.min(rect.width / 2, 24)) / innerWidth,
       y: (rect.top + Math.min(line, rect.height) / 2) / innerHeight };
   });
-  await page.mouse.click(box.x + point.x * box.width, box.y + point.y * box.height);
+  await page.mouse.click(box.x + point.x * box.width, box.y + point.y * box.height, { clickCount });
 }
 
 export async function openChat(browser: Browser, studio: ChatServer, options: { width: number; height: number; theme?: string; panel?: boolean; video?: string }) {

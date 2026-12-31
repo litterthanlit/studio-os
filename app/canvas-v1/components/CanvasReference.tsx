@@ -1,6 +1,6 @@
 "use client";
 
-import { EditScreen, RedesignScreen } from "./LiveScreens";
+import { EditScreen, ScreenEdits, RedesignScreen } from "./LiveScreens";
 import { screenLaunch } from "@/lib/cloud/canvas";
 import * as React from "react";
 import { cn } from "@/lib/utils";
@@ -70,6 +70,7 @@ export const CanvasReference = React.memo(function CanvasReference({
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
   const zoom = useCanvasSelector((s) => s.viewport.zoom);
   const invZoom = 1 / Math.max(zoom, 0.25);
+  const barZoom = 1 / Math.max(zoom, isScreen ? 0.05 : 0.25);
   // Zoom only feeds the region lasso; keep lassoZoom gated on lassoActive.
   const showXrayOverlay = xray || (isSelected && xrayOpen);
   const lassoActive = showXrayOverlay && isSelected && lassoRole !== null;
@@ -93,9 +94,10 @@ export const CanvasReference = React.memo(function CanvasReference({
     () => ({
       left: item.x,
       top: item.y,
-      zIndex: item.zIndex,
+      // The bar with Edit hangs below the picture, where the next screen would cover it.
+      zIndex: isScreen && isSelected ? 9000 : item.zIndex,
     }),
-    [item.x, item.y, item.zIndex]
+    [item.x, item.y, item.zIndex, isScreen, isSelected]
   );
 
   const cardStyle = React.useMemo<React.CSSProperties>(
@@ -120,15 +122,16 @@ export const CanvasReference = React.memo(function CanvasReference({
       position: "absolute",
       top: "100%",
       left: 0,
-      marginTop: (hasExtractedColors ? 18 : 6) * invZoom,
+      marginTop: (hasExtractedColors ? 18 : 6) * barZoom,
       // Two buttons need little room. The full row of roles takes the width of the image.
-      ...(showRoles ? { minWidth: 220, width: Math.max(220, Math.round(item.width / invZoom)) } : { width: "max-content" }),
+      // Far out, the bar still has to be big enough to press.
+      ...(showRoles ? { minWidth: 220, width: Math.max(220, Math.round(item.width / barZoom)) } : { width: "max-content" }),
       zIndex: 20,
-      transform: `scale(${invZoom})`,
+      transform: `scale(${barZoom})`,
       transformOrigin: "top left",
       boxShadow: "var(--island-shadow, var(--float-shadow))",
     }),
-    [hasExtractedColors, invZoom, item.width, showRoles]
+    [hasExtractedColors, barZoom, item.width, showRoles]
   );
 
   return (
@@ -143,7 +146,7 @@ export const CanvasReference = React.memo(function CanvasReference({
           className="pointer-events-none absolute bottom-full left-0 origin-bottom-left select-none truncate text-[12px] font-medium text-[var(--text-secondary)]"
           style={{ marginBottom: 8 * invZoom, transform: `scale(${invZoom})`, maxWidth: item.width / invZoom }}
         >
-          {displayName}
+          {displayName}<ScreenEdits item={item} />
         </div>
       )}
       {!isScreen && (item.isStyleRef || isAutoWeighted) && (

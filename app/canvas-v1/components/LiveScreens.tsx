@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useAuthToken } from "@convex-dev/auth/react";
 import { ProjectWave } from "@/components/new-project/ProjectWave";
 import { Play, GripVertical, PanelsTopLeft, Pencil, Redo2, Undo2 } from "lucide-react";
+import { ownerRequest } from "@/app/cloud/editor/request";
 import { pressEdit } from "@/app/cloud/editor/visit";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { capturablePaths, needsRouteValues } from "@/lib/repo/capture-paths";
@@ -13,6 +14,8 @@ import { useCanvas } from "@/lib/canvas/canvas-context";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
 import { liveRoute, screenLaunch, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
 import { editorPath } from "@/lib/editor/cloud/link";
+import { pageFor, pageRoute } from "@/lib/editor/cloud/pages";
+import type { Recent as SavedDesign } from "@/lib/editor/cloud/session";
 import { cn } from "@/lib/utils";
 import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
 
@@ -35,6 +38,8 @@ type Bridge = {
   /** The address of a screen in the component editor. Unset when this Studio can't build components. */
   editPath?: (route: string, itemId: string) => string;
   leave: () => void;
+  /** Pages with work saved in the editor, by path. */
+  saved: { route: string; edited: boolean }[];
 };
 const Context = createContext<Bridge | undefined>(undefined);
 const Setup = createContext<string | undefined>(undefined);
@@ -67,6 +72,7 @@ function BridgeProvider({ id, canvas, name, token, children }: { id: string; can
   const [layoutBusy, setLayoutBusy] = useState(false);
   const [layoutError, setLayoutError] = useState("");
   const [recent, setRecent] = useState<Recent[]>([]);
+  const saved = useSavedPages(canvas ? id : "", token);
   const [boundId, setBoundId] = useState(id);
   if (boundId !== id) {
     setBoundId(id);
@@ -228,6 +234,7 @@ function BridgeProvider({ id, canvas, name, token, children }: { id: string; can
         screen,
         recent,
         focus,
+        saved,
         editPath: canvas ? (route, item) => editorPath(id, { route, canvas, item }) : undefined,
         leave() { flushLocalDraft?.(); },
         start(request) {
@@ -304,19 +311,46 @@ export function RedesignScreen({ route, legacyCapture }: { route?: string; legac
   );
 }
 
+/** The picture is of the published app, so work saved in the editor has to be told apart from it. */
+function useSavedPages(id: string, token: string) {
+  const [saved, setSaved] = useState<Bridge["saved"]>([]);
+  useEffect(() => {
+    if (!id || !token) return;
+    const controller = new AbortController();
+    const look = () => void ownerRequest({ action: "recent", projectId: id }, token, controller.signal).then(({ recent }: { recent: SavedDesign[] }) =>
+      setSaved(recent.flatMap(({ file, edited }) => { const route = pageRoute(file); return route ? [{ route, edited: !!edited }] : []; }))).catch(() => {});
+    look();
+    // Back in the browser can bring this page back without loading it again.
+    const again = (event: PageTransitionEvent) => { if (event.persisted) look(); };
+    addEventListener("pageshow", again);
+    return () => { controller.abort(); removeEventListener("pageshow", again); };
+  }, [id, token]);
+  return saved;
+}
+const useEdited = (item: CanvasItem) => {
+  const live = useContext(Context);
+  const route = screenRoute(item);
+  return !!live && !!route && !!pageFor(live.saved, route)?.edited;
+};
+
+export function ScreenEdits({ item }: { item: CanvasItem }) {
+  return useEdited(item) ? <span className="text-[var(--accent-text)]"> · Edited in Studio, not in your code yet</span> : null;
+}
+
 /** Opens the page that draws this screen in the component editor. Shows nothing for a screen it can't open. */
 export function EditScreen({ item, className, ref }: { item: CanvasItem; className?: string; ref?: Ref<HTMLAnchorElement> }) {
   const live = useContext(Context);
   const route = screenRoute(item);
+  const edited = useEdited(item);
   if (!live?.editPath || !route) return null;
   // Load the editor as a document so its frame-src policy is in effect.
-  return <a ref={ref} href={live.editPath(route, item.id)} data-testid="edit-selected-screen" aria-label={"Edit " + route}
+  return <a ref={ref} href={live.editPath(route, item.id)} data-testid="edit-selected-screen" aria-label={(edited ? "Continue editing " : "Edit ") + route}
     onClick={() => {
       live.leave();
       pressEdit(live.projectId, route);
     }}
-    className={cn("editor-ink-button inline-flex h-8 items-center justify-center gap-1.5 px-3 text-[13px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent", className)}>
-    <Pencil size={14} aria-hidden /> Edit
+    className={cn("editor-ink-button inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap px-3 text-[13px] [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:px-5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent", className)}>
+    <Pencil size={14} aria-hidden /> {edited ? "Continue editing" : "Edit"}
   </a>;
 }
 

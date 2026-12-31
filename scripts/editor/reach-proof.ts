@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import type { Browser, Page } from "playwright";
 import { serveEditor } from "../../lib/editor/source/serve";
 import { editorPage } from "../../prototypes/matter-editor/page.mjs";
-import { evidence, launchBrowser } from "./browser";
+import { evidence, launchBrowser, selectInArtboard } from "./browser";
 
 const screen = (title: string, body: string, more = "") => `import Button from "../../components/Button";
 ${more}
@@ -58,7 +58,7 @@ function project(more: Record<string, string> = {}) {
   return { folder, read, write, changed: () => all.filter((f, i) => read(f) !== was[i]) };
 }
 
-async function open(browser: Browser, html: string, it: ReturnType<typeof project>, file: string, size = { width: 1600, height: 1000 }) {
+async function open(browser: Browser, html: string, it: ReturnType<typeof project>, file: string, size = { width: 1720, height: 1000 }) {
   const server = await serveEditor({ folder: it.folder, file }, () => html);
   const page = await browser.newPage({ viewport: size, deviceScaleFactor: evidence ? 2 : 1 });
   page.setDefaultTimeout(15_000);
@@ -71,8 +71,7 @@ async function open(browser: Browser, html: string, it: ReturnType<typeof projec
   const pick = async (words: string) => {
     await main.getByText(words, { exact: true }).waitFor();
     await page.waitForTimeout(400);
-    const box = (await main.getByText(words, { exact: true }).boundingBox())!;
-    await page.mouse.click(box.x + 8, box.y + box.height / 2);
+    await selectInArtboard(page, main.getByText(words, { exact: true }));
   };
   const button = (name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" });
   const place = (title: string) => page.locator(".else-place").filter({ has: page.getByRole("heading", { name: title, exact: true }) });

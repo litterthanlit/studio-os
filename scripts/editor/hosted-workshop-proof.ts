@@ -102,7 +102,7 @@ async function main() {
       }, { capture: true, signal: drop.signal });
     });
     await button("Keep").click();
-    await button("Copy the patch").waitFor();
+    await button("Copy for your coding agent").waitFor();
     await button("Retry preview").click({ timeout: 20_000 });
     const rebuilt = page.frameLocator('iframe[title="Built with the change"]').locator("h1");
     await rebuilt.waitFor();
@@ -170,7 +170,7 @@ async function main() {
     for (let i = 0; i < 100 && await title.evaluate(el => getComputedStyle(el).fontSize) !== "30px"; i++) await page.waitForTimeout(30);
     assert.equal(await title.evaluate(el => getComputedStyle(el).fontSize), "30px", "The edit moved onto the new code");
     await button("Keep").click();
-    await button("Copy the patch").waitFor();
+    await button("Copy for your coding agent").waitFor();
     assert.match((await owner.draft(designId))!.change.diff, /fontSize.*30/);
     assert.equal((await send({ action: "read", designId }, "agent") as { designId: string }).designId, designId);
 
@@ -236,7 +236,7 @@ async function main() {
     assert.equal(await shown("40px"), "40px");
     if (evidence) await page.screenshot({ path: join(evidence, "confidence-badge.png") });
     await button("Keep").click();
-    await button("Copy the patch").waitFor();
+    await button("Copy for your coding agent").waitFor();
     assert.match((await owner.draft(badgeId))!.change.diff, /fontSize: 40/);
 
     // Running it again with the same value goes on with the same design. Another value, or a fresh start, does not.

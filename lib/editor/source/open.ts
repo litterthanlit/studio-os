@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { ownFile } from "@/packages/instrument/src/app";
 import { newDoc, NO_LOOK, type EditorDoc, type Part } from "../document";
 import { lookOf } from "./css";
-import { nextApp } from "./next";
+import { nextApp, type Around, type With } from "./next";
 import { ComponentIssue } from "./issues";
 import { inspectComponents } from "./props";
 import { readFile, type ReadPart } from "./read";
@@ -81,7 +81,23 @@ export async function openComponent(opening: Opening): Promise<Opened> {
   return { doc, html: writePage(page) };
 }
 
-async function build({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "", next, packages }: Opening, runtime?: string): Promise<OpenedParts> {
+/** Draws a page inside the app's own layouts, and any component inside the app's own providers. What can't be bundled is left out. */
+async function build(opening: Opening, runtime?: string): Promise<OpenedParts> {
+  let first: unknown;
+  for (const way of opening.next ? ["layouts", "providers", "nothing"] as const : ["nothing"] as const) {
+    const tried = { way, around: false };
+    try {
+      return await draw(opening, runtime, tried);
+    } catch (error) {
+      first ??= error;
+      // Nothing was around it, or the component itself is the reason.
+      if (!tried.around || (error instanceof ComponentIssue && (error.issue === "async" || error.issue === "empty"))) throw error;
+    }
+  }
+  throw first;
+}
+
+async function draw({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "", next, packages }: Opening, runtime: string | undefined, tried: { way: With; around: boolean }): Promise<OpenedParts> {
   const folder = realpathSync(at);
   if (ownFile(folder, join(folder, file)) !== file || !/\.[jt]sx$/.test(file) || !existsSync(join(folder, file))) throw new Error(`${file} isn't a component in this app.`);
   const entry = name ?? exportOf(readFileSync(join(folder, file), "utf8"), file);
@@ -89,7 +105,7 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
     const { issue } = inspectComponents(readFileSync(join(folder, file), "utf8"), file)(entry);
     if (issue) throw new ComponentIssue(issue);
   }
-  const adapter = next ? nextApp(folder, packages) : undefined;
+  const adapter = next ? nextApp(folder, packages, { file, draw: tried.way }) : undefined;
   const vite = adapter ? await import("vite") as unknown as Vite : await viteFor(folder);
   const theirs: Config = adapter ? {
     plugins: [adapter.plugin], resolve: { tsconfigPaths: true, dedupe: ["react", "react-dom"] },
@@ -110,6 +126,8 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
       // Something changed this file before Studio saw it, so a place in it is not a place in the code.
       if (own.endsWith(".css")) return void (files[own] = hashOf(disk));
       if (!/\.[jt]sx$/.test(own) || disk.toString("utf8") !== code) return;
+      // A provider draws nothing of its own, so it isn't a layer.
+      if (own !== file && adapter?.around.providers.some((it) => it.file === path)) return;
       const read = readFile(code, own);
       for (const part of read.parts) parts.set(part.id, part);
       files[own] = hashOf(disk);
@@ -124,13 +142,17 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
     load(id) {
       if (id === beside) return example;
       if (id !== join(folder, "studio-entry.js")) return;
+      const ways = adapter ? waysOf(adapter.around) : [];
+      tried.around = ways.length > 0;
       return [
         ...page.styles.map((s) => `import ${JSON.stringify(s)};`),
         `import { createElement } from "react";`,
         `import { createRoot } from "react-dom/client";`,
         example === undefined ? `import * as code from ${JSON.stringify(join(folder, file))};\nconst Shown = code[${JSON.stringify(entry)}];` : `import Shown from "studio-example";`,
         `if (!Shown) throw new Error(${JSON.stringify(`${file} has no export called ${entry}.`)});`,
-        `createRoot(document.getElementById("root")).render(createElement(Shown, ${JSON.stringify(example === undefined ? props : {})}));`,
+        `const shown = createElement(Shown, ${JSON.stringify(example === undefined ? props : {})});`,
+        ...(ways.length ? [within(ways)] : []),
+        `createRoot(document.getElementById("root")).render(${ways.length ? "createElement(Within)" : "shown"});`,
       ].join("\n");
     },
   };
@@ -170,7 +192,56 @@ async function build({ folder: at, file, name, props = {}, example, repo = null,
   const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent, ...(p.copy ? { words: true } : {}), ...(look.tailwind && p.classes.how === "code" ? { made: true } : {}) }]));
   const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look, ...(example !== undefined ? { drawn: { example } } : Object.keys(props).length ? { drawn: { props } } : {}) }, table);
   const { html, body, scripts } = page;
-  return { doc, page: { html, body, scripts, styles: [adapter ? adapter.css(styles) : styles], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start(${!!runtime || !!adapter},${!!adapter?.fontFallback});`, main: script } };
+  return { doc, page: { html, body, scripts, styles: [windowed(adapter ? adapter.css(styles) : styles)], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start(${!!runtime || !!adapter},${!!adapter?.fontFallback});`, main: script } };
+}
+
+type Way = { imports: string[]; tree: string };
+function waysOf({ layouts, providers }: Around): Way[] {
+  const from = (file: string, name: string, as: string) => `import * as ${as}From from ${JSON.stringify(file)};\nconst ${as} = ${as}From[${JSON.stringify(name)}];`;
+  return [
+    { imports: layouts.map((file, i) => from(file, "default", "Layout" + i)),
+      tree: layouts.reduceRight((inner, file, i) => /_app\.\w+$/.test(file) ? `createElement(Layout${i}, { Component: Reached, pageProps: {} })` : `createElement(Layout${i}, { params }, ${inner})`, "createElement(Reached)") },
+    { imports: providers.map(({ file, name }, i) => from(file, name, "Around" + i)),
+      tree: providers.reduceRight((inner, { props }, i) => `createElement(Around${i}, ${JSON.stringify(props)}, ${inner})`, "createElement(Reached)") },
+  ].filter(way => way.imports.length);
+}
+
+/** The component inside what the app puts around it. Anything that fails, or still holds the component back after a
+ *  second because it waits for a server, is left out. The component is then drawn with less around it. */
+const within = (ways: Way[]) => `
+import { Component, useEffect } from "react";
+${ways.flatMap(way => way.imports).join("\n")}
+const params = Promise.resolve({});
+let reached = false;
+function Reached() { useEffect(() => { reached = true; }, []); return shown; }
+const ways = [${ways.map(way => `() => ${way.tree}`).join(", ")}, () => shown];
+class Way extends Component {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch() { this.props.next(); }
+  render() { return this.state.failed ? null : ways[this.props.at](); }
+}
+class Within extends Component {
+  state = { at: 0 };
+  next = () => { this.setState(({ at }) => ({ at: at + 1 }), this.wait); };
+  wait = () => { const { at } = this.state; if (at < ways.length - 1) setTimeout(() => { if (!reached && this.state.at === at) this.next(); }, 1000); };
+  componentDidMount() { this.wait(); }
+  render() { const { at } = this.state; return at === ways.length - 1 ? shown : createElement(Way, { key: at, at, next: this.next }); }
+}`;
+
+/** The page is as tall as what it draws, so a section sized by the window would stretch it, and stretch with it.
+ *  Those units count from the window of a laptop, or of a phone. */
+function windowed(css: string) {
+  let found = false;
+  const parts = css.split(/([{};])/);
+  for (let i = 0; i < parts.length; i += 2) {
+    if (parts[i + 1] === "{" || !parts[i].includes("vh") || parts[i].startsWith("base64,")) continue;
+    parts[i] = parts[i].replace(/(?<![\w.#/+-])(-?(?:\d+\.?\d*|\.\d+))[sld]?vh\b/g, (_, n) => {
+      found = true;
+      return `calc(var(--studio-vh, 9px) * ${n})`;
+    });
+  }
+  return found ? parts.join("") + "\n@media (max-width: 500px) { :root { --studio-vh: 8.44px; } }" : css;
 }
 
 async function buildRuntime() {

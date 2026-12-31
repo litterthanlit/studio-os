@@ -132,6 +132,7 @@ type UnifiedCanvasViewProps = {
   initialFocusNodeId?: string | null;
   initialFocusDirectionId?: string | null;
   initialOpenClaude?: boolean;
+  claudeReady?: boolean;
   embedConfig?: CanvasEmbedConfig;
 };
 
@@ -239,6 +240,7 @@ export function UnifiedCanvasView({
   initialFocusNodeId,
   initialFocusDirectionId,
   initialOpenClaude,
+  claudeReady = true,
   embedConfig,
 }: UnifiedCanvasViewProps) {
   const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, savedCanvasLoaded, savedCanvasWait, queueEmbedPick, flushLocalDraft } = useCanvas();
@@ -358,8 +360,12 @@ export function UnifiedCanvasView({
 
   const [inspectorUserChoice, setInspectorUserChoice] = useRememberedChoice(isFullEditor ? "studio-os:show-inspector" : null);
   const [claudeOpen, setClaudeOpen] = React.useState<boolean>(() =>
-    Boolean(initialOpenClaude && !embedConfig),
+    Boolean(initialOpenClaude && claudeReady && !embedConfig),
   );
+  // On a phone the panel would cover the screens that were just imported.
+  React.useLayoutEffect(() => {
+    if (matchMedia("(max-width: 640px)").matches) setClaudeOpen(false);
+  }, []);
   React.useEffect(() => {
     if (!initialOpenClaude || embedConfig || typeof window === "undefined") return;
     const url = new URL(window.location.href);
@@ -1398,6 +1404,8 @@ export function UnifiedCanvasView({
 
   // ── Zoom-to-fit: center all artboards in viewport ──────────────────
 
+  const chosenRef = React.useRef(selectedItemIds);
+  React.useLayoutEffect(() => { chosenRef.current = selectedItemIds; }, [selectedItemIds]);
   const fitOverview = React.useCallback((screensOnly: boolean) => {
     const currentItems = itemsRef.current;
     const visibleItems = currentItems.filter((i) => i.kind !== "sketch" || i.visible !== false);
@@ -1406,7 +1414,10 @@ export function UnifiedCanvasView({
       ...screens,
       ...visibleItems.filter((i) => i.kind === "artboard" || i.kind === "frame" || i.kind === "text"),
     ];
-    const targets = primary.length > 0 ? primary : visibleItems;
+    const all = primary.length > 0 ? primary : visibleItems;
+    // A row of screens on a phone would be too small to see or press, so the first one fills it.
+    const chosen = screens.find((i) => chosenRef.current.includes(i.id)) ?? screens[0];
+    const targets = screensOnly && chosen && (containerRef.current?.clientWidth ?? 0) < 640 ? [chosen] : all;
     if (targets.length === 0) return;
 
     const PADDING = screensOnly && screens.length ? 44 : 136;
@@ -1508,13 +1519,17 @@ export function UnifiedCanvasView({
     if (!isFullEditor) return;
     const source = !isHydrated ? null : initialReconcileDone ? "server" : "cache";
     if (openedFromRef.current === source) return;
+    const was = openedFromRef.current;
     openedFromRef.current = source;
+    const phone = (containerRef.current?.clientWidth ?? 0) < 640 && !initialFocusItemId;
+    // A view left on a desktop shows next to nothing on a phone. The screen chosen there fills this one.
+    if (phone && source && was === null && itemsRef.current.length > 0) return fitOverview(true);
     if (!source || hasBegun || isTypingInEditableElement() || itemsRef.current.length === 0) return;
     const { pan, zoom } = viewportRef.current;
     if (pan.x !== 0 || pan.y !== 0 || zoom !== 1) return;
     writeCanvasPreference(`studio-os:comfort-zoom-v2:${projectId}`, "done");
     fitScreens();
-  }, [fitScreens, hasBegun, initialReconcileDone, isFullEditor, isHydrated, projectId]);
+  }, [fitOverview, fitScreens, hasBegun, initialFocusItemId, initialReconcileDone, isFullEditor, isHydrated, projectId]);
 
   // Wire stable refs so keyboard shortcuts can call the real implementations
   React.useEffect(() => {
@@ -2716,7 +2731,7 @@ export function UnifiedCanvasView({
         inspectorVisible={showInspector && !claudeOpen}
         onToggleInspector={handleToggleInspector}
         claudeVisible={claudeOpen && !embedConfig}
-        onToggleClaude={embedConfig ? undefined : () => setClaudeOpen((v) => !v)}
+        onToggleClaude={embedConfig || !claudeReady ? undefined : () => setClaudeOpen((v) => !v)}
         hideClaude={Boolean(embedConfig)}
         hasArtboards={hasArtboards}
         activeBreakpoint={state.activeBreakpoint ?? "desktop"}

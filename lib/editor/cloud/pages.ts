@@ -23,3 +23,17 @@ export function pageTitle(route: string) {
 
 /** A file a Next.js router draws as a whole page. */
 export const isPage = (file: string) => /^(?:src\/)?(?:app\/(?:.*\/)?page|pages\/(?!_|api\/).+)\.[jt]sx?$/.test(file);
+
+/** The path a page file answers, or nothing for any other file. */
+export function pageRoute(file: string) {
+  if (!isPage(file)) return;
+  const steps = file.replace(/^(?:src\/)?(?:app|pages)\//, "").replace(/\.[jt]sx?$/, "").split("/")
+    .filter((step, i, all) => !/^\(.*\)$/.test(step) && !(i === all.length - 1 && /^(?:page|index)$/.test(step)));
+  return "/" + steps.join("/");
+}
+
+/** What people call that page. */
+export function pageName(file: string) {
+  const route = pageRoute(file);
+  return route && pageTitle(route);
+}

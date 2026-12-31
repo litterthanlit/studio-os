@@ -1,6 +1,6 @@
 /** Account switches during an import must never transfer the target, UI or project. */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { convexTest } from "convex-test";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
@@ -138,7 +138,8 @@ async function modal() {
         if (url.endsWith("/repos")) return Response.json({repos:window.user._id === "A"
           ? [{id:7, installationId:21, private:true, fullName: "${fullName}"}] : []});
         if (url.endsWith("/analyze-repo")) {
-          window.analyzed.push(JSON.parse(opts.body).fullName);
+          const target = JSON.parse(opts.body);
+          window.analyzed.push(target.fullName ?? target.folderName);
           return Response.json(window.mode === "choose"
             ? {analysis:null, appRoots:["private-dashboard", "private-accounts"]}
             : {analysis:window.analysis, appRoots:[""], previewUrl:"https://preview.invalid"});
@@ -168,26 +169,50 @@ async function modal() {
   })).outputFiles[0].text;
 }
 
-test("the project dialog belongs to the account that opened it", async suite => {
-  const code = await modal();
-  const browser = await launchBrowser();
-  suite.after(() => browser.close());
-  async function open(mode: "choose" | "lookup" | "capture" | "blank") {
-    const page = await browser.newPage({ reducedMotion: "reduce" });
-    page.setDefaultTimeout(8_000);
-    page.on("pageerror", error => console.error(error.message.slice(0, 100)));
-    await page.clock.install();
-    await page.route("**/*", route => route.request().isNavigationRequest()
-      ? route.fulfill({ contentType: "text/html", body: "<main></main>" }) : route.abort());
-    await page.goto("https://studio.invalid/home");
-    await page.evaluate(data => { Object.assign(window, data); }, { mode, analysis });
-    await page.addScriptTag({ content: code });
-    const button = (name: string) => page.getByRole("button", { name, exact: true });
-    await button("Start").click();
-    await page.getByText(fullName).waitFor();
-    return { page, button };
-  }
+let browser: Awaited<ReturnType<typeof launchBrowser>> | undefined;
+let code: string | undefined;
+after(async () => { await browser?.close(); });
 
+async function open(mode: "choose" | "lookup" | "capture" | "blank" | "folder") {
+  code ??= await modal();
+  browser ??= await launchBrowser();
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  page.setDefaultTimeout(8_000);
+  page.on("pageerror", error => console.error(error.message.slice(0, 100)));
+  await page.clock.install();
+  await page.route("**/*", route => route.request().isNavigationRequest()
+    ? route.fulfill({ contentType: "text/html", body: "<main></main>" }) : route.abort());
+  await page.goto("https://studio.invalid/home");
+  await page.evaluate(data => { Object.assign(window, data); }, { mode, analysis });
+  await page.addScriptTag({ content: code });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Start").click();
+  await page.getByText(fullName).waitFor();
+  return { page, button };
+}
+
+test("Back while filtering a folder never sends its files for analysis", async t => {
+  const { page, button } = await open("folder");
+  t.after(() => page.close());
+  await button("Upload a folder").click();
+  await page.evaluate(`{
+    const input = document.querySelector("input[type=file]");
+    const file = new File(["{}"], "package.json");
+    Object.defineProperty(file, "webkitRelativePath", { value: "private-folder/package.json" });
+    file.text = () => new Promise(resolve => window.finishRead = () => resolve("{}"));
+    Object.defineProperty(input, "files", { value: [file] });
+    input.dispatchEvent(new Event("change", { bubbles:true }));
+  }`);
+  await page.waitForFunction("!!window.finishRead");
+  await page.getByRole("button", { name: /Back to repos/ }).click();
+  await page.evaluate("window.finishRead()");
+  await page.clock.runFor(250);
+  assert.deepEqual(await page.evaluate("window.analyzed"), []);
+  assert.deepEqual(await page.evaluate("window.writes"), []);
+  assert(await button("Upload a folder").isVisible());
+});
+
+test("the project dialog belongs to the account that opened it", async suite => {
   async function pick(mode: "choose" | "lookup" | "capture") {
     const { page, button } = await open(mode);
     await button("Continue").click();

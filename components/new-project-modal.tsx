@@ -611,7 +611,7 @@ function ProjectForm({
                   </p>
                 ) : null}
               </div>
-              <BackLink onClick={() => setView("pick")} />
+              <BackLink onClick={backToRepos} />
             </div>
           ) : null}
         </div>

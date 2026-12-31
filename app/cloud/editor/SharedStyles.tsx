@@ -2,8 +2,8 @@ import { useEffect, useRef } from "react";
 import type { SharedConsent } from "@/lib/editor/cloud/session";
 import styles from "./workshop.module.css";
 
-/** Newer code can read other styles above the app. The owner sees the list before Studio sends any of it. */
-export function SharedStyles({ files, folder, answer }: SharedConsent & { answer(agreed: boolean): void }) {
+/** Show the complete plan even when the new revision has no shared CSS. */
+export function SharedStyles({ files, folder, commit, repo, workspaces, install, prepare, next, answer }: SharedConsent & { answer(agreed: boolean): void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
@@ -12,14 +12,23 @@ export function SharedStyles({ files, folder, answer }: SharedConsent & { answer
   }, []);
   return <dialog ref={ref} className={styles.shared} aria-labelledby="shared-title" aria-describedby="shared-about"
     onCancel={event => { event.preventDefault(); answer(false); }} onKeyDown={event => event.stopPropagation()}>
-    <h2 id="shared-title">The newer code uses shared styles</h2>
-    <p id="shared-about">They are outside the {folder} folder. Studio adds them to the sandbox. Agents with access to this project can see styles that end up in the built component.</p>
-    <ul className={styles.files} aria-label="Shared styles" tabIndex={0}>
-      {files.map(path => <li key={path}><bdi>{path}</bdi></li>)}
-    </ul>
+    <h2 id="shared-title">Review the newer code</h2>
+    <p id="shared-about">{repo}{folder && " / " + folder} · {commit.slice(0, 8)}</p>
+    <p>Studio runs this revision in a sandbox. Agents with project access can see the component and its bundled code.</p>
+    {!!workspaces.length && <p>Included workspaces · {workspaces.join(", ")}</p>}
+    {!!files.length && <>
+      <p>Shared styles from outside the {folder} folder</p>
+      <ul className={styles.files} aria-label="Shared styles" tabIndex={0}>
+        {files.map(path => <li key={path}><bdi>{path}</bdi></li>)}
+      </ul>
+    </>}
+    <p><code>{install}</code>{next && " (also used for Studio’s Vite and fonts)"}</p>
+    <p>After network access is off</p>
+    {prepare.map((script, i) => <div key={i}><code>node {script}</code></div>)}
+    <code>vite build</code>
     <div className={styles.choices}>
       <button type="button" onClick={() => answer(false)}>Keep editing</button>
-      <button type="button" onClick={() => answer(true)}>Open with these styles</button>
+      <button type="button" onClick={() => answer(true)}>Run & share newer code</button>
     </div>
   </dialog>;
 }

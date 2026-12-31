@@ -172,7 +172,7 @@ async function main() {
     await page.getByText("Your edits are saved.", { exact: false }).waitFor();
     if (evidence) await page.screenshot({ path: join(evidence, "workshop-moved.png") });
     const sent = builds;
-    const consent = page.getByRole("dialog", { name: "The newer code uses shared styles" });
+    const consent = page.getByRole("dialog", { name: "Review the newer code" });
     await button("Open it again").click();
     await consent.getByText(theme, { exact: true }).waitFor();
     if (evidence) {
@@ -189,7 +189,7 @@ async function main() {
     await consent.waitFor();
     // The branch moves on while the list is open. The answer was for the older list.
     source[theme] = Buffer.from(":root { --ink: navy }");
-    const answered = consent.getByRole("button", { name: "Open with these styles" });
+    const answered = consent.getByRole("button", { name: "Run & share newer code" });
     const old = await answered.elementHandle();
     await answered.click();
     await page.waitForFunction(el => !el!.isConnected, old);
@@ -310,8 +310,7 @@ async function main() {
       await value.fill("0.85");
     };
     await chooseBadge();
-    await page.getByText("What runs").click();
-    await page.getByText("node prepare.mjs").waitFor();
+    assert.ok(await page.getByText("node prepare.mjs", { exact: false }).isVisible(), "Show scripts before consent");
     // The untouched copy made with `fresh` is the latest, so go back to the edited one.
     await db.run(async ctx => { for (const row of await ctx.db.query("editorDesigns").collect()) if (row.designId === badgeId) await ctx.db.patch(row._id, { updatedAt: Date.now() + 1000 }); });
     await button("Run & share in Studio").click();

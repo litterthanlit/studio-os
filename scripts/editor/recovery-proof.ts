@@ -308,6 +308,7 @@ async function journey(browser: Browser) {
     await button("Retry Keep").click();
     const steps = await page.evaluate(() => history.length);
     await button("Open it again").click();
+    await button("Run & share newer code").click();
     await page.frameLocator(".object iframe").getByText("New copy").waitFor({ timeout: 100_000 });
     await expectSize(title, 39);
     assert.equal(await page.evaluate(() => history.length), steps, "Reopening must not add a browser Back step");
@@ -362,6 +363,7 @@ async function journey(browser: Browser) {
     });
     await button("Studio OS · Project menu").click();
     await button("Open the code again").click();
+    await button("Run & share newer code").click();
     await button("Retry opening").waitFor({ timeout: 100_000 });
     const values = page.getByLabel("Edits that no longer fit");
     assert.equal(await values.count(), 1, "A removed element in a capture must have reviewable values");

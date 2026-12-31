@@ -18,7 +18,7 @@ import { signIn } from "./request";
 import styles from "./workshop.module.css";
 
 export type Post = (input: { action: string; [key: string]: unknown }, signal?: AbortSignal) => Promise<object>;
-type DesignInfo = { designId: string; conflict?: ReopenConflict; omitted?: string[] };
+type DesignInfo = { designId: string; shared?: string; conflict?: ReopenConflict; omitted?: string[] };
 export type Built = DesignInfo & { initial?: object };
 type Props = { ownerId: string; projectId: string; post: Post };
 type Session = { onOpened?(): void; notice?: "signin" | "account" | "retry"; checking?: boolean };
@@ -73,7 +73,7 @@ function ProjectNav({ projectId, host, notice, problem }: {
   </nav>;
 }
 
-function Design({ ownerId, projectId, designId, post, conflict, initial, omitted = [], onOpened, notice, checking }:
+function Design({ ownerId, projectId, designId, post, conflict, shared: agreedPlan, initial, omitted = [], onOpened, notice, checking }:
   Props & DesignInfo & Session & { initial: RefObject<object | undefined> }) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> & { conflict?: ReopenConflict } }>();
@@ -87,7 +87,7 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
     let closed = false;
     const controller = new AbortController();
     // Kept for this tab, so a second choice about lost edits doesn't ask about the same files again.
-    let shared: string | undefined;
+    let shared = agreedPlan;
     const agree = (consent: SharedConsent) => new Promise<boolean>(resolve => {
       const answer = (agreed: boolean) => {
         controller.signal.removeEventListener("abort", stop);
@@ -148,7 +148,7 @@ function Design({ ownerId, projectId, designId, post, conflict, initial, omitted
       }
     });
     return () => { closed = true; controller.abort(); host.close(); };
-  }, [ownerId, projectId, designId, post, conflict, initial, onOpened, attempt]);
+  }, [ownerId, projectId, designId, post, conflict, agreedPlan, initial, onOpened, attempt]);
 
   if (error) return <Status alert>
     <h1>Couldn’t open this design</h1>

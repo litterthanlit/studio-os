@@ -69,6 +69,7 @@ function Confirm({ selected, catalog, back, post, projectId, onBuilt, params }: 
       <p>Studio runs this app in an isolated sandbox. Agents with access to this project can see the running component, its bundled code and your edits.</p>
       {!!catalog.workspaces.length && <p>Included workspaces · {catalog.workspaces.join(", ")}</p>}
       {!!catalog.sharedFiles?.length && <p>Shared styles from outside the {catalog.root} folder · {catalog.sharedFiles.join(", ")}</p>}
+      {!!catalog.prepare.length && <p>Preparation scripts · {catalog.prepare.map(script => "node " + script).join(", ")}</p>}
       {!!catalog.omitted?.length && <div className={styles.omitted}>
         <strong>Left out of the sandbox</strong>
         <p>These files may contain credentials. Check the rest of the app for secrets before running it.</p>
@@ -76,7 +77,6 @@ function Confirm({ selected, catalog, back, post, projectId, onBuilt, params }: 
       </div>}
       <details><summary>What runs</summary><code>{catalog.install}</code>
         {catalog.next && <p>Studio installs its own pinned Vite and fonts separately with the same command. It builds just this component. The Next.js server, routes and sign-in services stay off.</p>}
-        {catalog.prepare.map(script => <code key={script}>node {script}</code>)}
         <code>vite build</code>
         <p>Studio turns off network access before adding the app files and running {catalog.prepare.length ? "the app’s own scripts and Vite" : "Vite"}. Keep rebuilds a copy for review. Your repository stays unchanged.</p>
       </details>

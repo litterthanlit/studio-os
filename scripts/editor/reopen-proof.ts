@@ -35,9 +35,13 @@ for (const captured of [false, true]) test("reopen after losing only a " + (capt
     source: async () => ({ ...files, [file]: Buffer.from("export function Panel() { return <h1>New</h1> }") }),
     build: async ({ commit }) => ({ doc: newDoc({ ...source, commit }, { title }), html: "<h1>New</h1>" }),
   };
-  const open = (without?: string, role: WorkshopServices["role"] = "owner") => hostedSession({ ...services, role },
-    hostedRequest.parse({ action: "page", projectId, designId, again: true, ...(without && { without }) })) as
-      Promise<{ conflict?: Conflict; doc?: EditorDoc; revision?: number }>;
+  const open = async (without?: string, role: WorkshopServices["role"] = "owner") => {
+    const send = (shared?: string) => hostedSession({ ...services, role },
+      hostedRequest.parse({ action: "page", projectId, designId, again: true, without, shared })) as
+      Promise<{ consent?: { confirmation: string }; conflict?: Conflict; doc?: EditorDoc; revision?: number }>;
+    const first = await send();
+    return first.consent ? send(first.consent.confirmation) : first;
+  };
   const before = await store.page(designId);
   const review = (await open()).conflict!;
   assert(review);
@@ -72,4 +76,58 @@ for (const captured of [false, true]) test("reopen after losing only a " + (capt
   assert.equal(opened.doc!.source.commit, "c".repeat(40));
   assert.deepEqual((await store.read(designId))!.doc, opened.doc);
   assert.notEqual((await store.page(designId)).page, before.page);
+});
+
+for (const scope of ["script", "workspace", "revision"]) test("reopen requires consent before a changed " + scope, async () => {
+  const root = "apps/shop";
+  const { db, auth, project, projectId } = await testStore(first, source.repo, root);
+  const store = cloudStore(auth as never, project);
+  const drawn = (commit: string) => ({ doc: newDoc({ ...source, root, commit }, { title }), html: "<h1>Panel</h1>" });
+  const { designId } = await store.create(drawn(first), await store.link());
+  const pin = (lastSyncedRef: string) => db.run(async ctx => {
+    const { linkedRepo } = (await ctx.db.get(projectId))!;
+    await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef } });
+  });
+  const archive: Record<string, Buffer> = { [root + "/" + file]: Buffer.from("export function Panel(){return <h1>New</h1>}") };
+  if (scope === "workspace") {
+    for (const dir of ["", "apps/shop/", "packages/content/", "packages/labels/"]) {
+      archive[dir + "package.json"] = readFileSync("scripts/editor/next-workspace/" + dir + "package.json");
+    }
+    archive["package-lock.json"] = readFileSync("scripts/editor/next-workspace/package-lock.json");
+  } else {
+    const pkg = JSON.parse(files["package.json"].toString());
+    if (scope === "script") {
+      pkg.scripts.predev = "node generate.js";
+      archive[root + "/generate.js"] = Buffer.from("console.log('prepare')");
+    }
+    archive[root + "/package.json"] = Buffer.from(JSON.stringify(pkg));
+    archive[root + "/package-lock.json"] = files["package-lock.json"];
+  }
+  let starts = 0, builds = 0;
+  const services: WorkshopServices = {
+    store: { ...store, start: async () => { starts++; } }, role: "owner", origin: "https://studio.invalid",
+    head: async link => link.baseSha, source: async () => archive,
+    build: async ({ commit }) => { builds++; return drawn(commit); },
+  };
+  const page = (shared?: string) => hostedSession(services, hostedRequest.parse({
+    action: "page", projectId, designId, again: true, shared,
+  })) as Promise<{ consent?: { commit: string; prepare: string[]; workspaces: string[]; confirmation: string } }>;
+  await pin(second);
+  const { consent } = await page();
+  assert.equal(starts, 0, "No build charge before consent for " + scope);
+  assert.equal(builds, 0);
+  assert.equal(consent?.commit, second);
+  assert.deepEqual(consent.prepare, scope === "script" ? ["generate.js"] : []);
+  assert.deepEqual(consent.workspaces, scope === "workspace" ? [root, "packages/content", "packages/labels"] : []);
+  await pin("c".repeat(40));
+  const changed = await page(consent.confirmation);
+  assert.ok(changed.consent);
+  assert.notEqual(changed.consent.confirmation, consent.confirmation);
+  assert.equal(starts, 0);
+  assert.equal(builds, 0);
+  await page(changed.consent.confirmation);
+  assert.equal(starts, 1);
+  assert.equal(builds, 1);
+  await hostedSession(services, { action: "page", projectId, designId, at: 0 });
+  assert.equal(starts, 1, "Opening saved work never starts a build");
 });

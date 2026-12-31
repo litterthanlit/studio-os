@@ -166,10 +166,12 @@ function missingEdits(record: DesignRecord, next: EditorDoc, link: CloudLink, me
   };
 }
 
-/** Styles above the app that the newer code reads, for the owner to agree to before a build. */
-export type SharedConsent = { files: string[]; folder: string; confirmation: string };
+/** Exact revision and scope the owner reviews before running newer code. */
+export type SharedConsent = Pick<Catalog, "repo" | "commit" | "workspaces" | "prepare" | "install" | "next"> &
+  { files: string[]; folder: string; confirmation: string };
 const sharedConsent = (designId: string, link: CloudLink, plan: ReturnType<typeof editorInput>["plan"]): SharedConsent => ({
-  files: plan.sharedFiles, folder: link.rootPath, confirmation: digest([designId, link, plan.pin]),
+  repo: link.repoKey, commit: link.baseSha, prepare: plan.generators, workspaces: plan.workspaces,
+  install: plan.install, next: plan.framework === "next", files: plan.sharedFiles, folder: link.rootPath, confirmation: digest([designId, link, plan.pin]),
 });
 
 /** Builds a saved component from the project's commit now, and puts the edits made so far on it. */
@@ -306,7 +308,9 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       const { designId, initial } = await store.create(built, link);
       return { designId, initial };
     }
-    return { designId: before, ...await reopen(services, before, link, built) };
+    // If edits no longer fit, the picker already obtained consent to this exact build.
+    const result = await reopen(services, before, link, built);
+    return { designId: before, ...result, ...(result.conflict && { shared: sharedConsent(before, link, plan).confirmation }) };
   }
   if (input.action === "page") {
     if (input.again) {
@@ -315,10 +319,10 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
       const link = await store.link();
       const { files, plan } = await ownerSource(services, link);
-      const { omitted, sharedFiles } = plan;
+      const { omitted } = plan;
       const saved = component.parse(record.doc);
-      // The picker asked about the commit this design was built from. Newer code can name other files or change these.
-      if (sharedFiles.length && saved.source.commit !== link.baseSha) {
+      // Consent for the old commit cannot authorize new scripts, workspace sources or styles.
+      if (saved.source.commit !== link.baseSha) {
         const consent = sharedConsent(input.designId, link, plan);
         if (!("shared" in input) || input.shared !== consent.confirmation) return { consent, omitted };
       }

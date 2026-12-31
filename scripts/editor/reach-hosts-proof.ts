@@ -23,8 +23,8 @@ const packages = (at: string) => {
   mkdirSync(join(at, "node_modules"));
   for (const it of readdirSync("node_modules")) if (!it.startsWith(".")) symlinkSync(resolve("node_modules", it), join(at, "node_modules", it));
 };
-const corner = (view: Page | FrameLocator, title: string, which: string) =>
-  view.frameLocator(`iframe[title="${title}, ${which}"]`).locator("button").first().evaluate((e) => getComputedStyle(e).borderTopLeftRadius, undefined, { timeout: 500 });
+const corner = (view: Page | FrameLocator, title: string, which: string, timeout = 500) =>
+  view.frameLocator(`iframe[title="${title}, ${which}"]`).locator("button").first().evaluate((e) => getComputedStyle(e).borderTopLeftRadius, undefined, { timeout });
 async function until(what: string, ready: () => Promise<boolean>) {
   for (const end = Date.now() + 15_000; Date.now() < end;) { if (await ready().catch(() => false)) return; await new Promise((r) => setTimeout(r, 25)); }
   assert.fail(what);
@@ -70,7 +70,8 @@ async function chat(browser: Browser) {
     await panel.getByText("All of them change too.", { exact: false }).waitFor();
     await view.locator('iframe[title="Team, after"]').scrollIntoViewIfNeeded();
     await until("both follow the hand", async () => await corner(view, "Billing", "after") === "16px" && await corner(view, "Team", "after") === "16px");
-    assert.equal(await corner(view, "Billing", "before"), "6px");
+    // The original frame mounts independently. Wait for its button, then check the first value.
+    assert.equal(await corner(view, "Billing", "before", 15_000), "6px");
     await it.shot("chat-reach");
     await button("Keep").click();
     await button("Approve for 3 places").click({ timeout: 40_000 });

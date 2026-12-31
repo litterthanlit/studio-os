@@ -40,6 +40,11 @@ export function serverHost(key: string): CodeHost {
       if (!saved) return { doc: fresh, revision: 0, html };
       const { doc, left, conflict } = carry(fresh, saved);
       if (conflict) throw new Error(conflict);
+      // The next process won't know about this Write or Undo. Persist the
+      // migrated draft only when the exact transition matches and nothing was lost.
+      if (!left.length && Object.entries(fresh.approvedFiles ?? {}).some(([file, change]) =>
+        saved.source.files[file] === change.before && fresh.source.files[file] === change.after))
+        drafts.commit(doc);
       return { doc, revision: 0, html, ...(left.length ? { note: `The code changed. Edits to ${left.join(", ")} no longer have a place in it.` } : {}) };
     },
     commit: (doc) => drafts.commit(doc),

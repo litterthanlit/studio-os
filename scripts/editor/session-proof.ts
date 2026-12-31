@@ -1,7 +1,9 @@
 /** Hand edits and agent edits on one saved design. Real rules and Convex functions, no network. */
 import assert from "node:assert/strict";
 import { chatHost, type SyncReply } from "../../lib/editor/chat";
+import { afterWrite, newDoc, NO_LOOK, type BuiltDoc } from "../../lib/editor/document";
 import type { EditorRemote } from "../../lib/editor/host";
+import { serverHost } from "../../lib/editor/local";
 import { fill, matter, strip, type MatterDoc } from "../../lib/editor/matter";
 import { diff, patch, type Json } from "../../lib/editor/patch";
 import { designRequest, designSession, type DesignRequest } from "../../lib/editor/session";
@@ -61,7 +63,46 @@ function resetEdits() {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Reply = Record<string, any>;
 
+async function localRename() {
+  const file = "Panel.jsx", part = file + "#Panel.h1.1";
+  const fresh = (name: string, hash: string): BuiltDoc => newDoc({
+    repo: null, root: "", entry: { file, name: "default" }, commit: null, files: { [file]: hash }, look: NO_LOOK,
+  }, { [part]: { name, file, tag: "h1", line: 1, parent: null, words: true } });
+  let page = fresh("Title", "a");
+  let stored: string | null = null;
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const originalFetch = globalThis.fetch;
+  try {
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+      getItem: () => stored, setItem: (_: string, value: string) => { stored = value; },
+    } });
+    globalThis.fetch = async () => Response.json({ doc: page, html: "<h1>Preview</h1>" });
+    const host = serverHost("local");
+    const { doc } = await host.load();
+    doc.variants[0].edits = { [part]: { style: {}, text: "New" } };
+    const edits = { [part]: { style: { fontSize: 35 } } };
+    doc.variants.push({ id: "b", name: "Other", edits });
+    doc.captures.push({ id: "c", name: "Backup", at: 1, edits });
+    host.commit(afterWrite(doc, doc, []));
+    for (const [name, before, after] of [["New", "a", "b"], ["Title", "b", "a"]]) {
+      page = { ...fresh(name, after), approvedFiles: { [file]: { before, after } } };
+      await host.load(true);
+      // The next process has no in-memory Write or Undo receipt.
+      page = fresh(name, after);
+      const resumed = (await serverHost("restart").load()).doc;
+      assert.deepEqual([resumed.variants[1].edits, resumed.captures[0].edits], [edits, edits]);
+      assert.equal(resumed.parts[part].name, name);
+    }
+    console.log("PASS local drafts survive restart after an approved rename and Undo");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+}
+
 async function main() {
+  await localRename();
   patches();
   resetEdits();
   const { store, as, ownerId, otherId, projectId } = await testDesigns();

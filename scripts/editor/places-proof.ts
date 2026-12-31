@@ -201,6 +201,10 @@ for (const [line, name] of [['import App from "./App"', "default"], ['import { A
   const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.tsx"></script>', "src/main.tsx": `${line};\nrender(<Theme><App /></Theme>);`, "src/App.tsx": "code" };
   assert.deepEqual(rootOf(file => app[file]), { file: "src/App.tsx", name, main: "src/main.tsx", tag: "App" });
 }
+for (const drawn of ['<App theme="dark" />', "<App></App>", "<StrictMode>\n<App {...first} />\n</StrictMode>", "<Shell nav={<Logo />}><App /></Shell>"]) {
+  const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.jsx"></script>', "src/main.jsx": `import { StrictMode } from "react";\nimport { Shell } from "./Shell";\nimport App from "./App";\nimport Logo from "./Logo";\nrender(${drawn});`, "src/App.jsx": "code", "src/Shell.jsx": "code", "src/Logo.jsx": "code" };
+  assert.equal(rootOf(file => app[file])?.file, "src/App.jsx", drawn);
+}
 assert.deepEqual(["pages/index.tsx", "pages/docs/page.tsx", "src/pages/docs/index.js", "app/page.tsx", "src/app/(shop)/docs/page.tsx", "app/docs/layout.tsx"].map(pageRoute),
   ["/", "/docs/page", "/docs", "/", "/docs", undefined], "Only the App Router calls a file page");
 console.log("Places, only here and shared rules passed");

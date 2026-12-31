@@ -18,7 +18,8 @@ async function filesJourney() {
   const html = await editorPage({ entry: "code.jsx", title: "Checkout", connect: "'self'" });
   const server = await serveEditor({ folder, file, name: "default" }, () => html);
   const browser = await launchBrowser();
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
   page.setDefaultTimeout(15_000);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const title = page.frameLocator(".object iframe").locator("h1");
@@ -38,6 +39,14 @@ async function filesJourney() {
     await expectSize(title, 43);
     await page.reload();
     await expectSize(title, 43);
+    // A standalone editor persists the whole document under one key. A
+    // second writer must not be able to replace that key with stale work.
+    const other = await context.newPage();
+    await other.goto(server.url);
+    await other.locator(".object iframe, [role=alert]").first().waitFor();
+    assert.equal(await other.locator(".object iframe").count(), 0, "Two writable tabs share the same local draft");
+    assert.match(await other.getByRole("alert").innerText(), /another tab/i);
+    await page.bringToFront();
     await button("Keep").click();
     await button("Approve").click();
     assert.equal(read(), original);
@@ -54,9 +63,12 @@ async function filesJourney() {
     await expectSize(title, 52);
     assert.equal(undos, 1);
     assert.equal(read(), original);
-    console.log("PASS local write, failed reopen, exact undo");
+    await page.close();
+    await other.getByRole("button", { name: "Retry opening" }).click();
+    await expectSize(other.frameLocator(".object iframe").locator("h1"), 52);
+    console.log("PASS local write, failed reopen, exact undo and two-tab handoff");
   } catch (error) {
-    console.error((await page.locator("body").innerText()).slice(-800));
+    if (!page.isClosed()) console.error((await page.locator("body").innerText()).slice(-800));
     throw error;
   } finally {
     await browser.close();

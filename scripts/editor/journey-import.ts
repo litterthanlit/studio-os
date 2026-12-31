@@ -7,6 +7,7 @@ import type { RenderInput } from "../../lib/cloud/types";
 import { analyzeRepoFiles } from "../../lib/repo/analyze-repo";
 import { createProjectFromAnalysis, saveRepoBootstrap } from "../../lib/repo/create-project-from-analysis";
 import { filterAllowlistedPaths } from "../../lib/repo/repo-file-filter";
+import { withTestExpiry } from "../cloud/test-store";
 import type { ScreenCase } from "./journey-apps";
 
 /** Only identity and the GitHub App grant are fixtures. Import from the pinned
@@ -43,12 +44,12 @@ export async function importProject(
   }
   const analysis = analyze(files, commit);
   let items: ReferenceItem[] = [];
-  const { projectId: slug } = await createProjectFromAnalysis(analysis, {
-    convex: auth as never, failIfRepoExists: true, references: async () => {
+  const { projectId: slug } = await withTestExpiry(() => createProjectFromAnalysis(analysis, {
+    convex: auth as never, expectedOwnerId: userId, failIfRepoExists: true, references: async () => {
       items = await capture();
       return items;
     },
-  });
+  }), 4 * 60_000);
   const row = await auth.query(api.projects.getBySlug, { slug });
   assert(row);
   const projectId = row._id;

@@ -4,14 +4,15 @@ import schema from "../../convex/schema";
 import { api } from "../../convex/_generated/api";
 import type { CloudStore } from "../../lib/cloud/store";
 
-// convex-test implements the 24-hour capture expiry with a real Node timer.
-// Let that job remain scheduled without keeping a finished proof alive all day.
-async function saveTestCapture<T>(save: () => Promise<T>) {
+// convex-test implements capture and incomplete-import expiry with real Node timers.
+// Keep the scheduled work but let a finished process exit. The rollback suite
+// explicitly advances the clock and asserts what the expiry handler does.
+export async function withTestExpiry<T>(save: () => Promise<T>, minimumDelay = 23 * 60 * 60 * 1000) {
   const nativeTimeout = globalThis.setTimeout;
   globalThis.setTimeout = new Proxy(nativeTimeout, {
     apply(timer, receiver, args) {
       const handle = Reflect.apply(timer, receiver, args);
-      if (args[1] >= 23 * 60 * 60 * 1000) handle.unref();
+      if (args[1] >= minimumDelay) handle.unref();
       return handle;
     },
   });
@@ -97,7 +98,7 @@ export async function testStore(baseSha: string, repo = "test/flora", rootPath =
       },
       async write({ record, frame, ...args }) {
         const targetCaptureId = record.session.approval && frame
-          ? await saveTestCapture(async () => client.action(api.captures.save, {
+          ? await withTestExpiry(async () => client.action(api.captures.save, {
               projectId: creds.projectId, ...await cloudTarget(record.session.sessionId, frame),
             }))
           : undefined;

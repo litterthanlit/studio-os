@@ -10,12 +10,40 @@ const fields = ({ variants, active, captures, groups, suggested }: EditorDoc) =>
 });
 const unavailable = "This tab can’t back up edits. Keep it open until Studio saves them.";
 
-/** Transient, per-tab hand edits only. Never persist the complete design,
+/** Reserve an independent journal until the tab closes. A new tab may
+ * recover an abandoned journal, but must never read a live tab's edits.
+ * Keep the session copy for browsers without Web Locks or durable storage. */
+async function reserveJournal(ownerId: string, projectId: string, designId: string, signal: AbortSignal) {
+  const prefix = "studio:unsaved:" + JSON.stringify([ownerId, projectId, designId]) + ":";
+  try {
+    if (!navigator.locks) return;
+    const keys = Object.keys(localStorage).filter(key => key.startsWith(prefix));
+    const own = sessionStorage.getItem(prefix);
+    if (own?.startsWith(prefix) && sessionStorage.getItem("studio:pending:" + JSON.stringify([ownerId, projectId, designId]))) keys.unshift(own);
+    for (const key of new Set([...keys, prefix + crypto.randomUUID()])) {
+      if (signal.aborted) return;
+      const available = await new Promise<boolean>((resolve, reject) => {
+        void navigator.locks.request(key, { ifAvailable: true }, lock => {
+          resolve(!!lock);
+          if (!lock || signal.aborted) return;
+          return new Promise<void>(release => signal.addEventListener("abort", () => release(), { once: true }));
+        }).catch(reject);
+      });
+      if (available) {
+        sessionStorage.setItem(prefix, key);
+        return { key, inherited: !!own && own !== key };
+      }
+    }
+  } catch { /* Session-only fallback. */ }
+}
+
+/** Per-tab hand edits only. Never persist the complete design,
  * component HTML, original source, props, access token or install credentials.
  * The authorized page and its part table always come from the server. */
 export function ownerDraft(
   ownerId: string, projectId: string, designId: string, warn: (warning?: DraftWarning) => void,
-): ChatDraft<EditorDoc> {
+): ChatDraft<EditorDoc> & { reserve(signal: AbortSignal): Promise<void> } {
+  let journal: Awaited<ReturnType<typeof reserveJournal>>;
   const key = "studio:pending:" + JSON.stringify([ownerId, projectId, designId]);
   let previous: Pending[] = [];
   let last: string | null = null;
@@ -27,10 +55,18 @@ export function ownerDraft(
     } : undefined);
   }
   return {
+    async reserve(signal) {
+      journal = await reserveJournal(ownerId, projectId, designId, signal);
+    },
     restore(doc, sourceRevision = 1) {
       let raw: string | null;
-      try { raw = sessionStorage.getItem(key); }
-      catch { warn({ message: unavailable }); return doc; }
+      try {
+        // A duplicated tab inherits sessionStorage. Only the lock holder may replay it.
+        raw = journal && journal.inherited ? null : sessionStorage.getItem(key);
+        if (!raw && journal) raw = localStorage.getItem(journal.key);
+        if (raw) sessionStorage.setItem(key, raw);
+        else if (journal?.inherited) sessionStorage.removeItem(key);
+      } catch { warn({ message: unavailable }); return doc; }
       if (!raw) return doc;
       last = raw;
       try {
@@ -78,8 +114,13 @@ export function ownerDraft(
       try {
         if (next) sessionStorage.setItem(key, next);
         else sessionStorage.removeItem(key);
+        if (journal) {
+          if (next) localStorage.setItem(journal.key, next);
+          else localStorage.removeItem(journal.key);
+        }
         last = next;
-        report();
+        if (next && !journal && typeof window !== "undefined") warn({ message: unavailable });
+        else report();
       } catch { warn({ message: unavailable }); }
     },
   };

@@ -351,7 +351,7 @@ function useSavedPages(id: string, token: string) {
     const look = () => void ownerRequest({ action: "recent", projectId: id }, token, controller.signal).then(({ recent }: { recent: SavedDesign[] }) =>
       setSaved(recent.flatMap((it) => {
         const route = savedRoute(it);
-        return route ? [{ route, edited: !!it.edited, designId: it.designId, updatedAt: it.updatedAt }] : [];
+        return route ? [{ route, edited: it.activeEdited ?? !!it.edited, designId: it.designId, updatedAt: it.updatedAt }] : [];
       }))).catch(() => {});
     look();
     // Back in the browser can bring this page back without loading it again.

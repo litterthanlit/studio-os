@@ -191,6 +191,8 @@ export default defineSchema({
       kept: v.optional(v.object({ revision: v.number(), page: v.string() })),
       // Whether it holds any changes now. Unset on one saved before Studio noted it.
       edited: v.optional(v.boolean()),
+      // The visible version can be clean while another version or capture is saved.
+      activeEdited: v.optional(v.boolean()),
       // The path it answers, for a page whose file name doesn't say.
       route: v.optional(v.string()),
     })),

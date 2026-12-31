@@ -261,6 +261,8 @@ async function proof() {
   (moment as unknown as EditorDoc).captures = [{ id: "c1", name: "Calm", at: 1, edits: {} }];
   await designSession(owner(), { projectId, action: "sync", designId: another.designId, revision: revision + 2, steps: diff(edited, moment) });
   assert.equal(await about(another.designId), true, "A saved moment is worth going back to");
+  const savedMoment = (await owner().recent()).find(item => item.designId === another.designId)!;
+  assert.equal(savedMoment.activeEdited ?? savedMoment.edited, false, "Saved moments survive Undo all without a misleading Edited badge");
   await designSession(owner(), { projectId, action: "sync", designId: another.designId, revision: revision + 3, steps: diff(moment, edited) });
   assert.equal(previous.designId, filled, "The same export with other values still has its own link");
   console.log("PASS recent exports follow edits, exclude samples, and require the signed-in owner even on a shared project");

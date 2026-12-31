@@ -5,12 +5,13 @@ import { launchBrowser } from "./browser";
 async function proof() {
   const fixtures: Record<string, string> = {
     "./LiveScreens": `
-      export const EditScreen = ({ref}) => <a ref={ref} data-screen-editor href="#edit">Edit</a>;
+      export const EditScreen = ({ref}) => <a ref={ref} data-screen-editor href="#edit" onClick={()=>window.edits++}>Edit</a>;
       export const SavedScreen = () => null, ScreenEdits = () => null, RedesignScreen = () => null;`,
     "@/lib/canvas/canvas-store": `
       export const useCanvasSelector = pick => pick(window.camera);
       export const useCanvasDispatch = () => action => {
         if (action.type === "SELECT_ITEM") window.show({ selected: true });
+        if (action.type === "SET_VIEWPORT") window.show({ ...action.pan, zoom:action.zoom });
       };`,
   };
   const script = await build({
@@ -30,6 +31,10 @@ async function proof() {
           <CanvasReference item={{...item}} />
         </div>);
       };
+      window.edits = 0;
+      window.addEventListener("studio:focus-screen", event => {
+        if (event.detail === item.id) window.show({ x:130, y:130, zoom:0.25, selected:true });
+      });
       window.show({});
     `,
       resolveDir: process.cwd(),
@@ -66,7 +71,9 @@ async function proof() {
       .pointer-events-none{pointer-events:none}
       .editor-inspector{right:0}.flex{display:flex}.flex-wrap{flex-wrap:wrap}.p-2{padding:8px}img{width:100%;height:100%}
       a,button{display:inline-flex;align-items:center;height:36px;padding:8px}
+      button.h-full{display:block;width:100%;height:100%;padding:0;border:none}
       @media(max-width:920px){.editor-left-panel{width:40px;left:12px}.editor-inspector{display:none}}</style>
+      <button style="position:absolute" id="before">Before</button>
       <main><div class="editor-canvas-surface"></div><header></header><aside class="editor-left-panel"></aside><aside class="editor-inspector"></aside></main>`);
     await page.addScriptTag({ content: script.outputFiles[0].text });
     await page.locator(".canvas-reference").click({ position: { x: 530, y: 200 } });
@@ -117,6 +124,36 @@ async function proof() {
     console.log(
       "ok  Edit follows the visible part of the screen through zoom, panel and phone changes without moving the canvas",
     );
+    const select = page.getByRole("button", { name: "Select screen Home" });
+    for (const [width, x, key, expectedX] of [
+      [390, 130, "Enter", 130],
+      [390, 350, "Space", 350],
+      [390, 950, "Enter", 127],
+      [1000, 265, "Space", 265],
+    ] as const) {
+      await page.setViewportSize({ width, height: 844 });
+      await show({ x, y: 130, zoom: 0.25, selected: false });
+      await page.locator("#before").focus();
+      await page.keyboard.press("Tab");
+      assert.equal(await select.count(), 1, "The picture has a named screen button");
+      assert(await select.evaluate((el) => el.matches(":focus-visible")));
+      assert.equal(await select.getAttribute("aria-pressed"), "false");
+      assert.equal(await page.locator("[data-selection-outline] rect").getAttribute("stroke-width"), "3");
+      const picture = page.getByRole("img", { name: "Home", exact: true });
+      assert.equal((await picture.boundingBox())!.x, expectedX, "Pan only for fully hidden screens");
+      await page.keyboard.press(key);
+      assert.equal(await select.getAttribute("aria-pressed"), "true");
+      await page.keyboard.press("Tab");
+      assert(await edit.evaluate((el) => el.matches(":focus-visible")));
+      const edits = await page.evaluate<number>("window.edits");
+      await page.keyboard.press("Enter");
+      assert.equal(await page.evaluate("window.edits"), edits + 1);
+      assert.deepEqual(
+        await page.locator(".editor-canvas-surface").evaluate((el) => [el.scrollLeft, el.scrollTop]),
+        [0, 0],
+      );
+    }
+    console.log("ok  Tab finds every screen, Enter and Space select it and the next Tab reaches Edit");
   } finally {
     await browser.close();
   }

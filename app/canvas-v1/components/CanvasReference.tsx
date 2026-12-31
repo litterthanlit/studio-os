@@ -12,7 +12,7 @@ import type { HandlePosition } from "../hooks/useResize";
 import { ReferenceWeightMenu } from "./ReferenceWeightMenu";
 import { ResizeHandles } from "./ResizeHandles";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
-import { followScreen } from "./screen-actions";
+import { followScreen, revealScreen } from "./screen-actions";
 import { ReferenceXray } from "./intent/ReferenceXray";
 import { RegionLasso } from "./intent/RegionLasso";
 import { RoleChips } from "./intent/RoleChips";
@@ -59,6 +59,7 @@ export const CanvasReference = React.memo(function CanvasReference({
   const [lassoRole, setLassoRole] = React.useState<ReferenceRole | null>(null);
   const [xrayOpen, setXrayOpen] = React.useState(false);
   const [isHovered, setIsHovered] = React.useState(false);
+  const [keyboardFocus, setKeyboardFocus] = React.useState(false);
   const roles = item.roles ?? [];
   const isScreen = isCapturedPageReference(item);
   // The Edit link needs the project, which can arrive after the pictures. A double-click before that waits for it.
@@ -73,7 +74,7 @@ export const CanvasReference = React.memo(function CanvasReference({
   // A screen is the app itself. What to borrow from it is a second thought, unless it was already asked for.
   const [borrowing, setBorrowing] = React.useState(false);
   const showRoles = !isScreen || borrowing || xray || roles.length > 0;
-  const displayName = item.title || "reference";
+  const displayName = item.title || item.captureSourceRoute || "reference";
   const setRoles = (role: ReferenceRole) =>
     dispatch({ type: "UPDATE_ITEM", itemId: item.id, changes: { roles: toggleReferenceRole(item.roles, role) } });
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
@@ -150,6 +151,17 @@ export const CanvasReference = React.memo(function CanvasReference({
     [gap, barZoom, item.width, showRoles, isScreen]
   );
 
+  const picture = (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={item.imageUrl}
+      alt={item.title || "Reference"}
+      className={cn("h-full w-full transition-opacity", isScreen ? "object-contain" : "object-cover", currentWeight === "muted" && "opacity-40")}
+      draggable={false}
+      onLoad={(e) => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+    />
+  );
+
   return (
     <div
       data-canvas-item-id={item.id}
@@ -197,25 +209,35 @@ export const CanvasReference = React.memo(function CanvasReference({
           else opening.current = true;
         }}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={item.imageUrl}
-          alt={item.title || "Reference"}
-          className={cn("h-full w-full transition-opacity", isScreen ? "object-contain" : "object-cover", currentWeight === "muted" && "opacity-40")}
-          draggable={false}
-          onLoad={(e) => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
-        />
+        {isScreen ? (
+          <button
+            type="button"
+            className="block h-full w-full cursor-pointer appearance-none border-0 bg-transparent p-0"
+            aria-label={`Select screen ${displayName}`}
+            aria-pressed={isSelected}
+            onFocus={(event) => {
+              if (!event.currentTarget.matches(":focus-visible")) return;
+              setKeyboardFocus(true);
+              const pan = revealScreen(event.currentTarget, item, zoom);
+              if (pan) dispatch({ type: "SET_VIEWPORT", pan, zoom });
+            }}
+            onBlur={() => setKeyboardFocus(false)}
+          >
+            {picture}
+          </button>
+        ) : picture}
         {isScreen && <SavedScreen item={item} />}
 
-        {(isSelected || currentWeight === "primary" || isHovered) && (
+        {(keyboardFocus || isSelected || currentWeight === "primary" || isHovered) && (
           <SelectionOutlineOverlay
             color={
-              isSelected || currentWeight === "primary"
+              keyboardFocus ? "var(--accent, #4B57DB)" : isSelected || currentWeight === "primary"
                 ? "#4B57DB"
                 : "rgba(75, 87, 219, 0.45)"
             }
             zoom={zoom}
-            offsetPx={-0.5}
+            strokeWidth={keyboardFocus ? 3 : 1}
+            offsetPx={keyboardFocus ? -1.5 : -0.5}
           />
         )}
 

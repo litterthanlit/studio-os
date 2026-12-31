@@ -1,4 +1,4 @@
-import { getVisibleCanvasRect } from "../canvas-rects";
+import { getVisibleCanvasRect, type VisibleCanvasRect } from "../canvas-rects";
 
 const chrome =
   ":scope > header, :scope > .editor-left-panel, :scope > .editor-inspector, :scope > .editor-claude-panel";
@@ -15,6 +15,21 @@ function inSight(card: DOMRect, frame: DOMRect, panels: Element[]) {
     const r = panel.getBoundingClientRect();
     return r.left <= left && r.right >= right && r.top <= top && r.bottom >= bottom;
   });
+}
+
+/** Native Tab can scroll an overflow-hidden ancestor. The canvas moves
+ * by transforming the world instead. Use that camera only if needed. */
+export function revealScreen(button: HTMLElement, item: VisibleCanvasRect, zoom: number) {
+  const surface = button.closest<HTMLElement>(".editor-canvas-surface");
+  if (!surface?.parentElement) return;
+  surface.scrollTo(0, 0);
+  const panels = [...surface.parentElement.querySelectorAll(chrome)];
+  if (inSight(button.getBoundingClientRect(), surface.getBoundingClientRect(), panels)) return;
+  const view = getVisibleCanvasRect(surface);
+  return {
+    x: view.x + Math.max(12, (view.width - item.width * zoom) / 2) - item.x * zoom,
+    y: view.y + Math.max(12, (view.height - item.height * zoom) / 2) - item.y * zoom,
+  };
 }
 
 /** Keep the screen actions under their picture when they fit. Moving the

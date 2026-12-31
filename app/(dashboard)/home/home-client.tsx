@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMutation } from "convex/react";
+import { useConvexAuth, useMutation } from "convex/react";
 import { ChevronRight, Component, GitBranch, Trash2, X } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -381,10 +381,40 @@ function focusReturningProject(link: HTMLAnchorElement | null) {
   }
 }
 
-export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cloudEnabled?: boolean; editorEnabled?: boolean }) {
+type HomeOptions = { cloudEnabled?: boolean; editorEnabled?: boolean };
+
+export function HomeClient(props: HomeOptions) {
+  return isConvexConfigured() ? <AccountHome {...props} /> : <Projects {...props} />;
+}
+
+function AccountHome(props: HomeOptions) {
+  const { isLoading, isAuthenticated } = useConvexAuth();
+  return <Projects {...props} account={isLoading ? "checking" : isAuthenticated} />;
+}
+
+function SlowProjects() {
+  const [delayed, setDelayed] = React.useState(false);
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => setDelayed(true), 15_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (!delayed) return null;
+  return (
+    <div role="status" className="col-span-full text-[14px] text-shell-text">
+      <p>Studio is still waiting for your projects. Check your connection or try again.</p>
+      <button type="button" className="shell-button-primary mt-3 min-h-11 px-4" onClick={() => window.location.reload()}>
+        Retry loading projects
+      </button>
+    </div>
+  );
+}
+
+function Projects({ cloudEnabled = false, editorEnabled = false, account }: HomeOptions & { account?: boolean | "checking" }) {
   const router = useRouter();
   const { openModal, setSyncError } = useNewProjectModal();
   const { projects, signedIn, loading } = useStudioProjects();
+  // The account query can report signed out briefly while restoring a saved login.
+  const waiting = (loading && projects.length === 0) || (account !== undefined && account !== signedIn);
   const convexReady = isConvexConfigured();
   const deleteProjectMutation = useMutation(api.projects.deleteProject);
   const ensurePreviewMutation = useMutation(api.projects.ensureProjectPreview);
@@ -593,11 +623,11 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
           <div>
             <h1 className="text-[22px] font-medium leading-tight text-shell-text sm:text-[24px]">Projects</h1>
             <p className="mt-1 text-[14px] text-shell-secondary" aria-live="polite">
-              {countLine}
+              {waiting ? "Loading projects…" : countLine}
             </p>
           </div>
 
-          {projects.length > 0 ? (
+          {!waiting && projects.length > 0 ? (
             <div className="flex flex-wrap items-center gap-2">
               <label className="shell-field flex h-11 min-w-0 flex-1 items-center gap-2 px-3 sm:h-10 sm:w-[220px] sm:flex-none">
                 <IconSearch size={14} strokeWidth={1.3} className="shrink-0 text-shell-secondary" />
@@ -650,8 +680,9 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
         </div>
 
         {/* ── Workspace Content ── */}
-        {loading && projects.length === 0 ? (
+        {waiting ? (
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            <SlowProjects />
             {[0, 1, 2].map((slot) => (
               <div key={slot} className="rounded-card bg-shell-surface p-2 shadow-shell-panel motion-safe:animate-pulse">
                 <div className="aspect-[2/1] w-full rounded-dialog bg-shell-page" />
@@ -661,7 +692,6 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                 </div>
               </div>
             ))}
-            <span className="sr-only">Loading projects…</span>
           </div>
         ) : projects.length === 0 ? (
           <div className="py-2 sm:py-6">

@@ -23,6 +23,7 @@ import type { DesignVariableStore } from "@/lib/canvas/design-variables";
 import { getConvexErrorCode } from "@/lib/convex/convex-error";
 import { sanitizeConvexValue, serializeDtcgForConvex } from "@/lib/convex/sanitize-value";
 import { capExtractedCssVars } from "./analyze-repo";
+import { ProjectSetupError } from "./repo-picker";
 import { mergeIntoRemoteCanvas } from "./remote-canvas";
 import { withRepoBaseline } from "./repo-variables";
 import { MAX_MERGED_CANVAS_BYTES, utf8ByteLength } from "./setup-steps";
@@ -188,7 +189,7 @@ export async function createProjectFromAnalysis(
     if (convex) {
       const ownerId = await convex.mutation(api.users.storeCurrent, {});
       await throwIfAborted();
-      if (opts.expectedOwnerId && ownerId !== opts.expectedOwnerId) throw new Error(ACCOUNT_CHANGED);
+      if (opts.expectedOwnerId && ownerId !== opts.expectedOwnerId) throw new ProjectSetupError(ACCOUNT_CHANGED);
       const ownerCheck = opts.expectedOwnerId ? { expectedOwnerId: opts.expectedOwnerId } : {};
       const baseSlug = id;
       let candidateSlug = id;
@@ -357,7 +358,7 @@ export async function createProjectFromAnalysis(
     if (signal?.aborted) {
       throw createAbortError();
     }
-    if (getConvexErrorCode(err) === "PROJECT_OWNER_CHANGED") throw new Error(ACCOUNT_CHANGED);
+    if (getConvexErrorCode(err) === "PROJECT_OWNER_CHANGED") throw new ProjectSetupError(ACCOUNT_CHANGED);
     throw err;
   }
   if (typeof window !== "undefined") {

@@ -23,7 +23,7 @@ import { captureBasePath, splitCaptureCandidates } from "@/lib/repo/capture-path
 import { saveRepoBootstrap } from "@/lib/repo/create-project-from-analysis";
 import { mergeIntoRemoteCanvas } from "@/lib/repo/remote-canvas";
 import { INSTALLATION_BLOCKED_CODE } from "@/lib/repo/installation-access";
-import { findInstalledRepo, repoInputError } from "@/lib/repo/repo-picker";
+import { ProjectSetupError, findInstalledRepo, repoInputError } from "@/lib/repo/repo-picker";
 import type { GithubRepoSummary } from "@/lib/repo/github-app";
 import { mergeRepoVariables } from "@/lib/repo/repo-variables";
 import type { LinkedRepoInfo, RepoAnalysisResult } from "@/lib/repo/repo-types";
@@ -557,7 +557,7 @@ async function analyzeResyncTargetWithRecovery(
   }
 
   if (opts.github?.play && (initialTarget.kind !== "installed" || !initialTarget.repo.id))
-    throw new Error("Connect this repository to GitHub before opening Play.");
+    throw new ProjectSetupError("Connect this repository to GitHub before opening Play.");
   try {
     // Preserve the distinction between an unknown/unset root (`undefined`, allowing app-root
     // inference to recover a missing subfolder) and an explicitly selected repo root (`""`).
@@ -618,7 +618,7 @@ async function analyzeResyncTargetWithRecovery(
 
 async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promise<ResyncOutcome> {
   const repo = project.linkedRepo;
-  if (!repo || repo.source !== "github") throw new Error("This project is not linked to a GitHub repo.");
+  if (!repo || repo.source !== "github") throw new ProjectSetupError("This project is not linked to a GitHub repo.");
   const signal = opts.signal ?? new AbortController().signal;
   const convex = opts.convex;
   const convexProjectId = convex && project.convexProjectId ? (project.convexProjectId as Id<"projects">) : null;
@@ -638,12 +638,12 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
       result = await analyzeTarget(target, "", signal, Boolean(convex));
       if (signal.aborted) return "aborted";
     }
-    if (!result.analysis) throw new Error(repoInputError("unknown").message);
+    if (!result.analysis) throw new ProjectSetupError(repoInputError("unknown").message);
     const analysis = withResolvedLinkedRepo(result.analysis, target);
     if (opts.github?.play && ((analysis.linkedRepo.rootPath ?? "") !== (repo.rootPath ?? "")
       || analysis.linkedRepo.fullName.toLowerCase() !== repo.fullName.toLowerCase()
       || !/^[0-9a-f]{40}$/.test(analysis.linkedRepo.lastSyncedRef ?? ""))) {
-      throw new Error("Check this app and its branch in GitHub settings before opening Play.");
+      throw new ProjectSetupError("Check this app and its branch in GitHub settings before opening Play.");
     }
     const resyncWarnings = result.warnings?.length
       ? result.warnings
@@ -706,11 +706,11 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
     if (!project.convexProjectId) {
       const repoIndex = { components: analysis.components, routes: analysis.routes };
       if (!upsertProjectState(project.id, { repoIndex })) {
-        throw new Error("The canvas updated, but Pages and Components didn’t save. Free up browser storage, then re-sync.");
+        throw new ProjectSetupError("The canvas updated, but Pages and Components didn’t save. Free up browser storage, then re-sync.");
       }
     }
     if (!recordSync(project.id, repo, analysis, target) && !project.convexProjectId) {
-      throw new Error("The canvas updated, but the repo link didn’t save. Free up browser storage, then re-sync.");
+      throw new ProjectSetupError("The canvas updated, but the repo link didn’t save. Free up browser storage, then re-sync.");
     }
     return "applied";
   } catch (error) {
@@ -724,7 +724,7 @@ function saveLocalCanvas(projectId: string, merge: (canvas: UnifiedCanvasState) 
   const merged = { ...merge(loadSavedUnifiedCanvas(projectId) ?? createEmptyCanvas()), updatedAt: new Date().toISOString() };
   saveUnifiedCanvas(projectId, merged);
   if (loadSavedUnifiedCanvas(projectId)?.updatedAt !== merged.updatedAt) {
-    throw new Error("Browser storage is full, so the re-synced canvas was not saved. Your canvas is unchanged.");
+    throw new ProjectSetupError("Browser storage is full, so the re-synced canvas was not saved. Your canvas is unchanged.");
   }
   return merged;
 }

@@ -2,6 +2,7 @@
 // The requests behind "Reading your repo" and Re-sync: analyze, capture, upload, and the error copy.
 // No React: the onboarding hook and Re-sync both call these.
 
+import { LOCAL_PROJECT_SAVE_ERROR } from "@/lib/project-store";
 import { rememberResponse } from "@/lib/feedback";
 import type { ConvexReactClient } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -10,8 +11,8 @@ import { dataUrlToBlob, uploadCanvasImage, type CanvasAssetTransport } from "@/l
 import type { ArtboardItem, ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import type { FolderPayload } from "@/lib/repo/read-folder-selection";
-import { INSTALLATION_BLOCKED_CODE } from "@/lib/repo/installation-access";
-import { RESYNC_SIGN_IN_MESSAGE, SIGN_IN_MESSAGE, analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
+import { INSTALLATION_BLOCKED_CODE, INSTALLATION_BLOCK_MESSAGE } from "@/lib/repo/installation-access";
+import { ProjectSetupError, RESYNC_SIGN_IN_MESSAGE, SIGN_IN_MESSAGE, analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
 import { editable } from "@/lib/editor/cloud/pages";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 import { buildCaptureArtboards, buildCaptureReferences, type SetupPage, type UploadedCapture } from "@/lib/repo/setup-steps";
@@ -50,7 +51,7 @@ async function readWithin<T>(caller: AbortSignal, wait: number, read: (signal: A
   const { promise: stopped, reject } = Promise.withResolvers<never>();
   const stop = () => reject(signal.reason);
   signal.addEventListener("abort", stop);
-  const timer = setTimeout(() => deadline.abort(new Error("Reading the project took too long. Check your connection and try again.")), wait);
+  const timer = setTimeout(() => deadline.abort(new ProjectSetupError("Reading the project took too long. Check your connection and try again.")), wait);
   try {
     return await Promise.race([read(signal), stopped]);
   } finally {
@@ -137,9 +138,13 @@ export async function analyzeTarget(
     githubConnected: target.kind !== "public" || target.githubConnected,
     githubConfigured: target.kind === "installed" || (target.kind === "public" && target.githubConfigured),
   });
-  const blockedReason = data.code === INSTALLATION_BLOCKED_CODE ? data.error : undefined;
-  throw Object.assign(new Error(blockedReason ?? coded?.message ?? data.error ?? repoInputError("unknown").message), {
-    action: coded?.action ?? "retry",
+  const blockedReason = res.status === 403 && data.code === INSTALLATION_BLOCKED_CODE
+    ? Object.values(INSTALLATION_BLOCK_MESSAGE).find(reason => reason === data.error)
+    : undefined;
+  const fallback = target.kind === "folder" ? "Studio couldn’t read this folder. Choose a folder with project files and try again."
+    : repoInputError("unknown").message;
+  throw Object.assign(new ProjectSetupError(blockedReason ?? coded?.message ?? fallback), {
+    action: coded ? coded.action : "retry",
     status: res.status,
     code: data.code,
   });
@@ -161,7 +166,9 @@ export function setupErrorFrom(err: unknown, signInMessage: string = SIGN_IN_MES
       : "retry";
   const signedOut =
     message.includes("UNAUTHENTICATED") || message.includes("UNAUTHORIZED") || message === SIGN_IN_MESSAGE || message === signInMessage;
-  return signedOut ? { message: signInMessage, action: null } : { message: message || repoInputError("unknown").message, action };
+  if (signedOut) return { message: signInMessage, action: null };
+  if (err instanceof ProjectSetupError || message === LOCAL_PROJECT_SAVE_ERROR) return { message, action };
+  return { message: "Studio couldn’t finish reading the project. Check your connection and try again.", action };
 }
 
 export type ResyncErrorActionModel = {

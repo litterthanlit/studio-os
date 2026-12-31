@@ -12,7 +12,7 @@ import {
   type ExistingRepoProjectConflict,
 } from "@/lib/repo/create-project-from-analysis";
 import type { FolderPayload } from "@/lib/repo/read-folder-selection";
-import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
+import { ProjectSetupError, SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 import {
   analyzeTarget,
@@ -108,7 +108,7 @@ export function useRepoSetup({
     try {
       // Bind the entire run to this account, even while requests are in flight.
       const expectedOwnerId = currentUser?._id;
-      if (convexReady && currentUser === undefined) throw new Error("Studio is checking your sign-in. Wait a moment and try again.");
+      if (convexReady && currentUser === undefined) throw new ProjectSetupError("Studio is checking your sign-in. Wait a moment and try again.");
       if (convexReady && currentUser === null) throw new Error(SIGN_IN_MESSAGE);
       const result = await analyzeTarget(next, chosenRoot, signal, convexReady);
       if (signal.aborted) return;

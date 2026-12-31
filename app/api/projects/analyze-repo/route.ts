@@ -69,7 +69,7 @@ function formatGithubFetchErrorMessage(message: string, isPublic: boolean): stri
       ? "Could not read repository files from GitHub. Retry, connect GitHub, or use Upload Folder."
       : "Could not read repository files from GitHub. Please retry or use Upload Folder.";
   }
-  return message;
+  return "Studio couldn’t read this repository from GitHub. Check your connection and try again.";
 }
 
 /**
@@ -239,8 +239,7 @@ async function analyze(req: NextRequest) {
       allPaths: safeAllPaths,
     });
     return NextResponse.json({ analysis, appRoots: [], previewUrl: null });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to analyze folder";
-    return NextResponse.json({ error: message }, { status: 400 });
+  } catch {
+    return NextResponse.json({ error: "Studio couldn’t read this folder. Choose a folder with project files and try again." }, { status: 400 });
   }
 }

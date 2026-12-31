@@ -247,8 +247,10 @@ async function purgeProjectChildrenBatch(
           if (blobDoc) {
             try {
               await ctx.storage.delete(row.storageId);
-            } catch {
-              // Blob already absent from storage; do not abort cascade purge.
+            } catch (error) {
+              // Only a missing file is already deleted. A storage outage must
+              // roll the transaction back so a retry still knows the file ID.
+              if (!(error instanceof Error && error.message === `Storage id ${row.storageId} not found`)) throw error;
             }
           }
         }

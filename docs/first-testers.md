@@ -13,9 +13,10 @@
 - Stage 4 now separates an active visual edit from a saved group or capture. A kept edit is recognized per element even when other code in the same file changes.
 - Stage 4 added bounded picture retries, shared size guidance and sibling-Keep tests. After Astra’s second review, a lost response and later Undo respect equal-value edits by another tab and merge each field independently (bec257ba and 87ce887b).
 - Stage 5 now has an optional signed-in timing run via STUDIO_EDITOR_TIMINGS=1 and a single-read path for large saved pages.
+- Stage 2 now returns keyboard focus to a screen reference on Back. The canvas reserves its active item for frames and text. Stage 5 now skips recompiling untouched edits and looks up a large group of watched children in one pass. Stalled account checks give a retry after 15 seconds. The owner is verified before retrying a save under a refreshed login.
 
 ## Next
-1. Address the signed-in browser Back focus failure and retest the overlay in CI. Baseline screenshots use the integrated commit aa6ff921.
+1. Test the 403 → 409 conflict with storage full, previously found by Astra. Check the remaining phone and reload flow. Baseline screenshots use the integrated commit aa6ff921.
 2. Measure first change, reopening and dragging, then address tester basics and accessibility. Independent Astra reviews continue.
 3. Full CI on the final SHA. Keep this PR a draft.
 
@@ -33,6 +34,8 @@
 - Cloud-store proof passed all 11 groups. Hosted Chromium workshop and recovery passed with simulated services. Browser Back, Forward and stale project checks passed in an isolated harness. CI at ad4c518c passed verify, cloud, Chromium, Firefox and WebKit. Its app job caught the inspector overlap. Local sign-up succeeded with reduced concurrent load.
 - Baseline aa6ff921 passed local sign-up and the full signed-in smoke test with 21 pictures after reducing load. At 996bc455 GitHub verify passed. The app job and local Chromium found that Back leaves focus on the document. Firefox and WebKit caught a component search retry opening the wrong list. Fixed the latter in 57ef9585, then the unchanged nine Chromium recovery checks passed. Explicit page retry, early picture and new search passed separately.
 - All 33 saved-source reopening tests passed. Simulated picture read failures now offer a retry. The owner read test went from four sequential reads of a chunked saved page to one, still rejecting a different owner. Production timing comparisons pending.
+- Signed-in Back passed in the rebuilt local app at 950cbb26. The selected screen, focus and exact canvas position survived. Reopened the edited page with the 80 px heading and no new build.
+- In the red test, dragging one value across 20 steps with 60 earlier styles read those styles 2,400 times. The same test now reads them 60 times. A 200-row sealed flex preview went from 201 document queries per animation frame to about 2 (two runs). These counts measure work, not frame rate. A delayed preview test checks one build, useful progress after 15 seconds, a way back and retry on timeout. All eight account checks passed in 390 px Chromium using a stubbed identity provider and clock.
 
 ## Needs Nick
 - After final review, decide on merge and deployment. No settings, keys or deployments changed here.

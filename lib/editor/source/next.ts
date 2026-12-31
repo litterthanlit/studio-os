@@ -8,6 +8,7 @@ import { nextTailwind } from "./next-tailwind";
 import { nextFonts } from "./next-font";
 import { isPage } from "../cloud/pages";
 import { inspectComponents } from "./props";
+import { written } from "./root";
 import { ComponentIssue, serverImport, serverModule, type Issue } from "./issues";
 
 // These modules are bundled into the sealed page. Preserve React props, refs
@@ -134,16 +135,8 @@ function wrappersOf(program: Program, at = "Component"): Wrapper[] {
     if (page) return around;
     let within = around;
     if (it.type === "JSXElement" && it.openingElement.name.type === "JSXIdentifier" && /^[A-Z]/.test(it.openingElement.name.name)) {
-      const props: Wrapper["props"] = {};
-      const literal = it.openingElement.attributes.every(a => {
-        if (a.type !== "JSXAttribute" || a.name.type !== "JSXIdentifier") return false;
-        const value = a.value?.type === "JSXExpressionContainer" ? a.value.expression : a.value;
-        if (!value) props[a.name.name] = true;
-        else if (value.type === "StringLiteral" || value.type === "NumericLiteral" || value.type === "BooleanLiteral") props[a.name.name] = value.value;
-        else return false;
-        return true;
-      });
-      if (literal && it.openingElement.name.name !== at) within = [...around, { local: it.openingElement.name.name, props }];
+      const { props, all } = written(it.openingElement);
+      if (all && it.openingElement.name.name !== at) within = [...around, { local: it.openingElement.name.name, props }];
     }
     for (const v of Object.values(it))
       for (const n of Array.isArray(v) ? v : [v]) {

@@ -199,7 +199,7 @@ for (const [path, route] of Object.entries({ "/posts/edit": "/posts/[id]", "/pos
 
 for (const [line, name] of [['import App from "./App"', "default"], ['import { App } from "./App"', "App"], ['import { Main as App, x } from "./App"', "Main"]]) {
   const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.tsx"></script>', "src/main.tsx": `${line};\nrender(<Theme><App /></Theme>);`, "src/App.tsx": "code" };
-  assert.deepEqual(rootOf(file => app[file]), { file: "src/App.tsx", name, main: "src/main.tsx", tag: "App" });
+  assert.deepEqual(rootOf(file => app[file]), { file: "src/App.tsx", name, main: "src/main.tsx", tag: "App", props: {} });
 }
 for (const drawn of ['<App theme="dark" />', "<App></App>", "<StrictMode>\n<App {...first} />\n</StrictMode>", "<Shell nav={<Logo />}><App /></Shell>"]) {
   const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.jsx"></script>', "src/main.jsx": `import { StrictMode } from "react";\nimport { Shell } from "./Shell";\nimport App from "./App";\nimport Logo from "./Logo";\nrender(${drawn});`, "src/App.jsx": "code", "src/Shell.jsx": "code", "src/Logo.jsx": "code" };

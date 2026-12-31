@@ -115,8 +115,9 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
     css: { postcss: folder }, oxc: { jsx: { runtime: "automatic" } },
   } : (await vite.loadConfigFromFile({ command: "build", mode: "production" }, undefined, folder))?.config ?? {};
   const page = adapter?.page ?? pageOf(folder);
-  const app = adapter || tried.way === "nothing" ? undefined : rootOf(it => existsSync(join(folder, it)) ? readFileSync(join(folder, it), "utf8") : undefined);
-  const around = adapter?.around ?? { layouts: [], providers: app?.file === file && app.name === entry ? providersIn(folder, app.main, app.tag) : [] };
+  const first = adapter ? undefined : rootOf(it => existsSync(join(folder, it)) ? readFileSync(join(folder, it), "utf8") : undefined);
+  const app = first?.file === file && first.name === entry ? first : undefined;
+  const around = adapter?.around ?? { layouts: [], providers: app && tried.way !== "nothing" ? providersIn(folder, app.main, app.tag) : [] };
 
   const parts = new Map<string, ReadPart>();
   const files: Record<string, string> = {};
@@ -160,7 +161,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
         `import { createRoot } from "react-dom/client";`,
         example === undefined ? `import * as code from ${JSON.stringify(join(folder, file))};\nconst Shown = code[${JSON.stringify(entry)}];` : `import Shown from "studio-example";`,
         `if (!Shown) throw new Error(${JSON.stringify(`${file} has no export called ${entry}.`)});`,
-        `const shown = createElement(Shown, ${JSON.stringify(example === undefined ? props : {})});`,
+        `const shown = createElement(Shown, ${JSON.stringify(example === undefined ? { ...app?.props, ...props } : {})});`,
         ...(ways.length ? [within(ways)] : []),
         `createRoot(document.getElementById("root")).render(${ways.length ? "createElement(Within)" : "shown"});`,
       ].join("\n");

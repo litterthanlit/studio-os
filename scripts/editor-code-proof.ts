@@ -143,11 +143,11 @@ async function provided(browser: Browser) {
   const main = /src="\/?([^"]+\.jsx?)"/.exec(app.read("index.html"))![1];
   write("src/Theme.jsx", 'import { createContext } from "react";\nexport const Tone = createContext();\nexport const Theme = ({ tone, children }) => <Tone.Provider value={tone}>{children}</Tone.Provider>;');
   write("src/Broken.jsx", 'export default function Broken() { throw new Error("no server"); }');
-  write("src/Home.jsx", 'import { useContext } from "react";\nimport { Tone } from "./Theme";\nexport default function Home() { return <h1>{useContext(Tone) ?? "alone"}</h1>; }');
-  const entry = (around: (it: string) => string) => write(main, `import { StrictMode } from "react";\nimport { createRoot } from "react-dom/client";\nimport Broken from "./Broken";\nimport { Theme } from "./Theme";\nimport Home from "./Home";\ncreateRoot(document.getElementById("root")).render(${around("<Home />")});`);
+  write("src/Home.jsx", 'import { useContext } from "react";\nimport { Tone } from "./Theme";\nexport default function Home({ greets = "nobody" }) { return <h1>{greets} {useContext(Tone) ?? "alone"}</h1>; }');
+  const entry = (around: (it: string) => string) => write(main, `import { StrictMode } from "react";\nimport { createRoot } from "react-dom/client";\nimport Broken from "./Broken";\nimport { Theme } from "./Theme";\nimport Home from "./Home";\ncreateRoot(document.getElementById("root")).render(${around('<Home greets="Ada" />')});`);
   for (const [around, says] of [
-    [(it: string) => `<StrictMode><Theme tone="warm">${it}</Theme></StrictMode>`, "warm"],
-    [(it: string) => `<Broken><Theme tone="warm">${it}</Theme></Broken>`, "alone"],
+    [(it: string) => `<StrictMode><Theme tone="warm">${it}</Theme></StrictMode>`, "Ada warm"],
+    [(it: string) => `<Broken><Theme tone="warm">${it}</Theme></Broken>`, "Ada alone"],
   ] as const) {
     entry(around);
     const { html } = await openComponent({ folder: app.folder, file: "src/Home.jsx", root: app.app });

@@ -1,6 +1,20 @@
 import { posix } from "node:path";
 import { parse } from "@babel/parser";
-import type { ImportDeclaration, JSXElement, Node } from "@babel/types";
+import type { ImportDeclaration, JSXElement, JSXOpeningElement, Node } from "@babel/types";
+
+/** The values written out on an element. `all` says whether that is everything it is given. */
+export function written({ attributes }: JSXOpeningElement) {
+  const props: Record<string, string | number | boolean> = {};
+  let all = true;
+  for (const a of attributes) {
+    const value = a.type !== "JSXAttribute" ? undefined : a.value?.type === "JSXExpressionContainer" ? a.value.expression : a.value;
+    if (a.type !== "JSXAttribute" || a.name.type !== "JSXIdentifier") all = false;
+    else if (!value) props[a.name.name] = true;
+    else if (value.type === "StringLiteral" || value.type === "NumericLiteral" || value.type === "BooleanLiteral") props[a.name.name] = value.value;
+    else all = false;
+  }
+  return { props, all };
+}
 
 /** An app with one entry file has one page: the component that file draws, inside whatever the file puts around it. */
 export function rootOf(read: (file: string) => string | undefined) {
@@ -18,7 +32,7 @@ export function rootOf(read: (file: string) => string | undefined) {
       if (!spec || spec.type === "ImportNamespaceSpecifier") continue;
       const base = posix.join(posix.dirname(main), from.source.value);
       const file = [base, ...["tsx", "jsx", "ts", "js"].flatMap(end => [`${base}.${end}`, `${base}/index.${end}`])].find(at => /\.[jt]sx?$/.test(at) && read(at) !== undefined);
-      if (file) return { file, main, tag: name.name, name: spec.type === "ImportDefaultSpecifier" ? "default" : spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value };
+      if (file) return { file, main, props: written(it.openingElement).props, tag: name.name, name: spec.type === "ImportDefaultSpecifier" ? "default" : spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value };
     }
   };
   // The innermost one of the app's own is the screen. What holds it is a provider or a frame.

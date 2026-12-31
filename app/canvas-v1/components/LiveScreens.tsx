@@ -121,7 +121,9 @@ function BridgeProvider({ id, canvas, name, token, version, routes, children }: 
     typeof window !== "undefined" ? new URLSearchParams(location.search).get("screenSession") : undefined,
   );
   const initialFocus = useRef(Boolean(canvasKey));
-  const selected = state.items.find((item) => item.id === state.selection.activeItemId);
+  const { activeItemId, selectedItemIds } = state.selection;
+  const selectedId = activeItemId ?? (selectedItemIds.length === 1 ? selectedItemIds[0] : null);
+  const selected = state.items.find((item) => item.id === selectedId);
   const screen = screenLaunch(selected);
   const request = useCallback(
     async (body: object, signal?: AbortSignal) =>

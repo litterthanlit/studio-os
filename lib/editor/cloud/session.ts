@@ -22,7 +22,7 @@ import { placesIn, readable, type Sources } from "../source/places";
 import { quietNote } from "../source/services";
 import { changeFor, pathIn } from "../source/write";
 import type { Built } from "../workshop";
-import { drawnKey, type CloudDesignStore } from "./store";
+import { drawnKey, type CloudDesignStore, type KeepAttempt } from "./store";
 import type { InstallStore } from "./install";
 
 const validFile = (file: string) => validPath(file) && editable(file, "") && /\.[jt]sx$/.test(file);
@@ -180,10 +180,10 @@ async function current({ head, signal }: WorkshopServices, link: CloudLink) {
     throw new DesignError("The branch moved. Re-sync this project before building. Your saved design is unchanged.", 409);
 }
 
-async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, omitted: string[]) {
+async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, omitted: string[], keep?: KeepAttempt) {
   const { store, signal } = services;
   await current(services, link);
-  await store.start(link);
+  await store.start(link, keep);
   const built = await services.build({ files, wanted, repo: link.repoKey, commit: link.baseSha, rootPath: link.rootPath,
     signal, installs: services.installs?.(link) })
     .catch(error => {
@@ -339,10 +339,18 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   }
   const paths = Object.keys(doc.source.files).map(file => pathIn(link.rootPath, file));
   const after = applyEdits(files, { rootPath: link.rootPath, paths }, change.edits);
-  const { html } = await build(services, link, after, drawing(doc), omitted);
-  // A concurrent edit or relink while Vite ran invalidates the save atomically.
-  const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html }, true);
-  return { kept, page, text, next, omitted };
+  const attempt = crypto.randomUUID();
+  try {
+    const { html } = await build(services, link, after, drawing(doc), omitted,
+      { designId, revision, attempt, previous: draft?.page });
+    // A concurrent edit or relink while Vite ran invalidates the save atomically.
+    const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html }, true, attempt);
+    return { kept, page, text, next, omitted };
+  } catch (error) {
+    // If the connection is gone too the reservation expires by itself.
+    await store.releaseKeep(designId, attempt).catch(() => undefined);
+    throw error;
+  }
 }
 
 export async function hostedSession(services: WorkshopServices, input: Input) {

@@ -15,6 +15,7 @@ import type { InstallStore } from "./install";
 
 type Client = Pick<NonNullable<ReturnType<typeof getConvexClient>>, "query" | "mutation">;
 type Access = { projectId: Id<"projects">; serviceSecret: string; actingUserId?: Id<"users"> };
+export type KeepAttempt = { designId: string; revision: number; attempt: string; previous?: string };
 
 // Bound by the owner route, never by a request field. Convex separately
 // checks the browser's unscoped identity and the project pin on both writes.
@@ -83,8 +84,12 @@ export function cloudStore(db: Client, access: Access) {
     recent: () => db.query(api.editorDesigns.recent, access),
     screens: () => db.query(api.editorDesigns.screens, access),
     link: () => db.query(api.editorDesigns.link, access),
-    async start(pin: CloudLink) {
-      await db.mutation(api.editorDesigns.start, { ...access, pin });
+    async start(pin: CloudLink, keep?: KeepAttempt) {
+      if (await db.mutation(api.editorDesigns.start, { ...access, pin, keep }) === false)
+        throw new DesignError("Studio is already preparing this change. Try Keep again when it finishes or in four minutes.", 409);
+    },
+    async releaseKeep(designId: string, attempt: string) {
+      await db.mutation(api.editorDesigns.releaseKeep, { ...access, designId, attempt });
     },
     async create(built: Built, pin: CloudLink) {
       const designId = crypto.randomUUID();
@@ -109,9 +114,9 @@ export function cloudStore(db: Client, access: Access) {
       const { doc, sourceRevision } = JSON.parse(row.state);
       return { ...snapshot(designId, row.revision, doc), sourceRevision, text, page: row.page, ...(next ? { next } : {}) };
     },
-    async keep(designId: string, revision: number, { html, ...change }: Change & { html: string }, whole = false): Promise<Change & PagePiece> {
+    async keep(designId: string, revision: number, { html, ...change }: Change & { html: string }, whole = false, attempt?: string): Promise<Change & PagePiece> {
       const page = crypto.randomUUID(), packed = await packedPage(html);
-      await db.mutation(api.editorDesigns.keep, { ...access, designId, revision, page, packed, change: JSON.stringify(change) });
+      await db.mutation(api.editorDesigns.keep, { ...access, designId, revision, page, packed, change: JSON.stringify(change), attempt });
       return whole ? { ...change, page, text: packed }
         : { ...change, page, text: packed.slice(0, PIECE), ...(packed.length > PIECE ? { next: PIECE } : {}) };
     },

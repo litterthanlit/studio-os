@@ -202,12 +202,49 @@ export const link = query({
 // Only a signed-in owner can start a build or commit its result. An agent's
 // actingUserId is never a substitute for the owner's browser session.
 export const start = mutation({
-  args: { ...access, pin: cloudLink },
+  args: { ...access, pin: cloudLink, keep: v.optional(v.object({
+    designId: v.string(), revision: v.number(), attempt: v.string(), previous: v.optional(v.string()),
+  })) },
   handler: async (ctx, args) => {
     if (args.actingUserId) fail("FORBIDDEN");
     const { ownerId, pinned } = await authorizeCloud(ctx, args);
     if (!sameLink(pinned, args.pin)) fail("LINK_CHANGED");
+    // Reserve and charge a Keep together. A second request can reach a
+    // different server while the first is building, before there's a draft.
+    if (args.keep) {
+      const { designId, revision, attempt, previous } = args.keep;
+      const key = { ...args, designId, cloud: true };
+      const row = await headOf(ctx, key);
+      const body = row && await stateOf(ctx, key);
+      if (!row?.component || !body) fail("DESIGN_MISSING");
+      if (!sameLink(row.component, pinned)) fail("LINK_CHANGED");
+      const kept = row.component.kept;
+      if (row.revision !== revision || previous !== (kept?.revision === revision ? kept.page : undefined))
+        fail("REVISION_CONFLICT");
+      const state = JSON.parse(body.state);
+      if (state.buildingKeep?.until > Date.now()) return false;
+      // The route ends after four minutes. A crash can't block Keep forever.
+      state.buildingKeep = { attempt, until: Date.now() + 240_000 };
+      await ctx.db.patch(body._id, { state: JSON.stringify(state) });
+    }
     await chargeStart(ctx, ownerId);
+    return true;
+  },
+});
+
+/** A failed or cancelled build can be retried immediately. A newer edit,
+ * reopen or replacement build already took over and must be left alone. */
+export const releaseKeep = mutation({
+  args: { ...access, designId: v.string(), attempt: v.string() },
+  handler: async (ctx, args) => {
+    if (args.actingUserId) fail("FORBIDDEN");
+    const row = await headOf(ctx, { ...args, cloud: true });
+    const body = row && await stateOf(ctx, args);
+    if (!body) return;
+    const state = JSON.parse(body.state);
+    if (state.buildingKeep?.attempt !== args.attempt) return;
+    delete state.buildingKeep;
+    await ctx.db.patch(body._id, { state: JSON.stringify(state) });
   },
 });
 
@@ -268,7 +305,7 @@ export const reopen = mutation({
 
 /** One page at open, plus the latest Keep. No bundles in normal document reads. */
 export const keep = mutation({
-  args: { ...access, designId: v.string(), revision: v.number(), change: v.string(), page: v.string(), packed: v.string() },
+  args: { ...access, designId: v.string(), revision: v.number(), change: v.string(), page: v.string(), packed: v.string(), attempt: v.optional(v.string()) },
   handler: async (ctx, args) => {
     if (args.actingUserId) fail("FORBIDDEN");
     const row = await headOf(ctx, { ...args, cloud: true });
@@ -279,13 +316,13 @@ export const keep = mutation({
     if (bytes(args.change) > MAX_STATE) fail("DESIGN_LIMIT");
     // The preview expires on the next edit. The proof of which exact file
     // Keep produced must survive, even when a different version is edited.
+    const body = await stateOf(ctx, args);
+    if (!body) fail("DESIGN_MISSING");
+    const state = JSON.parse(body.state);
+    if (state.buildingKeep?.attempt !== args.attempt || state.buildingKeep?.until <= Date.now()) fail("REVISION_CONFLICT");
+    delete state.buildingKeep;
     const { keptFiles } = JSON.parse(args.change);
-    if (keptFiles) {
-      const body = await stateOf(ctx, args);
-      if (!body) fail("DESIGN_MISSING");
-      const state = withKeeps(JSON.parse(body.state), keptFiles);
-      await ctx.db.patch(body._id, { state });
-    }
+    await ctx.db.patch(body._id, { state: withKeeps(state, keptFiles ?? state.keptFiles) });
     if (row.component.kept) {
       const old = await pageRows(ctx, args, row.component.kept.page).take(MAX_PIECES + 1);
       for (const part of old) await ctx.db.delete(part._id);

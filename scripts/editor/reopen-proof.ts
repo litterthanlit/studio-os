@@ -364,6 +364,70 @@ test("matching a box still requires a unique address on both sides or matching c
   assert.match(carry(fromCode(original.replace("Plan", "Delete")), title).conflict ?? "", /45px/);
 });
 
+test("an expired Keep can neither save nor release its replacement", async () => {
+  const { db, auth, project } = await testStore(first, source.repo);
+  const store = cloudStore(auth as never, project);
+  const pin = await store.link();
+  const doc = styleAll(fromCode(original), heading);
+  const { designId } = await store.create({ doc, html: "<h1>Plan</h1>" }, pin);
+  const changed = changeFor(doc, { [file]: original }, []);
+  assert(changed.ok);
+  const build = { ...changed, html: "<h1>Changed</h1>" };
+  const claim = (attempt: string) => store.start(pin, { designId, revision: 1, attempt });
+  await claim("expired");
+  await db.run(async ctx => {
+    const body = (await ctx.db.query("editorDesignStates").unique())!;
+    const state = JSON.parse(body.state);
+    state.buildingKeep.until = Date.now() - 1;
+    await ctx.db.patch(body._id, { state: JSON.stringify(state) });
+  });
+  await assert.rejects(store.keep(designId, 1, build, true, "expired"), /REVISION_CONFLICT/);
+  await claim("retry");
+  await store.releaseKeep(designId, "expired");
+  await assert.rejects(store.keep(designId, 1, build, true, "expired"), /REVISION_CONFLICT/);
+  assert.equal(await store.draft(designId), undefined);
+  const current = await store.keep(designId, 1, build, true, "retry");
+  assert.equal((await store.draft(designId))!.page, current.page);
+});
+
+test("overlapping Keep requests reserve one build and one draft across servers", async () => {
+  const { db, auth, project, projectId } = await testStore(first, source.repo);
+  const store = () => cloudStore(auth as never, project);
+  const doc = styleAll(fromCode(original), heading);
+  const { designId } = await store().create({ doc, html: "<h1>Plan</h1>" }, await store().link());
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  let builds = 0;
+  const keep = () => hostedSession({
+    store: store(), role: "owner", origin: "https://studio.invalid", head: async link => link.baseSha,
+    source: async () => ({ ...files, [file]: Buffer.from(original) }),
+    async build({ files }) {
+      builds++;
+      if (builds === 1) throw new Error("Build failed");
+      if (builds === 2) {
+        started.resolve();
+        await finish.promise;
+      }
+      return { doc: fromCode(Buffer.from(files[file]).toString()), html: "<h1>Changed</h1>" };
+    },
+  }, { action: "keep", projectId, designId, revision: 1, lost: [] });
+  const before = await store().read(designId);
+  await assert.rejects(keep(), /Build failed/);
+  assert.deepEqual(await store().read(designId), before, "A failed build releases the reservation for retry");
+  const pending = keep();
+  await started.promise;
+  const duplicate = async () => {
+    await assert.rejects(keep(), /already preparing/i);
+    assert.equal(await store().draft(designId), undefined);
+  };
+  const [kept] = await Promise.all([pending, duplicate().finally(() => finish.resolve())]);
+  assert.equal(builds, 2, "Another tab must not run a duplicate build");
+  const retried = await keep();
+  assert("page" in kept && "page" in retried && kept.page === retried.page, "Retry reuses the saved page");
+  assert.equal(builds, 2);
+  assert.equal((await db.run(ctx => ctx.db.query("cloudUsage").unique()))!.starts, 2);
+});
+
 for (const scenario of ["after sync", "after a further edit", "after a concurrent reopen"]) test("hosted reopen recognizes the exact Keep patch " + scenario, async () => {
   const { db, auth, project, projectId } = await testStore(first, source.repo);
   const store = cloudStore(auth as never, project);

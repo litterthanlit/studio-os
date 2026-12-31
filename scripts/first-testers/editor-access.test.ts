@@ -49,6 +49,7 @@ type Drawing = { places: { name: string; file: string }[]; change?: string };
 async function savedScreen(page: Page, options: {
   edited?: boolean;
   shared?: boolean;
+  screens?: (parts: string[]) => string[];
   reach?: (parts: string[]) => Promise<void>;
   draw?: (request: Drawing) => Promise<void | string>;
   newer?: "page" | "source";
@@ -75,17 +76,18 @@ async function savedScreen(page: Page, options: {
     if (action === "reach") {
       await options.reach?.(parts);
       const title = parts.includes(card) ? "Billing" : "Pricing";
-      const places = options.shared ? [{
+      const titles = options.screens?.(parts) ?? (options.shared ? [title] : []);
+      const places = titles.map(title => ({
         id: title, title, file, uses: [{ part: headingId, name: "Card", file, line: 2 }],
         draw: { title, file, name: title },
-      }] : [];
+      }));
       return { of: ["Card"], parts, places, clear: [] };
     }
     if (action === "draw" && options.draw) {
       const request = body as Drawing;
       const why = await options.draw(request);
       const built = request.change ? screen("Tea plans") : html;
-      return { drawn: request.places.map(() => why
+      return { drawn: request.places.slice(0, 4).map(() => why
         ? { ok: false, why }
         : { ok: true, page: "", text: gzipSync(built).toString("base64") }) };
     }
@@ -213,6 +215,54 @@ for (const reason of ["Hourly preview limit reached. Try again next hour.", "Stu
     check();
   });
 }
+
+test("a fifth preview can be requested on its own without rebuilding the other four", async t => {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  const attempts: string[][] = [];
+  const names = ["Shop", "Menu", "Pricing", "Support", "Billing"];
+  const { button, check } = await savedScreen(page, {
+    screens: parts => parts.includes(card) ? ["Billing"] : names,
+    draw: async ({ places }) => { attempts.push(places.map(p => p.name)); },
+  });
+  const ask = button("Show before and after");
+  await page.getByRole("treeitem").last().click();
+  await ask.click();
+  const panel = page.getByRole("region", { name: "What else changes?" });
+  await panel.getByText("Studio only draws the first 4 places here.", { exact: false }).waitFor();
+  assert.deepEqual(attempts, [names]);
+  await page.getByRole("treeitem", { name: "Card" }).click();
+  await panel.getByText(/1 other place/).waitFor();
+  assert.deepEqual(attempts, [names], "A different selection requires permission");
+  assert(await ask.isVisible(), await panel.innerText());
+  await ask.click();
+  await panel.locator('iframe[title="Billing, before"]').waitFor({ state: "attached" });
+  assert.deepEqual(attempts, [names, ["Billing"]]);
+  check();
+});
+
+test("a failed shared preview offers another attempt and never starts it on its own", async t => {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  let tries = 0;
+  const why = "Hourly preview limit reached. Try again next hour.";
+  const { button, check } = await savedScreen(page, { shared: true,
+    draw: async () => ++tries === 1 ? why : undefined,
+  });
+  await page.getByRole("treeitem").last().click();
+  await button("Show before and after").click();
+  const panel = page.getByRole("region", { name: "What else changes?" });
+  await panel.getByText(why, { exact: false }).waitFor();
+  assert.equal(tries, 1);
+  const retry = panel.getByRole("button", { name: "Retry unchecked previews" });
+  assert(await retry.isVisible(), await panel.innerText());
+  assert.match(await panel.innerText(), /counts as a run/);
+  await retry.click();
+  await panel.locator('iframe[title="Pricing, before"]').waitFor({ state: "attached" });
+  assert.equal(tries, 2);
+  assert.doesNotMatch(await panel.innerText(), /Hourly preview limit/);
+  check();
+});
 
 test("quoted layer and inspector names follow typing, Undo, Redo and reload", async t => {
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });

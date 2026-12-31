@@ -39,6 +39,7 @@ function visitOf(params: URLSearchParams, route?: string) {
 
 const focus = (el: HTMLElement | null) => el?.focus();
 const toView = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
+const previewLimits = "Pages behind sign-in open signed out. Live data may be missing.";
 
 export function OmittedFiles({ paths }: { paths: string[] }) {
   return <ul className={styles.files} aria-label="Files left out" tabIndex={0}>
@@ -86,6 +87,7 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
     <form ref={form} onSubmit={event => { event.preventDefault(); void run(); }}>
       <Values props={props} given={given} disabled={busy} />
       <p>Studio runs a private copy of this app. Agents connected to this project can see {route ? "this page" : "this component"}, its code and your edits.</p>
+      <p>{previewLimits}</p>
       {!!catalog.workspaces.length && <p>Included workspaces · {catalog.workspaces.join(", ")}</p>}
       {!!catalog.sharedFiles?.length && <p>Shared styles from outside the {catalog.root} folder · {catalog.sharedFiles.join(", ")}</p>}
       {!!catalog.prepare.length && <p>Preparation scripts · {catalog.prepare.map(script => "node " + script).join(", ")}</p>}
@@ -294,6 +296,7 @@ export function Picker(props: Props) {
   };
   return <section className={styles.box} aria-labelledby="component-title">
     <h1 id="component-title">What do you want to edit?</h1>
+    <p>{previewLimits}</p>
     {catalog && <p className={styles.repo}>{catalog.repo}{catalog.root && " / " + catalog.root} · {catalog.commit.slice(0, 8)}</p>}
     <form className={styles.search} role="search" onSubmit={event => { event.preventDefault(); submit(words); }}>
       <div>

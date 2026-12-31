@@ -77,6 +77,8 @@ async function main() {
     await page.addScriptTag({ content: js });
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     await button("Run and open").waitFor();
+    const signedOut = page.getByText("Pages behind sign-in open signed out.", { exact: false });
+    assert.ok(await signedOut.isVisible(), "Explain sign-in limits before anyone runs the app");
     assert.equal(builds, 0, "Opening the owner link cannot start the sandbox");
     await button("Run and open").click();
     const title = page.frameLocator(".object iframe").locator("h1");
@@ -311,6 +313,7 @@ async function main() {
       await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId }));
       await page.addScriptTag({ content: js });
       const all = page.getByRole("region", { name: "All components" });
+      assert.ok(await signedOut.isVisible(), "Explain sign-in limits before choosing a screen");
       await all.getByRole("button", { name: /ConfidenceBadge/ }).click();
       await value.fill("0.85");
     };

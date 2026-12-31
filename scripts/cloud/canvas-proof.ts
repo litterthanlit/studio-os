@@ -98,7 +98,7 @@ async function proof() {
   assert(screenStrip(saved, [item])!.y > item.y + item.height);
   const stubs: Record<string, string> = {
     "next/dynamic":
-      'import {lazy} from "react"; export default fn=>lazy(()=>fn().then(component=>({default:component})));',
+      'import {lazy} from "react"; export default fn=>lazy(()=>fn().then(component=>({default:component.default??component})));',
     "next/link": "export default ({prefetch,...props})=><a {...props}/>;",
     "convex/react": `
       import {useState} from "react";
@@ -130,7 +130,7 @@ async function proof() {
       loader: "tsx",
       contents: `
     import {createRoot} from "react-dom/client";
-    import {LiveScreens,LiveScreenRow,LiveCanvasStart,ScreenMenu,RedesignScreen,EditScreen,ScreenEdits} from "./app/canvas-v1/components/LiveScreens";
+    import {LiveScreens,LiveScreenRow,LiveCanvasStart,ScreenMenu,RedesignScreen,EditScreen,ScreenEdits,SavedScreen} from "./app/canvas-v1/components/LiveScreens";
     import CloudPage from "./app/cloud/page";
     import {ProjectPlay} from "./app/(dashboard)/home/ProjectPlay";
     const params=new URLSearchParams(location.search);
@@ -141,6 +141,13 @@ async function proof() {
       let calls=0;
       window.fetch=async (url,options)=>{
         if(url!=="/api/cloud/editor") return fetch(url,options);
+        if (params.has("picture")) {
+          if (JSON.parse(options.body).action === "page") {
+            window.reads = (window.reads ?? 0) + 1;
+            throw new TypeError("disconnected");
+          }
+          return Response.json({recent:[{file:"app/work/shop/page.tsx", name:"default", designId:"same", updatedAt:7, edited:true}]});
+        }
         const turn=++calls;
         if(turn===1) await new Promise(resolve=>window.releaseOld=resolve);
         if(turn===3) throw new TypeError("disconnected");
@@ -152,7 +159,7 @@ async function proof() {
       CloudPage({searchParams: Promise.resolve(Object.fromEntries(params))}).then(node=>root.render(node),e=>root.render(e.message));
     else if (location.pathname==="/home")
       root.render(["one","two"].map(id=><ProjectPlay key={id} projectId={id} name={id} version="abc"/>));
-    else root.render(<LiveScreens projectId="brand" editorEnabled={params.has("editor")}><div id="canvas">Saved canvas
+    else root.render(<LiveScreens projectId="brand" editorEnabled={params.has("editor")}><div id="canvas">{params.has("picture")&&<SavedScreen item={screen}/>}Saved canvas
     <input aria-label="Local edit"/>{params.has("editor")&&<><EditScreen item={screen}/><ScreenEdits item={screen}/></>}<LiveCanvasStart>Local start</LiveCanvasStart><ScreenMenu/><RedesignScreen route="/work/shop"/><LiveScreenRow/></div></LiveScreens>);`,
     },
     define: { "process.env.NODE_ENV": '"production"', "process.env.STUDIO_CLOUD_ENABLED": "window.cloudEnabled",
@@ -460,6 +467,14 @@ async function proof() {
     await page.waitForFunction(() => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes("saved-4"));
     assert.equal(await page.getByText(/Edited in Studio/).count(), 0, "Undo all clears the picture and label");
     assert.equal(await page.getByRole("button", { name: "Retry pictures" }).count(), 0);
+    await page.goto(origin + "&editor&picture");
+    await page.waitForFunction("window.reads === 1");
+    const retryPictures = page.getByRole("button", { name: "Retry pictures" });
+    await retryPictures.waitFor();
+    await retryPictures.click();
+    await page.waitForFunction("window.reads === 2");
+    await retryPictures.waitFor();
+    assert.equal(await page.evaluate("window.reads"), 2, "A failed picture retries only on request");
     console.log("PASS stale reads cannot replace the last edit, failed picture refresh can be retried");
     for (const mode of ["first", "resume"] as const) {
       landing = mode;

@@ -45,6 +45,8 @@ type Bridge = {
   editPath?: (route: string, itemId: string, designId?: string) => string;
   leave: () => void;
   routes?: string[];
+  pictureAttempt: number;
+  pictureFailed: (designId: string, updatedAt: number) => void;
   /** Pages with work saved in the editor, by path. */
   saved: { route: string; edited: boolean; designId: string; updatedAt: number }[];
   /** A saved page, as it was built and with its edits. Never runs a build. */
@@ -91,6 +93,18 @@ function BridgeProvider({ id, canvas, name, token, version, routes, children }: 
   const [layoutError, setLayoutError] = useState("");
   const [recent, setRecent] = useState<Recent[]>([]);
   const { saved, failed } = useSavedPages(canvas ? id : "", token);
+  const [unavailable, setUnavailable] = useState<Record<string, number>>({});
+  const [pictureAttempt, tryPictures] = useState(0);
+  const pictureFailed = useCallback((designId: string, updatedAt: number) =>
+    setUnavailable(previous => ({ ...previous, [designId]: updatedAt })), []);
+  const missed = saved.some(it => it.edited && unavailable[it.designId] === it.updatedAt);
+  function retryPictures() {
+    if (failed) dispatchEvent(new Event("studio:refresh-pages"));
+    if (missed) {
+      setUnavailable({});
+      tryPictures(n => n + 1);
+    }
+  }
   const blocked = usePlayCheck(id, version, token);
   const page = useCallback((designId: string, signal: AbortSignal) => ownerRequest({ action: "page", projectId: id, designId }, token, signal), [id, token]);
   const [boundId, setBoundId] = useState(id);
@@ -256,6 +270,8 @@ function BridgeProvider({ id, canvas, name, token, version, routes, children }: 
         recent,
         focus,
         routes,
+        pictureAttempt,
+        pictureFailed,
         saved,
         page,
         choosePage: canvas ? editorPath(id, { canvas }) : undefined,
@@ -269,9 +285,9 @@ function BridgeProvider({ id, canvas, name, token, version, routes, children }: 
       }}
     >
       {children}
-      {failed && <div role="status" className="absolute left-1/2 top-16 z-40 w-max max-w-[90%] -translate-x-1/2 rounded-panel border border-[var(--border-control)] bg-[var(--card-bg)] px-3 py-2 text-[13px] text-text-primary shadow-sm">
+      {(failed || missed) && <div role="status" className="absolute left-1/2 top-16 z-40 w-max max-w-[90%] -translate-x-1/2 rounded-panel border border-[var(--border-control)] bg-[var(--card-bg)] px-3 py-2 text-[13px] text-text-primary shadow-sm">
         These pictures may be out of date.{" "}
-        <button type="button" className="underline underline-offset-2 focus-visible:outline-2" onClick={() => dispatchEvent(new Event("studio:refresh-pages"))}>
+        <button type="button" className="underline underline-offset-2 focus-visible:outline-2" onClick={retryPictures}>
           Retry pictures
         </button>
       </div>}
@@ -398,10 +414,12 @@ const useEdited = (item: CanvasItem) => {
 
 /** Shows the edits where they were made, so coming back never looks as if they were lost. */
 export function SavedScreen({ item }: { item: CanvasItem }) {
-  const page = useContext(Context)?.page;
+  const { page, pictureAttempt, pictureFailed } = useContext(Context) ?? {};
   const { designId, updatedAt } = useEdited(item) ?? {};
   const load = useCallback((signal: AbortSignal) => page!(designId!, signal), [page, designId]);
-  return page && designId ? <SavedPage key={designId + updatedAt} width={item.width} height={item.height} load={load} /> : null;
+  const onFailure = useCallback(() => pictureFailed?.(designId!, updatedAt!), [pictureFailed, designId, updatedAt]);
+  return page && designId ? <SavedPage key={[designId, updatedAt, pictureAttempt].join(":")}
+    width={item.width} height={item.height} load={load} onFailure={onFailure} /> : null;
 }
 
 export function ScreenEdits({ item }: { item: CanvasItem }) {

@@ -1237,7 +1237,24 @@ async function proveFolderAnalysis() {
     assert.equal(requests.length, 1);
     assert.equal(requests[0].url, "/api/projects/analyze-repo");
     assert.equal(requests[0].init?.method, "POST");
-    assert.equal(requests[0].init?.signal, signal);
+    // The request is bounded by both the caller and the project read deadline.
+    assert.ok(requests[0].init?.signal instanceof AbortSignal);
+    assert.equal(requests[0].init.signal.aborted, false);
+    const closing = new AbortController();
+    const held = Promise.withResolvers<Response>();
+    let forwarded: AbortSignal | undefined;
+    globalThis.fetch = (_, init) => {
+      forwarded = init?.signal ?? undefined;
+      return held.promise;
+    };
+    const uploading = analyzeTarget(target, undefined, closing.signal, true);
+    assert.ok(forwarded instanceof AbortSignal);
+    assert.equal(forwarded.aborted, false);
+    closing.abort();
+    assert.equal(forwarded.aborted, true, "the upload stops immediately when the dialog closes");
+    assert.equal(forwarded.reason, closing.signal.reason, "the original cancellation reaches the upload");
+    await assert.rejects(uploading, { name: "AbortError" });
+    held.resolve(Response.json({ analysis: fixtureAnalysis }));
     assert.deepEqual(JSON.parse(String(requests[0].init?.body)), { mode: "folder", rootPath: target.rootPath, ...payload });
     assert.equal(cloud.analysis?.linkedRepo.fullName, fixtureAnalysis.linkedRepo.fullName);
 

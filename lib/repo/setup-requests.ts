@@ -1,8 +1,8 @@
-import { rememberResponse } from "@/lib/feedback";
 // lib/repo/setup-requests.ts
 // The requests behind "Reading your repo" and Re-sync: analyze, capture, upload, and the error copy.
 // No React: the onboarding hook and Re-sync both call these.
 
+import { rememberResponse } from "@/lib/feedback";
 import type { ConvexReactClient } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -39,6 +39,25 @@ export const CAPTURE_SERVER_DEADLINE_MS = CAPTURE_WAIT_MS - 3_000;
 export const LOCAL_CAPTURE_MAX_SIDE = 640;
 export const LOCAL_CAPTURE_QUALITY = 0.7;
 export const LOCAL_CAPTURE_BUDGET = 600_000;
+
+// A provider can stall while streaming the response or ignore an abort.
+// Release the UI on either deadline or cancellation, and ignore late data.
+const ANALYSIS_WAIT_MS = 90_000;
+async function readWithin<T>(caller: AbortSignal, wait: number, read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  caller.throwIfAborted();
+  const deadline = new AbortController();
+  const signal = AbortSignal.any([caller, deadline.signal]);
+  const { promise: stopped, reject } = Promise.withResolvers<never>();
+  const stop = () => reject(signal.reason);
+  signal.addEventListener("abort", stop);
+  const timer = setTimeout(() => deadline.abort(new Error("Reading the project took too long. Check your connection and try again.")), wait);
+  try {
+    return await Promise.race([read(signal), stopped]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+  }
+}
 
 export async function analyzeTarget(
   target: AnalyzeTarget,
@@ -88,14 +107,17 @@ export async function analyzeTarget(
             files: target.payload.files,
             allPaths: target.payload.allPaths,
           };
-  const res = await fetch("/api/projects/analyze-repo", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
+  const { res, data } = await readWithin(signal, ANALYSIS_WAIT_MS, async signal => {
+    const res = await fetch("/api/projects/analyze-repo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+    const data = (await res.json().catch(() => ({}))) as Partial<Analyzed> & { error?: string; code?: string };
+    return { res, data };
   });
   rememberResponse("import", res);
-  const data = (await res.json().catch(() => ({}))) as Partial<Analyzed> & { error?: string; code?: string };
   const appRoots = Array.isArray(data.appRoots) ? data.appRoots.filter((r): r is string => typeof r === "string") : [];
   const warnings = Array.isArray(data.warnings)
     ? data.warnings.filter((w): w is string => typeof w === "string" && w.trim().length > 0)
@@ -233,34 +255,29 @@ export async function requestCapture(
     opens?: boolean;
   },
 ): Promise<CapturedPage[] | null> {
-  const controller = new AbortController();
-  const stop = () => controller.abort();
-  const timer = window.setTimeout(stop, CAPTURE_WAIT_MS);
-  signal.addEventListener("abort", stop);
   try {
-    const res = await fetch("/api/projects/capture-pages", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        baseUrl,
-        paths,
-        ...(opts?.fallbackPaths?.length ? { fallbackPaths: opts.fallbackPaths } : {}),
-        ...(opts?.discoverNavigation ? { discoverNavigation: true } : {}),
-        ...(opts?.opens ? { opens: true } : {}),
-        mode: "image+design",
-        deadlineMs: CAPTURE_SERVER_DEADLINE_MS,
-      }),
-      signal: controller.signal,
+    const { res, data } = await readWithin(signal, CAPTURE_WAIT_MS, async signal => {
+      const res = await fetch("/api/projects/capture-pages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseUrl,
+          paths,
+          ...(opts?.fallbackPaths?.length ? { fallbackPaths: opts.fallbackPaths } : {}),
+          ...(opts?.discoverNavigation ? { discoverNavigation: true } : {}),
+          ...(opts?.opens ? { opens: true } : {}),
+          mode: "image+design",
+          deadlineMs: CAPTURE_SERVER_DEADLINE_MS,
+        }),
+        signal,
+      });
+      const data = res.ok ? await res.json() as { pages?: unknown } : null;
+      return { res, data };
     });
     rememberResponse("import", res);
-    if (!res.ok) return null;
-    const data = (await res.json()) as { pages?: unknown };
-    return Array.isArray(data.pages) ? (data.pages as CapturedPage[]) : null;
+    return Array.isArray(data?.pages) ? (data.pages as CapturedPage[]) : null;
   } catch {
     return null;
-  } finally {
-    window.clearTimeout(timer);
-    signal.removeEventListener("abort", stop);
   }
 }
 

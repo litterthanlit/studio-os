@@ -269,6 +269,34 @@ async function oneScreen(browser: Browser, html: string) {
   await phone.close();
 }
 
+/** A truncated usage response must not make a local Write claim that zero places matched. */
+async function afterFailedRead(browser: Browser, html: string) {
+  const it = project();
+  const at = await open(browser, html, it, "app/checkout/page.jsx");
+  const { page, button } = at;
+  await page.route("**/reach", route => route.fulfill({ contentType: "application/json", body: "{" }));
+  await at.pick("Pay $28.00");
+  await button("Check again").waitFor();
+  await page.getByLabel("Corners value", { exact: true }).fill("16");
+  await page.keyboard.press("Enter");
+  const dialog = await at.review();
+  assert.match(await dialog.innerText(), /Not checked\s+The rest of your app/);
+  await button("Approve").click();
+  await button("Write to my files").click();
+  const wrote = page.locator(".else-wrote");
+  await button("Undo this change").waitFor();
+  await wrote.getByText("Checked again from your files.", { exact: false }).waitFor();
+  assert.deepEqual(it.changed(), ["components/Button.jsx"]);
+  const status = await wrote.innerText();
+  assert.doesNotMatch(status, /All 0 places/);
+  assert.match(status, /Checked again from your files. It looks like the version you approved/);
+  assert.match(status, /unchecked|couldn.t check|not checked|haven.t checked/i);
+  await button("Undo this change").click();
+  await wrote.getByText("Checked again from your files. It looks as before.", { exact: false }).waitFor();
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
 /** Words that several screens share change on all of them, whether they are written in the shared part or handed to one inside it. */
 async function sharedWords(browser: Browser, html: string) {
   const it = project({
@@ -302,7 +330,7 @@ async function main() {
   try {
     const html = await editorPage({ entry: "code.jsx", title: "Reach", connect: "'self'" });
     const only = process.argv[2];
-    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, sharedWords })) {
+    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, sharedWords, afterFailedRead })) {
       if (only && only !== name) continue;
       await run(browser, html);
       console.log("ok", name);

@@ -118,6 +118,7 @@ import { selectReferencesForAgent } from "../lib/agent/agent-references";
 import { engineReferencesFromItems } from "../lib/engine/references";
 import { resolveAssets } from "../lib/engine/steps/resolveAssets";
 import { analyzeReferences } from "../lib/engine/steps/analyzeReferences";
+import { REST, WAVE_STRINGS, waveCharacter, wavePath, type WavePose } from "../components/new-project/wave-shape";
 
 assert.deepEqual(parseRepoQuery("https://github.com/litterthanlit/studio-os.git"), { kind: "url", fullName: "litterthanlit/studio-os" });
 assert.deepEqual(parseRepoQuery("  Studio  "), { kind: "search", term: "studio" });
@@ -2411,6 +2412,27 @@ function proveProgressView() {
   console.log("progress view: aria-live, reduced motion, design rules, 25 s cap, uploads passed");
 }
 
+// The import wave: every string stays held at both ends, bends without a kink and fits the screen.
+function proveImportWave() {
+  const poses: WavePose[] = [REST, { ...REST, open: 0 }, { ...REST, turn: 2.1 }, { turn: 4, open: 1.05, ripple: { at: 0.4, strength: 0.34 } }];
+  for (const identity of ["", "litterthanlit/hypher", "acme/shop/apps/admin"]) {
+    for (const pose of poses) {
+      for (let i = 0; i < WAVE_STRINGS; i++) {
+        const points = wavePath(i, waveCharacter(identity), pose).slice(1).split(/[C ]/).map(Number);
+        assert.ok(points.every(Number.isFinite), "every point is a number");
+        assert.deepEqual([points[0], points[1]], [0, 71], "a string starts at the left hold");
+        assert.deepEqual(points.slice(-2), [440, 71], "a string ends at the right hold");
+        for (let p = 6; p + 3 < points.length; p += 6) {
+          const slope = (a: number, b: number) => (points[b + 1] - points[a + 1]) / (points[b] - points[a]);
+          assert.ok(Math.abs(slope(p - 2, p) - slope(p, p + 2)) < 0.02, `string ${i} kinks at x=${points[p]}`);
+        }
+      }
+    }
+  }
+  assert.notEqual(wavePath(0, waveCharacter("a/one"), REST), wavePath(0, waveCharacter("a/two"), REST), "each project keeps its own wave");
+  console.log("import wave: held ends, no kinks and one shape per project passed");
+}
+
 // The final fix wave: a deployed site under a path, Re-sync's copy, token baselines per repo mode,
 // aborted uploads, and Settings running one Re-sync at a time.
 async function proveFinalWave() {
@@ -4543,6 +4565,7 @@ proveDeployedSite()
   .then(proveResync)
   .then(proveFinalWave)
   .then(proveProgressView)
+  .then(proveImportWave)
   .then(proveCodexAuditFixes)
   .then(proveLivePageDesign)
   .then(proveConnectInstructions)

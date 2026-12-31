@@ -78,6 +78,18 @@
   100% { width: 100%; }
 }
 
+/* Import progress bar: a light pass while a step is running */
+@keyframes setup-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+.setup-sweep {
+  animation: setup-sweep 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .setup-sweep { display: none; }
+}
+
 /* Agent log step fade-in */
 @keyframes agent-step-fade {
   from { opacity: 0; transform: translateY(4px); }

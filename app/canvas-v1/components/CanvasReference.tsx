@@ -12,6 +12,7 @@ import type { HandlePosition } from "../hooks/useResize";
 import { ReferenceWeightMenu } from "./ReferenceWeightMenu";
 import { ResizeHandles } from "./ResizeHandles";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
+import { followScreen } from "./screen-actions";
 import { ReferenceXray } from "./intent/ReferenceXray";
 import { RegionLasso } from "./intent/RegionLasso";
 import { RoleChips } from "./intent/RoleChips";
@@ -125,21 +126,28 @@ export const CanvasReference = React.memo(function CanvasReference({
     [item.width, item.height]
   );
 
+  const bar = React.useRef<HTMLDivElement>(null);
+  const gap = hasExtractedColors ? 18 : 6;
+  React.useLayoutEffect(() => {
+    if (isScreen && isSelected && bar.current) return followScreen(bar.current, barZoom, gap);
+  }, [isScreen, isSelected, barZoom, gap]);
+
   const rolesPanelStyle = React.useMemo<React.CSSProperties>(
     () => ({
       position: "absolute",
       top: "100%",
       left: 0,
-      marginTop: (hasExtractedColors ? 18 : 6) * barZoom,
+      marginTop: gap * barZoom,
       // Two buttons need little room. The full row of roles takes the width of the image.
       // Far out, the bar still has to be big enough to press.
-      ...(showRoles ? { minWidth: 220, width: Math.max(220, Math.round(item.width / barZoom)) } : { width: "max-content" }),
+      ...(showRoles ? { width: Math.max(220, Math.round(item.width / barZoom)) } : { width: "max-content" }),
+      ...(isScreen && { overflow: "auto" }),
       zIndex: 20,
       transform: `scale(${barZoom})`,
       transformOrigin: "top left",
       boxShadow: "var(--island-shadow, var(--float-shadow))",
     }),
-    [hasExtractedColors, barZoom, item.width, showRoles]
+    [gap, barZoom, item.width, showRoles, isScreen]
   );
 
   return (
@@ -262,6 +270,7 @@ export const CanvasReference = React.memo(function CanvasReference({
       {/* Roles, regions and X-ray facts for the selected reference (1.8) */}
       {isSelected && (
         <div
+          ref={bar}
           className="flex flex-col gap-1.5 rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] p-2"
           style={rolesPanelStyle}
           onPointerDown={(e) => e.stopPropagation()}

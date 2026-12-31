@@ -109,15 +109,28 @@ async function modal() {
       const root = createRoot(document.querySelector("main"));
       window.writes = []; window.opened = []; window.analyzed = [];
       window.blankWrites = []; window.saved = 0;
+      window.deleted = []; window.posts = 0;
+      window.calls = name => window.writes.filter(write => write.name === name).length;
       window.addEventListener("projects-updated", () => window.saved++);
       window.db = {
         query(name, args) {
+          if (name === "projects:loadCanvas") return Promise.resolve(null);
           if (name !== "projects:findByLinkedRepo") throw Error("Unexpected query");
           window.lookupOwner = args.expectedOwnerId;
           return new Promise(resolve => { window.completeLookup = resolve });
         },
         async mutation(name, args) {
           window.writes.push({ owner:window.user._id, name, expected:args.expectedOwnerId });
+          if (window.mode === "saving") {
+            const owner = window.user._id;
+            if (name === window.pause && !window.release) await new Promise(resolve => window.release = resolve);
+            if (name === "users:storeCurrent") return owner;
+            if (name === "projects:upsertBySlug") return "project-a";
+            if (name === "projects:deleteProject") return window.deleted.push(args.projectId);
+            if (name === "assets:generateUploadUrl") return "https://upload.invalid/picture";
+            if (name === "assets:register") return { ...args, url:"https://image.invalid/picture" };
+            if (name === "githubRepos:saveProjectRepoBootstrap" || name === "projects:saveCanvas") return;
+          }
           if (window.mode === "blank") {
             if (name === "users:storeCurrent") return new Promise(resolve => window.completeStore = resolve);
             if (name === "projects:upsertBySlug") {
@@ -134,6 +147,10 @@ async function modal() {
       };
       // Keep requests resolvable even if the browser has already aborted them.
       window.fetch = async (url, opts) => {
+        if (url === "https://upload.invalid/picture") {
+          window.posts++;
+          return Response.json({ storageId:"image-a" });
+        }
         if (url.endsWith("/status")) return Response.json({configured:true, connected:true});
         if (url.endsWith("/repos")) return Response.json({repos:window.user._id === "A"
           ? [{id:7, installationId:21, private:true, fullName: "${fullName}"}] : []});
@@ -146,6 +163,12 @@ async function modal() {
         }
         if (url.endsWith("/capture-pages")) {
           window.capture = opts.signal;
+          if (window.mode === "saving") {
+            const canvas = document.createElement("canvas");
+            canvas.width = canvas.height = 8;
+            const jpegBase64 = canvas.toDataURL("image/jpeg").split(",")[1];
+            return Response.json({pages:[{ok:true, path:"/", width:8, height:8, jpegBase64}]});
+          }
           return new Promise(resolve => {window.completeCapture = () => resolve(Response.json({pages:[]}))});
         }
         throw Error("Unexpected transport");
@@ -173,7 +196,7 @@ let browser: Awaited<ReturnType<typeof launchBrowser>> | undefined;
 let code: string | undefined;
 after(async () => { await browser?.close(); });
 
-async function open(mode: "choose" | "lookup" | "capture" | "blank" | "folder") {
+async function open(mode: "choose" | "lookup" | "capture" | "blank" | "folder" | "saving") {
   code ??= await modal();
   browser ??= await launchBrowser();
   const page = await browser.newPage({ reducedMotion: "reduce" });
@@ -190,6 +213,96 @@ async function open(mode: "choose" | "lookup" | "capture" | "blank" | "folder") 
   await page.getByText(fullName).waitFor();
   return { page, button };
 }
+
+test("Saving an import has a deadline without duplicating an uncertain write", async suite => {
+  async function save(pause: string) {
+    const { page, button } = await open("saving");
+    await page.evaluate(stage => { Object.assign(window, { pause: stage }); }, pause);
+    await button("Continue").click();
+    if (pause) await page.waitForFunction("!!window.release");
+    return { page, button };
+  }
+
+  await suite.test("a prompt save uploads the image and opens the project once", async t => {
+    const { page } = await save("");
+    t.after(() => page.close());
+    await page.waitForFunction("window.opened.length === 1");
+    assert.equal(await page.evaluate('window.calls("assets:register")'), 1);
+    assert.equal(await page.evaluate('window.calls("projects:saveCanvas")'), 1);
+  });
+
+  await suite.test("a stalled sign-in can be retried before any project write", async t => {
+    const { page, button } = await save("users:storeCurrent");
+    t.after(() => page.close());
+    await page.clock.fastForward(65_000);
+    assert.match(await page.locator("body").innerText(), /check your connection and try again/i);
+    await button("Try again").click();
+    await page.waitForFunction("window.opened.length === 1");
+    await page.evaluate("window.release()");
+    await page.clock.runFor(250);
+    assert.equal(await page.evaluate('window.calls("users:storeCurrent")'), 2);
+    assert.equal(await page.evaluate('window.calls("projects:upsertBySlug")'), 1);
+    assert.equal(await page.evaluate("window.opened.length"), 1);
+  });
+
+  for (const stage of ["projects:upsertBySlug", "projects:saveCanvas"]) await suite.test("recheck the same save at " + stage, async t => {
+    const { page, button } = await save(stage);
+    t.after(() => page.close());
+    await page.clock.fastForward(65_000);
+    assert.match(await page.locator("body").innerText(), /check your connection and try again/i);
+    await button("Try again").click();
+    await page.clock.fastForward(65_000);
+    assert(await button("Try again").isVisible());
+    await page.evaluate("window.release()");
+    await button("Open the canvas").waitFor();
+    assert.deepEqual(await page.evaluate("window.opened"), []);
+    assert.equal(await page.evaluate('window.calls("projects:upsertBySlug")'), 1);
+    assert.equal(await page.evaluate('window.calls("projects:saveCanvas")'), 1);
+    assert.deepEqual(await page.evaluate("window.analyzed"), [fullName]);
+    await button("Open the canvas").click();
+    assert.equal(await page.evaluate("window.opened.length"), 1);
+  });
+
+  for (const leave of ["Exit", "switch"]) await suite.test("a late project response after " + leave + " cannot open or save", async t => {
+    const { page, button } = await save("projects:upsertBySlug");
+    t.after(() => page.close());
+    await page.clock.fastForward(65_000);
+    assert(await button("Try again").isVisible());
+    if (leave === "Exit") await button("Exit").click();
+    else await page.evaluate('window.show("B")');
+    await page.evaluate("window.release()");
+    await page.clock.runFor(250);
+    assert.deepEqual(await page.evaluate("window.opened"), []);
+    assert.equal(await page.evaluate('window.calls("projects:saveCanvas")'), 0);
+    assert.deepEqual(await page.evaluate("window.deleted"), ["project-a"]);
+  });
+
+  await suite.test("a stalled picture upload gives a truthful fallback without a late upload", async t => {
+    const { page, button } = await save("assets:generateUploadUrl");
+    t.after(() => page.close());
+    await page.clock.fastForward(65_000);
+    await button("Open the canvas").waitFor();
+    assert.match(await page.locator("body").innerText(), /couldn’t get page pictures/i);
+    await page.evaluate("window.release()");
+    await page.clock.runFor(250);
+    assert.equal(await page.evaluate("window.posts"), 0);
+    assert.equal(await page.evaluate('window.calls("projects:saveCanvas")'), 1);
+    assert.deepEqual(await page.evaluate("window.opened"), []);
+  });
+
+  await suite.test("Cancel during a stalled picture upload cleans up before the response", async t => {
+    const { page, button } = await save("assets:generateUploadUrl");
+    t.after(() => page.close());
+    await button("Cancel").click();
+    await page.clock.runFor(250);
+    assert.deepEqual(await page.evaluate("window.deleted"), ["project-a"]);
+    await page.evaluate("window.release()");
+    await page.clock.runFor(250);
+    assert.equal(await page.evaluate("window.posts"), 0);
+    assert.equal(await page.evaluate('window.calls("projects:saveCanvas")'), 0);
+    assert.deepEqual(await page.evaluate("window.opened"), []);
+  });
+});
 
 test("Back while filtering a folder never sends its files for analysis", async t => {
   const { page, button } = await open("folder");

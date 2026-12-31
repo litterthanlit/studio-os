@@ -6,8 +6,57 @@ import { api } from "../../convex/_generated/api";
 import type { MutationCtx } from "../../convex/_generated/server";
 import type { Id } from "../../convex/_generated/dataModel";
 import { deleteProject, purgeDeletedProjectBatch } from "../../convex/projects";
+import { deleteProject as deleteBrowserProject } from "../../lib/project-store";
 import { testStore } from "../cloud/test-store";
 import { launchBrowser } from "./browser";
+
+for (const failure of ["conflict backup", "tasks with a card", "tasks with metadata", "tasks with session fallback"]) {
+  test(`deletion retry keeps the slug binding after a failed write to ${failure}`, t => {
+    const body = "studio-os:canvas-v3:studio";
+    const sync = "studio-os:canvas-v3-sync:studio";
+    const backup = "studio-os:canvas-conflict-backup:studio";
+    const tasks = "studio-os-tasks";
+    const projects = "studio-os:projects";
+    const other = { projectId: "another", text: "keep me" };
+    const local = new Map([
+      [body, "canvas"], [backup, "conflict"], [tasks, JSON.stringify([{ projectId: "studio" }, other])],
+    ]);
+    const session = new Map<string, string>();
+    const meta = JSON.stringify({ revision: 1, savedAt: 1, cloudId: "cloud", source: "remote" });
+    if (failure === "tasks with a card") local.set(projects, JSON.stringify([{ id: "studio", convexProjectId: "cloud" }]));
+    else if (failure === "tasks with session fallback") session.set(sync, meta);
+    else local.set(sync, meta);
+    let blocked = failure === "conflict backup" ? backup : tasks;
+    const write = (key: string, value?: string) => {
+      if (key === blocked) {
+        blocked = "";
+        throw new Error("storage unavailable");
+      }
+      if (value === undefined) local.delete(key);
+      else local.set(key, value);
+    };
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+    Object.defineProperty(globalThis, "window", { configurable: true, value: {
+      localStorage: { getItem: (key: string) => local.get(key) ?? null, setItem: write, removeItem: write },
+      sessionStorage: { getItem: (key: string) => session.get(key) ?? null, removeItem: (key: string) => session.delete(key) },
+      dispatchEvent() {},
+    } });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, "window", previous);
+      else Reflect.deleteProperty(globalThis, "window");
+    });
+    const clear = () => deleteBrowserProject("cloud", { cloudSlug: "studio" });
+    if (failure === "conflict backup") assert.throws(clear, /storage unavailable/);
+    else assert.equal(clear(), false);
+    assert.equal(clear(), true);
+    assert.equal(local.get(backup), undefined);
+    assert.equal(local.get(tasks), JSON.stringify([other]));
+    assert.equal(local.get(body), undefined);
+    assert.equal(local.get(sync), undefined);
+    assert.equal(session.get(sync), undefined);
+    assert.deepEqual(JSON.parse(local.get(projects) ?? "[]"), []);
+  });
+}
 
 test("a failed file deletion cannot leave a public file behind and report success", async () => {
   const { db, auth, projectId, ownerId } = await testStore("0".repeat(40));

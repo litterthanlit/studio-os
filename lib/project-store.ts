@@ -456,8 +456,8 @@ export function deleteProject(projectId: string, scope?: "local" | { cloudSlug: 
     }
   }
 
-  // Free per-project canvas/state payloads first so shrinking PROJECTS_KEY and
-  // TASKS_KEY succeeds even when browser localStorage was previously at quota.
+  // Keep the card and canvas binding until the slug-keyed work is gone.
+  // A retry must still find this slug without trusting its name alone.
   for (const id of targetIds) {
     storage.removeItem(referencesKey(id));
     storage.removeItem(projectStateKey(id));
@@ -465,26 +465,32 @@ export function deleteProject(projectId: string, scope?: "local" | { cloudSlug: 
     storage.removeItem(`${LEGACY_CANVAS_SYSTEM_PREFIX}${id}`);
     storage.removeItem(`${COMPOSE_WORKSPACE_PREFIX}${id}`);
     storage.removeItem(`${CANVAS_SESSION_PREFIX}${id}`);
-    storage.removeItem(`${CANVAS_V3_PREFIX}${id}`);
     storage.removeItem(`studio-os:canvas-guides:${id}`);
-    clearCanvasSyncMetadata(id);
     storage.removeItem(`${RESPONSIVE_BACKUP_PREFIX}${id}`);
     storage.removeItem(`${CANVAS_CONFLICT_BACKUP_PREFIX}${id}`);
     storage.removeItem(`${COMFORT_ZOOM_PREFIX}${id}`);
     storage.removeItem(`${FIT_ON_OPEN_PREFIX}${id}`);
   }
 
-  const listed = !matchedProjects.length || writeStorageWithEviction(storage, PROJECTS_KEY, JSON.stringify(nextProjects)).ok;
-
   const tasks = getAllTasks();
   const otherTasks = tasks.filter((task) => !targetIds.has(task.projectId));
-  const updated = tasks.length === otherTasks.length || writeStorageWithEviction(storage, TASKS_KEY, JSON.stringify(otherTasks)).ok;
+  const protectedSlug = scope && scope !== "local" ? scope.cloudSlug : projectId;
+  if (tasks.length !== otherTasks.length &&
+      !writeStorageWithEviction(storage, TASKS_KEY, JSON.stringify(otherTasks), protectedSlug).ok) return false;
+
+  // Session-only sync metadata is valid only while the canvas body exists.
+  // Release that body just before its binding, then remove the project card.
+  for (const id of targetIds) {
+    storage.removeItem(`${CANVAS_V3_PREFIX}${id}`);
+    clearCanvasSyncMetadata(id);
+  }
+  const listed = !matchedProjects.length || writeStorageWithEviction(storage, PROJECTS_KEY, JSON.stringify(nextProjects)).ok;
 
   emit(PROJECTS_UPDATED_EVENT);
   emit(PROJECT_REFERENCES_UPDATED_EVENT);
   emit(PROJECT_STATE_UPDATED_EVENT);
   emit(PROJECT_TASKS_UPDATED_EVENT);
-  return listed && updated;
+  return listed;
 }
 
 /** Settings cleanup. Returns how many entries were removed. */

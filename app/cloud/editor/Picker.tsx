@@ -45,13 +45,17 @@ export function OmittedFiles({ paths }: { paths: string[] }) {
   </ul>;
 }
 
-function BuildWait() {
+function BuildWait({ page, canvas }: { page: boolean; canvas: boolean }) {
   const [slow, show] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => show(true), 15_000);
     return () => clearTimeout(timer);
   }, []);
-  return slow ? <p role="status">Still waiting for the preview. You can go back now. If the preview finishes, you’ll find it in Recent.</p> : null;
+  if (!slow) return null;
+  return <p role="status">
+    Still waiting for the preview. You can choose {canvas ? "Back to canvas" : "Back to project"} now.{" "}
+    {page ? "To check on it later, open this page again." : "If the preview finishes, you’ll find it in Recent."}
+  </p>;
 }
 
 function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, params, pictures, pressed }: Props & {
@@ -110,7 +114,7 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
         <p>Studio turns off network access before adding the app files and running {catalog.prepare.length ? "the app’s own scripts and Vite" : "Vite"}. Keep rebuilds a copy for review. Your repository stays unchanged.</p>
       </details>
       {error && <p role="alert">{error}</p>}
-      {busy && <BuildWait />}
+      {busy && <BuildWait page={!!route} canvas={!!params.get("canvas")} />}
       {changed ? <StudioButton type="button" className={styles.run} onClick={() => back(true)}>Refresh components</StudioButton> :
       <StudioButton type="submit" className={styles.run} disabled={busy}>
         {busy ? <span role="status">Building {route ? title(selected) : "your component"}…</span> : error ? "Try again" : "Run and open"}

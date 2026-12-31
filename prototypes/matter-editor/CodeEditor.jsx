@@ -201,6 +201,35 @@ function LostValues({ values }) {
   );
 }
 
+// A cold open has no previous page to show behind the conflict screen.
+// Keep the editor unmounted until the person resolves it.
+export function OpeningConflict({ host, initial, ready }) {
+  const [issue, report] = state(initial);
+  // Neither the chat card nor the editor is mounted to receive other tabs'
+  // saves. Consume them here so a stale choice can return the updated values.
+  effect(() => host.onRemote(update => host.commit(update.onto(host.current()))), [host]);
+  const [busy, setBusy] = state(false);
+  const reopen = async (without) => {
+    setBusy(true);
+    try { ready(await host.load(true, without)); }
+    catch (error) { report(error.conflict ?? { ...issue, message: error.message }); }
+    finally { setBusy(false); }
+  };
+  return <main className="wide light">
+    <div className="scrim">
+      <div className="dialog reopen" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div className="title"><h2 id="modal-title">Some edits no longer fit</h2></div>
+        <p role="alert">{issue.message}</p>
+        {issue.values && <LostValues key={issue.confirmation} values={issue.values} />}
+        <div className="foot code-choices">
+          <B className="ink" i={RotateCcw} disabled={busy} onClick={() => reopen()}>Retry opening</B>
+          {issue.confirmation && <B disabled={busy} onClick={() => reopen(issue.confirmation)}>Open without these edits</B>}
+        </div>
+      </div>
+    </div>
+  </main>;
+}
+
 /** Where a group is on screen. When every layer is drawn as often as the others, such as in a list, there is one frame for each time. */
 function framesOf(parts, places) {
   const found = parts.map((id) => places[id]).filter(Boolean);

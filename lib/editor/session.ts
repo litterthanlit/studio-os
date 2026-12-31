@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { component, hasEditTargets } from "./component";
 import { afterWrite, carry, same, type EditorDoc } from "./document";
@@ -46,7 +47,8 @@ export interface DesignStore {
 }
 
 export class DesignError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  constructor(message: string, readonly status: number,
+    readonly conflict?: { message: string; values: string; confirmation: string }) { super(message); }
 }
 
 const designId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
@@ -81,7 +83,7 @@ export const designRequest = z.discriminatedUnion("action", [
     steps: z.array(stepSchema).max(400).optional(), selection: selection.optional(),
   }).strict(),
   // The rest is for the panel, on a design that is a real component.
-  pageRequest,
+  pageRequest.extend({ without: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
   z.object({
     action: z.literal("keep"), projectId: z.string(), designId, revision,
     lost: lost.default([]),
@@ -233,9 +235,16 @@ async function openCode(store: DesignStore, input: Extract<DesignRequest, { acti
   if (!built || (saved?.drawn && isSame(saved, built.doc.source) && !built.doc.source.drawn)) built = await said(workshop.open({ ...saved!.entry, ...saved!.drawn }));
   // The same component keeps the work already done on it. Another one starts its own design.
   if (found && saved && isSame(saved, built.doc.source)) {
-    const { record, left } = await refresh(store, found.designId, built.doc);
-    await pages.show(found.designId, { ...built, doc: partsOf(record) });
-    return { ...snapshot(record), ...(left.length ? { noLongerInTheCode: left } : {}) };
+    try {
+      const { record, left } = await refresh(store, found.designId, built.doc);
+      await pages.show(found.designId, { ...built, doc: partsOf(record) });
+      return { ...snapshot(record), ...(left.length ? { noLongerInTheCode: left } : {}) };
+    } catch (error) {
+      if (!(error instanceof DesignError && error.conflict)) throw error;
+      // Let the person review the saved edits before mounting any new page.
+      pages.forget(found.designId);
+      return { ...snapshot(found), needsReview: true };
+    }
   }
   if (input.designId) throw new DesignError("That design is about another component. Open this one without a designId.", 409);
   const record: DesignRecord = {
@@ -254,11 +263,18 @@ export function refreshed(record: DesignRecord, fresh: EditorDoc) {
 }
 
 /** Puts the saved edits on the code as it is now. */
-async function refresh(store: DesignStore, designId: string, fresh: EditorDoc) {
+async function refresh(store: DesignStore, designId: string, fresh: EditorDoc, without?: string) {
   let left: string[] = [];
   const { record } = await save(store, designId, (current) => {
     const moved = carry(fresh, partsOf(current));
-    if (moved.conflict) throw new DesignError(moved.conflict, 409);
+    if (moved.conflict) {
+      const confirmation = createHash("sha256").update(JSON.stringify([
+        designId, current.revision, fresh.source, fresh.parts, moved.values,
+      ])).digest("hex");
+      if (without !== confirmation) throw new DesignError(moved.conflict, 409, {
+        message: moved.message, values: moved.values, confirmation,
+      });
+    }
     left = moved.left;
     return { doc: moved.doc as unknown as Json, sourceRevision: sourceRevisionFor(current, fresh),
       hand: current.hand, agent: current.agent, notes: current.notes, extra: { refused: [], kept: [] } };
@@ -280,7 +296,7 @@ async function onCode(store: DesignStore, input: Extract<DesignRequest, { action
     let left: string[] = [];
     if (input.again || !pages.shown(record.designId, doc)) {
       const built = await said(workshop.open({ ...doc.source.entry, ...doc.source.drawn }));
-      ({ record, left } = await refresh(store, record.designId, built.doc));
+      ({ record, left } = await refresh(store, record.designId, built.doc, input.without));
       await pages.show(record.designId, { ...built, doc: partsOf(record) });
     }
     return {

@@ -31,8 +31,11 @@ export function chatCodeHost(
   const codeOf = ({ source }: EditorDoc) => JSON.stringify([source.commit, source.files]);
   let drawn = "";
   const open = async (again: boolean, without?: string) => {
-    const choice = without && "reviewOnly" in destination ? { without } : {};
-    const first = await call("app_load_design", again ? { again, ...choice } : {}) as First;
+    const choice = without && !("openStudio" in destination)
+      ? { without, ...("key" in destination ? { key: destination.key } : {}) } : {};
+    const reply = await call("app_load_design", again ? { again, ...choice } : {});
+    if ("conflict" in reply) throw Object.assign(new Error("Review unmatched edits."), { conflict: reply.conflict });
+    const first = reply as First;
     const html = await whole(first);
     // A newer page is not a newer document. What the person did while it loaded stays, and saves as usual.
     if (again || !drawn) host.restart(first.doc, first.revision, first.sourceRevision);

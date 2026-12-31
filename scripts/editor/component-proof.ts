@@ -16,6 +16,7 @@ import { accept, group, layersOf, leaveOut, rename, tidied, ungroup, type Layer 
 import { diff, patch, type Json } from "../../lib/editor/patch";
 import { fileStore } from "../../lib/editor/files";
 import { designSession, type DesignSnapshot } from "../../lib/editor/session";
+import { editorPage } from "../../prototypes/matter-editor/page.mjs";
 import { serveEditor } from "../../lib/editor/source/serve";
 import { folderWorkshop } from "../../lib/editor/source/folder";
 import { pages, type Written } from "../../lib/editor/workshop";
@@ -611,6 +612,118 @@ async function grouping(browser: Browser) {
   } finally { await small.context.close(); await phone.close(); }
 }
 
+/** The standalone editor has only the local draft after a reload. */
+async function standaloneConflict(browser: Browser) {
+  const app = project();
+  const file = "src/Team.tsx";
+  const entry = { folder: app.folder, root: "apps/web", file, name: "Team" };
+  const html = await editorPage({ entry: "code.jsx", title: "Team", connect: "'self'" });
+  const server = await serveEditor(entry, () => html);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(server.url);
+    await page.locator(".code-hit").waitFor();
+    const { doc } = await openParts(entry, "void 0");
+    const styled = applyOps(doc, { op: "style", part: heading, set: { fontSize: 35 } }).doc;
+    const key = ["studio-editor", doc.source.repo, doc.source.root, file, "Team"].join(":");
+    await page.evaluate(([key, text]) => localStorage.setItem(key, text), [key, JSON.stringify(styled)]);
+    const read = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), key);
+    app.write(app.read().replace(">Team</h1>", ">New heading</h1>"));
+    await page.reload();
+    const lost = page.getByLabel("Edits that no longer fit");
+    await page.getByRole("alert").waitFor();
+    assert.equal(await lost.count(), 1, "A standalone reload must offer a way past the conflict");
+    assert.match(await lost.inputValue(), /Team.*35px/);
+    await page.getByRole("button", { name: "Copy values" }).click();
+    assert.deepEqual(await read(), styled);
+    await page.reload();
+    await lost.waitFor();
+    await page.getByRole("button", { name: "Open without these edits" }).click();
+    await page.frameLocator(".object iframe").getByText("New heading").waitFor();
+    assert.deepEqual((await read()).variants[0].edits, {});
+    console.log("PASS · standalone reload offers the previous heading style and waits for a decision");
+  } finally { await page.close(); await server.close(); }
+}
+
+async function headingConflict(browser: Browser) {
+  const app = project();
+  const studio = await connect(app);
+  const chat = await openChat(browser, { html: studio.html, call: studio.call }, { width: 1440, height: 900 });
+  const button = (name: string) => chat.view.getByRole("button", { name, exact: true });
+  try {
+    const { designId, revision } = await studio.agent("open_design_editor", { component: { file: "src/Team.tsx", name: "Team" } });
+    await studio.agent("edit_open_design", { designId, revision, note: "Larger heading",
+      ops: [{ op: "style", part: heading, set: { fontSize: 35 } }] });
+    await chat.open({ designId });
+    await button("Edit").click();
+    const frame = chat.view.frameLocator(".object iframe");
+    await frame.getByText("Team", { exact: true }).waitFor();
+    app.write(app.read().replace(">Team</h1>", ">New heading</h1>"));
+    await button("Studio OS · Project menu").click();
+    await button("Open the code again").click();
+    await chat.view.getByRole("dialog").waitFor();
+    const lost = chat.view.getByLabel("Edits that no longer fit");
+    assert.equal(await lost.count(), 1, "The local chat must let the person review the saved heading style");
+    assert.match(await lost.inputValue(), /Team.*35px/);
+    await button("Copy values").click();
+    const read = () => studio.agent("read_open_design", { designId });
+    assert.match(JSON.stringify((await read()).design.changed), /35px/);
+    await button("Open without these edits").click();
+    await frame.getByText("New heading").waitFor();
+    assert.deepEqual((await read()).design.changed, []);
+    console.log("PASS · local chat offers Copy values and Open without these edits for a changed heading");
+  } finally { await chat.context.close(); await studio.close(); }
+}
+
+/** A new local process must ask before attaching edits to the new first field. */
+async function fieldConflict(browser: Browser) {
+  const app = project();
+  const field = "src/Team.tsx#Team.input.1";
+  app.write('export function Team(){return <form><input name="email"/></form>}');
+  const first = await connect(app);
+  const component = { file: "src/Team.tsx", name: "Team" };
+  const { designId, revision } = await first.agent("open_design_editor", { component });
+  await first.agent("edit_open_design", { designId, revision, note: "Larger email field",
+    ops: [{ op: "style", part: field, set: { fontSize: 35 } }] });
+  await first.close();
+  app.write(app.read().replace("<form>", '<form><input name="phone"/>'));
+  const studio = await connect(app);
+  const chat = await openChat(browser, { html: studio.html, call: studio.call }, { width: 1440, height: 900 });
+  const button = (name: string) => chat.view.getByRole("button", { name, exact: true });
+  try {
+    const guidance = await studio.agent("open_design_editor", { designId });
+    assert.equal(guidance.needsReview, true);
+    assert.match(guidance.next, /person.*review/i);
+    const args = { projectId: "this-computer", designId, again: true };
+    const review = await studio.call("app_load_design", args);
+    const { conflict } = review.structuredContent as { conflict: { confirmation: string } };
+    const refused = await studio.raw("app_load_design", { ...args, without: conflict.confirmation });
+    assert.match(refused.it.error, /Only the person/, "An agent cannot discard edits on the person's behalf");
+    const reply = await chat.open({ designId }) as { isError?: boolean };
+    assert(!reply.isError, "Open the saved design for review instead of failing before the panel opens");
+    await button("Edit").click({ timeout: 20_000 });
+    const lost = chat.view.getByLabel("Edits that no longer fit");
+    await lost.waitFor({ timeout: 20_000 });
+    assert.match(await lost.inputValue(), /35px/);
+    const read = () => studio.agent("read_open_design", { designId });
+    assert.match(JSON.stringify((await read()).design.changed), /35px/);
+    assert.equal(await chat.view.locator(".object iframe").count(), 0, "Never paint the stale edit on the new first field");
+    // A second tab updates the old edit while the cold-open dialog is the only view.
+    await studio.agent("app_sync_design", { projectId: args.projectId, designId, revision: (await read()).revision,
+      steps: [{ path: ["variants", "a", "edits", field, "style", "fontSize"], value: 48 }] });
+    await button("Open without these edits").click();
+    await chat.view.locator('textarea[aria-label="Edits that no longer fit"]:has-text("48px")').waitFor({ timeout: 12_000 });
+    assert.match(await lost.inputValue(), /48px/, "Review the other tab's newer edit before accepting");
+    assert.match(JSON.stringify((await read()).design.changed), /48px/);
+    await button("Open without these edits").click();
+    const phone = chat.view.frameLocator(".object iframe").locator('input[name="phone"]');
+    await phone.waitFor({ timeout: 20_000 });
+    assert.notEqual(await phone.evaluate(el => getComputedStyle(el).fontSize), "35px");
+    assert.deepEqual((await read()).design.changed, []);
+    console.log("PASS · local restart shows unmatched edits before opening changed JSX");
+  } finally { await chat.context.close(); await studio.close(); }
+}
+
 async function main() {
   let browser: Browser | undefined;
   try {
@@ -620,9 +733,15 @@ async function main() {
     for (const test of ["undo", "late", "switch", "during", "rename"] as const) {
       if (!process.argv[2] || process.argv[2] === "writes" || process.argv[2] === test) await writes(test);
     }
+    if (process.argv[2] === "heading") return await headingConflict(browser = await launchBrowser());
+    if (process.argv[2] === "reload") return await standaloneConflict(browser = await launchBrowser());
+    if (process.argv[2] === "conflict") return await fieldConflict(browser = await launchBrowser());
     if (process.argv[2]) return;
     await rules();
     browser = await launchBrowser();
+    await standaloneConflict(browser);
+    await headingConflict(browser);
+    await fieldConflict(browser);
     await grouping(browser);
     console.log("PASS · groups · suggested by the agent, renamed, taken, dismissed and made by hand · the design and the code stay the same · simulated chat app");
     await round(browser);

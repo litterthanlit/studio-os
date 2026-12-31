@@ -44,7 +44,7 @@ const component = z.object({
 }).describe("The component to open. Omit when using a designId or resuming the only saved design.");
 
 type Consent = { needsConsent: true; sessionUrl: string; next: string };
-type OpenReply = (DesignSnapshot & { sessionUrl?: string }) | Consent;
+type OpenReply = (DesignSnapshot & { sessionUrl?: string; needsReview?: boolean }) | Consent;
 
 type Helpers = Pick<McpAppToolHelpers<StudioOsMcpContext>, "callStudioApi" | "resolveProjectId" | "withContext"> & {
   /**
@@ -106,7 +106,9 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
         if (hosted && reply.kind !== "component") throw new Error("Studio couldn't find the project's component.");
         const { doc, ...rest } = reply;
         opened = { ...rest, doc, projectId };
-        return { ...rest, projectId, open: true, next: "The editor is showing this design. Use edit_open_design to change it in place." };
+        return { ...rest, projectId, open: true, next: reply.needsReview
+          ? "The code changed. Wait for the person to review unmatched edits in the editor before making changes."
+          : "The editor is showing this design. Use edit_open_design to change it in place." };
       });
       if (!opened) return result;
       if ("needsConsent" in opened) return { ...result, structuredContent: opened };
@@ -189,8 +191,13 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
       callStudioApi(context, ENDPOINT, { ...args, action: "find", projectId: resolveProjectId(context, args.projectId) })),
   );
   panelTool("app_load_design", "Used by the open editor to load the running component.", {
-    ...(!hosted ? { again: z.boolean().optional() } : {}), page: z.string().optional(), at: z.number().int().nonnegative().optional(),
-  }, () => "page", ({ page }) => ({ page }));
+    ...(!hosted ? { again: z.boolean().optional(), without: z.string().optional(), key: z.string().optional() } : {}),
+    page: z.string().optional(), at: z.number().int().nonnegative().optional(),
+  }, ({ without, key }) => {
+    if (without !== undefined && (!components || key !== components.key))
+      throw new Error("Only the person can do this, in the editor.");
+    return "page";
+  }, ({ page }) => ({ page }));
   if (!components || hosted) return;
   panelTool("app_keep_design", "Used by the open editor when the person keeps, approves, writes or takes back their change, and to show where else it reaches.", {
     key: z.string(), step: z.enum(["keep", "approve", "write", "undo", "reach", "draw"]), revision: z.number().int().nonnegative().optional(),

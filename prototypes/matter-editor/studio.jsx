@@ -61,7 +61,7 @@ import {
   repeatChanges,
 } from "./repeats.mjs";
 import { B, Slider, clamp, download, ic } from "./controls";
-import { CodeEditor } from "./CodeEditor";
+import { CodeEditor, OpeningConflict } from "./CodeEditor";
 import * as panelParts from "./parts.jsx";
 import { createRoot } from "react-dom/client";
 import {
@@ -3435,9 +3435,12 @@ function App({ host, initial, root, focused, startDark = false }) {
   );
 }
 export async function mount(root, host) {
-  const opened = await host.load();
+  const opened = await host.load().catch(error => {
+    if (!error.conflict) throw error;
+    return { conflict: error.conflict };
+  });
   const view = createRoot(root);
-  view.render(
+  const render = (opened) => view.render(
     opened.html ? (
       <CodeEditor host={host} opened={opened} root={root} loadInspector={() => FullInspector} loadParts={() => panelParts} />
     ) : (
@@ -3450,5 +3453,7 @@ export async function mount(root, host) {
       />
     ),
   );
+  if (opened.conflict && !opened.doc) view.render(<OpeningConflict host={host} initial={opened.conflict} ready={render} />);
+  else render(opened);
   return () => view.unmount();
 }

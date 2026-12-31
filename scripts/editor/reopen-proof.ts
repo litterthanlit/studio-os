@@ -212,13 +212,21 @@ test("same-kind JSX insertions and reorders never move saved edits to a differen
     const local = serverHost("local");
     globalThis.fetch = async () => Response.json(original);
     await local.load();
+    let without: string | undefined;
     for (const built of [inserted, swapped]) {
       const moved = carry(built.doc, original.doc);
       assert.deepEqual(Object.keys(moved.doc.variants[0].edits), [stable], "Only the unchanged footer still matches");
       assert.deepEqual(Object.keys(moved.doc.captures[0].edits), [stable]);
       assert.match(moved.conflict!, /45px/);
       globalThis.fetch = async () => Response.json(built);
-      await assert.rejects(local.load(true), /45px/);
+      await assert.rejects(local.load(true, without), error => {
+        const { conflict } = error as { conflict?: Conflict };
+        assert.ok(conflict, "Local reopen asks before dropping unmatched edits");
+        assert.match(conflict.values, /45px/);
+        assert.notEqual(conflict.confirmation, without, "An older choice cannot confirm a different rebuild");
+        without = conflict.confirmation;
+        return true;
+      });
       assert.deepEqual(JSON.parse(stored), original.doc, "Local draft kept for review");
       const services: WorkshopServices = {
         store, role: "owner", origin: "https://studio.invalid", head: async link => link.baseSha,
@@ -234,6 +242,9 @@ test("same-kind JSX insertions and reorders never move saved edits to a differen
       assert.doesNotMatch(conflict!.values, /Still here/);
       assert.deepEqual(await store.read(designId), previous, "Hosted conflict preserves the original revision");
     }
+    assert.deepEqual(Object.keys((await local.load(true, without)).doc.variants[0].edits), [stable]);
+    assert.deepEqual(Object.keys(JSON.parse(stored).captures[0].edits), [stable]);
+    stored = JSON.stringify(original.doc);
     globalThis.fetch = async () => Response.json(unrelated);
     assert.deepEqual((await local.load(true)).doc.variants[0].edits, edits, "Unrelated same-file code does not prompt");
   } finally {

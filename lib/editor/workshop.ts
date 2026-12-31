@@ -61,6 +61,7 @@ export function pages(most = 32) {
     put,
     /** The page that shows this design, for as long as its document is about the same code. */
     async show(design: string, { doc, html }: Built) { current.set(design, { page: await put(html), source: JSON.stringify(doc.source) }); },
+    forget(design: string) { current.delete(design); },
     shown(design: string, doc: EditorDoc) {
       const it = current.get(design);
       return it && held.has(it.page) && it.source === JSON.stringify(doc.source) ? it.page : undefined;

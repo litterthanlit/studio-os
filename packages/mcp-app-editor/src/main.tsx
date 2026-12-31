@@ -135,12 +135,15 @@ function Card({ host, title, kind, sessionUrl }: { host: Host; title: string; ki
   const { context, status } = useView();
   const [doc, setDoc] = useState(host.current);
   const [html, setHtml] = useState<string>();
+  const [review, setReview] = useState(false);
   const [width, setWidth] = useState(document.documentElement.clientWidth);
   const [box, setBox] = useState<HTMLElement | null>(null);
   useEffect(() => {
     let gone = false;
-    void host.load().then((loaded) => { if (!gone) { setDoc(loaded.doc); setHtml(loaded.html); } }, () => {
-      if (!gone) set({ error: "Studio couldn’t load this design. Ask to open it again." });
+    void host.load().then((loaded) => { if (!gone) { setDoc(loaded.doc); setHtml(loaded.html); setReview(false); } }, (error) => {
+      if (gone) return;
+      if (error?.conflict) { setHtml(undefined); setReview(true); }
+      else set({ error: "Studio couldn’t load this design. Ask to open it again." });
     });
     const stop = host.onRemote((update) => {
       const next = update.onto(host.current()!);
@@ -179,10 +182,10 @@ function Card({ host, title, kind, sessionUrl }: { host: Host; title: string; ki
         <div>
           <h1>{title}</h1>
           <p role="status">
-            {status === "conflict" ? host.saved() : status === "offline" ? "Not saved yet. Trying again." : count ? `${count} ${count === 1 ? "change" : "changes"}` : "Original"}
+            {review ? "Review unmatched edits" : status === "conflict" ? host.saved() : status === "offline" ? "Not saved yet. Trying again." : count ? `${count} ${count === 1 ? "change" : "changes"}` : "Original"}
           </p>
         </div>
-        {canOpen ? <button type="button" onClick={() => void open()} disabled={!shown}>Edit</button> :
+        {canOpen ? <button type="button" onClick={() => void open()} disabled={!shown && !review}>Edit</button> :
           sessionUrl && <button type="button" onClick={() => void openStudio(sessionUrl)}>Open in Studio</button>}
       </footer>
     </main>

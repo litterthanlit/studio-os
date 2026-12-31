@@ -30,16 +30,26 @@ export function serverHost(key: string): CodeHost {
     return it;
   };
   let drafts: EditorHost<EditorDoc | undefined>;
+  let pending: { snapshot: string; confirmation: string } | undefined;
   return {
     kind: "local",
-    async load(): Promise<EditorLoad<EditorDoc>> {
+    async load(_again, without): Promise<EditorLoad<EditorDoc>> {
       const { doc: fresh, html } = (await ask("open")) as Built;
       const { repo, root, entry } = fresh.source;
       drafts = localHost(`studio-editor:${[repo, root, entry.file, entry.name].join(":")}`, parseDoc);
       const { doc: saved } = await drafts.load();
       if (!saved) return { doc: fresh, revision: 0, html };
-      const { doc, left, conflict } = carry(fresh, saved);
-      if (conflict) throw new Error(conflict);
+      const { doc, left, conflict, message, values } = carry(fresh, saved);
+      if (conflict) {
+        const snapshot = JSON.stringify([saved, fresh.source, fresh.parts]);
+        if (!pending || pending.confirmation !== without || pending.snapshot !== snapshot) {
+          const confirmation = crypto.randomUUID();
+          pending = { snapshot, confirmation };
+          throw Object.assign(new Error(conflict), { conflict: { message, values, confirmation } });
+        }
+        drafts.commit(doc);
+      }
+      pending = undefined;
       // The next process won't know about this Write or Undo. Persist the
       // migrated draft only when the exact transition matches and nothing was lost.
       if (!left.length && Object.entries(fresh.approvedFiles ?? {}).some(([file, change]) =>

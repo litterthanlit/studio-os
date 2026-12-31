@@ -254,19 +254,22 @@ export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc) {
     const patch = approvedFiles?.[was.file];
     return !!patch && patch.before === saved.source.files[was.file] && patch.after === fresh.source.files[now.file];
   };
-  const still = ({ name, edits }: Variant) => Object.fromEntries(Object.entries(edits).filter(([id, edit]) => {
+  const still = ({ name, edits }: Variant, capture = false) => Object.fromEntries(Object.entries(edits).filter(([id, edit]) => {
     if (stays(id)) return true;
-    const label = has(saved.parts, id) ? saved.parts[id].name : id;
-    left.add(label);
-    missing.push([name, label, ...linesOf(edit)].join(" · "));
+    const part = has(saved.parts, id) ? saved.parts[id] : undefined;
+    left.add(part?.name ?? id);
+    const where = part ? `${part.name} <${part.tag}> (${part.file}:${part.line})` : id;
+    missing.push([capture ? `Capture “${name}”` : name, where, ...linesOf(edit)].join(" · "));
     return false;
   }));
   const grouped = (groups: Organized["groups"]) => Object.fromEntries(Object.entries(groups ?? {}).map(([id, it]) => [id, { ...it, parts: it.parts.filter(stays) }]));
   const tidy = organized(fresh.parts, { groups: grouped(saved.groups), suggested: grouped(saved.suggested) });
   for (const [id, { name }] of Object.entries(saved.groups ?? {})) if (!tidy.groups?.[id]) left.add(`the group “${name}”`);
-  const doc = { ...fresh, variants: saved.variants.map((v) => ({ ...v, edits: still(v) })), active: saved.active, captures: saved.captures.map((c) => ({ ...c, edits: still(c) })), ...tidy };
-  const conflict = missing.length ? "The code changed. These edits are still saved in the previous design. Review them before reopening.\n" + missing.join("\n") : undefined;
-  return { doc, left: [...left], conflict };
+  const doc = { ...fresh, variants: saved.variants.map((v) => ({ ...v, edits: still(v) })), active: saved.active, captures: saved.captures.map((c) => ({ ...c, edits: still(c, true) })), ...tidy };
+  const values = missing.join("\n");
+  const message = "Studio couldn’t match these edits to the new code. Your previous design is still saved. Copy any values you need before opening without them.";
+  const conflict = values ? message + "\n" + values : undefined;
+  return { doc, left: [...left], conflict, message, values };
 }
 
 export const linesOf = ({ style, text }: PartEdit): string[] => [

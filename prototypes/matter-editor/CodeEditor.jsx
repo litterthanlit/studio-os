@@ -736,7 +736,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       X: (W - (beside ? taken + (snug ? 10 : -16) : 0) + (docked ? 236 : 0)) / 2 + offset[0],
       top: middle + offset[1] - Math.min(tall, room) / 2,
     },
-    [panelOn, listOn, apart, steps, fit].join(),
+    size && [panelOn, listOn, apart, steps, fit].join(),
   );
   const panTo = (x, y, z = zoom) => {
     const spareX = Math.max(0, pageWidth * factor - W * 0.6) / 2;

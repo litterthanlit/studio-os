@@ -9,9 +9,10 @@ import { designPart, readFile as readParts } from "../../lib/editor/source/read"
 import { openParts } from "../../lib/editor/source/open";
 import { serverHost } from "../../lib/editor/local";
 import { test } from "node:test";
-import { hostedRequest, hostedSession, type WorkshopServices } from "../../lib/editor/cloud/session";
+import { hostedRequest, hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { carry, newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
+import { agree, hasAgreed } from "../../app/cloud/editor/visit";
 import { testStore } from "../cloud/test-store";
 
 const file = "src/Panel.jsx", first = "a".repeat(40), second = "b".repeat(40);
@@ -83,6 +84,26 @@ for (const captured of [false, true]) test("reopen after losing only a " + (capt
   assert.equal(opened.doc!.source.commit, "c".repeat(40));
   assert.deepEqual((await store.read(designId))!.doc, opened.doc);
   assert.notEqual((await store.page(designId)).page, before.page);
+});
+
+test("a remembered yes covers only what was shown, shared styles included", () => {
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value),
+  } });
+  try {
+    const shown: Catalog = { repo: source.repo, root: "apps/shop", commit: first, candidates: [], prepare: ["a.js"], install: "npm ci",
+      workspaces: ["packages/a"], sharedFiles: ["styles/a.css"], omitted: [".env"], next: true, more: false };
+    agree("owner", "project", shown);
+    assert(hasAgreed("owner", "project", { ...shown, candidates: [], more: true }));
+    assert(!hasAgreed("other", "project", shown));
+    for (const change of [{ commit: second }, { prepare: [] }, { install: "npm install" }, { workspaces: [] },
+      { sharedFiles: ["styles/a.css", "styles/b.css"] }, { omitted: [] }]) assert(!hasAgreed("owner", "project", { ...shown, ...change }), JSON.stringify(change));
+  } finally {
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
 });
 
 test("the one page of a Vite app keeps its path, on newer code too", async () => {

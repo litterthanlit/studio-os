@@ -39,6 +39,64 @@ export { CAPTURE_WAIT_MS, type SetupError } from "@/lib/repo/setup-requests";
 export type SetupTarget = RepoPickTarget | { kind: "folder"; payload: FolderPayload; rootPath: string };
 export type SetupPhase = "choose" | "progress" | "error";
 
+const SAVE_WAIT_MS = 30_000;
+const PICTURE_WAIT_MS = 20_000;
+
+/** A queued write may reach the server after a reconnect. Only start a
+ * fresh import if the first one stopped before submitting a project. */
+function watchSave(controller: AbortController, setError: (error: SetupError | null) => void) {
+  const { signal } = controller;
+  let submitted = false;
+  let late = false;
+  let timer: number | undefined;
+  function stop() {
+    window.clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+  }
+  function check() {
+    window.clearTimeout(timer);
+    setError(null);
+    timer = window.setTimeout(() => {
+      late = true;
+      if (!submitted) controller.abort();
+      setError({
+        message: submitted
+          ? "Studio hasn’t confirmed the save yet. Check your connection and try again. This won’t create another project."
+          : "Studio couldn’t start saving your project. Check your connection and try again.",
+        action: "retry",
+      });
+    }, SAVE_WAIT_MS);
+  }
+  signal.addEventListener("abort", stop);
+  check();
+  return {
+    signal, stop, check,
+    onSubmitting: () => { submitted = true; },
+    get late() { return late; },
+  };
+}
+
+/** Pictures are optional. Even a storage request that ignores cancellation
+ * must release the project for saving or cleanup. */
+async function savePictures(
+  caller: AbortSignal,
+  upload: (signal: AbortSignal) => ReturnType<typeof uploadCapturesAndArtboards>,
+) {
+  caller.throwIfAborted();
+  const deadline = new AbortController();
+  const signal = AbortSignal.any([caller, deadline.signal]);
+  const stopped = new Promise<null>(resolve => { signal.onabort = () => resolve(null); });
+  const timer = window.setTimeout(() => deadline.abort(), PICTURE_WAIT_MS);
+  try {
+    const pictures = await Promise.race([upload(signal), stopped]);
+    caller.throwIfAborted();
+    return pictures;
+  } finally {
+    window.clearTimeout(timer);
+    signal.onabort = null;
+  }
+}
+
 /**
  * The "Reading your repo" flow: Which app? (when the tree holds several), analyze, capture the
  * deployed pages, create the project with them as references, then `openCanvas`. Every step checks
@@ -69,11 +127,13 @@ export function useRepoSetup({
   const holdRef = React.useRef(false);
   const allowDuplicateRef = React.useRef(false);
   const abortRef = React.useRef<AbortController | null>(null);
+  const saving = React.useRef<ReturnType<typeof watchSave> | null>(null);
   React.useLayoutEffect(() => () => abortRef.current?.abort(), [currentUser?._id]);
 
   function abortRun() {
     abortRef.current?.abort();
     abortRef.current = null;
+    saving.current = null;
   }
 
   /** Stops the run and drops the hold; never opens the canvas, even one that is ready and held. */
@@ -82,6 +142,7 @@ export function useRepoSetup({
     abortRef.current = null;
     holdRef.current = false;
     setReadyProjectId(null);
+    saving.current = null;
   }
 
   function finish(projectId: string) {
@@ -141,21 +202,35 @@ export function useRepoSetup({
       setState(applyCreating(s));
       const previewUrl = result.previewUrl;
       const db = convexReady ? convex : null;
+      const save = watchSave(controller, setError);
+      saving.current = save;
       if (signal.aborted) return;
       const { projectId } = await createProjectFromAnalysis(analysis, {
         convex: db,
         expectedOwnerId,
+        onSubmitting: save.onSubmitting,
         signal,
         treeTruncated: result.treeTruncated,
         warnings: result.warnings,
         failIfRepoExists: !allowDuplicate && next.kind !== "folder",
         capturedItems: previewUrl && captured.some((p) => p.ok)
-          ? (convexProjectId) => uploadCapturesAndArtboards(captured, previewUrl, db, convexProjectId, signal)
+          ? async (convexProjectId) => {
+              const pictures = await savePictures(signal, uploadSignal =>
+                uploadCapturesAndArtboards(captured, previewUrl, db, convexProjectId, uploadSignal));
+              if (pictures) return pictures;
+              s = skipCapture({
+                ...s,
+                pages: s.pages.map(page => page.status === "captured" ? { path: page.path, status: "skipped" } : page),
+              });
+              setState(applyCreating(s));
+              return { references: [], artboards: [] };
+            }
           : undefined,
       });
       if (signal.aborted) return;
-      // Leave limitations visible until the owner chooses Open the canvas.
-      if (importNotice(analysis, s.pages)) holdRef.current = true;
+      // Never navigate on a delayed reply. Leave the saved canvas ready to open.
+      if (save.late) setError(null);
+      if (save.late || importNotice(analysis, s.pages)) holdRef.current = true;
       finish(projectId);
     } catch (err) {
       if (signal.aborted) return;
@@ -165,6 +240,11 @@ export function useRepoSetup({
         return;
       }
       setError(setupErrorFrom(err));
+    } finally {
+      if (saving.current?.signal === signal) {
+        saving.current.stop();
+        saving.current = null;
+      }
     }
   }
 
@@ -173,6 +253,7 @@ export function useRepoSetup({
   }
 
   function retry() {
+    if (saving.current && !saving.current.signal.aborted) return saving.current.check();
     if (target) void start(target, rootPath, { allowDuplicateRepo: allowDuplicateRef.current });
   }
 

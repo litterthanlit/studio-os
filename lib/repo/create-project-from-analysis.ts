@@ -128,6 +128,8 @@ export async function createProjectFromAnalysis(
     convex?: ConvexReactClient | null;
     /** The signed-in account that selected the repository, before analysis or capture. */
     expectedOwnerId?: Id<"users">;
+    /** After this point, a missing reply does not mean the project wasn't created. */
+    onSubmitting?: () => void;
     signal?: AbortSignal;
     treeTruncated?: boolean;
     warnings?: string[];
@@ -190,6 +192,7 @@ export async function createProjectFromAnalysis(
       const ownerId = await convex.mutation(api.users.storeCurrent, {});
       await throwIfAborted();
       if (opts.expectedOwnerId && ownerId !== opts.expectedOwnerId) throw new ProjectSetupError(ACCOUNT_CHANGED);
+      opts.onSubmitting?.();
       const ownerCheck = opts.expectedOwnerId ? { expectedOwnerId: opts.expectedOwnerId } : {};
       const baseSlug = id;
       let candidateSlug = id;

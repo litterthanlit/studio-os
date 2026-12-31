@@ -327,6 +327,12 @@ for (const drawn of ['<App theme="dark" />', "<App></App>", "<StrictMode>\n<App 
   const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.jsx"></script>', "src/main.jsx": `import { StrictMode } from "react";\nimport { Shell } from "./Shell";\nimport App from "./App";\nimport Logo from "./Logo";\nrender(${drawn});`, "src/App.jsx": "code", "src/Shell.jsx": "code", "src/Logo.jsx": "code" };
   assert.equal(rootOf(file => app[file])?.file, "src/App.jsx", drawn);
 }
+for (const scripts of ['<script type="module" src="./src/main.jsx"></script>', '<script type="module" src="src/main.jsx"></script>',
+  '<script src="https://stats.example/a.js"></script>\n<script type="module" src="/src/main.jsx"></script>']) {
+  const app: Record<string, string> = { "index.html": scripts, "src/main.jsx": 'import App from "./App";\nrender(<App />);', "src/App.jsx": "export default function App() {}" };
+  const at = rootOf(file => app[file]);
+  assert.deepEqual([at?.file, at?.main], ["src/App.jsx", "src/main.jsx"], scripts);
+}
 // What holds the screen is found on the way to it, not at the first place its name appears.
 {
   const app: Record<string, string> = { "index.html": '<script type="module" src="/src/main.jsx"></script>', "src/main.jsx": 'import App from "./App";\nimport { Theme } from "./Theme";\nconst app = <App />;\nfunction Root() { return <Theme mode="dark">{app}</Theme>; }\ncreateRoot(el).render(<StrictMode><Root /></StrictMode>);', "src/App.jsx": "code", "src/Theme.jsx": "code" };

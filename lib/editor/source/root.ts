@@ -71,7 +71,9 @@ function sourceOf(read: Read, by: string, from: string, name: string, hops = 8):
 
 /** An app with one entry file has one page: the component that file draws, inside whatever the file puts around it. */
 export function rootOf(read: Read) {
-  const main = /<script[^>]+src=["']\/?([^"']+\.[jt]sx?)["']/.exec(read("index.html") ?? "")?.[1];
+  // As a browser does, "./src/main.tsx" and "/src/main.tsx" are the same file. Scripts from other sites aren't the app's.
+  const main = [...(read("index.html") ?? "").matchAll(/<script[^>]+src=["']([^"']+\.[jt]sx?)["']/g)]
+    .map(([, src]) => posix.join("/", src).slice(1)).find(file => read(file));
   const source = main && read(main);
   if (!source) return;
   const body = bodyOf(main, source);

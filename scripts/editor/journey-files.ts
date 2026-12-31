@@ -101,8 +101,17 @@ async function filesJourney() {
     assert.equal(read(), original.replace("<h1>", "<h1 style={{ fontSize: 41 }}>"));
     await page.reload();
     await expectSize(title, 41);
+    // Drop the Undo response itself. A read can confirm the result without
+    // replaying the operation or guessing that a transport error meant failure.
+    await page.route("**/undo", async request => {
+      const reply = await request.fetch();
+      assert.equal((await reply.json()).ok, true);
+      assert.equal(read(), original);
+      await request.abort();
+    }, { times: 1 });
     await rebuild(() => undo.click());
     await page.getByText(/Taken back in src/).waitFor();
+    assert.equal(await undo.count(), 0, "A missing Undo reply must not leave the receipt active");
     await expectSize(title, 52);
     assert.equal(read(), original);
     assert.equal(writes, 2);

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { openFrame } from "../../lib/editor/frame";
 import { PROTOCOL, type ToPage } from "../../lib/editor/page/protocol";
 import { chatHost, type SyncReply } from "../../lib/editor/chat";
+import { hasEditTargets } from "../../lib/editor/component";
 import { afterWrite, newDoc, NO_LOOK, type BuiltDoc } from "../../lib/editor/document";
 import type { EditorRemote } from "../../lib/editor/host";
 import { serverHost } from "../../lib/editor/local";
@@ -153,6 +154,54 @@ async function missingTarget() {
   console.log("PASS a removed target stops retries and leaves the unsaved value on screen");
 }
 
+async function lostReplyAfterDeletion() {
+  const file = "Card.jsx", part = file + "#Card.span.0";
+  const deleted = newDoc({ entry: { file, name: "Card" }, files: {}, repo: null, commit: null, root: "", look: NO_LOOK },
+    { [part]: { name: "Label", tag: "span", file, parent: null, line: 1 } });
+  for (const list of ["variants", "captures"] as const) for (const reply of ["lost", "late"]) {
+    const doc = structuredClone(deleted);
+    doc[list].push({ id: "b", name: "Version B", at: 1, edits: {} });
+    const edit = (fontSize: number) => {
+      const local = structuredClone(doc);
+      local[list].at(-1)!.edits[part] = { style: { fontSize } };
+      return local;
+    };
+    const answer = Promise.withResolvers<SyncReply>();
+    let writes = 0, backup = "";
+    const kind = { designId: "test", title: "Test", strip: (d: typeof doc) => d, fill: (d: typeof doc) => d,
+      changes: () => [], property: (path: string[]) => path, hasEditTargets };
+    const host = chatHost({
+      start: { doc, revision: 1 }, document: kind,
+      draft: { restore: d => d, save(base, current) {
+        backup = JSON.stringify(diff(base as unknown as Json, current as unknown as Json));
+      } },
+      link: {
+        tell() {}, ask: async () => false,
+        async sync(args) {
+          if (args.steps && ++writes === 1 && reply === "lost") throw new Error("Lost reply");
+          return answer.promise;
+        },
+      },
+    });
+    try {
+      host.onRemote(update => host.commit(update.onto(host.current()!)));
+      host.commit(edit(35));
+      const request = host.retry();
+      if (reply === "lost") await request;
+      const latest = edit(41);
+      host.commit(latest);
+      answer.resolve({ revision: 3, doc: deleted as unknown as Json });
+      await (reply === "lost" ? host.retry() : request);
+      assert.match(host.saved(), /version changed/i, list + " + " + reply);
+      assert.deepEqual(host.current(), latest, "The unsaved value stays on its original version");
+      assert.match(backup, /"value":41/);
+      await host.retry();
+      assert.equal(writes, 1, "The removed version must not be re-created");
+    } finally { host.close(); }
+  }
+  console.log("PASS a lost or late save cannot clear the edit or recreate a removed version or capture");
+}
+
 async function largeReset() {
   const designId = "large-reset", projectId = "test", file = "List.jsx";
   const ids = Array.from({ length: 81 }, (_, i) => file + "#List.span." + i);
@@ -276,6 +325,7 @@ async function main() {
   resetEdits();
   await lateHandEdit();
   await missingTarget();
+  await lostReplyAfterDeletion();
   await largeReset();
   const { store, as, ownerId, otherId, projectId } = await testDesigns();
   const run = async (input: Record<string, unknown>) =>

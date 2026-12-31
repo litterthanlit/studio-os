@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefO
 import { ArrowLeft, Component } from "lucide-react";
 import { chatHost, type SyncReply } from "@/lib/editor/chat";
 import { chatCodeHost, type ChatCodeHost } from "@/lib/editor/chat-code";
-import { component } from "@/lib/editor/component";
+import { component, hasEditTargets } from "@/lib/editor/component";
 import type { EditorDoc } from "@/lib/editor/document";
 import { tidied } from "@/lib/editor/groups";
 import type { EditorLoad } from "@/lib/editor/host";
@@ -145,7 +145,7 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
     };
     const draft = ownerDraft(ownerId, projectId, designId, issue => { if (!closed) warn(issue); });
     const host = chatCodeHost(chatHost<EditorDoc>({
-      document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: tidied },
+      document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: tidied, hasEditTargets },
       draft,
       dark: () => (document.querySelector<HTMLElement>("[data-canvas-theme]")?.dataset.canvasTheme ?? document.documentElement.dataset.theme) === "dark",
       link: {

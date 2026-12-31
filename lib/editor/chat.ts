@@ -21,6 +21,8 @@ export type ChatDocument<Doc> = {
   fill(doc: Doc, mine?: Doc): Doc;
   changes(doc: Doc): string[];
   property(path: string[]): string[];
+  /** A removed version can't acknowledge edits to one of its elements. */
+  hasEditTargets?(doc: Doc, steps: Step[]): boolean;
 };
 export type ChatStatus = "saved" | "saving" | "offline" | "conflict";
 export type ChatDraft<Doc> = {
@@ -179,9 +181,17 @@ export function chatHost<Doc>(
       setStatus("conflict");
       return;
     }
-    if (checking && unconfirmed && reply.doc && base) {
-      // The response can also include changes to unrelated fields.
-      if (same(reply.doc, patch(reply.doc, delayed))) sent = unconfirmed;
+    if (reply.doc && (change.length || checking)) {
+      // patch() skips a missing list item. An unchanged document alone is
+      // not proof that the previous write landed on the intended version.
+      const applied = checking ? patch(reply.doc, delayed) : reply.doc;
+      if (kind.hasEditTargets && !kind.hasEditTargets(applied as Doc, checking ? delayed : change)) {
+        conflict = TARGET_CHANGED;
+        backup();
+        setStatus("conflict");
+        return;
+      }
+      if (checking && same(reply.doc, applied)) sent = unconfirmed;
     }
     unconfirmed = undefined;
     if (reply.doc === undefined || (sent && same(reply.doc, sent))) {

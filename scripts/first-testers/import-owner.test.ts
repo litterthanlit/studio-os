@@ -84,7 +84,7 @@ test("a changed account cannot import under its own name with the original accou
   assert.deepEqual(await replacement.query(api.projects.listMine, {}), []);
 });
 
-async function modal() {
+async function modal(local = false) {
   const fixtures: Record<string, string> = {
     "node:crypto": "export default {}",
     "next/navigation": "export const useRouter = () => ({ push: path => window.opened.push(path) });",
@@ -97,7 +97,7 @@ async function modal() {
       new Proxy({}, {get: (_, name) => table + ':' + name})});`,
     "convex/react": `
       export const useConvex = () => window.db;
-      export const useQuery = () => window.user;
+      export const useQuery = (_, args) => args === "skip" ? undefined : window.user;
       export const useMutation = name => args => window.db.mutation(name, args);
     `,
   };
@@ -111,6 +111,7 @@ async function modal() {
       window.writes = []; window.opened = []; window.analyzed = [];
       window.blankWrites = []; window.saved = 0;
       window.deleted = []; window.posts = 0;
+      window.pause = "";
       window.calls = name => window.writes.filter(write => write.name === name).length;
       window.addEventListener("projects-updated", () => window.saved++);
       window.db = {
@@ -163,7 +164,7 @@ async function modal() {
           if (window.pause === "partial-post" && window.posts === 2) await new Promise(resolve => window.release = resolve);
           return Response.json({ storageId:"image-a" });
         }
-        if (url.endsWith("/status")) return Response.json({configured:true, connected:true});
+        if (url.endsWith("/status")) return Response.json({configured:window.mode !== "local", connected:window.mode !== "local"});
         if (url.endsWith("/repos")) return Response.json({repos:window.user._id === "A"
           ? [{id:7, installationId:21, private:true, fullName: "${fullName}"}] : []});
         if (url.endsWith("/analyze-repo")) {
@@ -175,7 +176,7 @@ async function modal() {
         }
         if (url.endsWith("/capture-pages")) {
           window.capture = opts.signal;
-          if (window.mode === "saving") {
+          if (window.mode === "saving" || window.mode === "local") {
             const canvas = document.createElement("canvas");
             canvas.width = canvas.height = 8;
             const jpegBase64 = canvas.toDataURL("image/jpeg").split(",")[1];
@@ -197,7 +198,7 @@ async function modal() {
       window.unmount = () => root.unmount();
       window.show("A");
     `, resolveDir: process.cwd(), loader: "tsx" }, platform: "browser", jsx: "automatic", bundle: true, minify: true, write: false,
-    define: { "process.env.NEXT_PUBLIC_CONVEX_URL": '"https://db.invalid"', "process.env.NODE_ENV": '"production"' },
+    define: { "process.env.NEXT_PUBLIC_CONVEX_URL": local ? '""' : '"https://db.invalid"', "process.env.NODE_ENV": '"production"' },
     plugins: [{ name: "modal-services", setup(builder) {
       builder.onResolve({ filter: /.*/ }, ({ path }) => Object.hasOwn(fixtures, path) ? { path, namespace: "fixture" } : undefined);
       builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({ contents: fixtures[path] }));
@@ -207,10 +208,11 @@ async function modal() {
 
 let browser: Awaited<ReturnType<typeof launchBrowser>> | undefined;
 let code: string | undefined;
+let localCode: string | undefined;
 after(async () => { await browser?.close(); });
 
-async function open(mode: "choose" | "lookup" | "capture" | "blank" | "folder" | "saving") {
-  code ??= await modal();
+async function open(mode: "choose" | "lookup" | "capture" | "blank" | "folder" | "saving" | "local") {
+  const script = mode === "local" ? (localCode ??= await modal(true)) : (code ??= await modal());
   browser ??= await launchBrowser();
   const page = await browser.newPage({ reducedMotion: "reduce" });
   page.setDefaultTimeout(8_000);
@@ -219,13 +221,58 @@ async function open(mode: "choose" | "lookup" | "capture" | "blank" | "folder" |
   await page.route("**/*", route => route.request().isNavigationRequest()
     ? route.fulfill({ contentType: "text/html", body: "<main></main>" }) : route.abort());
   await page.goto("https://studio.invalid/home");
-  await page.evaluate(data => { Object.assign(window, data); }, { mode, analysis });
-  await page.addScriptTag({ content: code });
+  const result = mode === "local"
+    ? { ...analysis, linkedRepo: { ...analysis.linkedRepo, installationId: undefined, githubRepoId: undefined } }
+    : analysis;
+  await page.evaluate(data => { Object.assign(window, data); }, { mode, analysis: result });
+  await page.addScriptTag({ content: script });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await button("Start").click();
+  if (mode === "local") await page.getByRole("textbox").fill("https://github.com/" + fullName);
   await page.getByText(fullName).waitFor();
   return { page, button };
 }
+
+test("Canvas picture status follows the retained local or cloud save", async suite => {
+  for (const storage of ["local", "local full", "cloud with full cache"]) await suite.test(storage, async t => {
+    const cloud = storage.startsWith("cloud");
+    const full = storage.includes("full");
+    const { page, button } = await open(cloud ? "saving" : "local");
+    t.after(() => page.close());
+    if (full) await page.evaluate(() => {
+      const store = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith("studio-os:canvas-v3:") && value.includes('"current-screen"')) {
+          throw new DOMException("Quota", "QuotaExceededError");
+        }
+        store.call(this, key, value);
+      };
+    });
+    await button("Continue").click();
+    if (cloud) {
+      await page.waitForFunction("window.opened.length === 1");
+      assert.deepEqual(await page.evaluate("window.savedPictures"), ["/"]);
+      assert.equal(await page.evaluate(() => localStorage.getItem("studio-os:canvas-v3:private-shop")), null);
+      return;
+    }
+    await button("Open the canvas").waitFor();
+    const pictures = await page.evaluate(() => {
+      const canvas = JSON.parse(localStorage.getItem("studio-os:canvas-v3:private-shop")!);
+      return canvas.items.filter((item: { referenceKind?: string }) => item.referenceKind === "current-screen").length;
+    });
+    assert.equal(pictures, full ? 0 : 1);
+    assert.deepEqual(await page.evaluate("window.writes"), []);
+    await button("Details").click();
+    const pages = page.getByRole("list", { name: "Your pages" });
+    assert.equal(await pages.locator("img").count(), pictures);
+    if (full) {
+      assert.match(await pages.innerText(), /skipped/i);
+      assert.match(await page.locator("body").innerText(), /browser.*space.*picture.*free up space/i);
+    } else assert.match(await pages.innerText(), /captured/i);
+    await button("Open the canvas").click();
+    assert.equal(await page.evaluate("window.opened.length"), 1);
+  });
+});
 
 test("Saving an import has a deadline without duplicating an uncertain write", async suite => {
   async function save(pause: string) {

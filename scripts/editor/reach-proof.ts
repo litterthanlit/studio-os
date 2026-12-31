@@ -275,7 +275,8 @@ async function sharedWords(browser: Browser, html: string) {
     await at.main.getByText(was, { exact: true }).waitFor();
     await at.page.waitForTimeout(400);
     await selectInArtboard(at.page, at.main.getByText(was, { exact: true }), 2);
-    await at.page.getByRole("textbox", { name: "Words" }).waitFor();
+    // The box of the part before stays until this one is chosen.
+    await at.page.waitForFunction((words) => document.activeElement instanceof HTMLInputElement && document.activeElement.value === words, was);
     // Still typing, so nothing has said that the edit is finished.
     await at.page.keyboard.type(now);
     const card = at.place("Sign up");

@@ -1,3 +1,4 @@
+import { CanvasBridge } from "./CanvasBridge";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { notFound } from "next/navigation";
@@ -38,6 +39,7 @@ document.currentScript.parentElement.dataset.canvasTheme=p==="light"||p==="dark"
     <style>{"@scope ([data-component-editor]) {\n" + css + "\n}"}</style>
     <div className="contents" suppressHydrationWarning>
       {canvasTheme && <script dangerouslySetInnerHTML={{ __html: canvasTheme }} />}
+      <CanvasBridge />
       <Owner key={query.toString()} query={query.toString()} />
     </div>
   </>;

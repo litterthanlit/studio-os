@@ -3,6 +3,7 @@
 import { CanvasProvider } from "@/lib/canvas/canvas-context";
 import { PreferenceLearning } from "@/lib/taste/use-preference-learning";
 import type { CanvasEmbedConfig } from "@/lib/embed/embed-bridge";
+import { ScreenEditor } from "./components/ScreenEditor";
 import { LiveScreens } from "./components/LiveScreens";
 import { UnifiedCanvasView } from "./components/UnifiedCanvasView";
 
@@ -43,11 +44,14 @@ export function UnifiedCanvasPage({
       embedConfig={embedConfig}
     />
   );
+  const content = cloudEnabled && !embedConfig
+    ? <LiveScreens projectId={projectId} editorEnabled={editorEnabled}>{view}</LiveScreens> : view;
   return (
     <CanvasProvider key={projectId} projectId={projectId}>
       <PreferenceLearning projectId={projectId} />
       <div className="relative flex h-full w-full min-w-0 flex-col overflow-hidden">
-        {cloudEnabled && !embedConfig ? <LiveScreens projectId={projectId} editorEnabled={editorEnabled}>{view}</LiveScreens> : view}
+        {cloudEnabled && editorEnabled && !embedConfig
+          ? <ScreenEditor projectId={projectId}>{content}</ScreenEditor> : content}
       </div>
     </CanvasProvider>
   );

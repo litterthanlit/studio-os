@@ -1,3 +1,4 @@
+import { navigateEditor } from "./CanvasBridge";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, CircleAlert, History, Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -239,7 +240,7 @@ export function Picker(props: Props) {
   }
   function open(it: Candidate) {
     const saved = it.route && savedOn(it);
-    if (saved) return location.assign(pathFrom(visitOf(params, it.route), { designId: saved.designId }));
+    if (saved) return navigateEditor(pathFrom(visitOf(params, it.route), { designId: saved.designId }));
     press(true);
     // Until the saved work is known, a page waits for it like one opened from the canvas.
     if (it.route && !fresh && !recent.items) {

@@ -1,5 +1,6 @@
 "use client";
 
+import { navigateEditor, reportEditor } from "./CanvasBridge";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, Component } from "lucide-react";
 import { chatHost, type SyncReply } from "@/lib/editor/chat";
@@ -52,7 +53,7 @@ function ProjectNav({ visit, host, notice, problem }: {
       if (target) {
         const doc = host.current();
         if (doc) await host.settle(doc);
-        location.assign(target);
+        navigateEditor(target);
       } else await host.retry();
     } catch {
       setError("Your edits haven’t saved yet. Check your connection and try again.");
@@ -232,6 +233,7 @@ export function Workshop({ ownerId, query, post, ...session }: { ownerId: string
       <Picker {...{ ownerId, projectId, post, params, pictures }} onBuilt={({ initial: saved, ...built }, from) => {
         // Replace the consent link so reload always returns to the saved design.
         window.history.replaceState(null, "", pathFrom(from, { designId: built.designId }));
+        reportEditor();
         go(from);
         initial.current = saved;
         // Without its page, this is the design they saved earlier.

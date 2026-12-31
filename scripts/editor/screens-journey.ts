@@ -98,7 +98,9 @@ export async function screensJourney(page: Page, base: string, projectId: string
     if (logo && getComputedStyle(logo).display !== "none") window.logoSeen(); else requestAnimationFrame(look);
   })`);
   const consent = page.getByRole("button", { name: "Run and open" });
-  const heading = page.frameLocator(".object iframe").locator("h1");
+  const editor = page.frameLocator('iframe[title="Screen editor"]');
+  const overlayConsent = editor.getByRole("button", { name: "Run and open" });
+  const heading = editor.frameLocator(".object iframe").locator("h1");
   const editLink = page.getByTestId("edit-selected-screen").first();
   const screen = (path: string) => page.getByRole("img", { name: path, exact: true }).first();
   try {
@@ -130,38 +132,49 @@ export async function screensJourney(page: Page, base: string, projectId: string
     // The first run in a project is the owner's to allow, with the page in view.
     await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("studio:agreed:")).forEach(key => localStorage.removeItem(key)));
     await editLink.click();
-    await page.waitForURL(/\/cloud\/editor\?/);
-    await consent.waitFor();
+    await page.getByRole("dialog", { name: "Screen editor" }).waitFor();
+    assert.equal(new URL(page.url()).pathname, "/canvas");
+    assert.equal(await page.evaluate(() => document.querySelector("[data-testid=edit-selected-screen]")?.isConnected), true);
+    await page.goBack();
+    await page.getByRole("dialog").waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.activeElement?.matches("[data-testid=edit-selected-screen]"));
+    assert.equal(await editLink.evaluate(el => document.activeElement === el), true);
+    await editLink.press("Enter");
+    await overlayConsent.waitFor();
+    await page.reload();
+    await overlayConsent.waitFor();
     assert.deepEqual(built, [], "Edit cannot start the first run by itself");
-    await page.getByRole("heading", { name: "Pricing" }).waitFor();
+    await editor.getByRole("heading", { name: "Pricing" }).waitFor();
     await shot("confirm-page");
     const gate = Promise.withResolvers<void>();
     hold = gate.promise;
-    await consent.click();
-    await page.getByText("Building Pricing…").waitFor();
+    await overlayConsent.click();
+    await editor.getByText("Building Pricing…").waitFor();
     await shot("building-page");
     gate.resolve();
     hold = undefined;
     await heading.waitFor();
     assert.equal(await heading.innerText(), "Pick your pace");
     assert.deepEqual(built, ["app/pricing/page.tsx"]);
-    const design = new URL(page.url()).searchParams.get("designId")!;
-    const reopened = (url: URL) => url.searchParams.get("designId") === design;
-    await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
-    const artboard = page.locator(".object iframe");
+    const currentEditor = (url: URL) => new URLSearchParams(url.searchParams.get("edit") ?? "");
+    await page.waitForURL(url => currentEditor(url).has("designId"));
+    const design = currentEditor(new URL(page.url())).get("designId")!;
+    const reopened = (url: URL) => currentEditor(url).get("designId") === design;
+    await editor.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    const artboard = editor.locator(".object iframe");
     await page.waitForTimeout(500);
     const at = await artboard.boundingBox();
-    await selectInArtboard(page, heading);
-    await page.getByLabel("Type size value", { exact: true }).waitFor();
+    await selectInArtboard(page, heading, 1, editor);
+    await editor.getByLabel("Type size value", { exact: true }).waitFor();
     assert.deepEqual(await artboard.boundingBox(), at, "Choosing something must not move the page");
-    const size = page.getByLabel("Type size value", { exact: true });
+    const size = editor.getByLabel("Type size value", { exact: true });
     await size.fill("80");
     await size.press("Enter");
     await shot("page-editor");
 
     // The way back leads to the same screen on the canvas, not to a list of projects.
-    await page.getByRole("link", { name: "Back to canvas" }).click();
-    await page.waitForURL(url => url.pathname === "/canvas");
+    await editor.getByRole("link", { name: "Back to canvas" }).click();
+    await page.waitForURL(url => url.pathname === "/canvas" && !url.searchParams.has("edit"));
     await editLink.waitFor();
     // The picture is of the published page, so it has to say that there is a newer version.
     await page.getByText("Edited in Studio, not in your code yet").first().waitFor();
@@ -216,7 +229,10 @@ export async function screensJourney(page: Page, base: string, projectId: string
       const server = socket.connectToServer();
       server.onMessage(message => { setTimeout(() => socket.send(message), late); });
     });
-    await page.getByRole("link", { name: "Back to canvas" }).click();
+    await editor.getByRole("link", { name: "Back to canvas" }).click();
+    await screen("/wholesale").waitFor();
+    // Re-open the cold canvas separately. A normal Back now preserves the loaded project.
+    await page.goto(canvas);
     await screen("/wholesale").waitFor();
     assert.equal(await editLink.count(), 0, "The project is still on its way");
     await screen("/wholesale").dblclick();
@@ -225,8 +241,8 @@ export async function screensJourney(page: Page, base: string, projectId: string
     assert.equal(await heading.innerText(), "Tea for your counter");
     assert.equal(built.length, 2);
     await page.waitForTimeout(500);
-    await selectInArtboard(page, heading, 2);
-    const typed = page.getByRole("textbox", { name: "Words" });
+    await selectInArtboard(page, heading, 2, editor);
+    const typed = editor.getByRole("textbox", { name: "Words" });
     await typed.waitFor();
     await page.keyboard.type("Tea by the kilo");
     assert.equal(await typed.inputValue(), "Tea by the kilo");
@@ -234,14 +250,14 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await typed.press("Enter");
 
     // Two clicks reach the words from anywhere, so what someone types is never taken for a shortcut.
-    await page.getByRole("treeitem").first().click();
+    await editor.getByRole("treeitem").first().click();
     await typed.waitFor({ state: "detached" });
-    await selectInArtboard(page, heading, 2);
+    await selectInArtboard(page, heading, 2, editor);
     await typed.waitFor();
     await page.keyboard.type("Tea to take home");
     await heading.getByText("Tea to take home").waitFor();
     // The page still scrolls while the words are open.
-    const down = async () => (await page.locator(".object").boundingBox())!.y;
+    const down = async () => (await editor.locator(".object").boundingBox())!.y;
     const unscrolled = await down();
     await page.mouse.wheel(0, 40);
     for (let i = 0; i < 50 && await down() === unscrolled; i++) await page.waitForTimeout(30);
@@ -251,18 +267,18 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await typed.press("Enter");
 
     // Undoing everything leaves nothing to continue.
-    const undo = page.getByRole("button", { name: "Undo (⌘Z)" });
+    const undo = editor.getByRole("button", { name: "Undo (⌘Z)" });
     for (let i = 0; i < 50 && await undo.isEnabled(); i++) await undo.click();
     await heading.getByText("Tea for your counter").waitFor();
 
     // Choosing from the editor: pages by their picture, parts by name.
     const read = Promise.withResolvers<void>();
     reading = read.promise;
-    await page.getByRole("link", { name: "Components", exact: true }).click();
-    const pages = page.getByRole("region", { name: "Pages" });
+    await editor.getByRole("link", { name: "Components", exact: true }).click();
+    const pages = editor.getByRole("region", { name: "Pages" });
     // The pictures are there before the code is read.
     await pages.locator("img").nth(2).waitFor();
-    await page.getByText("Finding components…").waitFor();
+    await editor.getByText("Finding components…").waitFor();
     read.resolve();
     reading = undefined;
     await pages.getByRole("button", { name: /Orders/ }).waitFor();
@@ -273,33 +289,36 @@ export async function screensJourney(page: Page, base: string, projectId: string
     const account = pages.getByRole("button", { name: /Account/ });
     assert.match(await account.innerText(), /content comes from your server/);
     await account.click();
-    await page.getByRole("list", { name: "Parts of Account" }).getByRole("button", { name: /Address/ }).waitFor();
+    await editor.getByRole("list", { name: "Parts of Account" }).getByRole("button", { name: /Address/ }).waitFor();
     // A page with edits shows them here too.
     await pages.getByRole("button", { name: /Pricing/ }).locator("[data-testid=saved-screen][data-drawn]").waitFor();
     assert.equal(await pages.locator("img").count(), 3);
     assert.match(await pages.getByRole("button", { name: /Pricing/ }).innerText(), /Continue editing/);
     assert.doesNotMatch(await pages.getByRole("button", { name: /Wholesale/ }).innerText(), /Continue editing/);
-    assert.equal(await page.getByRole("region", { name: "Recent" }).getByRole("link", { name: /Pricing/ }).count(), 0, "A page is listed once");
-    await page.getByRole("region", { name: "All components" }).getByRole("button", { name: /Shell/ }).waitFor();
+    assert.equal(await editor.getByRole("region", { name: "Recent" }).getByRole("link", { name: /Pricing/ }).count(), 0, "A page is listed once");
+    await editor.getByRole("region", { name: "All components" }).getByRole("button", { name: /Shell/ }).waitFor();
     await shot("pages-picker");
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.equal(await editor.locator("html").evaluate(el => el.scrollWidth <= el.clientWidth), true);
     await shot("pages-picker-phone");
     await page.setViewportSize({ width: 1440, height: 900 });
     // Pressed before the saved work is known, a page waits for it instead of opening a fresh copy.
     const recalled = Promise.withResolvers<void>();
     recalling = recalled.promise;
     await page.reload();
-    await page.getByRole("region", { name: "All components" }).getByRole("button", { name: /Shell/ }).waitFor();
+    await editor.getByRole("region", { name: "All components" }).getByRole("button", { name: /Shell/ }).waitFor();
     await pages.getByRole("button", { name: /Pricing/ }).click();
-    await page.getByText("Finding this page in your code…").waitFor();
+    await editor.getByText("Finding this page in your code…").waitFor();
     recalled.resolve();
     recalling = undefined;
     await page.waitForURL(reopened);
     await heading.waitFor();
     assert.equal(built.length, 2, "A page with saved work reopens it");
     // They came from Wholesale and chose Pricing, so Pricing is the screen they go back to.
-    await page.getByRole("link", { name: "Back to canvas" }).click();
+    await editor.getByRole("link", { name: "Back to canvas" }).click();
+    await page.getByRole("dialog", { name: "Screen editor" }).waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes("pricing"));
     await editLink.waitFor();
     assert.match((await editLink.getAttribute("href"))!, /route=%2Fpricing/, "The page they were editing is selected");
     await editLink.click();
@@ -309,10 +328,10 @@ export async function screensJourney(page: Page, base: string, projectId: string
 
     // By finger, a swipe moves the page and a tap chooses, both while editing and while using the app.
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator("main.mobile").waitFor();
+    await editor.locator("main.mobile").waitFor();
     // A slow machine is still moving the page into place.
-    const top = async () => (await page.locator(".object").boundingBox())!.y;
-    for (let was = NaN; was !== (was = await top()) || await page.locator(".code-starting").count();) await page.waitForTimeout(500);
+    const top = async () => (await editor.locator(".object").boundingBox())!.y;
+    for (let was = NaN; was !== (was = await top()) || await editor.locator(".code-starting").count();) await page.waitForTimeout(500);
     const fingers = await page.context().newCDPSession(page);
     const touch = (type: string, touchPoints: { x: number; y: number }[]) => fingers.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints });
     const swipe = async (from: number, to: number) => {
@@ -333,7 +352,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
       return await top() - before;
     };
     const near = (moved: number, asked: number) => assert(Math.abs(moved - asked) <= 12, `Swiped ${asked} px and the page moved ${moved}`);
-    const modes = page.getByLabel("Mode", { exact: true });
+    const modes = editor.getByLabel("Mode", { exact: true });
     near(await swipe(380, 260), -120);
     near(await swipe(260, 380), 120);
     const rested = await top();
@@ -347,15 +366,15 @@ export async function screensJourney(page: Page, base: string, projectId: string
     // It comes straight back. A glide past the edge would hold it down for a second or more.
     await page.waitForTimeout(700);
     near(await top() - rested, 0);
-    assert.equal(await page.getByLabel("Type size value", { exact: true }).count(), 0, "A swipe chooses nothing");
+    assert.equal(await editor.getByLabel("Type size value", { exact: true }).count(), 0, "A swipe chooses nothing");
     await modes.getByText("Use the app", { exact: true }).click();
-    await page.locator(".code-hit").waitFor({ state: "detached" });
+    await editor.locator(".code-hit").waitFor({ state: "detached" });
     await page.waitForTimeout(300);
     near(await swipe(380, 260), -120);
     // A row in the app that scrolls sideways keeps that for itself, and lets go at its end.
-    const app = page.locator(".object iframe").contentFrame().locator("body");
+    const app = editor.locator(".object iframe").contentFrame().locator("body");
     await app.evaluate(body => body.insertAdjacentHTML("afterbegin", '<div id="row" style="position:fixed;inset:0;z-index:99;overflow-x:auto"><div style="width:calc(100% + 40px);height:9px"></div></div>'));
-    const side = async () => (await page.locator(".object").boundingBox())!.x;
+    const side = async () => (await editor.locator(".object").boundingBox())!.x;
     const still = await side();
     await page.mouse.move(300, 300);
     await page.mouse.wheel(10, 0);
@@ -386,7 +405,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.goto(canvas);
     await screen("/").click();
     await page.getByTestId("edit-selected-screen").last().click();
-    await consent.waitFor();
+    await overlayConsent.waitFor();
     assert.equal(built.length, 2);
     await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/account" }));
     await page.getByText(/Account gets its content from your server/).waitFor();
@@ -410,28 +429,30 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.setViewportSize({ width: 1440, height: 900 });
     const home = join(folder, "app/page.tsx"), good = readFileSync(home, "utf8");
     writeFileSync(home, "export default function Home() { if (Date.now()) throw Error('No key'); return <h1>Never</h1>; }");
+    const standalonePages = page.getByRole("region", { name: "Pages" });
+    const standaloneHeading = page.frameLocator(".object iframe").locator("h1");
     await page.goto(link);
     await consent.click();
     await page.getByRole("button", { name: "Build it again" }).waitFor();
     await shot("page-stopped");
     await page.getByRole("link", { name: "Components", exact: true }).click();
-    await pages.getByRole("button", { name: /Home/ }).getByText("Didn’t open last time").waitFor();
+    await standalonePages.getByRole("button", { name: /Home/ }).getByText("Didn’t open last time").waitFor();
 
     // While the code stays the same, one new build is all it gets, however often it is opened.
     await page.evaluate(() => localStorage.removeItem("studio:stopped"));
     const tried = built.length;
-    for (const _ of [1, 2, 3]) {
-      await pages.getByRole("button", { name: /Home/ }).click();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await standalonePages.getByRole("button", { name: /Home/ }).click();
       await page.getByRole("button", { name: "Build it again" }).waitFor();
       await page.getByRole("link", { name: "Components", exact: true }).click();
-      await pages.getByRole("button", { name: /Home/ }).getByText("Didn’t open last time").waitFor();
+      await standalonePages.getByRole("button", { name: /Home/ }).getByText("Didn’t open last time").waitFor();
     }
     assert.equal(built.length, tried + 1, "A page that stopped is rebuilt once, not on every opening");
     writeFileSync(home, good);
     await page.evaluate(() => localStorage.removeItem("studio:stopped"));
     const before = built.length;
-    await pages.getByRole("button", { name: /Home/ }).click();
-    await heading.waitFor();
+    await standalonePages.getByRole("button", { name: /Home/ }).click();
+    await standaloneHeading.waitFor();
     assert.equal(built.length, before + 1);
     assert.equal(await page.getByRole("button", { name: "Build it again" }).count(), 0);
     console.log("ok  a page that stopped says so and is built again when Studio can show it");
@@ -462,7 +483,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     assert.equal(built.length, ran, "Saying no runs nothing");
     await page.goto(saved);
     await review.getByRole("button", { name: "Run & share newer code" }).click();
-    await heading.waitFor();
+    await standaloneHeading.waitFor();
     assert.equal(built.length, ran + 1);
     console.log("ok  repairing a stopped page on newer code asks first");
 

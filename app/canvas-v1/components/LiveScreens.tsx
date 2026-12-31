@@ -347,8 +347,9 @@ function useSavedPages(id: string, token: string) {
     look();
     // Back in the browser can bring this page back without loading it again.
     const again = (event: PageTransitionEvent) => { if (event.persisted) look(); };
+    addEventListener("studio:refresh-pages", look);
     addEventListener("pageshow", again);
-    return () => { controller.abort(); removeEventListener("pageshow", again); };
+    return () => { controller.abort(); removeEventListener("pageshow", again); removeEventListener("studio:refresh-pages", look); };
   }, [id, token]);
   return saved;
 }
@@ -382,7 +383,8 @@ export function EditScreen({ item, className, ref }: { item: CanvasItem; classNa
   const designId = live.saved.find((it) => it.route === route)?.designId;
   // Load the editor as a document so its frame-src policy is in effect.
   return <a ref={ref} href={live.editPath(route, item.id, designId)} data-testid="edit-selected-screen" aria-label={(edited ? "Continue editing " : "Edit ") + route}
-    onClick={() => {
+    onClick={event => {
+      if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
       live.leave();
       pressEdit(live.projectId, route);
     }}

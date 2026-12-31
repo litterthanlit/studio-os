@@ -1,5 +1,11 @@
 # First testers
 
+[Draft #279](https://github.com/litterthanlit/studio-os/pull/279) · [Decisions](#decisions) · [Evidence](#evidence) · [Needs Nick](#needs-nick)
+
+**What testers can try.** Sign in, connect a personal GitHub repository, choose an app and open a screen. Edit over the canvas, compare with Original, review the exact file changes in Keep and copy a draft. Return to the same project and make a second change. Hosted Keep never writes to GitHub. On a local checkout, a separate approval and Write can change files. The first-run sample is an editable canvas that stays in the browser.
+
+**What can’t open.** Use a Next.js or Vite React app with a supported dev script and public npm v3 lockfile. A public URL or folder alone gives a canvas. Organization, suspended and other people’s installations are excluded. Pages open signed out. A live backend, private package registry, secret, remote asset, middleware or server-only data dependency can prevent a complete preview. Try an exported JSX or TSX component with sample data. Hash-only routes may need a component selected by name. [Full limits](chat-editor.md#open-a-linked-component)
+
 ## Done
 - Read live GitHub heads and guides. Started release/first-testers at #277 79fd0850. Verified #274 a312868f → #276 5dd3a5ab → #277 with git merge-base --is-ancestor.
 - Merged main 06b0459c, #275 3d4b50ef and #273 f135462c in order. All five PRs open. No attached patch found.
@@ -35,9 +41,10 @@
 - Stage 1 follow-up. Astra found that a late Cancel or dropped response could delete another tab’s work after a successful import. The first canvas save now publishes the project in one transaction. Cleanup can only remove an unpublished import. A delayed response also leaves a newer browser draft intact.
 - Stage 3 follow-up. The picture count reflects what survived storage limits. The editor checks each edited word even when a style change elsewhere on the screen is visible. A hidden word or one beyond the scan limit stays unchecked.
 - Late Open now checks the saved project ID. A deleted or replaced project cannot redirect the tester to a different canvas. On Home, a pending account or list shows loading, with Retry after 15 seconds. Long duplicate names keep their unique suffix. Oversized pastes stay in an Unsaved words dialog for correction, including when a previous Keep finishes.
+- A confirmed Undo retires its receipt immediately. If the screen then fails to refresh, the owner can retry the picture without another file change. One lost Undo reply is checked against the exact local receipt.
 
 ## Next
-1. Recheck the local Undo receipt if the screen fails to reopen or the connection drops. Check the different-account case in an isolated signed-in run.
+1. Recheck lost Undo and confirmation replies together, a stale local Delete dialog and a disconnected cloud deletion. Confirm account switches in the isolated signed-in run.
 2. Repeat independent desktop and phone trials with the fixes, the six real projects and signed-in timing. Capture the updated pictures.
 3. Full CI on the final SHA. Keep this PR a draft.
 
@@ -98,6 +105,10 @@
 - All six [CI jobs at 420baa72](https://github.com/litterthanlit/studio-os/actions/runs/53036559564) passed. Local, chat and hosted reach proofs passed. All 14 delayed-open cases passed at fa54a5ae with fixture services, plus all eight authentication checks.
 - Astra reviewed the seven stages on fa54a5ae and found a stale Undo button after a failed refresh, duplicate names at the 80-character slug limit and rejected 2,001-character pastes. The new name regressions passed with real in-memory mutations (15/15 total). Seven paste and Keep cases passed with real Chromium and fixture code. CSS whitespace removal kept all 1,228 parsed rules while reducing the embedded page to 2,093,368 bytes and 610,530 compressed at 1c7f3ceb.
 - Two local smoke runs went back to login at agent consent after the sample browser used a copy of the owner's session. An independent sign-up for the sample passed all eight consent visits. A later account-switch assertion timed out under concurrent load. Home tests caught both the sign-in check and the pending list claiming an empty account. The full 25-case loading and deletion proof passed after cfdca166, including keyboard retry and recovery without a click.
+- At fa54a5ae the CI canvas proofs required all three saves to return through the common persistence function. All three failed locally and passed unchanged at 01ef5b7a (26 + 6 + 7 checks). All 16 import tests passed, including a rejected first save leaving the reservation private. Convex regenerated locally with no binding changes.
+- At fdf5bca6 Astra confirmed the earlier review fixes. A new review identified the old local Delete confirmation, a delayed cloud deletion and lost acknowledgement of both Undo and its readback. Rechecked all six source PRs and main on GitHub at 21:26 UTC. No head changed.
 
 ## Needs Nick
-- After final review, decide on merge and deployment. No settings, keys or deployments changed here.
+1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.
+2. Decide whether to authorize a staging run and its cost. On an isolated test deployment, use the matching Convex schema and functions before the web build. Verify the [read-only GitHub App](deploy/github.md), [sandbox isolation](cloud-editing.md#staging-checklist), `STUDIO_EDITOR_ENABLED=1`, `STUDIO_CLOUD_ENABLED=1` and `STUDIO_CLOUD_RUNNER=vercel`. Keep saved installs, publishing and service-agent access off.
+3. Use a disposable personal repository without secrets. Check GitHub sign-in, import, the permission question, a real sandbox build, two edits, draft comparison, Back, reload, Undo and deletion. Check feedback by report ID. Confirm the repository is unchanged and the sandbox has stopped. Decide whether to merge #279 and release to testers. For a rollback restore the prior web build and fix the schema forward.

@@ -1,6 +1,6 @@
 /** Real loopback server and real writes in a disposable copy. No GitHub or app server. */
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { serveEditor } from "../../lib/editor/source/serve";
@@ -29,10 +29,11 @@ async function filesJourney() {
     assert(previous);
     await Promise.all([page.waitForEvent("framedetached", frame => frame === previous), action()]);
   };
-  let writes = 0, undos = 0;
+  let writes = 0, undos = 0, checks = 0;
   page.on("request", req => {
     if (req.url().endsWith("/write")) writes++;
     if (req.url().endsWith("/undo")) undos++;
+    if (req.url().endsWith("/undoResult")) checks++;
   });
   try {
     await page.goto(server.url);
@@ -116,6 +117,50 @@ async function filesJourney() {
     assert.equal(read(), original);
     assert.equal(writes, 2);
     assert.equal(undos, 2);
+    assert.equal(checks, 1);
+    // Both the Undo and the confirmation response disappear. After the
+    // connection returns only a read is needed, even if a stale tab also
+    // sent the same receipt while the first response was in flight.
+    await page.reload();
+    await expectSize(title, 52);
+    await selectInArtboard(page, title);
+    await field.fill("37");
+    await field.press("Enter");
+    await expectSize(title, 37);
+    await button("Keep").click();
+    await button("Approve").click();
+    await rebuild(() => button("Write to my files").click());
+    await expectSize(title, 37);
+    assert.equal(read(), original.replace("<h1>", "<h1 style={{ fontSize: 37 }}>"));
+    let duplicate: { ok: boolean; note?: string } | undefined;
+    await page.route("**/undo", async request => {
+      assert.equal((await (await request.fetch()).json()).ok, true);
+      assert.equal(read(), original);
+      const restored = statSync(join(folder, file), { bigint: true });
+      duplicate = await (await request.fetch()).json();
+      assert.equal(statSync(join(folder, file), { bigint: true }).ctimeNs, restored.ctimeNs);
+      await request.abort();
+    }, { times: 1 });
+    await page.route("**/undoResult", request => request.abort(), { times: 2 });
+    await undo.click();
+    const status = page.locator(".else-wrote");
+    await page.getByText(/couldn’t confirm Undo|Lost the connection/i).first().waitFor();
+    assert.equal(await undo.count(), 0, "A second lost reply must not offer to mutate files again");
+    assert.doesNotMatch(await status.innerText(), /Written to|Nothing was taken back/);
+    assert(duplicate?.ok && duplicate.note?.includes("Taken back"), "A second copy of this receipt must report the recorded restoration");
+    const check = button("Check files");
+    await check.click();
+    await page.waitForFunction(() => Array.from(document.querySelectorAll("button")).some(button =>
+      button.textContent?.includes("Check files") && !button.disabled));
+    assert.equal(checks, 3);
+    assert.equal(await undo.count(), 0);
+    await rebuild(() => check.click());
+    await page.getByText(/Taken back in src/).waitFor();
+    await expectSize(title, 52);
+    assert.equal(read(), original);
+    assert.equal(writes, 3);
+    assert.equal(undos, 3);
+    assert.equal(checks, 4);
     await page.reload();
     await expectSize(title, 52);
     await page.close();

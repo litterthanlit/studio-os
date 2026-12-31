@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import type { Page } from "playwright";
 import { accessibleLogin, audit, focused } from "./accessibility";
 
-/** A separate browser keeps sample work local and the original empty account pristine. */
-export async function firstRun(signedIn: Page, base: string) {
+/** Two independent sign-ins. A copied session can rotate in the sample
+ * browser and invalidate the original browser's next consent check. */
+export async function firstRun(signedIn: Page, base: string, signUp: (page: Page, base: string) => Promise<void>) {
   const context = await signedIn.context().browser()!.newContext({
-    storageState: await signedIn.context().storageState(),
     viewport: { width: 390, height: 844 }, reducedMotion: "reduce",
   });
   const page = await context.newPage();
@@ -16,8 +16,9 @@ export async function firstRun(signedIn: Page, base: string) {
   });
   try {
     await accessibleLogin(page, base);
-    await page.goto(base + "/home");
+    await signUp(page, base);
     await page.getByRole("button", { name: /^Start from a repo/ }).waitFor();
+    await page.getByRole("button", { name: "Open starter canvas", exact: true }).waitFor();
     assert.match(await page.getByRole("main").innerText(), /sample project/i);
     assert.doesNotMatch(await page.getByRole("main").innerText(), /import tokens|its tokens/i);
     await audit(page);

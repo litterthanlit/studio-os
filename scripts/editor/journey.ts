@@ -1,31 +1,64 @@
 /** A real Workshop and owner HTTP client, with GitHub and sandbox transport replaced locally. */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import type { Browser } from "playwright";
-import { CloudError } from "../../lib/cloud/edits";
+import type { Browser, Locator } from "playwright";
+import { api } from "../../convex/_generated/api";
+import { createEmptyCanvas } from "../../lib/canvas/unified-canvas-state";
+import { applyEdits, CloudError } from "../../lib/cloud/edits";
+import { editorInput } from "../../lib/cloud/runner/editor-plan";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
+import { editorPath } from "../../lib/editor/cloud/link";
 import { hostedRequest, hostedSession, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
+import { component } from "../../lib/editor/component";
 import { DesignError } from "../../lib/editor/session";
+import { buildCaptureReferences } from "../../lib/repo/setup-steps";
 import { testStore } from "../cloud/test-store";
 import { launchBrowser, selectInArtboard } from "./browser";
+import { editScreen } from "./journey-canvas";
+import { apps, checkout, type ScreenCase } from "./journey-apps";
 import { expectSize, origin, serveOwner } from "./owner-browser";
 import { ownerPage } from "./owner-page";
 import { testBuild } from "./test-build";
 
-const fixture = {
-  repo: "studio/checkout", commit: "a".repeat(40), root: "", route: "/", file: "src/Checkout.jsx",
-  files: Object.fromEntries(["package.json", "package-lock.json", "index.html", "src/main.jsx", "src/Checkout.jsx"]
-    .map(file => [file, readFileSync("scripts/cloud/runner/vite/" + file)])),
+const fixture: ScreenCase = {
+  repo: "studio/checkout", commit: "a".repeat(40), route: "/", file: "src/Checkout.jsx",
+  selector: "h1", text: "Spring sencha",
 };
+const twice = (button: Locator) => button.evaluate(el => { (el as HTMLElement).click(); (el as HTMLElement).click(); });
+const deadline = { timeout: 175_000 };
 
-async function journey(browser: Browser, app: typeof fixture) {
-  const { repo, commit, root, route, file, files } = app;
-  const { auth, project, projectId } = await testStore(commit, repo, root);
+async function journey(browser: Browser, app: ScreenCase) {
+  const { repo, commit, root = "", route, file, selector, text } = app;
+  const files = app === fixture ? Object.fromEntries(["package.json", "package-lock.json", "index.html", "src/main.jsx", "src/Checkout.jsx"]
+    .map(file => [file, readFileSync("scripts/cloud/runner/vite/" + file)])) : await checkout(app);
+  const { plan } = editorInput(files, root, []);
+  const { framework } = plan;
+  assert(framework === "vite" || framework === "next");
+  const path = root ? root + "/" + file : file;
+  const { db, auth, project, projectId } = await testStore(commit, repo, root);
   const store = cloudStore(auth as never, project);
+  let head = { files, commit };
+  let builds = 0, keeps = 0;
+  const faults = app === fixture;
+  let disconnected = faults, expired = faults, lostPage = faults, lostKeep = faults;
+  let unavailable = false;
+  const stalled = Promise.withResolvers<void>();
   const services: WorkshopServices = {
-    role: "owner", origin, store, head: async () => commit, source: async () => files,
-    build: input => testBuild(input, [], /unrelated-sibling/, { framework: "vite", measure() {} }),
+    role: "owner", origin, store, head: async () => head.commit,
+    source: async () => {
+      if (unavailable) throw new CloudError("GitHub is unavailable. Try again.", 503);
+      return head.files;
+    },
+    build: async input => {
+      if (expired && builds === 1) {
+        expired = false;
+        await stalled.promise;
+        throw new CloudError("The sandbox expired. Try again.", 503);
+      }
+      builds++;
+      return testBuild(input, plan.workspaces, /unrelated-sibling/, { framework, measure() {} });
+    },
   };
   const bundle = await ownerPage(true, true);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -35,25 +68,64 @@ async function journey(browser: Browser, app: typeof fixture) {
     const ui = await serveOwner(page, bundle, async () => assert.fail("Expected HTTP"));
     await page.route(origin + "/api/cloud/editor", async request => {
       const body = hostedRequest.parse(request.request().postDataJSON());
+      if (body.action === "catalog" && disconnected) { disconnected = false; return request.abort(); }
       if (offline && body.action === "sync") return request.abort();
+      if (body.action === "page" && lostPage) { lostPage = false; return request.abort(); }
+      if (body.action === "keep") keeps++;
       try {
-        return request.fulfill({ json: await hostedSession(services, body) });
+        const json = await hostedSession(services, body);
+        if (body.action === "keep" && lostKeep) { lostKeep = false; return request.abort(); }
+        return request.fulfill({ json });
       } catch (error) {
         if (!(error instanceof DesignError || error instanceof CloudError)) throw error;
         return request.fulfill({ status: error.status, json: { error: error.message } });
       }
     });
-    return { page, ...ui };
+    const frame = page.frameLocator(".object iframe");
+    return { page, ...ui, frame, title: frame.locator(selector) };
   }
 
   const first = await tab();
   try {
-    await first.page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, route, canvas: "flora" }));
+    if (route) {
+      // The import captures a local render instead of visiting the public site.
+      const copy = await services.build({ repo, commit, rootPath: root, files, wanted: { file, name: "default" } });
+      const shot = await context.newPage();
+      await shot.route("**/*", req => req.abort());
+      await shot.setContent('<iframe width="1420" height="880" sandbox="allow-scripts"></iframe>');
+      await shot.locator("iframe").evaluate((el, html) => { (el as HTMLIFrameElement).srcdoc = html; }, copy.html);
+      await shot.frameLocator("iframe").locator(selector).waitFor({ timeout: 12_000 });
+      const jpeg = await shot.screenshot({ type: "jpeg", quality: 60 });
+      await shot.close();
+      const items = buildCaptureReferences([{ path: route, imageUrl: "data:image/jpeg;base64," + jpeg.toString("base64"),
+        width: 1440, height: 900 }], "https://fixture.invalid");
+      await auth.mutation(api.projects.saveCanvas, { projectId, expectedRevision: 0, state: JSON.stringify({ ...createEmptyCanvas(), items }) });
+      const [screen] = await store.screens();
+      assert.equal(screen.route, route);
+      await editScreen(first.page, projectId, items[0]);
+    } else await first.page.goto(origin + editorPath(projectId, { file, name: "default" }));
+    if (faults) {
+      await first.page.getByText(/Connection lost/).waitFor();
+      await first.button("Try again to load all components").click();
+    }
     await first.button("Run and open").click();
-    await first.title.waitFor({ timeout: 100_000 });
+    if (faults) {
+      await first.page.getByText(/Building Home/).waitFor();
+      stalled.resolve();
+      await first.page.getByText(/sandbox expired/).waitFor();
+      await first.button("Try again").click();
+    }
+    await first.page.locator(".object iframe, [role=alert]").first().waitFor(deadline);
+    await first.title.waitFor();
     const url = first.page.url();
+    const design = new URL(url).searchParams.get("designId")!;
+    const record = async () => (await store.read(design))!;
     const part = await first.title.getAttribute("data-studio-part");
-    assert(part?.startsWith(file + "#"));
+    assert(part && part.startsWith(file + "#"));
+    assert.equal((await first.title.innerText()).trim().replace(/\s+/g, " "), text);
+    if (app.layout) await first.frame.locator(app.layout).waitFor();
+    const size = await first.title.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    assert.notEqual(size, 43);
     await first.page.waitForTimeout(500);
     await selectInArtboard(first.page, first.title);
     offline = true;
@@ -62,6 +134,13 @@ async function journey(browser: Browser, app: typeof fixture) {
     await expectSize(first.title, 43);
     await first.button("Retry saving").waitFor();
     first.check();
+    if (faults) {
+      const other = await tab();
+      await other.page.goto(url);
+      await other.button("Retry opening").click();
+      await expectSize(other.title, size); // Never steal a live tab’s pending changes.
+      await other.page.close();
+    }
     await first.page.close();
 
     offline = false;
@@ -69,15 +148,88 @@ async function journey(browser: Browser, app: typeof fixture) {
     await second.page.goto(url);
     await expectSize(second.title, 43);
     assert.equal(await second.title.getAttribute("data-studio-part"), part);
+    const settled = () => second.page.waitForFunction(() => !Object.keys(sessionStorage).some(k => k.startsWith("studio:pending:")));
+    await settled();
+    const edited = await record();
+    const doc = component.parse(edited.doc);
+    assert.deepEqual(Object.keys(doc.variants[0].edits), [part]);
+    assert.deepEqual(doc.variants[0].edits[part].style, { fontSize: 43 });
+    assert.equal(edited.revision, 2, "Only one hand edit was saved");
+    await second.page.reload();
+    await expectSize(second.title, 43);
+    await twice(second.button("Keep"));
+    if (faults) {
+      await second.button("Retry Keep").waitFor(deadline);
+      assert.equal(keeps, 1);
+      const lost = await store.draft(design);
+      assert(lost);
+      unavailable = true;
+      await second.button("Retry Keep").click();
+      await second.page.getByText(/GitHub is unavailable/).waitFor();
+      await expectSize(second.title, 43);
+      unavailable = false;
+      await second.button("Retry Keep").click();
+      await second.button("Copy for your coding agent").waitFor();
+      assert.equal((await store.draft(design))?.change.id, lost.change.id);
+    } else await second.button("Copy for your coding agent").waitFor(deadline);
+    assert.equal(keeps, faults ? 3 : 1);
+    const draft = (await store.draft(design))!;
+    assert.equal(draft.revision, edited.revision);
+    assert.deepEqual(draft.change.unresolved, []);
+    assert.deepEqual(draft.change.edits.map(edit => edit.path), [path]);
+    const after = applyEdits(files, { rootPath: root, paths: [path] }, draft.change.edits);
+    await expectSize(second.page.frameLocator('iframe[title="Built with the change"]').locator(selector), 43);
+    assert.equal(builds, route ? 3 : 2);
+    console.log("Kept", repo, size, "→ 43", draft.change.lines);
+    await second.button("Keep editing").click();
+
+    // Hosted Keep only makes a patch. Simulate a separate source change and sync.
+    const tip = "b".repeat(40);
+    head = { files: { ...files, [path]: Buffer.concat([files[path], Buffer.from("\n// unrelated update\n")]) }, commit: tip };
+    await db.run(async ctx => {
+      const { linkedRepo } = (await ctx.db.get(projectId))!;
+      await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: tip } });
+    });
+    assert.notDeepEqual(after[path], files[path]);
+    assert.equal(draft.change.lines.length, 1, "The patch must touch only the selected source line");
+    await second.page.reload();
+    await expectSize(second.title, 43);
+    await second.button("Keep").click();
+    await second.button("Open it again").click();
+    await second.button("Run & share newer code").click();
+    await second.button("Undo all").waitFor(deadline);
+    await second.page.waitForFunction(() => !document.body.innerText.includes("Opening the code again"), undefined, deadline);
+    await expectSize(second.title, 43);
+    assert.equal(component.parse((await record()).doc).source.commit, tip);
+    assert.equal(await second.title.getAttribute("data-studio-part"), part);
+    const beforeUndo = await record();
+    await twice(second.button("Undo all"));
+    await expectSize(second.title, size);
+    await settled();
+    await second.page.reload();
+    await expectSize(second.title, size);
+    assert.equal((await record()).revision, beforeUndo.revision + 1);
+    assert.deepEqual(component.parse((await record()).doc).variants[0].edits, {});
     second.check();
-    console.log("PASS", repo, "offline edit survived closing the tab");
-  } finally { await context.close(); }
+    console.log("PASS", repo, "edit, offline close, restore, reload, Keep, changed code, reopen and undo");
+  } catch (error) {
+    for (const page of context.pages()) console.error((await page.locator("body").innerText()).slice(0, 750));
+    throw error;
+  } finally { stalled.resolve(); await context.close(); }
 }
 
 async function main() {
   process.env.STUDIO_CLOUD_RUNNER = "vercel";
   await buildEditorRunner(process.cwd());
   const browser = await launchBrowser();
-  try { await journey(browser, fixture); } finally { await browser.close(); }
+  const names = process.argv.slice(2);
+  const cases = names.length ? apps.filter(app => names.includes("--apps") || names.includes(app.repo.split("/")[1])) : [fixture];
+  assert(cases.length && names.every(name => name === "--apps" || cases.some(app => app.repo.endsWith("/" + name))), "Unknown journey app");
+  try {
+    for (const app of cases) {
+      console.log("Testing", app.repo);
+      try { await journey(browser, app); } catch (error) { console.error(app.repo, error); process.exitCode = 1; }
+    }
+  } finally { await browser.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

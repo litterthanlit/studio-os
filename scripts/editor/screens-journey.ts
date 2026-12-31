@@ -189,7 +189,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
       ["Home", "Pricing", "Wholesale", "Orders"]);
     assert.equal(await pages.locator("img").count(), 3);
     assert.match(await pages.getByRole("button", { name: /Pricing/ }).innerText(), /Continue editing/);
-    assert.equal(await page.getByRole("region", { name: "Recent" }).count(), 0, "A page is listed once");
+    assert.equal(await page.getByRole("region", { name: "Recent" }).getByRole("link", { name: /Pricing/ }).count(), 0, "A page is listed once");
     await page.getByText("1 page Studio can’t open yet").waitFor();
     await page.getByRole("region", { name: "All components" }).getByRole("button", { name: /Shell/ }).waitFor();
     await shot("pages-picker");

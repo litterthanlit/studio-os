@@ -345,17 +345,20 @@ export function placesIn(files: Sources) {
     }
     // Next applies parent layouts even when the page never imports them. Match folders,
     // including route groups, before labelling a screen clear.
-    const clear: Pick<Screen, "title" | "route">[] = [];
+    const clear = new Map<string, Pick<Screen, "title" | "route">>();
     for (const file of code) {
       const screen = shown.has(file) || file === here?.file ? undefined : screenAt(file);
       if (!screen) continue;
       const inherited = wrappers.filter(({ folder }) => file.startsWith(folder)).map(({ place }) => place);
-      if (!inherited.length) clear.push({ title: screen.title, route: screen.route });
+      if (!inherited.length) clear.set(screen.route, { title: screen.title, route: screen.route });
       else places.push({
         ...screen, id: keyOf({ file, name: "default" }), uses: inherited.flatMap((p) => p.uses),
         why: `Studio can’t check what wraps this screen in ${list(inherited.map((p) => p.file))}.`,
       });
     }
+    // A page and its parallel slots share one URL. An affected or unchecked slot
+    // rules out a clear result for the whole route, regardless of file order.
+    for (const place of places) if (place.route) clear.delete(place.route);
     // Used by something no screen leads to, or in an app without screens as files: the nearest thing that draws by itself.
     for (const seed of seeds.keys()) for (const { by } of users.get(seed) ?? []) {
       if (seeds.has(id(by)) || covered.has(id(by))) continue;
@@ -379,7 +382,7 @@ export function placesIn(files: Sources) {
       }),
       of: [...new Set([...seeds].filter(([key]) => !places.length || users.has(key)).map(([, s]) => titled(s.file, s.name)))],
       places: places.filter((p) => !p.draw || keyOf(p.draw) !== current).sort((a, b) => Number(!!a.why) - Number(!!b.why) || a.title.localeCompare(b.title)),
-      clear: clear.sort((a, b) => a.route.localeCompare(b.route)),
+      clear: [...clear.values()].sort((a, b) => a.route.localeCompare(b.route)),
     };
   }
 

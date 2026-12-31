@@ -70,6 +70,30 @@ assert.deepEqual(nested.clear.map((c) => c.route), ["/", "/about-us"]);
 assert.match(nested.places.find((p) => p.route === "/about/team")!.why!, /layout/);
 assert.equal(nested.places.filter((p) => p.route === "/about/news").length, 1, "A screen that also draws Button is listed once");
 
+// Named slots and the main page share an address, even when only one draws Button.
+const parallel = {
+  "tsconfig.json": app["tsconfig.json"],
+  "src/ui/Button.tsx": app["src/ui/Button.tsx"],
+  "src/app/shop/layout.tsx": `export default function Layout({ children, side }) { return <>{children}{side}</>; }`,
+  "src/app/shop/page.tsx": page("<p>Shop</p>", ""),
+  "src/app/shop/@side/page.tsx": page("<Button>Basket</Button>"),
+  "src/app/shop/orders/page.tsx": page("<Button>Track</Button>"),
+  "src/app/shop/@side/orders/page.tsx": page("<p>Help</p>", ""),
+  "src/app/shop/returns/page.tsx": page("<p>Returns</p>", ""),
+  "src/app/shop/@side/returns/page.tsx": page("<p>Policy</p>", ""),
+  "src/app/shops/page.tsx": page("<p>Locations</p>", ""),
+};
+const slots = placesIn(parallel).reachOf(["src/ui/Button.tsx#Button.button.1"]);
+assert.deepEqual(slots.places.map((p) => p.route).sort(), ["/shop", "/shop/orders"]);
+assert.deepEqual(slots.clear.map((c) => c.route), ["/shop/returns", "/shops"], "Only routes with no affected slot are clear");
+const slotLayout = placesIn({
+  ...parallel,
+  "src/app/shop/@side/page.tsx": page("<p>Basket</p>", ""),
+  "src/app/shop/@side/layout.tsx": app["src/app/about/layout.tsx"],
+}).reachOf(["src/ui/Button.tsx#Button.button.1"]);
+assert.match(slotLayout.places.find((p) => p.route === "/shop")!.why!, /@side\/layout/);
+assert.deepEqual(slotLayout.clear.map((c) => c.route), ["/shops"]);
+
 // Several entry files can re-export the same component. Follow its uses but keep each route distinct.
 const reexported = placesIn({
   "Button.jsx": `export default function Button() { return <button>Back</button>; }`,

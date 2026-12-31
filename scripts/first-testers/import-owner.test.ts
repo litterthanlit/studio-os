@@ -109,8 +109,9 @@ async function modal() {
       const root = createRoot(document.querySelector("main"));
       window.writes = []; window.opened = []; window.analyzed = [];
       window.db = {
-        query(name) {
+        query(name, args) {
           if (name !== "projects:findByLinkedRepo") throw Error("Unexpected query");
+          window.lookupOwner = args.expectedOwnerId;
           return new Promise(resolve => { window.completeLookup = resolve });
         },
         async mutation(name, args) {
@@ -173,7 +174,10 @@ test("import belongs to the account that chose the repository", async suite => {
     await button("Start").click();
     await page.getByText(fullName).waitFor();
     await button("Continue").click();
-    if (mode === "lookup") await page.waitForFunction("!!window.completeLookup");
+    if (mode === "lookup") {
+      await page.waitForFunction("!!window.completeLookup");
+      assert.equal(await page.evaluate("window.lookupOwner"), "A");
+    }
     if (mode === "capture") await page.waitForFunction("!!window.completeCapture");
     return { page, button };
   }
@@ -209,6 +213,18 @@ test("import belongs to the account that chose the repository", async suite => {
     else await button(leave).click();
     await page.evaluate("window.completeLookup([])");
     await page.clock.runFor(250);
+    assert.deepEqual(await page.evaluate("window.analyzed"), []);
+    assert.deepEqual(await page.evaluate("window.writes"), []);
+  });
+
+  await suite.test("a disconnected client fails before sending its query and offers a safe retry", async t => {
+    const { page, button } = await pick("lookup");
+    t.after(() => page.close());
+    await page.clock.fastForward(21_000);
+    await page.evaluate('window.db.query = () => { throw Error("Transport unavailable") }');
+    await button("Try again").click();
+    await page.getByRole("alert").waitFor();
+    assert.match(await page.getByRole("alert").innerText(), /check your connection and try again/i);
     assert.deepEqual(await page.evaluate("window.analyzed"), []);
     assert.deepEqual(await page.evaluate("window.writes"), []);
   });

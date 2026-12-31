@@ -51,22 +51,25 @@ export function useRepoLookup({
       request.signal.onabort = () => resolve(null);
       timer = window.setTimeout(() => resolve(null), LOOKUP_WAIT_MS);
     });
+    let remote;
     try {
-      const remote = await Promise.race([
-        convex.query(api.projects.findByLinkedRepo, { repoKey, expectedOwnerId: ownerId }).catch(() => null),
+      remote = await Promise.race([
+        convex.query(api.projects.findByLinkedRepo, { repoKey, expectedOwnerId: ownerId }),
         stopped,
       ]);
-      if (request.signal.aborted) return;
-      if (!remote) {
-        setLookup({ target, failed: true });
-        return;
-      }
-      setLookup(null);
-      onResult(target, mapRemoteRepoMatches(remote));
+    } catch {
+      remote = null;
     } finally {
       window.clearTimeout(timer);
       if (pending.current === request) pending.current = null;
     }
+    if (request.signal.aborted) return;
+    if (!remote) {
+      setLookup({ target, failed: true });
+      return;
+    }
+    setLookup(null);
+    onResult(target, mapRemoteRepoMatches(remote));
   }
 
   return { pick, cancel, active: !!lookup, retry: lookup?.failed ? () => void pick(lookup.target) : null };

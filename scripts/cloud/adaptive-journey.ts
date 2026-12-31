@@ -7,7 +7,7 @@ import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import { CloudError } from "../../lib/cloud/edits";
 import { suggestDrawing } from "../../lib/cloud/adaptive/suggest";
 import type { PlayResponse } from "../../lib/cloud/live";
-import { preparePlan } from "../../lib/cloud/runner/plan";
+import { preparePlan } from "../../lib/cloud/runner/preview";
 import type { CloudAction, CloudResponse, RenderInput } from "../../lib/cloud/types";
 import { testStore } from "./test-store";
 import { viewerHtml } from "./viewer/harness";

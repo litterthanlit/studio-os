@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { LiveSurface, PlayResponse } from "@/lib/cloud/live";
+import { runsVite } from "@/lib/cloud/launch";
 import type { CloudAction, CloudRequest, CloudResponse, CloudSession } from "@/lib/cloud/types";
 
 export type EditorProps = {
@@ -19,7 +20,7 @@ export function supportsDiscovery(s: CloudSession) {
   if (s.route.startsWith("/_studio/static/"))
     return !s.scrollY && !s.runtime && !!s.suggestedDrawing && !!s.plan?.command.startsWith("node static.mjs\n");
   return !s.scrollY && !s.runtime && !s.route.startsWith("/_studio/") &&
-    /(?:^|\n)node node_modules\/vite\/bin\/vite\.js(?: |$)/.test(s.plan?.command ?? "");
+    runsVite(s.plan);
 }
 
 function sameAdaptiveScreen(before: CloudSession, after: CloudSession) {
@@ -88,6 +89,8 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, leg
   const [player, setPlayer] = useState<{ live: LiveSurface; initial: CloudSession; branchId?: string }>();
   const [pending, setPending] = useState<CloudAction["action"] | undefined>("open");
   const [error, setError] = useState("");
+  // This version of the app can't start in Play, so opening it again would fail the same way.
+  const [blocked, setBlocked] = useState(false);
   const [pollError, setPollError] = useState("");
   // Keep the draft in this mount only. A refreshed credential must pass a
   // server-side owner check for this exact session before the UI can resume.
@@ -120,6 +123,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, leg
       generation.current++;
       setPending(action?.action ?? "open");
       setError("");
+      setBlocked(false);
       setPollError("");
     }
     const turn = generation.current;
@@ -231,6 +235,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, leg
         latest.current = undefined;
         setData(undefined);
       }
+      if (!cached) setBlocked(e instanceof RequestError && e.status === 422);
       const report = poll && !lostSession ? setPollError : setError;
       report(e instanceof RequestError ? e.message : "The connection was interrupted. Check the saved version before trying again.");
       return false;
@@ -371,5 +376,5 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, leg
   }, [update, invalidate]);
 
   return { data, openInPlay, player, closePlayer: () => setPlayer(undefined), pending, busy: !!pending, reconnecting, refreshing,
-    error: error || pollError, buildPreviews, send: update, refresh: () => update(data ? { action: "status" } : undefined) };
+    error: error || pollError, blocked, buildPreviews, send: update, refresh: () => update(data ? { action: "status" } : undefined) };
 }

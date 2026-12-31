@@ -12,7 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Sandbox } from "@vercel/sandbox";
 import { applyEdits, exactEdits } from "../../../lib/cloud/edits";
 import { capture } from "../../../lib/cloud/runner/capture.mjs";
-import { preparePlan } from "../../../lib/cloud/runner/plan";
+import { preparePlan } from "../../../lib/cloud/runner/preview";
 import { runIsolated, sanitizeFrame } from "../../../lib/cloud/runner/sandbox";
 import { prepareAdaptive } from "../../../lib/cloud/runner/adaptive-plan";
 import { inlineDrawing } from "../../../lib/cloud/adaptive/inline";

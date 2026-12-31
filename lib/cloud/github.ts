@@ -10,10 +10,10 @@ import { likelySecretContent } from "./secret-files";
 import { sameLink, type CloudLink } from "./store";
 import type { CloudServices } from "./session";
 import type { RenderInput } from "./types";
-import { sharedModules, sharedStyles, validPath } from "./runner/plan";
+import { validPath } from "./runner/plan";
+import { outsideApp } from "./runner/preview";
 import { editorSnapshot } from "./runner/editor-plan";
 import { staticEntry, staticSource } from "./runner/static";
-import { sharedCandidate } from "./runner/shared";
 
 function limit(max: number) {
   let bytes = 0;
@@ -50,7 +50,6 @@ export async function unpack(body: Readable, root: string, omitted?: string[]) {
     }
     const candidate =
       header.type === "file" &&
-      (!root || path.startsWith(root + "/") || /^[\w/-]+\.css$/.test(path) || sharedCandidate(path)) &&
       !/(^|\/)(?:\.git(?:hub)?|\.next|node_modules|\.vercel)(?:\/|$)/i.test(path);
     if (candidate && (!path || seen.has(path))) {
       archive.destroy(new CloudError("Invalid archive path."));
@@ -76,10 +75,11 @@ export async function unpack(body: Readable, root: string, omitted?: string[]) {
   await pipeline(body, limit(40_000_000), createGunzip(), limit(96_000_000), archive);
   if (root) {
     // References can appear later in the archive. Keep only the selected app,
-    // configured styles and reachable shared modules from this same commit.
-    const shared = new Set([...sharedStyles(files, root), ...sharedModules(files, root)]);
+    // configured styles, reachable shared modules and linked workspace packages
+    // from this same commit.
+    const outside = outsideApp(files, root);
     for (const path of Object.keys(files)) {
-      if (!path.startsWith(root + "/") && !shared.has(path)) delete files[path];
+      if (!path.startsWith(root + "/") && !outside.has(path)) delete files[path];
     }
   }
   return files;

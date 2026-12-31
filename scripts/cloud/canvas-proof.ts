@@ -6,6 +6,8 @@ import { launchBrowser } from "./runner/browser";
 import { verifyPreloader } from "./preloader-proof";
 import { liveRoute, screenRoute, screenStrip } from "../../lib/cloud/canvas";
 import { buildCaptureReferences } from "../../lib/repo/setup-steps";
+import { CloudError } from "../../lib/cloud/edits";
+import { preparePlan } from "../../lib/cloud/runner/preview";
 import { cloudRouteSchema } from "../../lib/cloud/schema";
 import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import type { CloudRecord } from "../../lib/cloud/store";
@@ -97,6 +99,7 @@ async function proof() {
   const stubs: Record<string, string> = {
     "next/dynamic":
       'import {lazy} from "react"; export default fn=>lazy(()=>fn().then(component=>({default:component})));',
+    "next/link": "export default ({prefetch,...props})=><a {...props}/>;",
     "convex/react": `
       import {useState} from "react";
       export const useConvexAuth=()=>({isLoading:false,isAuthenticated:true});
@@ -115,7 +118,7 @@ async function proof() {
     "@/lib/repo/use-repo-snapshot":
       'export const useRepoSnapshot=id=>({snapshot:{projectId:id, routes:["/pay","/(store)/pay","/shop","/invoice/:id","/docs/*"].map(path=>({path}))}});',
     "@/hooks/use-studio-projects":
-      'import {useState} from "react"; export const useStudioProjects=()=>{const [ready,set]=useState(!location.search.includes("disabled"));window.enableProject=()=>set(true);return {signedIn:true,projects:ready?[{id:"brand",name:"Test App",convexProjectId:"project",source:"convex",linkedRepo:{source:"github"},cloudEligible:!location.search.includes("setup")}]:[]}};',
+      'import {useState} from "react"; export const useStudioProjects=()=>{const [ready,set]=useState(!location.search.includes("disabled"));window.enableProject=()=>set(true);return {signedIn:true,projects:ready?[{id:"brand",name:"Test App",convexProjectId:"project",source:"convex",linkedRepo:{source:"github",lastSyncedRef:new URLSearchParams(location.search).get("ref")??undefined},cloudEligible:!location.search.includes("setup")}]:[]}};',
     "@/lib/canvas/canvas-context":
       "export const useCanvas=()=>({savedCanvasLoaded:true,dispatch:event=>window.lastAction=event,state:{viewport:{zoom:0.5},items:[" +
       JSON.stringify(item) +
@@ -129,15 +132,19 @@ async function proof() {
     import {createRoot} from "react-dom/client";
     import {LiveScreens,LiveScreenRow,LiveCanvasStart,ScreenMenu,RedesignScreen} from "./app/canvas-v1/components/LiveScreens";
     import CloudPage from "./app/cloud/page";
+    import {ProjectPlay} from "./app/(dashboard)/home/ProjectPlay";
     const params=new URLSearchParams(location.search);
     const root=createRoot(document.getElementById("root"));
     window.cloudEnabled=params.has("off")?"0":"1";
     if (location.pathname==="/cloud")
       CloudPage({searchParams: Promise.resolve(Object.fromEntries(params))}).then(node=>root.render(node),e=>root.render(e.message));
+    else if (location.pathname==="/home")
+      root.render(["one","two"].map(id=><ProjectPlay key={id} projectId={id} name={id} version="abc"/>));
     else root.render(<LiveScreens projectId="brand"><div id="canvas">Saved canvas
     <input aria-label="Local edit"/><LiveCanvasStart>Local start</LiveCanvasStart><ScreenMenu/><RedesignScreen route="/work/shop"/><LiveScreenRow/></div></LiveScreens>);`,
     },
     define: { "process.env.NODE_ENV": '"production"', "process.env.STUDIO_CLOUD_ENABLED": "window.cloudEnabled",
+      "process.env.STUDIO_HELPER_BUILD": '"test"',
       "process.env.NEXT_PUBLIC_CONVEX_URL": '"https://test.convex.cloud"' },
     external: ["/studio-os-mark.svg"],
     bundle: true,
@@ -153,6 +160,7 @@ async function proof() {
           );
           b.onLoad({ filter: /.*/, namespace: "test" }, ({ path }) => ({
             contents: stubs[path],
+            loader: "jsx" as const,
             resolveDir: process.cwd(),
           }));
         },
@@ -175,6 +183,8 @@ async function proof() {
     const hint = "apps/test-app/src/field.js";
     const command = "node node_modules/vite/bin/vite.js --host 127.0.0.1";
     let arranging = false;
+    let refusal = "";
+    let checks = 0;
     let landing: "first" | "resume" | "saved" = "saved";
     const options = ["Blue", "Green", "Gold"].map((id) => ({
       id,
@@ -216,6 +226,18 @@ async function proof() {
         },
       },
     };
+    const ask = (role: "owner" | "agent", source: CloudServices["source"]) => cloudSession({
+      ...owner, role, source, plan: preparePlan, store: {
+        async read() { return { record: undefined, link: { ...record.link, rootPath: "apps/test-app" }, frame: undefined, preference: "manual" }; },
+        async write() { throw new Error("A check saves nothing."); },
+      },
+    }, { action: "check", projectId: "project", taskId: "check" });
+    const manifest = Buffer.from(JSON.stringify({ scripts: { dev: "vite" }, dependencies: { vite: "7.0.0" } }));
+    assert.deepEqual(await ask("owner", async () => ({ "apps/test-app/package.json": manifest, "pnpm-lock.yaml": Buffer.from("") })),
+      { playable: false, reason: "This app uses pnpm. Studio can only install apps that use npm for now." });
+    await assert.rejects(ask("owner", async () => { throw new CloudError("GitHub is busy.", 503); }), /busy/,
+      "an outage is never reported as an app that can't open");
+    await assert.rejects(ask("agent", unexpected), /Owner access/);
     page.on("pageerror", (e) => errors.push(e.message));
     let resolveDiscovery!: () => void;
     const waitForDiscovery = new Promise<void>(resolve => { resolveDiscovery = resolve; });
@@ -233,7 +255,7 @@ async function proof() {
         assert.equal(r.request().postDataJSON().returnTo, "/cloud?projectId=project");
         return r.fulfill({json:{authorizeUrl:"https://github.invalid"}});
       }
-      if (url.pathname === "/canvas" || url.pathname === "/cloud")
+      if (["/canvas", "/cloud", "/home"].includes(url.pathname))
         return r.fulfill({
           contentType: "text/html",
           body: "<style>body{margin:0}" + css + '</style><div id="root"></div><script>' + js + "</script>",
@@ -241,8 +263,14 @@ async function proof() {
       if (url.pathname !== "/api/cloud") return r.abort();
       assert.equal(r.request().headers().authorization, "Bearer test-only");
       const body = r.request().postDataJSON() as CloudRequest;
+      if (body.action === "check") {
+        checks++;
+        const playable = !refusal || body.projectId === "one";
+        return r.fulfill({ json: playable ? { playable } : { playable, reason: refusal } });
+      }
       assert.equal(body.projectId, "project");
       calls.push(body);
+      if (refusal && body.action === "open") return r.fulfill({ status: 422, json: { error: refusal } });
       if (granted && body.action !== "discover") {
         const rendered = body.action === "consent" || body.action === "select" || body.action === "discover_controls";
         const selected = body.action === "select";
@@ -491,6 +519,46 @@ async function proof() {
     const writes = calls.slice(beforeSetup).filter(b => b.action !== "status").slice(-3);
     assert.deepEqual(writes.map(b => [b.action, b.revision]), [["consent",10],["select",12],["discover_controls",13]]);
     assert(writes[1].action === "select" && writes[1].paths.length === 1 && writes[1].paths[0] === hint);
+    await page.goto("about:blank");
+    granted = false;
+    landing = "first";
+    refusal = "This app uses pnpm. Studio can only install apps that use npm for now.";
+    const beforeRefusal = calls.length;
+    const copy = page.getByRole("button", { name: "Copy message for your agent" });
+    await page.goto(origin + "&ref=abc");
+    const cue = page.getByTestId("play-blocked");
+    await cue.getByText(refusal).waitFor();
+    assert.equal(await page.getByTestId("canvas-open-preview").count(), 0, "an app Play can't open has no button that fails");
+    assert.equal(await page.getByTestId("redesign-selected-screen").count(), 0);
+    await page.evaluate("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } })");
+    await copy.click();
+    await cue.getByText("Copied").waitFor();
+    assert.match(await page.evaluate("window.copied"), /studio\.invalid\/helper\/test\.tgz ideas "http:\/\/localhost:3000" --project project --url https:\/\/studio\.invalid$/);
+    await page.getByTestId("canvas-live").click();
+    assert.equal(await page.getByTestId("canvas-live-new").count(), 0);
+    await page.getByText("Open a screen or artwork").waitFor();
+    assert(calls.slice(beforeRefusal).every(b => b.action === "discover"), "saying so opens nothing");
+
+    // A direct link reaches Play before Studio has checked the app.
+    await page.goto("https://studio.invalid/cloud?projectId=project");
+    await page.evaluate("window.grant()");
+    await page.getByRole("heading", { name: "Play can’t open this app yet" }).waitFor();
+    await page.getByText(refusal).waitFor();
+    await copy.waitFor();
+    assert.equal(await page.getByRole("button", { name: "Try again" }).count(), 0);
+
+    checks = 0;
+    await page.goto("https://studio.invalid/home");
+    await page.getByText("Play can’t open this app yet").click();
+    await page.getByText(refusal).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Open one in the live editor" }).count(), 1);
+    assert.equal(await page.getByRole("link").count(), 1);
+    assert.equal(checks, 2);
+    refusal = "";
+    await page.reload();
+    await page.getByRole("link", { name: "Open two in the live editor" }).waitFor();
+    await page.waitForFunction("sessionStorage.length === 2");
+    assert.equal(checks, 3, "a yes is remembered and a refusal is checked again");
     assert.deepEqual(errors, []);
     console.log(
       "PASS canvas capture route → live screen → refresh → canvas ideas → same session. No implicit renders.",

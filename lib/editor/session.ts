@@ -179,7 +179,7 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     }
   }
   const steps = input.steps ?? [];
-  const { record, changed } = await save(store, input.designId, (current) => {
+  const { record, changed, hand } = await save(store, input.designId, (current) => {
     // Check inside each compare-and-swap attempt. A rebuild can win the race
     // after our first read and reuse the exact same part IDs.
     if (steps.length && current.kind === "component" &&
@@ -193,17 +193,18 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     const doc = steps.length ? checked(kind, patch(current.doc, [...covering, ...steps] as Step[]), current.doc) : current.doc;
     // A replay of an acknowledged write is harmless. A different value
     // from a stale tab must not overwrite a hand edit it never saw.
-    if (steps.length && current.kind === "component" && input.revision < current.revision) {
-      const newer = since(current.hand, input.revision);
-      if (diff(current.doc, doc).some(step => newer.some(path => touches(path, step.path))))
-        throw new DesignError(HAND_CHANGED, 409);
-    }
+    // Include these same paths on a late poll. The person can start a
+    // gesture before the reply arrives, even when no steps were sent.
+    const newer = current.kind === "component" && input.revision < current.revision
+      ? since(current.hand, input.revision) : [];
+    if (steps.length && newer.length && diff(current.doc, doc).some(step => newer.some(path => touches(path, step.path))))
+      throw new DesignError(HAND_CHANGED, 409);
     if (steps.length && current.kind === "component" && !hasEditTargets(doc as EditorDoc, steps as Step[]))
       throw new DesignError("The code or version changed. Reload to review your unsaved edits.", 409);
     return {
       doc,
       hand: mark(current.hand, steps, current.revision + 1), agent: current.agent, notes: current.notes,
-      extra: { refused: [], kept: [] },
+      extra: { refused: [], kept: [], ...(newer.length && { hand: newer }) },
     };
   });
   if (input.selection !== undefined && input.revision >= (record.sourceRevision ?? 1) && input.revision <= record.revision)
@@ -211,7 +212,7 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
   // Send the document only when it holds something this panel has not seen.
   const behind = record.revision - (changed ? 1 : 0) > input.revision;
   const news = record.notes.filter((n) => n.revision > input.revision).at(-1);
-  return { ...identity(record), ...(behind ? { doc: record.doc } : {}), ...(news ? { note: news.note } : {}) };
+  return { ...identity(record), ...(behind ? { doc: record.doc } : {}), ...(hand && { hand }), ...(news ? { note: news.note } : {}) };
 }
 
 /* Real components */
@@ -374,7 +375,7 @@ function mark(paths: Record<string, number>, steps: readonly { path: string[] }[
   return Object.fromEntries(Object.entries(next).sort((a, b) => b[1] - a[1]).slice(0, MAX_PATHS));
 }
 
-type Extra = { refused: { op: unknown; why: string }[]; kept: string[] };
+type Extra = { refused: { op: unknown; why: string }[]; kept: string[]; hand?: string[][] };
 
 async function save(
   store: DesignStore, id: string,

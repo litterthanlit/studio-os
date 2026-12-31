@@ -36,6 +36,10 @@ async function checkRebuild(owner: DesignStore, agent: DesignStore, projectId: s
   await assert.rejects(hand(revision, 42), /another tab/i, "A stale tab must not silently overwrite the same property");
   assert.deepEqual(await owner.read(designId), updated);
   await edit(revision, 12);
+  const crossed = await designSession(owner, { action: "sync", projectId, designId, revision });
+  const sizePath = ["variants", "a", "edits", "notice", "style", "fontSize"];
+  assert.deepEqual("hand" in crossed ? crossed.hand : undefined, [sizePath],
+    "A poll crossing a gesture must distinguish another tab's hand edits from agent suggestions");
   await hand(updated.revision, 26); // Saw 21, but the concurrent agent gap is still unseen.
   const saved = (await owner.read(designId))!;
   assert.deepEqual(component.parse(saved.doc).variants[0].edits.notice.style, { fontSize: 26, gap: 12 });
@@ -43,6 +47,9 @@ async function checkRebuild(owner: DesignStore, agent: DesignStore, projectId: s
   await assert.rejects(hand(revision - 1, 28), { status: 409 });
   await assert.rejects(hand(saved.revision + 1, 28), { status: 409 });
   assert.deepEqual(await owner.read(designId), saved);
+  const merged = await designSession(owner, { action: "sync", projectId, designId, revision: updated.revision,
+    steps: [{ path: ["variants", "a", "edits", "notice", "style", "opacity"], value: 0.75 }] });
+  assert.deepEqual("hand" in merged ? merged.hand : undefined, [sizePath], "Exclude this request's own writes");
 }
 
 async function proof() {

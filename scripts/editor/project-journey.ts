@@ -159,11 +159,11 @@ export async function projectJourney(page: Page, base: string, projectId: string
   const saved = page.url();
   assert(new URL(saved).searchParams.has("designId"));
   await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
-  await selectInArtboard(page, title);
-  const size = page.getByLabel("Type size value", { exact: true });
   const usageCheck = () => page.waitForResponse(response => response.url() === endpoint &&
     response.request().method() === "POST" && response.request().postDataJSON().action === "reach");
   const firstUsage = usageCheck();
+  await selectInArtboard(page, title);
+  const size = page.getByLabel("Type size value", { exact: true });
   mode = "offline";
   await size.fill("30");
   await size.press("Enter");

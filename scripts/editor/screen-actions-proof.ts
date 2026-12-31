@@ -5,12 +5,18 @@ import { launchBrowser } from "./browser";
 async function proof() {
   const fixtures: Record<string, string> = {
     "./LiveScreens": `
-      export const EditScreen = ({ref}) => <a ref={ref} data-screen-editor href="#edit" onClick={()=>window.edits++}>Edit</a>;
+      export const EditScreen = ({ref,item}) => <a ref={ref} data-screen-editor href={"#"+item.captureSourceRoute}
+        onClick={()=>{window.edits++;window.route=item.captureSourceRoute}}>Edit</a>;
       export const SavedScreen = () => null, ScreenEdits = () => null, RedesignScreen = () => null;`,
     "@/lib/canvas/canvas-store": `
       export const useCanvasSelector = pick => pick(window.camera);
       export const useCanvasDispatch = () => action => {
-        if (action.type === "SELECT_ITEM") window.show({ selected: true });
+        if (action.type === "SELECT_ITEM") {
+          const ids = window.camera.selection.selectedItemIds;
+          const id = action.itemId;
+          window.show({ selected: !action.addToSelection ? [id] :
+            ids.includes(id) ? ids.filter(other => other !== id) : [...ids,id] });
+        }
         if (action.type === "SET_VIEWPORT") window.show({ ...action.pan, zoom:action.zoom });
       };`,
   };
@@ -22,18 +28,19 @@ async function proof() {
       const root = createRoot(document.querySelector(".editor-canvas-surface"));
       const item = { id:"screen", kind:"reference", title:"Home", referenceKind:"current-screen",
         imageUrl:"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>", captureSourceRoute:"/", x:0, y:0, width:800, height:800 };
-      const view = { x:-210, y:100, zoom:1 };
+      const view = { x:-210, y:100, zoom:1, selected:[] };
       window.show = patch => {
         Object.assign(view, patch);
         const {x,y,zoom,selected} = view;
-        window.camera = { selection:{ selectedItemIds:selected ? ["screen"] : [] }, viewport:{zoom, pan:{x,y}} };
+        window.camera = { selection:{ selectedItemIds:selected }, viewport:{zoom, pan:{x,y}} };
         root.render(<div data-canvas-zoom={zoom} style={{transformOrigin:"top left", transform:"translate("+x+"px,"+y+"px) scale("+zoom+")"}}>
           <CanvasReference item={{...item}} />
+          {view.pair && <CanvasReference item={{...item,id:"second",x:920,title:"Pricing",captureSourceRoute:"/pricing"}} />}
         </div>);
       };
       window.edits = 0;
       window.addEventListener("studio:focus-screen", event => {
-        if (event.detail === item.id) window.show({ x:130, y:130, zoom:0.25, selected:true });
+        if (event.detail === item.id) window.show({ x:130, y:130, zoom:0.25, selected:[item.id] });
       });
       window.show({});
     `,
@@ -71,6 +78,7 @@ async function proof() {
       .pointer-events-none{pointer-events:none}
       .editor-inspector{right:0}.flex{display:flex}.flex-wrap{flex-wrap:wrap}.p-2{padding:8px}img{width:100%;height:100%}
       a,button{display:inline-flex;align-items:center;height:36px;padding:8px}
+      a{min-width:80px}
       button.h-full{display:block;width:100%;height:100%;padding:0;border:none}
       @media(max-width:920px){.editor-left-panel{width:40px;left:12px}.editor-inspector{display:none}}</style>
       <button style="position:absolute" id="before">Before</button>
@@ -78,7 +86,7 @@ async function proof() {
     await page.addScriptTag({ content: script.outputFiles[0].text });
     await page.locator(".canvas-reference").click({ position: { x: 530, y: 200 } });
     const edit = page.locator("[data-screen-editor]");
-    const show = async (view: { x?: number; y?: number; zoom?: number; selected?: boolean }) => {
+    const show = async (view: { x?: number; y?: number; zoom?: number; selected?: string[]; pair?: boolean }) => {
       await page.evaluate(`window.show(${JSON.stringify(view)})`);
       await page.evaluate(
         () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
@@ -132,7 +140,7 @@ async function proof() {
       [1000, 265, "Space", 265],
     ] as const) {
       await page.setViewportSize({ width, height: 844 });
-      await show({ x, y: 130, zoom: 0.25, selected: false });
+      await show({ x, y: 130, zoom: 0.25, selected: [] });
       await page.locator("#before").focus();
       await page.keyboard.press("Tab");
       assert.equal(await select.count(), 1, "The picture has a named screen button");
@@ -154,6 +162,30 @@ async function proof() {
       );
     }
     console.log("ok  Tab finds every screen, Enter and Space select it and the next Tab reaches Edit");
+    await page.locator(".editor-inspector").evaluate((el) => el.style.removeProperty("width"));
+    await show({ x: 630, y: 120, zoom: 0.1, selected: [], pair: true });
+    const pricing = page.getByRole("button", { name: "Select screen Pricing" });
+    await select.click();
+    assert((await check()).width > 178, "Both action bars would clamp against the inspector");
+    assert.equal(await page.evaluate("window.route"), "/");
+    await pricing.click({ modifiers: ["Shift"] });
+    assert.equal(await page.locator('[aria-pressed="true"]').count(), 2);
+    const actions = await edit.evaluateAll((links) =>
+      links.map((link) => {
+        const { x, y } = link.getBoundingClientRect();
+        return { x, y, route: link.getAttribute("href") };
+      }),
+    );
+    assert.deepEqual(actions, [], "Edit must refer to one selected screen");
+    await select.click({ modifiers: ["Shift"] });
+    await check();
+    assert.equal(await page.evaluate("window.route"), "/pricing");
+    await select.click({ modifiers: ["Shift"] });
+    assert.equal(await edit.count(), 0);
+    await select.click();
+    await check();
+    assert.equal(await page.evaluate("window.route"), "/");
+    console.log("ok  Two selected screens cannot overlap Edit links or open the wrong page");
   } finally {
     await browser.close();
   }

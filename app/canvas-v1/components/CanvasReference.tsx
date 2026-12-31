@@ -77,7 +77,12 @@ export const CanvasReference = React.memo(function CanvasReference({
   const displayName = item.title || item.captureSourceRoute || "reference";
   const setRoles = (role: ReferenceRole) =>
     dispatch({ type: "UPDATE_ITEM", itemId: item.id, changes: { roles: toggleReferenceRole(item.roles, role) } });
-  const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
+  const selectionSize = useCanvasSelector((s) =>
+    s.selection.selectedItemIds.includes(item.id) ? s.selection.selectedItemIds.length : 0
+  );
+  const isSelected = selectionSize > 0;
+  // Two clamped bars can occupy the same spot. Edit needs a single, unambiguous screen.
+  const showActions = isScreen ? selectionSize === 1 : isSelected;
   const zoom = useCanvasSelector((s) => s.viewport.zoom);
   const invZoom = 1 / Math.max(zoom, 0.25);
   const barZoom = 1 / Math.max(zoom, isScreen ? 0.05 : 0.25);
@@ -105,9 +110,9 @@ export const CanvasReference = React.memo(function CanvasReference({
       left: item.x,
       top: item.y,
       // The bar with Edit hangs below the picture, where the next screen would cover it.
-      zIndex: isScreen && isSelected ? 9000 : item.zIndex,
+      zIndex: isScreen && showActions ? 9000 : item.zIndex,
     }),
-    [item.x, item.y, item.zIndex, isScreen, isSelected]
+    [item.x, item.y, item.zIndex, isScreen, showActions]
   );
 
   const cardStyle = React.useMemo<React.CSSProperties>(
@@ -130,8 +135,8 @@ export const CanvasReference = React.memo(function CanvasReference({
   const bar = React.useRef<HTMLDivElement>(null);
   const gap = hasExtractedColors ? 18 : 6;
   React.useLayoutEffect(() => {
-    if (isScreen && isSelected && bar.current) return followScreen(bar.current, barZoom, gap);
-  }, [isScreen, isSelected, barZoom, gap]);
+    if (isScreen && showActions && bar.current) return followScreen(bar.current, barZoom, gap);
+  }, [isScreen, showActions, barZoom, gap]);
 
   const rolesPanelStyle = React.useMemo<React.CSSProperties>(
     () => ({
@@ -290,7 +295,7 @@ export const CanvasReference = React.memo(function CanvasReference({
       )}
 
       {/* Roles, regions and X-ray facts for the selected reference (1.8) */}
-      {isSelected && (
+      {showActions && (
         <div
           ref={bar}
           className="flex flex-col gap-1.5 rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] p-2"

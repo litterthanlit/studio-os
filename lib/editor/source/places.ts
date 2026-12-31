@@ -14,7 +14,7 @@ export const readable = (file: string) => /(?:\.[cm]?[jt]sx?|(?:^|\/)[jt]sconfig
 type Node = { type: string; start: number; end: number; [key: string]: unknown };
 /** A file and one name declared at the top of it. */
 type Top = { file: string; name: string };
-type Link = { to: { file: string; name: string }; part?: ReadPart; spread?: boolean };
+type Link = { to: Top & { members?: string[] }; part?: ReadPart; spread?: boolean };
 type Module = {
   file: string;
   parts: ReadPart[];
@@ -81,7 +81,8 @@ function resolver(files: Sources) {
   };
 }
 
-const SPECS = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["']([^"'\n]+)["']/g;
+// A bundler comment can precede the path. The parser below rules out interpolation.
+const SPECS = /(?:\bfrom\s*|\b(?:import|require)\s*\(\s*|\bimport\s+)(?:\/\*(?:[^*]|\*(?!\/))*\*\/\s*)*["'`]([^"'`\n]+)["'`]/g;
 
 function moduleOf(file: string, source: string, resolve: (from: string, spec: string) => string | undefined): Module {
   const plugins: ParserPlugin[] = /\.[cm]?tsx?$/.test(file) ? (/x$/.test(file) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx"];
@@ -106,7 +107,7 @@ function moduleOf(file: string, source: string, resolve: (from: string, spec: st
     else if (it.type === "ExportNamedDeclaration") {
       for (const name of declare(node(it.declaration))) exports.set(name, { local: name });
       for (const s of nodes(it.specifiers)) if (!it.source) exports.set(nameOf(s.exported), { local: nameOf(s.local) });
-      else if (from) exports.set(nameOf(s.exported), { file: from, name: nameOf(s.local) });
+      else if (from) exports.set(nameOf(s.exported), { file: from, name: s.type === "ExportNamespaceSpecifier" ? EVERY : nameOf(s.local) });
     } else if (it.type === "ExportDefaultDeclaration") {
       const [name] = declare(node(it.declaration));
       if (!name) tops.push({ name: "default", it: node(it.declaration)! });
@@ -127,11 +128,14 @@ function moduleOf(file: string, source: string, resolve: (from: string, spec: st
       if (it.type === "JSXElement") {
         const open = it.openingElement as Node;
         let tag = open.name as Node;
-        const member = tag.type === "JSXMemberExpression" ? nameOf(tag.property) : undefined;
-        while (tag.type === "JSXMemberExpression") tag = tag.object as Node;
+        const members: string[] = [];
+        while (tag.type === "JSXMemberExpression") {
+          members.unshift(nameOf(tag.property));
+          tag = tag.object as Node;
+        }
         const to = target(nameOf(tag));
-        if (to && (member || /^[A-Z_$]/.test(nameOf(tag)))) links.push({
-          to: to.name === EVERY && member ? { ...to, name: member } : to,
+        if (to && (members.length || /^[A-Z_$]/.test(nameOf(tag)))) links.push({
+          to: members.length ? { ...to, members } : to,
           part: opens.get(it.start),
           spread: nodes(open.attributes).some((a) => a.type === "JSXSpreadAttribute"),
         });
@@ -145,7 +149,9 @@ function moduleOf(file: string, source: string, resolve: (from: string, spec: st
       }
       if (it.type === "ImportExpression" || (it.type === "CallExpression" && (node(it.callee)?.type === "Import" || nameOf(it.callee) === "require"))) {
         const spec = node(it.source) ?? nodes(it.arguments)[0];
-        const to = spec?.type === "StringLiteral" ? resolve(file, nameOf(spec)) : undefined;
+        const path = spec?.type === "StringLiteral" ? nameOf(spec)
+          : spec?.type === "TemplateLiteral" && !nodes(spec.expressions).length ? source.slice(spec.start + 1, spec.end - 1) : undefined;
+        const to = path && resolve(file, path);
         if (to) links.push({ to: { file: to, name: EVERY } });
       }
       for (const [key, value] of Object.entries(it)) {
@@ -205,16 +211,30 @@ export function placesIn(files: Sources) {
     return near;
   };
   /** Follows a name through files that only pass it on. */
-  const found = ({ file, name }: { file: string; name: string }, seen = new Set<string>()): Top[] => {
+  const found = ({ file, name, members = [] }: Link["to"], seen = new Set<string>()): Top[] => {
+    // In <Kit.Actions.Pay />, each namespace selects just its next member.
+    if (name === EVERY && members.length) return found({ file, name: members[0], members: members.slice(1) }, seen);
     if (name.startsWith("=")) return [{ file, name: name.slice(1) }];
-    if (seen.has(`${file}#${name}`)) return [];
-    seen.add(`${file}#${name}`);
+    const key = `${file}#${name}#${members.join(".")}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
     const it = read(file);
     if (!it) return [];
-    if (name === EVERY) return [...it.exports.keys()].flatMap((n) => found({ file, name: n }, seen));
+    if (name === EVERY) {
+      // A namespace also exposes named exports passed on by export *, but not their defaults.
+      const names = new Set(it.exports.keys());
+      const stars = new Set(it.stars);
+      for (const star of stars) {
+        const source = read(star);
+        if (!source) continue;
+        for (const n of source.exports.keys()) if (n !== "default") names.add(n);
+        for (const next of source.stars) stars.add(next);
+      }
+      return [...names].flatMap((n) => found({ file, name: n }, seen));
+    }
     const at = it.exports.get(name);
-    if (at) return "local" in at ? [{ file, name: at.local }] : found(at, seen);
-    return name === "default" ? [] : it.stars.flatMap((star) => found({ file: star, name }, seen));
+    if (at) return "local" in at ? [{ file, name: at.local }] : found({ ...at, members }, seen);
+    return name === "default" ? [] : it.stars.flatMap((star) => found({ file: star, name, members }, seen));
   };
   const topOf = (part: PartId): Top | undefined => {
     const file = part.slice(0, part.indexOf("#"));
@@ -236,7 +256,7 @@ export function placesIn(files: Sources) {
       for (const top of it.tops) for (const { to, part, spread } of top.links) {
         if (!near.has(to.file) || (part?.inline.how === "none" && !spread)) continue;
         // A spread or a use outside JSX can supply a style that isn't visible here.
-        if (to.name === EVERY || found(to).some((used) => id(used) === id(component))) return false;
+        if (found(to).some((used) => id(used) === id(component))) return false;
       }
     }
     return true;

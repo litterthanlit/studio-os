@@ -151,6 +151,71 @@ assert.deepEqual(here.change.unresolved, []);
 assert.equal(here.after["Button.jsx"], files["Button.jsx"].replace("confirmation }", "confirmation, style }").replace(`"rounded-lg"`, `"rounded-lg" style={style}`));
 assert.equal(here.after["app/checkout/page.jsx"], files["app/checkout/page.jsx"].replace("<Button>", "<Button style={{ borderRadius: 16 }}>"));
 assert.deepEqual(Object.keys(here.after).sort(), ["Button.jsx", "app/checkout/page.jsx"]);
+// Loading a parent that renders Button doesn't give the importer access to Button's props.
+for (const importer of [
+  `export const load = () => import("./app/checkout/page");`,
+  `export const load = () => import(/* webpackChunkName: "checkout" */ "./app/checkout/page");`,
+  'export const load = () => import(`./app/checkout/page`);',
+  `import * as Pages from "./app/checkout/page"; export const Screen = Pages.default;`,
+  `export const load = () => import("./kit");`,
+]) {
+  const project = { ...files, "kit.js": `export * from "./Button"; export const label = "Pay";`, "App.jsx": importer };
+  const allowed = kept(project, opened, { [use]: { style: { borderRadius: 16 } } });
+  assert.deepEqual(allowed.after, here.after, importer);
+}
+// A caller that can get Button itself, including through a renamed export, could pass it a style.
+for (const importer of [
+  `export const load = () => import("./Button");`,
+  `export async function render() { const { default: Button } = await import(/* webpackChunkName: "button" */ "./Button"); return createElement(Button, { style: { color: "red" } }); }`,
+  'export async function render() { const { default: Button } = await import(`./Button`); return createElement(Button, { style: { color: "red" } }); }',
+  `export const load = () => import("./actions");`,
+  `export const load = () => import("./namespace");`,
+  `import * as Actions from "./actions"; export const render = () => createElement(Actions.Pay, { style });`,
+  `import * as Kit from "./kit"; export const render = () => createElement(Kit.Pay, { style });`,
+]) {
+  const project = {
+    ...files,
+    "actions.js": `export { default as Pay } from "./Button";`,
+    "kit.js": `export * from "./actions";`,
+    "namespace.js": `export * as Actions from "./actions";`,
+    "App.jsx": importer,
+  };
+  const refused = kept(project, opened, { [use]: { style: { borderRadius: 16 } } });
+  assert.deepEqual(refused.change.edits, [], importer);
+  assert.equal(refused.change.unresolved[0].part, use);
+}
+// Follow each exported namespace in a JSX tag. Pay and Help come from the same namespace.
+const kit = {
+  ...files,
+  "Help.jsx": `export default function Help() { return <aside />; }`,
+  "actions.js": `export { default as Pay } from "./Button"; export { default as Help } from "./Help";`,
+  "namespace.js": `export * as Actions from "./actions";`,
+};
+for (const [imports, tag] of [
+  [`import * as Kit from "../../namespace";`, "Kit.Actions"],
+  [`import { Actions } from "../../namespace";`, "Actions"],
+  [`import * as Kit from "../../barrel";`, "Kit.Actions"],
+]) {
+  const withSignup = (body: string) => kept({
+    ...kit,
+    "barrel.js": `export * from "./namespace";`,
+    "app/signup/page.jsx": `${imports} export default function Signup(props) { return ${body}; }`,
+  }, opened, { [use]: { style: { borderRadius: 16 } } });
+  for (const props of [`style={{ color: "red" }}`, "{...props}"]) {
+    const unsafe = `<${tag}.Pay ${props} />`;
+    const refused = withSignup(unsafe);
+    assert.deepEqual(refused.change.edits, [], unsafe);
+    assert.equal(refused.change.unresolved[0].part, use);
+    const safe = `<${tag}.Help ${props} />`;
+    assert.deepEqual(withSignup(safe).after, here.after, safe);
+  }
+}
+const defaultButton = kept({
+  ...kit,
+  "actions.js": `import Button from "./Button"; export default Button;`,
+  "app/signup/page.jsx": page(`<Kit.Actions.default style={{ color: "red" }} />`, `import * as Kit from "../../namespace";`),
+}, opened, { [use]: { style: { borderRadius: 16 } } });
+assert.deepEqual(defaultButton.change.edits, [], "An imported Button exported as default can still receive a style");
 // Signup isn't open. A style it already passes must not start working when checkout changes.
 const styledSignup = files["app/signup/page.jsx"].replace("<Button>", `<Button style={{ color: "red" }}>`);
 for (const signup of [

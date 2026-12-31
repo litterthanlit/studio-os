@@ -12,13 +12,15 @@ A design opens in the conversation. The person edits it by hand beside the chat,
 
 The flags are off by default. Hosted components need the [cloud setup](cloud-hosts.md), the Convex functions and schema for `editorDesigns` and `editorPages`, and the owner's GitHub App installation. Choose a React app with a standard `vite` or `next dev` script and a public npm v3 lockfile. Studio opens exported components in JSX and TSX files. In an npm workspace, choose the app folder, for example `apps/shop`. The lockfile can stay at the repository root.
 
-Sign in as the project owner. On the canvas, select a screen and choose **Edit**, or double-click it. Studio finds the page file that draws that path and opens it 1440 px wide. If you have already worked on that page, your saved design opens. **Back to canvas** returns to the same screen. New imports and re-syncs of repositories connected through GitHub no longer add editable copies beside the screens. Copies you already have stay.
+Sign in as the project owner. On the canvas, select a screen and choose **Edit**, or double-click it. Studio opens the editor over your canvas. It starts at the desktop width of 1440 px. If you have already worked on that page, your saved design opens. **Back to canvas** and browser Back return to the same position and zoom. If you choose a different page, Studio selects its matching picture when you return. New imports and re-syncs of repositories connected through GitHub no longer add editable copies beside the screens. Copies you already have stay.
 
-You can also choose **Edit in Studio** on the connected project in **Projects**. **Pages** shows a picture of each captured page, and your version of a page you have edited. A page that gets its content on the server can’t open whole. Its card says so, and choosing it lists the parts of it that can. A page that uses Clerk or Convex opens as a visitor who isn’t signed in sees it, without live data, and its card says that first. Search by component name or file path. **Find** searches the whole app when the list is long. You can also follow **Open in Studio** from a connected agent.
+You can also choose **Edit in Studio** on the connected project in **Projects**. **Pages** shows a picture of each captured page, and your version of a page you have edited. Static pages in a Next.js server layout can open. A page that needs a live server to fetch its content can’t open whole. Its card says so, and choosing it lists the parts of it that can. A page that uses Clerk or Convex opens as a visitor who isn’t signed in sees it, without live data, and its card says that first. Search by component name or file path. **Find** searches the whole app when the list is long. You can also follow **Open in Studio** from a connected agent.
 
 The first run in a project asks for your permission. After that, choosing a page or component yourself starts the build without asking again, in the same browser. Studio asks again if the commit, the commands, the included workspaces or the files left out change, or if the component needs a value. A link never starts a build by itself.
 
-Once you have edited a page, its screen on the canvas says **Edited in Studio, not in your code yet** and offers **Continue editing**. The picture there is still the published page.
+The canvas shows the saved design over the published picture. **Continue editing** opens the same design. **Undo all** clears the Edited label when the active version has no more edits. If Studio can’t load the saved preview, it warns that the pictures may be out of date. Choose **Retry pictures**.
+
+**Desktop** and **Phone** change the preview width. A size edit also applies at phone width. Use **Original** to compare without losing your edits. The **Words** field accepts up to 2,000 characters. Studio holds a longer paste in **Unsaved words** until you shorten or discard it. Copy it before closing the tab.
 
 **Recent** lists saved designs that have no picture under **Pages**, most recently edited first. If a component has several designs, use the edit times to tell them apart. **Reopen** restores that design’s values and edits without another build. **Components** returns to the list. **Back to project** waits for edits to save and takes you to the same project card.
 
@@ -43,7 +45,7 @@ Studio reads the pinned GitHub archive on the server. It checks the root workspa
 
 The install uses stripped manifests and a reduced lock with the original package versions, hashes, nested dependencies and workspace links. Neither the app nor the tool install runs package scripts. [How packages arrive](editor-installs.md#an-ordinary-install) covers when npm does the work. Private registries, Git dependencies, arbitrary file links, install-time code generation and other package managers are unsupported. During a workspace build, Studio sends only files in the selected folders to the offline sandbox. Only the chosen app is editable.
 
-For up to 24 hours, a new build can reuse a [private copy of the installed packages](editor-installs.md) for the same owner and project. A different lockfile, selected dependency tree, runtime or install settings requires another install. Packages stay read-only during preparation and build. Preparation scripts get a fresh, writable `node_modules/.cache` on every build, including when storage is disabled. Opening a saved design at its original commit still skips the build entirely.
+Saved installs are off for first testers. Where explicitly enabled, a new build can reuse a [private copy of the installed packages](editor-installs.md) for the same owner and project for up to 24 hours. A different lockfile, selected dependency tree, runtime or install settings requires another install. Packages stay read-only during preparation and build. Preparation scripts get a fresh, writable `node_modules/.cache` on every build, including when storage is disabled. Opening a saved design at its original commit still skips the build entirely.
 
 ### What a Next.js component sees
 
@@ -80,12 +82,12 @@ The controls, sizes and where their code lives are in [Editor look for UI work](
 
 ## What else changes?
 
-Select a part that belongs to a shared component and Studio lists every other place that uses it. The list comes from reading the app's imports. Nothing runs for that. Each place it can draw is then shown before and after, and follows the edit.
+Select a part that belongs to a shared component to see where else Studio found it in the app’s imports. Reading the list runs no app code. On the hosted editor, review the number of builds and give permission before Studio draws those places. A before-and-after picture follows your edit for each place it can draw.
 
 - **Only here** or **Everywhere** decides where the edit goes. An edit you already made moves with the choice, as one step to undo. For **Only here**, a component that takes no `style` is taught to, so two files can change.
 - Each picture says which version it is: your saved code, your edit that isn't saved yet, or a build of the changed code.
-- **Keep** builds every place again from the changed code and compares it with what you saw. The review groups them: doesn't match your edit, changes too, stays the same, not checked. A place that doesn't match turns the button into **Approve anyway**.
-- **Write to my files** writes one approved change, reads the places again from disk and says whether they match. **Undo this change** puts every file back in one step. It refuses when someone has edited one of those files since.
+- **Keep** rebuilds the change in a copy. The review distinguishes a match, a different result, an unchanged screen and a screen Studio couldn’t check. A hidden word or one beyond the first 1,500 scanned elements can remain unchecked. Check the exact file changes. On the hosted editor, copy the draft for your coding agent. GitHub stays unchanged.
+- **Write to my files** writes one approved change, reads the places again from disk and says whether they match. **Undo this change** puts every file back in one step. It refuses when someone has edited one of those files since. If the files are back but the preview is out of date, choose **Retry preview**. This only reopens the screen.
 
 | Studio says so when | What you see |
 | --- | --- |

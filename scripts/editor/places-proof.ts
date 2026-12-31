@@ -87,6 +87,24 @@ assert.deepEqual(here.change.unresolved, []);
 assert.equal(here.after["Button.jsx"], files["Button.jsx"].replace("confirmation }", "confirmation, style }").replace(`"rounded-lg"`, `"rounded-lg" style={style}`));
 assert.equal(here.after["app/checkout/page.jsx"], files["app/checkout/page.jsx"].replace("<Button>", "<Button style={{ borderRadius: 16 }}>"));
 assert.deepEqual(Object.keys(here.after).sort(), ["Button.jsx", "app/checkout/page.jsx"]);
+// Signup isn't open. A style it already passes must not start working when checkout changes.
+const styledSignup = files["app/signup/page.jsx"].replace("<Button>", `<Button style={{ color: "red" }}>`);
+for (const signup of [
+  styledSignup,
+  styledSignup.replace('import Button from "../../Button";', 'const Button = require("../../Button").default;'),
+  files["app/signup/page.jsx"].replace("<Button>", "<Button {...props}>"),
+  files["app/signup/page.jsx"].replace("<Button>Join</Button>", `{createElement(Button, { style: { color: "red" } }, "Join")}`),
+]) {
+  const other = { ...files, "app/signup/page.jsx": signup };
+  const refused = kept(other, opened, { [use]: { style: { borderRadius: 16 } } });
+  assert.deepEqual(refused.change.edits, [], `Checkout must not activate an ignored style in ${signup}`);
+  assert.equal(refused.change.notes.length, 0);
+  assert.equal(refused.change.unresolved[0].part, use);
+  assert.match(refused.change.unresolved[0].why, /style/);
+}
+// A component that already forwards styles needs no shared change.
+const forwarding = { ...files, "app/signup/page.jsx": styledSignup, "Button.jsx": here.after["Button.jsx"] };
+assert.deepEqual(Object.keys(kept(forwarding, opened, { [use]: { style: { borderRadius: 16 } } }).after), ["app/checkout/page.jsx"]);
 // Both at once, where the shared one is a style too.
 const both = kept(files, opened, { [use]: { style: { borderRadius: 16 } }, [root]: { style: { borderRadius: 4 } } }, NO_LOOK);
 assert.match(both.after["Button.jsx"], /className="rounded-lg" style=\{\{ borderRadius: 4, \.\.\.style \}\}>/);

@@ -14,7 +14,7 @@ export const readable = (file: string) => /(?:\.[cm]?[jt]sx?|(?:^|\/)[jt]sconfig
 type Node = { type: string; start: number; end: number; [key: string]: unknown };
 /** A file and one name declared at the top of it. */
 type Top = { file: string; name: string };
-type Link = { to: { file: string; name: string }; part?: ReadPart };
+type Link = { to: { file: string; name: string }; part?: ReadPart; spread?: boolean };
 type Module = {
   file: string;
   parts: ReadPart[];
@@ -127,7 +127,11 @@ function moduleOf(file: string, source: string, resolve: (from: string, spec: st
         const member = tag.type === "JSXMemberExpression" ? nameOf(tag.property) : undefined;
         while (tag.type === "JSXMemberExpression") tag = tag.object as Node;
         const to = target(nameOf(tag));
-        if (to && (member || /^[A-Z_$]/.test(nameOf(tag)))) links.push({ to: to.name === EVERY && member ? { ...to, name: member } : to, part: opens.get(it.start) });
+        if (to && (member || /^[A-Z_$]/.test(nameOf(tag)))) links.push({
+          to: to.name === EVERY && member ? { ...to, name: member } : to,
+          part: opens.get(it.start),
+          spread: nodes(open.attributes).some((a) => a.type === "JSXSpreadAttribute"),
+        });
         for (const child of [...nodes(open.attributes), ...nodes(it.children)]) visit(child);
         return;
       }
@@ -136,7 +140,7 @@ function moduleOf(file: string, source: string, resolve: (from: string, spec: st
         if (to) links.push({ to });
         return;
       }
-      if (it.type === "ImportExpression" || (it.type === "CallExpression" && node(it.callee)?.type === "Import")) {
+      if (it.type === "ImportExpression" || (it.type === "CallExpression" && (node(it.callee)?.type === "Import" || nameOf(it.callee) === "require"))) {
         const spec = node(it.source) ?? nodes(it.arguments)[0];
         const to = spec?.type === "StringLiteral" ? resolve(file, nameOf(spec)) : undefined;
         if (to) links.push({ to: { file: to, name: EVERY } });
@@ -191,6 +195,12 @@ export function placesIn(files: Sources) {
     const to = resolve(file, spec);
     if (to) importers.set(to, (importers.get(to) ?? new Set()).add(file));
   }
+  /** Which files could lead here, before any of them is read closely. */
+  const nearby = (files: string[]) => {
+    const near = new Set(files);
+    for (const file of near) for (const by of importers.get(file) ?? []) near.add(by);
+    return near;
+  };
   /** Follows a name through files that only pass it on. */
   const found = ({ file, name }: { file: string; name: string }, seen = new Set<string>()): Top[] => {
     if (name.startsWith("=")) return [{ file, name: name.slice(1) }];
@@ -213,6 +223,20 @@ export function placesIn(files: Sources) {
   /** The component a use draws, when the app made it. */
   const usedBy = (part: PartId): Top | undefined => {
     for (const top of read(part.slice(0, part.indexOf("#")))?.tops ?? []) for (const link of top.links) if (link.part?.id === part) return found(link.to)[0];
+  };
+  /** Forwarding an ignored style is safe only when every use is known to omit it. */
+  const canForwardStyle = (component: Top) => {
+    const near = nearby([component.file]);
+    for (const file of near) {
+      const it = read(file);
+      if (!it) return false;
+      for (const top of it.tops) for (const { to, part, spread } of top.links) {
+        if (!near.has(to.file) || (part?.inline.how === "none" && !spread)) continue;
+        // A spread or a use outside JSX can supply a style that isn't visible here.
+        if (to.name === EVERY || found(to).some((used) => id(used) === id(component))) return false;
+      }
+    }
+    return true;
   };
   const exportOf = ({ file, name }: Top) => {
     const names = [...(read(file)?.exports ?? [])].filter(([, at]) => "local" in at && at.local === name).map(([as]) => as);
@@ -241,9 +265,7 @@ export function placesIn(files: Sources) {
   function reachOf(parts: PartId[], here?: { file: string; name: string }): Reach {
     const seeds = new Map<string, Top>();
     for (const part of parts) for (const top of [topOf(part), usedBy(part)]) if (top) seeds.set(id(top), top);
-    // Which files could lead here, before any of them is read closely.
-    const near = new Set([...seeds.values()].map((s) => s.file));
-    for (const file of near) for (const by of importers.get(file) ?? []) near.add(by);
+    const near = nearby([...seeds.values()].map((s) => s.file));
 
     const users = new Map<string, { by: Top; part?: ReadPart }[]>();
     for (const file of near) for (const top of read(file)?.tops ?? []) for (const { to, part } of top.links) {
@@ -341,6 +363,6 @@ export function placesIn(files: Sources) {
     return code.some((file) => file !== part.file && word.test(files[file]) && !!read(file)?.parts.some((p) => p.classes.how === "written" &&
       (p.classes.modules.some((m) => m.file === sheet && m.name === name) || (!sheet.endsWith(".module.css") && p.classes.words.some((w) => w.text.split(/\s+/).includes(name))))));
   };
-  return { reachOf, usedBy, topOf, sharesRule };
+  return { reachOf, usedBy, topOf, sharesRule, canForwardStyle };
 }
 export type Places = ReturnType<typeof placesIn>;

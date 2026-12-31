@@ -22,7 +22,7 @@ const utf8 = (file: string | Uint8Array) => (typeof file === "string" ? file : B
  * `lost` is what a check of the built page found losing to another class. It is written as important.
  * `app` knows the files that aren't open: which component a use draws, and who else takes their look from a rule.
  */
-export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?: Pick<Places, "usedBy" | "sharesRule">): Change | NoChange {
+export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?: Pick<Places, "usedBy" | "sharesRule" | "canForwardStyle">): Change | NoChange {
   const { source } = doc;
   const puts = new Map<string, Put[]>();
   const unresolved: Unresolved[] = [];
@@ -72,8 +72,9 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
           const states = stateCss(edit.style);
           for (const [state, values] of states) for (const property of Object.keys(values)) no(`${property} on ${state}`, `${part.tag} can’t take this for one place yet. Change it everywhere, or ask your agent.`);
           if (!Object.keys(css).length) continue;
-          if (!takes.style && !takes.door) {
-            for (const property of Object.keys(css)) no(property, `${part.tag} can’t look different in one place yet. ${takes.why} Change it everywhere, or ask your agent.`);
+          if (!takes.style && (!takes.door || !app?.canForwardStyle(drawn))) {
+            const why = takes.why ?? "It could start applying a style it currently ignores in another place.";
+            for (const property of Object.keys(css)) no(property, `${part.tag} can’t look different in one place yet. ${why} Change it everywhere, or ask your agent.`);
             continue;
           }
           const own = putInline(part, css, no);

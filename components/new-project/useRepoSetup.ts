@@ -95,7 +95,7 @@ async function savePictures(
   }
 }
 
-function showSavedPictures(state: SetupState, saved: ReadonlySet<string | undefined>): SetupState {
+function showSavedPictures(state: SetupState, saved: ReadonlySet<string | undefined>, outOfSpace: boolean): SetupState {
   const captured = state.pages.filter(page => page.status === "captured");
   const count = captured.filter(page => saved.has(page.path)).length;
   if (count === captured.length) return state;
@@ -108,9 +108,12 @@ function showSavedPictures(state: SetupState, saved: ReadonlySet<string | undefi
       capture: { status: count ? "done" : "skipped", count: `${count} of ${captured.length}` },
     },
   };
-  // importNotice already explains a canvas without any pictures.
-  if (!count) return updated;
-  const warning = `Studio saved ${count} of ${captured.length} page pictures. Check Details for skipped pages. Open the canvas and use Re-sync to try again.`;
+  // importNotice covers a capture that failed entirely. Running out of space
+  // needs a different recovery step even when no pictures could be kept.
+  if (!count && !outOfSpace) return updated;
+  const warning = outOfSpace
+    ? "Studio saved your project, but this browser didn’t have space for all the page pictures. Free up space, then open the canvas and use Re-sync to try again."
+    : `Studio saved ${count} of ${captured.length} page pictures. Check Details for skipped pages. Open the canvas and use Re-sync to try again.`;
   return applyWarnings(updated, [...(state.warnings ?? []), warning], state.treeTruncated);
 }
 
@@ -219,7 +222,8 @@ export function useRepoSetup({
       setState(applyCreating(s));
       const previewUrl = result.previewUrl;
       const db = convexReady ? convex : null;
-      let missingPictures = false;
+      const beforeSave = s;
+      let preparedPictures = 0;
       const save = watchSave(controller, setError);
       saving.current = save;
       if (signal.aborted) return;
@@ -235,17 +239,18 @@ export function useRepoSetup({
           ? async (convexProjectId) => {
               const pictures = await savePictures(signal, uploadSignal =>
                 uploadCapturesAndArtboards(captured, previewUrl, db, convexProjectId, uploadSignal));
-              const updated = showSavedPictures(s, new Set(pictures.references.map(ref => ref.title)));
-              if (updated !== s) {
-                missingPictures = true;
-                s = updated;
-                setState(applyCreating(s));
-              }
+              preparedPictures = pictures.references.length;
               return pictures;
             }
           : undefined,
+        onCanvasSaved: references => {
+          const outOfSpace = !db && references.length < preparedPictures;
+          s = showSavedPictures(s, new Set(references.map(ref => ref.title)), outOfSpace);
+        },
       });
       if (signal.aborted) return;
+      const missingPictures = beforeSave !== s;
+      if (missingPictures) setState(applyCreating(s));
       // Never navigate on a delayed reply. Leave the saved canvas ready to open.
       if (save.late) setError(null);
       if (save.late || missingPictures || importNotice(analysis, s.pages)) holdRef.current = true;

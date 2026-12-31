@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { z } from "zod";
 import { applyEdits, CloudError, digest, editable } from "@/lib/cloud/edits";
 import { editorInput } from "@/lib/cloud/runner/editor-plan";
@@ -96,6 +97,20 @@ function pagesIn(files: string[], next: boolean) {
   return new Map(extractRoutesFromPaths(paths, "", next ? "nextjs-app" : "unknown").map(page => [page.filePath, page.path]));
 }
 
+/** An app with one entry file has one page: the component that file draws. */
+function rootOf(read: (file: string) => string | undefined) {
+  const from = /<script[^>]+src=["']\/?([^"']+\.[jt]sx?)["']/.exec(read("index.html") ?? "")?.[1];
+  const source = from && read(from);
+  if (!source) return;
+  for (const [, tag] of source.matchAll(/<([A-Z]\w*)\s*\/>/g)) {
+    const own = new RegExp(`import\\s+(?:(${tag})\\b[^"']*|[^"']*\\{[^}"']*\\b${tag}\\b[^}"']*\\}\\s*)from\\s*["'](\\.[^"']+)["']`).exec(source);
+    if (!own) continue;
+    const base = posix.join(posix.dirname(from), own[2]);
+    const file = [base, ...["tsx", "jsx", "ts", "js"].flatMap(end => [`${base}.${end}`, `${base}/index.${end}`])].find(it => /\.[jt]sx?$/.test(it) && read(it) !== undefined);
+    if (file) return { file, name: own[1] ? "default" : tag };
+  }
+}
+
 /** Pages first, "/" before the rest. Then the parts, with the files that only wrap or decorate a page last. */
 const rank = ({ route, file, name }: { route?: string; file: string; name: string }) =>
   route !== undefined ? 0 : /(?:^|\/)(?:layout|template|loading|error|global-error|not-found|default|_app|_document)\.[jt]sx$/.test(file) || /Icon$/.test(name) ? 2 : 1;
@@ -107,6 +122,7 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
   const { prefix, sources } = plan;
   const candidates: Omit<Candidate, "props">[] = [];
   const routes = pagesIn(Object.keys(sources).filter(path => path.startsWith(prefix)).map(path => path.slice(prefix.length)), plan.framework === "next");
+  const main = plan.framework === "next" ? undefined : rootOf(file => sources[prefix + file] && Buffer.from(sources[prefix + file]).toString());
   for (const [path, bytes] of Object.entries(sources)) {
     if (!path.startsWith(prefix) || bytes.length > 1_000_000) continue;
     const file = path.slice(prefix.length);
@@ -117,7 +133,7 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
       if ((exact && name !== exact.name) || !entry.safeParse({ file, name }).success) continue;
       const label = name === "default" ? defaultLabel(source) : undefined;
       if (!targets({ file, name, label }, words)) continue;
-      const route = name === "default" ? routes.get(file) : undefined;
+      const route = file === main?.file && name === main.name ? "/" : name === "default" ? routes.get(file) : undefined;
       const pin = digest([repo, link.repoId, link.installationId, link.branch, root, commit, plan.pin, file, name]);
       candidates.push({ file, name, pin, ...(label ? { label } : {}), ...(route ? { route } : {}) });
     }

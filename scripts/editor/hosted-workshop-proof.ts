@@ -45,6 +45,11 @@ async function main() {
     const entry = { file, name: "default" };
     const catalog = await send({ action: "catalog", words: "checkout" }) as Catalog;
     assert.equal(catalog.candidates.length, 1);
+    // An app with one entry file has one page, so Edit on its screen opens the component that file draws.
+    const main = Buffer.from('import { StrictMode } from "react";\nimport { createRoot } from "react-dom/client";\nimport { Theme } from "./Theme";\nimport Checkout from "./Checkout";\ncreateRoot(document.getElementById("root")).render(<StrictMode><Theme><Checkout /></Theme></StrictMode>);');
+    const single = await hostedSession({ ...services, store: owner, source: async () => ({ ...source, [root + "/src/main.jsx"]: main, [root + "/src/Theme.jsx"]: Buffer.from("export function Theme({ children }) { return <div>{children}</div>; }") }) },
+      hostedRequest.parse({ projectId, action: "catalog", route: "/" })) as Catalog;
+    assert.deepEqual(single.candidates.map(c => [c.file, c.route]), [["src/Checkout.jsx", "/"], ["src/Theme.jsx", undefined]]);
     const build = { action: "build", entry, pin: catalog.candidates[0].pin };
     await assert.rejects(send({ action: "catalog" }, "agent"), /signed-in owner/);
     await assert.rejects(send(build, "agent"), /signed-in owner/);

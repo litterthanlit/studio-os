@@ -86,6 +86,20 @@ async function proof() {
     await page.addScriptTag({ content: script.outputFiles[0].text });
     await page.locator(".canvas-reference").click({ position: { x: 530, y: 200 } });
     const edit = page.locator("[data-screen-editor]");
+    // Sample the very first frame by the new viewport. A later ResizeObserver
+    // callback can otherwise hide an offscreen bar by the time Playwright reads it.
+    type View = Window & { firstActions?: DOMRectReadOnly };
+    const watchResize = () => edit.evaluate((el) => {
+      delete (window as View).firstActions;
+      window.addEventListener("resize", () => requestAnimationFrame(() => {
+        (window as View).firstActions = el.parentElement!.parentElement!.getBoundingClientRect().toJSON();
+      }), { once: true });
+    });
+    const firstFrame = async (left: number, right: number, bottom: number) => {
+      const sample = await page.waitForFunction(() => (window as View).firstActions);
+      const box = await sample.jsonValue();
+      assert(box && box.left >= left && box.right <= right && box.top >= 92 && box.bottom <= bottom, JSON.stringify(box));
+    };
     const show = async (view: { x?: number; y?: number; zoom?: number; selected?: string[]; pair?: boolean }) => {
       await page.evaluate(`window.show(${JSON.stringify(view)})`);
       await page.evaluate(
@@ -127,8 +141,28 @@ async function proof() {
     await show({ x: 1100 });
     assert(!(await edit.isVisible()), "An offscreen picture leaves no floating actions");
     await show({ x: 120, y: 150 });
+    await watchResize();
     await page.setViewportSize({ width: 390, height: 844 });
+    await firstFrame(64, 390, 776);
     await check(64, 390, 776);
+    // A wider face may arrive after layout. Both the resized row and the
+    // next viewport must fit without moving the camera or waiting for motion.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const font = await page.addStyleTag({ content: ".editor-canvas-surface :is(a,button){font: 20px sans-serif}" });
+    await page.evaluate(() => document.fonts.ready);
+    await show({});
+    const wider = await check(64, 390, 776);
+    assert(wider.width > natural.width, "The changed font must grow the action bar");
+    await watchResize();
+    await page.setViewportSize({ width: 1000, height: 720 });
+    await firstFrame(192, 792, 652);
+    await check(192, 792, 652);
+    await watchResize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await firstFrame(64, 390, 776);
+    await check(64, 390, 776);
+    await font.evaluate((el) => el.parentNode!.removeChild(el));
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     console.log(
       "ok  Edit follows the visible part of the screen through zoom, panel and phone changes without moving the canvas",
     );

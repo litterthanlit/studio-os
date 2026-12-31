@@ -90,12 +90,16 @@ export function followScreen(panel: HTMLElement, barZoom: number, gap: number) {
   const settle = (event: TransitionEvent) => {
     if (event.target === world && event.propertyName === "transform") position();
   };
+  // The phone layout swaps panels at the viewport breakpoint. Position Edit
+  // before the first frame there. ResizeObserver covers later font and panel changes.
+  window.addEventListener("resize", position);
   world.addEventListener("transitionend", settle);
   watchPanels();
   return () => {
     panels.disconnect();
     movement.disconnect();
     resize.disconnect();
+    window.removeEventListener("resize", position);
     world.removeEventListener("transitionend", settle);
   };
 }

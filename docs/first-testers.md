@@ -14,10 +14,13 @@
 - Stage 4 added bounded picture retries, shared size guidance and sibling-Keep tests. After Astra’s second review, a lost response and later Undo respect equal-value edits by another tab and merge each field independently (bec257ba and 87ce887b).
 - Stage 5 now has an optional signed-in timing run via STUDIO_EDITOR_TIMINGS=1 and a single-read path for large saved pages.
 - Stage 2 now returns keyboard focus to a screen reference on Back. The canvas reserves its active item for frames and text. Stage 5 now skips recompiling untouched edits and looks up a large group of watched children in one pass. Stalled account checks give a retry after 15 seconds. The owner is verified before retrying a save under a refreshed login.
+- Fixed a second failure after an access error with no local backup (755554e1). A conflicting edit now stays open for review. Corrected static versus dynamic page selection, the reference chosen in Live and slow-build directions.
+- Edit stays reachable on a partially visible screen, including with a panel open. A keyboard user can focus a hidden picture without selecting it or changing zoom. With more than one selected picture there is no ambiguous Edit button.
+- Sign-in now reports recoverable errors in plain language, times out after 20 seconds, ignores a late failed attempt and follows the selected sign-in method on Enter. Project deletion now removes browser copies for the matching owner and project, including open editor tabs, and rolls back an initial file removal failure.
 
 ## Next
-1. Test the 403 → 409 conflict with storage full, previously found by Astra. Check the remaining phone and reload flow. Baseline screenshots use the integrated commit aa6ff921.
-2. Measure first change, reopening and dragging, then address tester basics and accessibility. Independent Astra reviews continue.
+1. Rerun the full signed-in smoke, including the 403 → 409 protection. Confirm recovery after a later file deletion batch fails.
+2. Finish the sample path, private feedback, data explanation, limits checks and accessibility. Run independent desktop and phone trials and repeat the six real projects. Astra reviews continue.
 3. Full CI on the final SHA. Keep this PR a draft.
 
 ## Decisions
@@ -36,6 +39,11 @@
 - All 33 saved-source reopening tests passed. Simulated picture read failures now offer a retry. The owner read test went from four sequential reads of a chunked saved page to one, still rejecting a different owner. Production timing comparisons pending.
 - Signed-in Back passed in the rebuilt local app at 950cbb26. The selected screen, focus and exact canvas position survived. Reopened the edited page with the 80 px heading and no new build.
 - In the red test, dragging one value across 20 steps with 60 earlier styles read those styles 2,400 times. The same test now reads them 60 times. A 200-row sealed flex preview went from 201 document queries per animation frame to about 2 (two runs). These counts measure work, not frame rate. A delayed preview test checks one build, useful progress after 15 seconds, a way back and retry on timeout. All eight account checks passed in 390 px Chromium using a stubbed identity provider and clock.
+
+- At 950cbb26 GitHub verify, Chromium, Firefox and WebKit passed. The app job found Edit offscreen and the cloud job caught a broken Live link. Both failures reproduced locally. Live passed after bf849b29. At 1,000 and 390 px, the card proof passed through 0.25×–2×, with just five pixels visible, keyboard activation, moving panels and 0.1× multiple selection.
+- Three local signed-in Chromium runs per version, production Next build and stubbed GitHub and sandbox. Medians in milliseconds at aa6ff921 → 950cbb26. Edit to consent 1,645 → 1,830, Run to page 1,526 → 1,056, Edit to first visible change including automated consent 4,270 → 3,713, reopen 1,800 → 1,550. Drag 28 → 31 fps and 95th percentile frame interval 76 → 61 ms. The consent wait got longer in this small sample. Host load varied, so these are observations only.
+- Phone trace reproduced a scaled frame reporting the last coordinate only on lift. A 120 px swipe now moves 120 px and taps, cancels, app scrolling and slider gestures have separate assertions. Astra found one final unwanted pan of 27 × 23 px and overlapping Edit bars in multi-selection, fixed by 482c7538 and b2625117. Latest stage 1–5 review at fb5eff16 reported no P1.
+- Ten 390 px sign-in cases passed in Chromium with a simulated provider, including a late rejected email request during password entry. The deletion tests cover owner scope, a failed initial asset removal and active tabs.
 
 ## Needs Nick
 - After final review, decide on merge and deployment. No settings, keys or deployments changed here.

@@ -30,8 +30,11 @@
 - Stage 3 and 6 follow-up. Creating a blank project and uploading a folder now check the same account, even after a slow reply. Reading a GitHub project stops after 90 seconds, including the response body. An optional picture stops after 25 seconds. The picker offers safe retry, access or sign-in guidance even if the server responds with a diagnostic.
 - Stage 4 and 5 follow-up. Two clicks on the same shared preview now wait for a single build. Permission applies only to the same code and screens. Studio explains the cost in builds before asking. An unavailable comparison is marked unchecked.
 
+- Stage 7 follow-up. Unavailable shared previews can be retried on request. After a lost usage reply, Write now compares the current screen against the approved change. It no longer reports success for zero comparisons.
+- Stage 5 follow-up. A stalled save gets a status and retry after 30 seconds. Once the project write is queued, a retry checks that save. A late reply waits for the person to open the canvas. Viewport resize now places Edit on the first frame.
+
 ## Next
-1. Check stalled project creation after a successful read and the phone action bar after resizing. Astra rechecks the owner and shared-part fixes.
+1. Check partial picture uploads, moving between zoom levels and rechecking after Write. Rebuild the editor, push and recheck all CI jobs.
 2. Repeat independent desktop and phone trials with the fixes, the six real projects and signed-in timing. Capture the updated pictures.
 3. Full CI on the final SHA. Keep this PR a draft.
 
@@ -80,6 +83,11 @@
 - At [1e1d7a44](https://github.com/litterthanlit/studio-os/actions/runs/53033350517) verify, app, cloud, Firefox and WebKit passed. Chromium passed its 53 first-tester checks and caught a misplaced action bar immediately after a desktop-to-phone resize.
 - The signed-in check reproduced a 500 on first use and then a missing lookup on reopen. Both checks returned 200 using the real editor route and fixture GitHub source on the rebuilt 4ad274ec app. All 19 editor accessibility and shared-preview cases passed at c7997798, plus the hosted four-screen proof. Embedded editor rebuilt in 758cd50f at 2,108,020 bytes and 612,547 compressed.
 - At 6afea354 the seven stalled-read and private-error regressions passed with simulated network responses. New coverage checks the request, body, cancellation, optional picture, raw diagnostics, large imports and the request reference. GitHub access, all 36 connection checks, and the first-tester proof passed.
+
+- At 6afea354 Astra cleared the account, consent and duplicate request issues in stages 1–6. The review found two remaining stage 7 cases. A fifth screen dropped by a four-screen batch and an hourly limit both stranded the preview. Both new failing tests now pass. The 21-test editor group covers keyboard, focus, contrast and retries.
+- Local Write reproduced “All 0 places” on a lost response. With f681eb44, Studio checks the visible screen and explains that some screens remain unchecked. Undo restored the exact starting bytes. A delayed click reproduced a separate response-listener timing issue in the smoke test. Moving observation before the click passed the same delay (d50fa28c).
+- Under 390 px, the action bar’s right edge was at 414 on the first frame and snapped back only later. The first frame now passes at 8fbce30d. At 9a6e5a3c, 34 import tests passed including slow replies before and after the first project write. No live storage or provider was used.
+- Rechecked the GitHub heads at 20:49 UTC. The six input branches and main were unchanged. Screenshot-enabled onboarding, implementation review, helper and Ideas checks passed locally.
 
 ## Needs Nick
 - After final review, decide on merge and deployment. No settings, keys or deployments changed here.

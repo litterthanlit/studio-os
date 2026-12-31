@@ -34,9 +34,10 @@
 - Stage 5 follow-up. A stalled save gets a status and retry after 30 seconds. Once the project write is queued, a retry checks that save. A late reply waits for the person to open the canvas. Viewport resize now places Edit on the first frame.
 - Stage 1 follow-up. Astra found that a late Cancel or dropped response could delete another tab’s work after a successful import. The first canvas save now publishes the project in one transaction. Cleanup can only remove an unpublished import. A delayed response also leaves a newer browser draft intact.
 - Stage 3 follow-up. The picture count reflects what survived storage limits. The editor checks each edited word even when a style change elsewhere on the screen is visible. A hidden word or one beyond the scan limit stays unchecked.
+- Late Open now checks the saved project ID. A deleted or replaced project cannot redirect the tester to a different canvas. On Home, a pending account or list shows loading, with Retry after 15 seconds. Long duplicate names keep their unique suffix. Oversized pastes stay in an Unsaved words dialog for correction, including when a previous Keep finishes.
 
 ## Next
-1. Check opening a delayed import when its original project has been deleted or replaced. Have Astra recheck all seven stages.
+1. Recheck the local Undo receipt if the screen fails to reopen or the connection drops. Check the different-account case in an isolated signed-in run.
 2. Repeat independent desktop and phone trials with the fixes, the six real projects and signed-in timing. Capture the updated pictures.
 3. Full CI on the final SHA. Keep this PR a draft.
 
@@ -94,6 +95,9 @@
 - The screenshot-enabled instrument proof also passed, including a pixel match and exact Undo. Production build and anonymous local Convex code generation passed at fdcdaa52. No generated binding changed.
 - At fdcdaa52 Astra rechecked the two-tab deletion and found no remaining P1. The signed-in and local import proof now passes 11/11 using Convex handlers in memory. It deliberately drops the save, cleanup and confirmation responses and advances the clock past reservation expiry. It also deletes and recreates a project with the same name.
 - At 2a347f22 the six focused visibility cases passed, including a change to both a visible panel and a hidden heading, and another heading beyond the 1,500-element limit. Embedded editor rebuilt in cfd5f41e at 2,109,196 bytes, 612,974 compressed.
+- All six [CI jobs at 420baa72](https://github.com/litterthanlit/studio-os/actions/runs/53036559564) passed. Local, chat and hosted reach proofs passed. All 14 delayed-open cases passed at fa54a5ae with fixture services, plus all eight authentication checks.
+- Astra reviewed the seven stages on fa54a5ae and found a stale Undo button after a failed refresh, duplicate names at the 80-character slug limit and rejected 2,001-character pastes. The new name regressions passed with real in-memory mutations (15/15 total). Seven paste and Keep cases passed with real Chromium and fixture code. CSS whitespace removal kept all 1,228 parsed rules while reducing the embedded page to 2,093,368 bytes and 610,530 compressed at 1c7f3ceb.
+- Two local smoke runs went back to login at agent consent after the sample browser used a copy of the owner's session. An independent sign-up for the sample passed all eight consent visits. A later account-switch assertion timed out under concurrent load. Home tests caught both the sign-in check and the pending list claiming an empty account. The full 25-case loading and deletion proof passed after cfdca166, including keyboard retry and recovery without a click.
 
 ## Needs Nick
 - After final review, decide on merge and deployment. No settings, keys or deployments changed here.

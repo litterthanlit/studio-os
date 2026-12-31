@@ -65,7 +65,7 @@ function Report({ screen, issue, close }: { screen: Screen; issue: Issue; close:
     }
   }
 
-  return <dialog ref={dialog} role="dialog" aria-modal="true" aria-labelledby={title}
+  return <dialog data-report ref={dialog} role="dialog" aria-modal="true" aria-labelledby={title}
     onKeyDown={event => event.stopPropagation()} onClose={close}
     className="m-auto w-[min(380px,calc(100%-32px))] rounded-sheet bg-bg-primary p-6 text-[14px] leading-relaxed text-text-primary shadow-shell-panel backdrop:bg-black/40">
     <h2 id={title} className="text-[20px] font-medium">Send feedback</h2>

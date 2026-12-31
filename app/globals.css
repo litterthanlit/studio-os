@@ -709,10 +709,23 @@ html[data-theme] [data-surface="shell"] {
   background-image: none;
 }
 
+[data-sign-in] :is(button, input, a):focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is([data-sign-in], [data-surface="shell"], [data-report]) * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 @utility shell-focus {
   &:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.28);
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
   }
 }
 
@@ -721,7 +734,8 @@ html[data-theme] [data-surface="shell"] {
   border-radius: var(--radius-panel);
   color: var(--shell-text);
   &:focus-within {
-    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.28);
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
   }
 }
 
@@ -739,8 +753,8 @@ html[data-theme] [data-surface="shell"] {
     opacity: 0.45;
   }
   &:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.28);
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
   }
 }
 

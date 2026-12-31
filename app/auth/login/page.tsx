@@ -6,7 +6,7 @@ import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useQuery } from "convex/react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { api } from "@/convex/_generated/api";
 import type { ConfiguredAuthProviders } from "@/convex/authPolicy";
 import { describePasswordError, type PasswordFlow, type SignInProblem } from "@/lib/auth/password-sign-in";
@@ -33,7 +33,7 @@ export default function LoginPage() {
 
 function LoginUnconfigured() {
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-bg-primary px-6">
+    <div data-sign-in className="relative flex min-h-dvh flex-col items-center justify-center bg-bg-primary px-6 py-6">
       <div className="relative w-full max-w-[360px] space-y-4 text-center">
         <h1 className="text-[22px] font-medium tracking-[-0.02em] text-text-primary">
           Sign-in is unavailable
@@ -56,7 +56,7 @@ function GitHubButton({ busy, redirecting, onClick }: ProviderButtonProps) {
       disabled={busy}
       className={cn(
         "flex w-full cursor-pointer items-center justify-center gap-3 rounded-[4px] border py-2.5 text-sm font-medium transition-[opacity,background-color] duration-200 ease-out",
-        "border-border-subtle bg-transparent text-text-secondary hover:bg-card-bg hover:text-text-primary disabled:opacity-50"
+        "border-border-subtle bg-transparent text-text-secondary hover:bg-card-bg hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60"
       )}
     >
       {redirecting ? (
@@ -82,7 +82,7 @@ function GoogleButton({ busy, redirecting, onClick }: ProviderButtonProps) {
       disabled={busy}
       className={cn(
         "flex w-full cursor-pointer items-center justify-center gap-3 rounded-[4px] border py-2.5 text-sm font-medium transition-[opacity,background-color] duration-200 ease-out",
-        "border-border-subtle bg-transparent text-text-secondary hover:bg-card-bg hover:text-text-primary disabled:opacity-50"
+        "border-border-subtle bg-transparent text-text-secondary hover:bg-card-bg hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60"
       )}
     >
       {redirecting ? (
@@ -153,6 +153,7 @@ function AuthProviderDiscovery({
 }
 
 function LoginContent() {
+  const reduced = useReducedMotion();
   const router = useRouter();
   const searchParams = useSearchParams();
   const next = safeRedirectPath(searchParams.get("next"));
@@ -261,7 +262,7 @@ function LoginContent() {
   }
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-bg-primary px-6">
+    <div data-sign-in className="relative flex min-h-dvh flex-col items-center justify-center bg-bg-primary px-6 py-6">
       <AuthProviderDiscoveryBoundary onError={handleProviderDiscoveryError}>
         <AuthProviderDiscovery onChange={setAvailableProviders} />
       </AuthProviderDiscoveryBoundary>
@@ -293,14 +294,14 @@ function LoginContent() {
           </div>
         </div>
 
-        <AnimatePresence mode="wait">
+        <AnimatePresence initial={false} mode="wait">
           {state === "sent" ? (
             <motion.div
               key="sent"
-              initial={{ opacity: 0, y: 10 }}
+              initial={reduced ? false : { opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+              exit={reduced ? undefined : { opacity: 0, y: -6 }}
+              transition={{ duration: reduced ? 0 : 0.28, ease: [0.16, 1, 0.3, 1] }}
               className="space-y-6 text-center"
             >
               <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-[4px] border border-accent/25 bg-accent/10">
@@ -322,7 +323,7 @@ function LoginContent() {
                 <h1 className="text-[22px] font-medium tracking-[-0.02em] text-text-primary">
                   Check your inbox
                 </h1>
-                <p className="text-[13px] text-text-tertiary">
+                <p className="text-[13px] text-text-secondary">
                   Magic link sent to{" "}
                   <span className="text-text-secondary">{email}</span>
                 </p>
@@ -331,7 +332,7 @@ function LoginContent() {
               <button
                 type="button"
                 onClick={() => { setState("idle"); setProblem(null); }}
-                className="text-[12px] text-text-muted transition-colors duration-200 hover:text-text-secondary"
+                className="min-h-11 text-[13px] text-text-secondary transition-colors duration-200 hover:text-text-primary"
               >
                 Use a different email
               </button>
@@ -339,17 +340,17 @@ function LoginContent() {
           ) : (
             <motion.div
               key="form"
-              initial={{ opacity: 0, y: 10 }}
+              initial={reduced ? false : { opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+              exit={reduced ? undefined : { opacity: 0, y: -6 }}
+              transition={{ duration: reduced ? 0 : 0.28, ease: [0.16, 1, 0.3, 1] }}
               className="space-y-6"
             >
               <div className="space-y-2">
                 <h1 className="text-[26px] font-medium leading-tight tracking-[-0.02em] text-text-primary">
                   Sign in to<br />Studio OS
                 </h1>
-                <p className="text-[13px] text-text-tertiary">
+                <p className="text-[13px] text-text-secondary">
                   {buildLoginSubtitle({
                     github: showGitHub,
                     google: showGoogle,
@@ -377,7 +378,7 @@ function LoginContent() {
 
                   <div className="relative flex items-center gap-3">
                     <div className="h-px flex-1 bg-border-subtle" />
-                    <span className="text-[11px] text-text-muted">or continue with email</span>
+                    <span className="text-[11px] text-text-secondary">or continue with email</span>
                     <div className="h-px flex-1 bg-border-subtle" />
                   </div>
                 </>
@@ -392,44 +393,53 @@ function LoginContent() {
                 }}
                 className="space-y-4"
               >
-                <input
-                  ref={inputRef}
-                  type="email"
-                  readOnly={busy}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  required
-                  autoComplete="email"
-                  aria-label="Email"
-                  className={cn(
-                    "w-full border-b bg-transparent py-3 text-[17px] text-text-primary outline-none placeholder:text-text-muted",
-                    "transition-[border-color] duration-200 ease-out",
-                    email.trim()
-                      ? "border-border-hover"
-                      : "border-border-subtle focus:border-border-secondary"
-                  )}
-                />
+                <div>
+                  <label htmlFor="studio-email" className="text-[13px] font-medium text-text-secondary">Email</label>
+                  <input
+                    id="studio-email"
+                    ref={inputRef}
+                    type="email"
+                    readOnly={busy}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    required
+                    autoComplete="email"
+                    aria-label="Email"
+                    className={cn(
+                      "w-full border-b bg-transparent py-2 text-[17px] text-text-primary outline-none placeholder:text-text-secondary",
+                      "transition-[border-color] duration-200 ease-out",
+                      email.trim()
+                        ? "border-border-hover"
+                        : "border-border-subtle focus:border-border-secondary"
+                    )}
+                  />
+                </div>
 
                 {showPassword ? (
-                  <input
-                    ref={passwordRef}
-                    type="password"
-                    readOnly={busy}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Password (8+ characters)"
-                    autoComplete="current-password"
-                    aria-label="Password"
-                    aria-describedby={state === "error" ? "sign-in-problem" : undefined}
-                    className="w-full border-b border-border-subtle bg-transparent py-3 text-[17px] text-text-primary outline-none placeholder:text-text-muted focus:border-border-secondary"
-                  />
+                  <div>
+                    <label htmlFor="studio-password" className="text-[13px] font-medium text-text-secondary">Password</label>
+                    <span id="password-hint" className={password ? "ml-2 text-[13px] text-text-secondary" : "sr-only"}>At least 8 characters</span>
+                    <input
+                      id="studio-password"
+                      ref={passwordRef}
+                      type="password"
+                      readOnly={busy}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Password (8+ characters)"
+                      autoComplete="current-password"
+                      aria-label="Password"
+                      aria-describedby={state === "error" ? "password-hint sign-in-problem" : "password-hint"}
+                      className="w-full border-b border-border-subtle bg-transparent py-2 text-[17px] text-text-primary outline-none placeholder:text-text-secondary focus:border-border-secondary"
+                    />
+                  </div>
                 ) : (
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => { setShowPasswordOverride(true); setProblem(null); setState("idle"); }}
-                    className="cursor-pointer text-[12px] text-text-muted transition-colors hover:text-text-secondary"
+                    className="cursor-pointer min-h-11 text-[13px] text-text-secondary transition-colors hover:text-text-primary"
                   >
                     Use a password instead
                   </button>
@@ -440,9 +450,10 @@ function LoginContent() {
                     <motion.div
                       id="sign-in-problem"
                       role="alert"
-                      initial={{ opacity: 0, height: 0 }}
+                      initial={reduced ? false : { opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: "auto" }}
-                      exit={{ opacity: 0, height: 0 }}
+                      exit={reduced ? undefined : { opacity: 0, height: 0 }}
+                      transition={reduced ? { duration: 0 } : undefined}
                       className="pointer-events-none space-y-1 text-[13px] leading-normal"
                     >
                       <p className="font-medium text-error">{problem.title}</p>
@@ -471,7 +482,7 @@ function LoginContent() {
                     <button
                       type="submit"
                       disabled={!email.trim() || password.length < 8 || busy}
-                      className="flex-1 cursor-pointer rounded-[4px] bg-accent py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                      className="flex-1 cursor-pointer rounded-[4px] bg-accent py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {state === "signIn" ? "Signing in…" : "Sign in"}
                     </button>
@@ -479,7 +490,7 @@ function LoginContent() {
                       type="button"
                       onClick={() => handlePassword("signUp")}
                       disabled={!email.trim() || password.length < 8 || busy}
-                      className="flex-1 cursor-pointer rounded-[4px] border border-border-subtle py-2.5 text-sm font-medium text-text-secondary transition-colors hover:border-border-hover hover:text-text-primary disabled:opacity-50"
+                      className="flex-1 cursor-pointer rounded-[4px] border border-border-subtle py-2.5 text-sm font-medium text-text-secondary transition-colors hover:border-border-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {state === "signUp" ? "Creating account…" : "Create account"}
                     </button>
@@ -498,7 +509,7 @@ function LoginContent() {
                   type="button"
                   onClick={() => void attempt("anonymous", () => signIn("anonymous"))}
                   disabled={busy}
-                  className="w-full text-[12px] text-text-muted transition-colors hover:text-text-secondary"
+                  className="w-full min-h-11 text-[13px] text-text-secondary transition-colors hover:text-text-primary"
                 >
                   Continue as a local user
                 </button>

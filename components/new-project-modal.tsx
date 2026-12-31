@@ -5,7 +5,7 @@ import { SendFeedback } from "@/components/send-feedback";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useConvex, useMutation, useQuery } from "convex/react";
 import { FolderUp, Loader2, Lock } from "lucide-react";
 import { CloseIcon as X } from "@/components/ui/icon";
@@ -151,6 +151,7 @@ function NewProjectModalInner({
   onSyncError: (msg: string | null) => void;
 }) {
   const router = useRouter();
+  const reduced = useReducedMotion();
   const convex = useConvex();
   const convexReady = isConvexConfigured();
   const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
@@ -411,10 +412,10 @@ function NewProjectModalInner({
       key="new-project-wrapper"
       ref={modalRef}
       data-surface="shell"
-      initial={{ opacity: 0 }}
+      initial={reduced ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.2, ease: "easeOut" }}
+      transition={{ duration: reduced ? 0 : 0.2, ease: "easeOut" }}
       className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-shell-page text-shell-text"
       role="dialog"
       aria-modal="true"

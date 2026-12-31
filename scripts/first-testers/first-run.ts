@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { Page } from "playwright";
+import { accessibleLogin, audit, focused } from "./accessibility";
 
 /** A separate browser keeps sample work local and the original empty account pristine. */
 export async function firstRun(signedIn: Page, base: string) {
@@ -14,26 +15,40 @@ export async function firstRun(signedIn: Page, base: string) {
     if (/\/api\/(cloud|integrations\/github|projects\/analyze-repo)/.test(r.url())) runs.push(r.url());
   });
   try {
+    await accessibleLogin(page, base);
     await page.goto(base + "/home");
     await page.getByRole("button", { name: /^Start from a repo/ }).waitFor();
     assert.match(await page.getByRole("main").innerText(), /sample project/i);
     assert.doesNotMatch(await page.getByRole("main").innerText(), /import tokens|its tokens/i);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await audit(page);
     const data = page.getByRole("link", { name: "What Studio reads, runs and stores" });
     const [details] = await Promise.all([page.waitForEvent("popup"), data.click()]);
     await details.getByRole("heading", { name: "What Studio reads, runs and stores" }).waitFor();
+    await audit(details);
     const explanation = await details.getByRole("main").innerText();
     for (const topic of [/signed out/i, /permission/i, /GitHub/i, /browser/i, /agent/i, /\bAI providers\b/i, /delete project/i, /feedback/i])
       assert.match(explanation, topic);
     await details.close();
 
     const send = page.getByRole("button", { name: "Send feedback" });
-    await send.click();
+    await send.focus();
+    await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Send feedback" });
     assert.match(await dialog.innerText(), /Projects/);
+    await audit(page);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
-    assert(await send.evaluate(el => el === document.activeElement));
+    await focused(send);
+    await send.press("Enter");
+    const [submission] = await Promise.all([
+      page.waitForRequest(base + "/api/feedback"),
+      dialog.getByRole("button", { name: "Send report" }).click(),
+    ]);
+    const headers = await submission.allHeaders();
+    assert(!headers.authorization && !headers.cookie, "feedback must omit account credentials");
+    assert.equal(headers.referer, base + "/");
+    await dialog.getByText("Thank you.", { exact: false }).waitFor();
+    await dialog.getByRole("button", { name: "Done" }).click();
     await page.getByRole("button", { name: "Open starter canvas", exact: true }).click();
     await page.waitForURL(/\/canvas\?project=starter-canvas/);
     const sample = page.locator("[data-canvas-item-id=starter-desktop-proof]");

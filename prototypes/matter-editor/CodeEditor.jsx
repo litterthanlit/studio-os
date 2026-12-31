@@ -906,6 +906,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     }
     if (hasdraft) return open("review");
     if (!count) return note("Change something first, then keep it");
+    // Disabling Keep while we check the code can blur it before the dialog opens.
+    const origin = document.activeElement;
     const mineNow = current.current;
     const changedSince = () => {
       if (current.current === mineNow && !gone.current) return false;
@@ -936,7 +938,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       }
       if (!result.ok) {
         setTrouble(result.why);
-        return open("moved");
+        return open("moved", origin);
       }
       const unresolved = [
         ...result.unresolved,
@@ -948,11 +950,11 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       approve(false);
       reason("");
       code(false);
-      open("review");
+      open("review", origin);
     } catch (error) {
       if (!changedSince()) {
         setTrouble(error.message);
-        open("retry");
+        open("retry", origin);
       }
     } finally {
       keeping.current = false;
@@ -1122,7 +1124,13 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
 
   /* Around the edges */
 
-  function open(name) {
+  const returnFocus = ref(null);
+  const menuButton = (element) => element?.closest?.("[data-menu]")?.querySelector(":scope > button[aria-expanded]");
+  function open(name, fallback) {
+    // A menu item disappears as the dialog opens. Return to the button that
+    // reveals it, and respect a move elsewhere while a check was in progress.
+    const here = document.activeElement;
+    if (!modal) returnFocus.current = menuButton(here) ?? (root.contains(here) ? here : fallback);
     finish();
     pop(null);
     write(name === "capture" ? "Capture " + (doc.captures.length + 1) : "");
@@ -1199,7 +1207,10 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
         // In Studio's own fields it only takes back what was typed.
         if (e.target.closest?.(".editor-inspector") && e.target.matches("input,textarea,select")) return;
         if (modal) return show("");
-        if (popup) return pop(null);
+        if (popup) {
+          menuButton(e.target)?.focus();
+          return pop(null);
+        }
         if (!edit) return choose("edit");
         const steps = path.filter((s) => !s.lent);
         const at = steps.findIndex((s) => s.part === spot?.part);
@@ -1243,7 +1254,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const dialog = ref(null);
   effect(() => {
     if (!modal) return;
-    const back = document.activeElement;
+    const back = returnFocus.current;
     dialog.current?.querySelector(".field, .title button")?.focus();
     return () => back?.focus?.();
   }, [modal]);
@@ -2088,13 +2099,13 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
           {plural(rows.length, "change")} in {plural(files, "file")}
         </h3>
         {change.diff && (
-          <B i={Code2} onClick={() => code(!showcode)}>
+          <B i={Code2} aria-expanded={showcode} onClick={() => code(!showcode)}>
             {showcode ? "Summary" : "View code"}
           </B>
         )}
       </div>
       {showcode ? (
-        <pre className="code-diff" tabIndex={0}>
+        <pre className="code-diff" role="region" aria-label="Code changes" tabIndex={0}>
           {change.diff.split("\n").map((l, i) => (
             <span key={i} data-line={/^(\+\+\+|---)/.test(l) ? "file" : { "+": "in", "-": "out", "@": "at" }[l[0]]}>
               {l + "\n"}

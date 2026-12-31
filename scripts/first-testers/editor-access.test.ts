@@ -45,6 +45,17 @@ async function open(page: Page) {
     if (action === "page") return { doc, revision: 1, page: "test", text: gzipSync(html).toString("base64") };
     if (action === "sync") return { revision: steps?.length ? revision + 1 : revision };
     if (action === "reach") return { of: ["Card"], parts: [headingId], places: [], clear: [] };
+    if (action === "keep") {
+      // Keep is asynchronous. Let the editor enter its checking state before
+      // the local response arrives, just as on a slower connection.
+      await owner.button("Checking").waitFor();
+      const find = "<h1>Orders</h1>";
+      const replace = "<h1 style={{ fontSize: 42 }}>Orders</h1>";
+      return { kept: {
+        ok: true, id: "change", edits: [{ path: file, find, replace }], diff: "-" + find + "\n+" + replace,
+        unresolved: [], notes: [], lines: [{ path: file, line: 2 }],
+      } };
+    }
     unexpected.push(action);
     throw new Error("Unexpected request");
   });
@@ -54,14 +65,68 @@ async function open(page: Page) {
 }
 
 const focused = (target: Locator) => target.evaluateAll(els => els.some(el => el.matches(":focus-visible")));
-async function tabTo(page: Page, target: Locator, surface = target) {
+async function tabTo(page: Page, target: Locator, surface = target, key = "Tab") {
   await surface.waitFor();
   for (let n = 0; n < 48; n++) {
     if (await focused(target)) return;
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(key);
   }
   assert.fail("Cannot tab to " + target);
 }
+
+test("Escape returns focus to the project menu after using it or opening Help", async t => {
+  const page = await browser.newPage({ viewport: { width: 1360, height: 844 } });
+  t.after(() => page.close());
+  const { button, check } = await open(page);
+  const menu = button("Studio OS · Project menu");
+  await tabTo(page, menu);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  assert(await focused(button("Capture this moment")));
+  await page.keyboard.press("Escape");
+  const closedMenu = await focused(menu);
+  await tabTo(page, menu);
+  await page.keyboard.press("Enter");
+  await tabTo(page, button("How it works"));
+  await page.keyboard.press("Enter");
+  const help = page.getByRole("dialog", { name: "How it works" });
+  await help.waitFor();
+  await page.keyboard.press("Escape");
+  await help.waitFor({ state: "detached" });
+  assert.deepEqual({ closedMenu, closedHelp: await focused(menu) }, { closedMenu: true, closedHelp: true });
+  check();
+});
+
+test("Keep, review code and return to editing without losing keyboard focus", async t => {
+  const page = await browser.newPage({ viewport: { width: 1360, height: 844 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  const { button, field, title, check } = await open(page);
+  await tabTo(page, page.getByRole("treeitem").first());
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await tabTo(page, field);
+  await page.keyboard.type("42");
+  const keep = button("Keep");
+  await tabTo(page, keep, keep, "Shift+Tab");
+  await expectSize(title, 42);
+  await page.keyboard.press("Enter");
+  const review = page.getByRole("dialog", { name: "Review the change" });
+  await review.waitFor();
+  assert(await focused(button("Close")));
+  await page.keyboard.press("Shift+Tab");
+  assert(await focused(button("Copy for your coding agent")));
+  await page.keyboard.press("Tab");
+  assert(await focused(button("Close")));
+  await tabTo(page, button("View code"));
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  const namedCode = await focused(review.getByRole("region", { name: "Code changes" }));
+  await page.keyboard.press("Escape");
+  await review.waitFor({ state: "detached" });
+  assert.deepEqual({ namedCode, returned: await focused(button("Review")) }, { namedCode: true, returned: true });
+  await expectSize(title, 42);
+  check();
+});
 
 test("the Layers button and shortcut move focus in and out of the list", async t => {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });

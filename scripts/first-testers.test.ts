@@ -123,3 +123,32 @@ test("Back from another page waits for a screen belonging to that route", () => 
   assert.equal(returnScreen(change, [...screens, { id: "other", path: "/orders/99" }], routes), undefined);
   assert.equal(returnScreen(visitTo(change, "/orders/new"), screens, routes), "static");
 });
+
+test("a save to a removed version keeps the unsaved value visible after reload", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const storage = new Map<string, string>();
+  try {
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    } });
+    const server = newDoc({ repo: null, root: "", commit: null, files: { "App.jsx": "a" }, entry: { file: "App.jsx", name: "default" }, look: NO_LOOK },
+      { title: { tag: "h1", name: "Title", parent: null, file: "App.jsx", line: 1 } });
+    const base = structuredClone(server);
+    base.variants.push({ ...base.variants[0], id: "b", name: "Version B", edits: {} });
+    base.active = "b";
+    const mine = structuredClone(base);
+    mine.variants[1].edits.title = { style: { fontSize: 41 } };
+    let backup = "";
+    const draft = () => ownerDraft("owner", "project", "design", warning => { backup = warning?.pending ?? ""; });
+    draft().save(base, mine, 1, mine);
+    assert.deepEqual(draft().restore(server, 1), server, "No edit reaches version A");
+    assert.match(backup, /41/, "The owner can still recover their unsaved value");
+    assert.equal(storage.size, 1);
+    assert.match([...storage.values()][0], /41/);
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, "sessionStorage", descriptor);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+});

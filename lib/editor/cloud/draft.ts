@@ -181,7 +181,9 @@ function replay(doc: EditorDoc, server: EditorDoc, entry: Pending): { doc: Edito
   // An Undo can race a save. Only use the second delta when that exact
   // save landed, otherwise replay against the original base.
   const current = fields(doc);
-  const landed = entry.sending && entry.after && same(patch(fields(server), entry.sending), fields(server));
+  // Patching a deleted list item is a no-op, not an acknowledgement.
+  const landed = entry.sending && entry.after && hasEditTargets(server, entry.sending) &&
+    same(patch(fields(server), entry.sending), fields(server));
   const steps = landed ? entry.after! : entry.steps;
   const edits = patch(current, steps);
   // Compare just the pending fields to their old hand values. A lost

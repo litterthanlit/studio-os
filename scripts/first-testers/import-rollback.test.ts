@@ -1,0 +1,173 @@
+/** Two tabs of one account. Delay only the response after the real mutation commits. */
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { getFunctionName, type FunctionReference } from "convex/server";
+import { ConvexError } from "convex/values";
+import { convexTest } from "convex-test";
+import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import schema from "../../convex/schema";
+import { withDecodedCanvasState } from "../../lib/canvas/canvas-state-codec";
+import { createEmptyCanvas, loadSavedUnifiedCanvas, saveUnifiedCanvas } from "../../lib/canvas/unified-canvas-state";
+import { getProjectById, saveProject } from "../../lib/project-store";
+import { analyzeRepoFiles } from "../../lib/repo/analyze-repo";
+import { createProjectFromAnalysis, extractExistingRepoProject } from "../../lib/repo/create-project-from-analysis";
+
+const slug = "travel";
+const ownerInput = analyzeRepoFiles({
+  source: "github", fullName: "owner/travel", ref: "a".repeat(40),
+  githubRepoId: 7, installationId: 11, rootPath: "", defaultBranch: "main",
+  files: [
+    { path: "package.json", content: JSON.stringify({ name: slug, dependencies: { next: "16.0.0" } }) },
+    { path: "app/page.tsx", content: "export default function Trips(){ return <h1>Trips</h1>; }" },
+  ],
+});
+
+function storage() {
+  const values = new Map<string, string>();
+  return {
+    get length() { return values.size; }, key: (n: number) => [...values.keys()][n] ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    getItem: (key: string) => values.get(key) ?? null, removeItem: (key: string) => values.delete(key),
+  };
+}
+
+async function setup(t: TestContext) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const db = convexTest(schema, {
+    "/convex/_generated/api.ts": () => import("../../convex/_generated/api"),
+    "/convex/projects.ts": () => import("../../convex/projects"),
+    "/convex/githubRepos.ts": () => import("../../convex/githubRepos"),
+    "/convex/users.ts": () => import("../../convex/users"),
+  });
+  const user = await db.run(ctx => ctx.db.insert("users", { status: "active" }));
+  const owner = db.withIdentity({ subject: user });
+  const localStorage = storage();
+  const window = Object.assign(new EventTarget(), { localStorage, sessionStorage: storage() });
+  Object.defineProperty(globalThis, "window", { value: window, configurable: true });
+  Object.defineProperty(globalThis, "localStorage", { value: localStorage, configurable: true });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window");
+    Reflect.deleteProperty(globalThis, "localStorage");
+  });
+  const expire = () => db.finishAllScheduledFunctions(() => t.mock.timers.tick(30 * 60 * 1000));
+  const run = (after: (name: string, id: Id<"projects">) => Promise<void>, signal?: AbortSignal) => {
+    const client = {
+      query: (fn: FunctionReference<"query">, args: Record<string, unknown>) => owner.query(fn, args),
+      async mutation(fn: FunctionReference<"mutation">, args: Record<string, unknown>) {
+        const name = getFunctionName(fn);
+        const result = await owner.mutation(fn, args).catch(err => {
+          if (err instanceof ConvexError && typeof err.data === "string") throw new ConvexError(JSON.parse(err.data));
+          throw err;
+        });
+        if (name !== "users:storeCurrent") await after(name, name === "projects:upsertBySlug" ? result : args.projectId);
+        return result;
+      },
+    };
+    return createProjectFromAnalysis(ownerInput, {
+      convex: client as never, name: "Travel", expectedOwnerId: user, signal, failIfRepoExists: true,
+    });
+  };
+  return { db, owner, run, expire };
+}
+
+for (const failure of ["Cancel", "dropped reply", "normal reply"]) {
+  test("a second tab keeps its changes after the import commits · " + failure, async t => {
+    const { owner, run, expire } = await setup(t);
+    const controller = new AbortController();
+    const note = "Do not replace the other tab’s work";
+    let edited = false;
+    const pending = run(async (name, projectId) => {
+      if (name !== "projects:saveCanvas") return;
+      const card = await owner.query(api.projects.getBySlug, { slug });
+      assert.equal(card?._id, projectId, "A committed canvas can be opened in another tab");
+      const current = await owner.query(api.projects.loadCanvas, { projectId });
+      const canvas = createEmptyCanvas();
+      canvas.prompt.value = note;
+      await owner.mutation(api.projects.saveCanvas, {
+        projectId, state: JSON.stringify(canvas), expectedRevision: current!.revision,
+      });
+      saveProject({ id: slug, name: "Travel", brief: "", color: "#222222", createdAt: new Date().toISOString(), convexProjectId: projectId });
+      saveUnifiedCanvas(slug, canvas);
+      edited = true;
+      if (failure === "Cancel") controller.abort();
+      if (failure === "dropped reply") throw Error("Reply lost");
+    }, controller.signal);
+    if (failure === "normal reply") await pending;
+    else await assert.rejects(pending, failure === "Cancel" ? /aborted/ : /Reply lost/);
+    assert(edited);
+    await expire();
+    const row = await owner.query(api.projects.getBySlug, { slug });
+    assert.ok(row, "The project was deleted after the second tab saved its work");
+    const saved = withDecodedCanvasState(await owner.query(api.projects.loadCanvas, { projectId: row._id }));
+    assert.equal((saved!.state as ReturnType<typeof createEmptyCanvas>).prompt.value, note);
+    assert.equal(loadSavedUnifiedCanvas(slug)?.prompt.value, note);
+  });
+}
+
+test("unfinished projects stay private to setup until the first canvas is saved", async t => {
+  const { owner, run, db } = await setup(t);
+  const controller = new AbortController();
+  const seen: string[] = [];
+  await assert.rejects(run(async (name, projectId) => {
+    if (name === "projects:deleteProject") return;
+    if (name === "projects:saveCanvas") assert.fail("Cancelled before the canvas save");
+    seen.push(name);
+    assert.equal(await owner.query(api.projects.getBySlug, { slug }), null);
+    assert.deepEqual(await owner.query(api.projects.listMine, {}), []);
+    assert.deepEqual(await owner.query(api.projects.listMine, { projectId }), []);
+    assert.deepEqual(await owner.query(api.projects.findByLinkedRepo, { repoKey: ownerInput.linkedRepo.repoKey! }), []);
+    assert.equal(getProjectById(slug), null);
+    if (name === "githubRepos:saveProjectRepoBootstrap") controller.abort();
+  }, controller.signal), /aborted/);
+  assert.deepEqual(seen, ["projects:upsertBySlug", "githubRepos:saveProjectRepoBootstrap"]);
+  assert.deepEqual(await db.run(ctx => ctx.db.query("projects").collect()), []);
+  assert.deepEqual(await db.run(ctx => ctx.db.query("repoSnapshots").collect()), []);
+});
+
+test("a duplicate import cannot open the pending project and a closed tab releases its reservation", async t => {
+  const { owner, run, db, expire } = await setup(t);
+  let interrupted = false;
+  await assert.rejects(run(async (name) => {
+    if (name !== "githubRepos:saveProjectRepoBootstrap") return;
+    await assert.rejects(run(async () => {}), err => {
+      const conflict = extractExistingRepoProject(err);
+      assert.equal(conflict?.slug, slug);
+      assert.equal(Reflect.get(conflict!, "preparing"), true, "A reserved project is not ready to open");
+      return true;
+    });
+    await expire();
+    assert.deepEqual(await db.run(ctx => ctx.db.query("projects").collect()), []);
+    assert.deepEqual(await db.run(ctx => ctx.db.query("canvasDocuments").collect()), []);
+    interrupted = true;
+    throw Error("Tab closed");
+  }), /Tab closed/);
+  assert(interrupted);
+  assert.deepEqual(await run(async () => {}), { projectId: slug });
+  await expire();
+  assert.equal((await owner.query(api.projects.listMine, {})).length, 1);
+});
+
+
+test("a local folder is not published during capture and cannot clean up another tab’s work", async t => {
+  await setup(t);
+  const controller = new AbortController();
+  const note = "Local draft";
+  let exposed: boolean | undefined;
+  const pending = createProjectFromAnalysis(ownerInput, {
+    name: "Travel", convex: null, signal: controller.signal,
+    references: async () => {
+      exposed = Boolean(getProjectById(slug));
+      saveProject({ id: slug, name: "Other tab", brief: "", color: "#222222", createdAt: new Date().toISOString() });
+      const canvas = createEmptyCanvas();
+      canvas.prompt.value = note;
+      saveUnifiedCanvas(slug, canvas);
+      controller.abort();
+      return [];
+    },
+  });
+  await assert.rejects(pending, /aborted/);
+  assert.equal(loadSavedUnifiedCanvas(slug)?.prompt.value, note);
+  assert.equal(getProjectById(slug)?.name, "Other tab");
+  assert.equal(exposed, false);
+});

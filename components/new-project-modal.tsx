@@ -68,16 +68,13 @@ export function useNewProjectModal() {
 
 export function NewProjectModalProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = React.useState<{ view: View; hintRepoKey: string | null } | null>(null);
-  const [mounted, setMounted] = React.useState(false);
+  const [portal, setPortal] = React.useState<HTMLElement | null>(null);
   const [syncError, setSyncError] = React.useState<string | null>(null);
-
-  React.useEffect(() => {
-    setMounted(true);
-  }, []);
 
   const openModal = React.useCallback(
     (sourceArg?: NewProjectSource | React.MouseEvent<HTMLElement>, options?: OpenOptions) => {
       const view: View = sourceArg === "blank" ? "blank" : sourceArg === "folder" ? "folder" : "pick";
+      setPortal(document.body);
       setOpen({ view, hintRepoKey: options?.hintRepoKey ?? null });
     },
     [],
@@ -88,8 +85,7 @@ export function NewProjectModalProvider({ children }: { children: React.ReactNod
     <NewProjectModalContext.Provider value={{ openModal, setSyncError }}>
       {children}
       {syncError && <SyncErrorBanner message={syncError} onDismiss={() => setSyncError(null)} />}
-      {mounted &&
-        typeof document !== "undefined" &&
+      {portal &&
         createPortal(
           <AnimatePresence>
             {open && (
@@ -101,7 +97,7 @@ export function NewProjectModalProvider({ children }: { children: React.ReactNod
               />
             )}
           </AnimatePresence>,
-          document.body,
+          portal,
         )}
     </NewProjectModalContext.Provider>
   );

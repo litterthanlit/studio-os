@@ -235,12 +235,13 @@ async function isBehind(services: WorkshopServices, designId: string) {
   const { source } = component.parse(record.doc);
   const link = await newest(services);
   if (link.baseSha === source.commit) return false;
-  const { files } = await ownerSource(services, link);
-  return Object.entries(source.files).some(([file, hash]) => {
-    const path = pathIn(source.root, file);
-    return !Object.hasOwn(files, path) || hashOf(files[path]) !== hash;
-  });
+  return moved(source, (await ownerSource(services, link)).files);
 }
+
+const moved = ({ root, files }: EditorDoc["source"], now: Files) => Object.entries(files).some(([file, hash]) => {
+  const path = pathIn(root, file);
+  return !Object.hasOwn(now, path) || hashOf(now[path]) !== hash;
+});
 
 async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, omitted: string[], keep?: KeepAttempt) {
   const { store, signal } = services;
@@ -436,8 +437,11 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     // The same component keeps the work already done on it, as it does on a computer.
     const before = input.fresh ? undefined : await store.latest({ ...input.entry, props: input.props });
     const saved = before ? await store.read(before) : undefined;
-    // Nothing moved, so there is nothing to build, and a kept draft stays.
-    if (saved && component.parse(saved.doc).source.commit === link.baseSha) return { designId: saved.designId };
+    if (saved) {
+      const { designId, doc } = saved, { source } = component.parse(doc);
+      // Nothing moved, so there is nothing to build. Nor does a push elsewhere throw a kept draft away.
+      if (source.commit === link.baseSha || (!moved(source, files) && await store.draft(designId))) return { designId };
+    }
     const wanted = { ...input.entry, ...(Object.keys(input.props).length ? { props: input.props } : {}) };
     const built = { ...await build(services, link, files, wanted, plan.omitted), route: routeToSave(selected, selected.route) };
     // Reuse the exact bytes just committed instead of fetching them again.

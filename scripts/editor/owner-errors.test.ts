@@ -38,6 +38,7 @@ for (const [status, message, expected] of [
   [409, "Studio is already preparing this change. Try Keep again when it finishes or in four minutes.", /preparing.*Keep.*four minutes/i],
   [410, "That page is gone. Load it again.", /page.*open.*again/i],
   [413, "App source exceeds the preview limit.", /too large.*smaller/i],
+  [413, "Pinned source exceeds the preview limit.", /too large.*smaller/i],
   [422, "This app needs an up-to-date npm lockfile with only public packages.", /public.*ask/i],
   [422, "Tailwind styles are missing. Studio couldn’t run this Turbopack CSS rule offline.", /styles.*choose/i],
   [422, "Couldn’t bundle this component offline. Check its imports, path aliases and PostCSS configuration. Studio left out " + sensitive, /offline.*choose/i],

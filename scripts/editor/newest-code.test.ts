@@ -129,7 +129,15 @@ test("a push elsewhere leaves the work on a page as it was, for its owner and th
   assert.match(kept.diff, /-.*fontSize: 20[\s\S]*\+.*fontSize: 33/);
   assert.deepEqual(builds, [first, first], "Keep checks the code this page was opened from");
   assert.equal(await commitOf(designId), first);
-  assert((await owner.draft(designId))?.change.id);
+  const draft = (await owner.draft(designId))?.change.id;
+  assert(draft);
+
+  assert.equal((await run(await list())).designId, designId);
+  assert.equal((await owner.draft(designId))?.change.id, draft, "Choosing the page again doesn't throw its kept change away");
+  assert.deepEqual(builds, [first, first]);
+  await resize(designId, 34);
+  await run(await list());
+  assert.deepEqual(builds, [first, first, second], "With nothing kept, choosing it again draws the newest code");
 });
 
 test("a push to the page itself is offered, and never mixed with an edit by itself", async () => {

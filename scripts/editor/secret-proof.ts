@@ -7,6 +7,7 @@ import { createGzip } from "node:zlib";
 import { pack } from "tar-stream";
 import { editorSource, unpack, unpackEditor } from "../../lib/cloud/github";
 import { prepareEditor } from "../../lib/cloud/runner/editor-plan";
+import { withoutSecrets } from "../../lib/cloud/secret-files";
 import { likelySecretPath, sampleEnv } from "../../lib/repo/repo-file-filter";
 
 const root = "apps/shop", marker = "omitted-fixture-bytes";
@@ -38,7 +39,7 @@ const safe = Object.keys(files).sort();
 for (const path of [...paths, "apps/other/secrets.json", "apps/shop-old/credentials.json", "private/secrets.json"])
   files[path] = Buffer.from(marker);
 for (const [file, value] of Object.entries(renamed)) files[root + "/" + file] = Buffer.from(value);
-for (const name of samples) files[root + "/" + name] = Buffer.from("API_KEY=" + marker);
+for (const name of samples) files[root + "/" + name] = Buffer.from(`API_KEY=your-key-goes-here-1\nAUTH_SECRET="change_me_32_characters_long"\nSTRIPE_SECRET_KEY=sk_test_...\nNEXT_PUBLIC_SITE=https://shop.test/${marker}`);
 
 function archive() {
   const tar = pack();
@@ -91,6 +92,12 @@ async function proof() {
   for (const path of named) assert(likelySecretPath(path.replaceAll("/", "\\")), path);
   for (const path of keep) assert(!likelySecretPath(path), path);
   for (const path of samples) assert(likelySecretPath(path) && sampleEnv(path) && sampleEnv(path.replaceAll("/", "\\")), path);
+  const real = { ".env.example": "export API_KEY=q7Zt0vRk2LmW9sXd4Bn6", ".env.sample": 'STRIPE_SECRET_KEY="sk_live_51Hq7Zt0vRk2LmW9s"', "config/example.env": renamed["certs/config.ts"] };
+  for (const [path, text] of Object.entries(real)) {
+    const left: string[] = [];
+    assert.deepEqual(withoutSecrets({ [path]: Buffer.from(text), "tokens.css": files[root + "/tokens.css"] }, left), { "tokens.css": files[root + "/tokens.css"] });
+    assert.deepEqual(left, [path], "A real key in a file of samples is still worth a warning");
+  }
   for (const path of [".env", ".env.production", ".env.examples/live", "environment.sample", "credentials.json.example"]) assert(!sampleEnv(path), path);
   const omitted: string[] = [];
   const snapshot = await unpackEditor(archive(), root, omitted);

@@ -408,13 +408,28 @@ export type ResyncOptions = {
    * return the state it applied.
    */
   applyCanvas?: (merge: (canvas: UnifiedCanvasState) => UnifiedCanvasState) => UnifiedCanvasState;
+  /** Captures finished. A save is now in progress and cannot be cancelled. */
+  onSaving?: () => void;
   /** Called with non-fatal analysis and screen capture warnings when present. */
   onWarnings?: (warnings: string[], info: { treeTruncated: boolean }) => void;
 };
 /** "applied": the canvas and the link were saved. "aborted": nothing was saved. */
 export type ResyncOutcome = "applied" | "aborted";
 
-const running = new Map<string, Promise<ResyncOutcome>>();
+type ResyncPhase = {
+  saving: boolean;
+  warnings: string[];
+  treeTruncated: boolean;
+  observers: Set<Pick<ResyncOptions, "signal" | "onSaving" | "onWarnings">>;
+};
+const running = new Map<string, { run: Promise<ResyncOutcome>; phase: ResyncPhase }>();
+
+function observe(phase: ResyncPhase, { signal, onSaving, onWarnings }: ResyncOptions) {
+  if (signal?.aborted) return;
+  if (phase.warnings.length) onWarnings?.(phase.warnings, { treeTruncated: phase.treeTruncated });
+  if (phase.saving) onSaving?.();
+  else phase.observers.add({ signal, onSaving, onWarnings });
+}
 
 /**
  * Re-reads the linked repo (same repo, branch and app root as before), retakes the page captures,
@@ -430,12 +445,16 @@ export function resyncProject(project: ResyncProjectRef, opts: ResyncOptions): P
     : ["local", project.id, project.createdAt ? project.localId : original?.localId, project.createdAt ?? original?.createdAt];
   const key = JSON.stringify(identity);
   const existing = running.get(key);
-  if (existing) return existing;
-  const phase = { saving: false };
+  if (existing) {
+    observe(existing.phase, opts);
+    return existing.run;
+  }
+  const phase: ResyncPhase = { saving: false, warnings: [], treeTruncated: false, observers: new Set() };
+  observe(phase, opts);
   const run = runResync(project, opts, original, phase);
-  running.set(key, run);
+  running.set(key, { run, phase });
   const drop = () => {
-    if (running.get(key) === run) running.delete(key);
+    if (running.get(key)?.run === run) running.delete(key);
   };
   const dropRead = () => { if (!phase.saving) drop(); };
   opts.signal?.addEventListener("abort", dropRead, { once: true });
@@ -645,7 +664,7 @@ async function runResync(
   project: ResyncProjectRef,
   opts: ResyncOptions,
   original: StoredProject | null,
-  phase: { saving: boolean },
+  phase: ResyncPhase,
 ): Promise<ResyncOutcome> {
   const repo = project.linkedRepo;
   if (!repo || repo.source !== "github") throw new ProjectSetupError("This project is not linked to a GitHub repo.");
@@ -720,7 +739,13 @@ async function runResync(
     } else if (!references.length && !artboards.length) {
       warnings.push("No screens refreshed. Check that the deployed pages load publicly and try again.");
     }
-    if (warnings.length) opts.onWarnings?.(warnings, { treeTruncated: Boolean(result.treeTruncated) });
+    phase.warnings = warnings;
+    phase.treeTruncated = Boolean(result.treeTruncated);
+    if (warnings.length) {
+      for (const observer of [...phase.observers]) {
+        if (!observer.signal?.aborted) observer.onWarnings?.(warnings, { treeTruncated: phase.treeTruncated });
+      }
+    }
 
     const merge = (canvas: UnifiedCanvasState) => {
       const next = mergeResync(canvas, {
@@ -740,6 +765,10 @@ async function runResync(
     if (project.convexProjectId && !convex) throw new ProjectSetupError("Sign in again before updating this project.");
     // From here on nothing is aborted: the canvas, then the repo snapshot, then the link.
     phase.saving = true;
+    for (const observer of phase.observers) {
+      if (!observer.signal?.aborted) observer.onSaving?.();
+    }
+    phase.observers.clear();
     const saved = opts.applyCanvas
       ? opts.applyCanvas(merge)
       : convex && convexProjectId

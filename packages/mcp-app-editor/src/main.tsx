@@ -1,4 +1,4 @@
-import { App } from "@modelcontextprotocol/ext-apps/app-with-deps";
+import { App } from "@modelcontextprotocol/ext-apps";
 import { useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { chatHost, type ChatDocument, type ChatHost, type ChatStatus, type SyncReply } from "../../../lib/editor/chat";

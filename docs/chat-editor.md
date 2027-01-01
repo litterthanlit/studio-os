@@ -149,7 +149,7 @@ The sample design has no layers list. Wrapping layers in a real element in the s
 - **A typed number shows as you type.** `40` and `40px` both work. Escape goes back. Another unit is ignored.
 - **Styles are checked.** The agent can set known properties to numbers, colors and listed words. Anything else is refused with a reason.
 
-The panel is one page with nothing to fetch, so it does not need a chat to allow other sites. It is about 1.95 MB, 0.56 MB compressed. After changing the editor, run `npm run build:mcp-app` and commit the result.
+The panel is one page with nothing to fetch, so it does not need a chat to allow other sites. It is about 1.9 MB, 0.6 MB compressed. After changing the editor, run `npm run build:mcp-app` and commit the result.
 
 The panel asks for changes every 1.5 seconds for two minutes after the person leaves it to write, every 4 seconds while they edit, and every 15 seconds when it is idle. It stops when hidden. These calls have their own hourly limit, so they cannot use up the agent’s.
 

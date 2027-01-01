@@ -85,7 +85,8 @@ const withActive = (doc, edits) => ({
   ),
 });
 
-/** Gets code for a page that started without it. Every frame in the editor asks the same one. */
+/** Gets code for a page that started without it. Every frame in the editor asks the same one.
+ *  @type {React.Context<import("../../lib/editor/local").CodeHost["later"]>} */
 export const Rest = React.createContext(undefined);
 
 /** The component itself, running in a page of its own. `line` is how the editor talks to it. */

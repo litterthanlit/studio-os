@@ -24,4 +24,11 @@ crons.interval(
   {},
 );
 
+crons.interval(
+  "purge old feedback",
+  { hours: 24 },
+  internal.feedback.purgeOld,
+  {},
+);
+
 export default crons;

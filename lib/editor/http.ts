@@ -9,6 +9,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { authorizeAgentProjectAccess, authorizeAgentRequest } from "@/lib/agent/agent-api-auth";
 import { getConvexErrorCode } from "@/lib/convex/convex-error";
 import { getConvexClient, getConvexInternalApiSecret } from "@/lib/convex/server";
+import { traceFailure } from "@/lib/feedback-server";
 import { readGuardedJson } from "@/lib/security/api-guard";
 import { DesignError, designRequest, designSession } from "./session";
 
@@ -26,9 +27,11 @@ async function noRun(): Promise<never> {
 export async function editorRoute(req: NextRequest, runner?: Runner) {
   const hosted = hostedEditorEnabled();
   let action: string | undefined;
-  const fail = (message: string, status: number) => NextResponse.json({
-    error: runner ? ownerMessage(message, status, action) : message,
-  }, { status, headers });
+  const fail = (message: string, status: number) => {
+    if (!runner) return NextResponse.json({ error: message }, { status, headers });
+    const error = ownerMessage(message, status, action);
+    return traceFailure(NextResponse.json({ error }, { status, headers }), "editor", { action, said: error });
+  };
   if (process.env.STUDIO_EDITOR_ENABLED !== "1" || (runner && !hosted)) return fail("The design editor is disabled.", 404);
   try {
     const auth = await authorizeAgentRequest(req);

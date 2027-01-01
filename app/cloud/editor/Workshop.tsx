@@ -77,8 +77,8 @@ function ProjectNav({ visit, host, notice, problem, conflict, warning, checking,
     {host && <a href={pathFrom(visit)} title="Components" onClick={leave}><Component size={16} aria-hidden /><span>Components</span></a>}
     <SendFeedback screen="editor" compact={!!host} />
     {saving && <span role="status">Saving…</span>}
-    {notice === "signin" || notice === "account" || problem === signIn ? <span role="alert" className={styles.notice}>
-      {notice === "account" ? "Use the account that opened this design." : "Keep this tab open while you sign in."}
+    {notice === "signin" || problem === signIn ? <span role="alert" className={styles.notice}>
+      Keep this tab open while you sign in.
       <a href="/auth/login?next=/home" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Sign in</a>
     </span> : conflict && checking ? <span role="status">Checking your account…</span> :
     conflict ? <div role="alert" className={styles.notice}>
@@ -202,8 +202,7 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
   </Status>;
   if (!view) return <Status>Opening your saved design…<ProjectNav visit={visit} /></Status>;
   return <div className={styles.editor}>
-    {/* The editor holds the way back in its own top row. It is hidden while another account is signed in. */}
-    {notice === "account" && <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem} />}
+    {/* Owner supplies a separate sign-in screen while the editor is private. */}
     <div className={styles.frame} data-component-editor="" hidden={notice === "account"}>
       {/* A rejected sign-in can hide the private backup values. It cannot
           make a reload safe if the live editor still holds the only copy. */}
@@ -223,7 +222,7 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
         <button onClick={() => exclude([])}>Dismiss</button>
       </details>
     </div>)}
-    {asking && notice !== "account" && <SharedStyles key={asking.confirmation} {...asking} />}
+    {asking && !checking && notice !== "account" && <SharedStyles key={asking.confirmation} {...asking} />}
   </div>;
 }
 

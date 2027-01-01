@@ -8,6 +8,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "@/convex/_generated/api";
 import { watchProjectRemoval } from "@/lib/project-deletion";
+import { SESSION_CLEARED_KEY } from "@/lib/project-store";
 import { ACCOUNT_WAIT, accountCheck, accountIssue, OwnerRequestError, ownerRequest } from "./request";
 import { canvasPath, visitIn } from "./visit";
 import { Workshop, Status, type Post } from "./Workshop";
@@ -76,7 +77,10 @@ export function Owner({ query }: { query: string }) {
   useEffect(() => {
     if (ownerId && projectId) return watchProjectRemoval(ownerId, projectId, () => setRemoved({ ownerId, projectId }));
   }, [ownerId, projectId]);
-  const checking = !!session && !!token && session.checked !== token;
+  // An intentional sign-out must hide the draft even before the provider
+  // clears its token. A temporary expiry alone leaves offline work visible.
+  const [signedOut, setSignedOut] = useState<{ token: typeof token }>();
+  const checking = !!session && !!token && (signedOut ? signedOut.token !== token : session.checked !== token);
   const [unconfirmed, setUnconfirmed] = useState<string>();
   const stopped = checking && unconfirmed === token;
   const [failure, setFailure] = useState<{ status: number; message: string }>();
@@ -93,6 +97,7 @@ export function Owner({ query }: { query: string }) {
       if (controller.signal.aborted) return;
       if (!signedInAs) return setUnconfirmed(token);
       setUnconfirmed(undefined);
+      setSignedOut(undefined);
       setSession({ openedBy: session.openedBy, checked: token, signedInAs });
     });
     return () => {
@@ -101,11 +106,36 @@ export function Owner({ query }: { query: string }) {
     };
   }, [session, token, url, checking, stopped]);
   const accountId = session?.signedInAs ?? userId;
-  const differentAccount = !!session && !!accountId && session.openedBy !== accountId;
+  const differentAccount = !!signedOut || (!!session && !!accountId && session.openedBy !== accountId);
   // Keep the host and its pending changes alive across token rotation.
   const auth = useRef({ token, fetchAccessToken, differentAccount, checking, ownerId });
   useLayoutEffect(() => { auth.current = { token, fetchAccessToken, differentAccount, checking, ownerId }; },
     [token, fetchAccessToken, differentAccount, checking, ownerId]);
+  useLayoutEffect(() => {
+    let marker: string | null;
+    try { marker = localStorage.getItem(SESSION_CLEARED_KEY); }
+    catch { return; }
+    const check = () => {
+      let next: string | null;
+      try { next = localStorage.getItem(SESSION_CLEARED_KEY); }
+      catch { return; }
+      if (next === marker) return;
+      marker = next;
+      auth.current.differentAccount = true;
+      setSignedOut({ token: auth.current.token });
+    };
+    const changed = (event: StorageEvent) => {
+      if (event.key === SESSION_CLEARED_KEY || event.key === null) check();
+    };
+    window.addEventListener("storage", changed);
+    window.addEventListener("pageshow", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.removeEventListener("storage", changed);
+      window.removeEventListener("pageshow", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, []);
   const openedWith = useRef<string | null>(null);
   const onOpened = useCallback(() => {
     if (ownerId) setSession({ openedBy: ownerId, checked: openedWith.current ?? auth.current.token });
@@ -161,6 +191,7 @@ export function Owner({ query }: { query: string }) {
     <a href="/home">View my projects</a>
   </Status>;
   if (!session) {
+    if (signedOut) return <SignIn query={query} />;
     if (isLoading || (isAuthenticated && user === undefined)) return <Connecting query={query} />;
     if (!isAuthenticated || !token || !user || failure?.status === 401) return <SignIn query={query} />;
     if (failure || user instanceof Error) return <Connecting query={query} issue={failure?.message ?? accountIssue} />;
@@ -168,9 +199,16 @@ export function Owner({ query }: { query: string }) {
   const notice = differentAccount ? "account" : !token || failure?.status === 401 ? "signin" :
     failure || user instanceof Error ? "retry" : undefined;
   return <>
-    <div hidden={checking}>
+    <div hidden={checking || differentAccount}>
       <Workshop key={ownerId} ownerId={ownerId!} {...{ query, post, onOpened, notice, checking }} />
     </div>
+    {!checking && differentAccount && <Status alert>
+      <h1>Sign in to return to this design</h1>
+      <p>Use the account that opened this design.</p>
+      <p>Keep this tab open to recover pending edits.</p>
+      <a href="/auth/login?next=/home" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Sign in</a>
+      <Back query={query} />
+    </Status>}
     {checking && (stopped ? <Status alert>
       <h1>Studio couldn’t check your account</h1>
       <p>Keep this tab open. Check your connection and try again, or sign in with the account that opened this design.</p>

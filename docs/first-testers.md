@@ -44,9 +44,12 @@
 - A confirmed Undo retires its receipt immediately. If the screen then fails to refresh, the owner can retry the picture without another file change. One lost Undo reply is checked against the exact local receipt.
 - Both release blockers have regression tests. Cancelling an import only removes an unpublished project. Delete and failed local import cleanup compare the browser card selected at the start with the one in storage before removing any data. Open tabs use the same check.
 - When both the Undo reply and its confirmation are lost, Check files reads the original receipt. The permission question now underlines the link to the project data policy.
+- In the list of connected repositories, Open checks the project and its owner again. A late reply cannot override a newer list or a deletion in another tab. Cloud deletion can now finish in the background. The person can leave the question, use another project and return for any necessary browser cleanup.
+- A focused Words field follows newer saved text. Escape in All properties cancels only the local value and keeps the other tab’s changes and Undo steps. The question about newer code shows that revision’s excluded files before running it.
+- If an abandoned import cannot delete its first picture, the project name is released immediately and file cleanup retries later. Signing out explains the loss of browser copies, lets the owner cancel and stops sleeping sample tabs from restoring cleared work.
 
 ## Next
-1. Monitor the next six CI jobs on #279. Cover a disconnected cloud deletion and recheck account switches in the isolated signed-in run.
+1. Recheck all comparisons in Keep, keyboard access to Delete and sign-out when storage is disabled. Rebuild and compare the embedded editor. Push the fixes to #279 and monitor all six jobs.
 2. Repeat independent desktop and phone trials with the fixes, the six real projects and signed-in timing. Capture the updated pictures.
 3. Full CI on the final SHA. Keep this PR a draft.
 
@@ -54,6 +57,7 @@
 - Preserve the selective installer and its npm fallback. Workspace Play and Edit install from the project root.
 - Local tests use fixture services. No execution of imported user projects or live sandbox calls. Saved installs stay off.
 - Browser projects get an independent ID on creation. Existing cards keep their previous identity on edit. Neither a reused name nor the same clock reading gives a new card the identity of the old one.
+- A queued deletion continues even after its window closes. The owner sees its progress on Home. While waiting, project lists hide that card so the owner cannot accidentally keep editing it. Another account never sees its status.
 - Keep the existing browser-only starter canvas for first-time exploration. Explain that the personal GitHub route opens real code. The sample never starts a preview service.
 - Feedback uses a closed list of screens, issues and error categories. No free text, URLs, source, uploaded images or credentials. Search server logs for the report number on a studio_feedback event, then its trace on a studio_error event for the recorded response status. Client-only issues have no server trace. The endpoint accepts sign-in reports without a session and limits them to 10 per hour per address.
 - Keep the existing budget rules. Edit and Play together permit 20 starts per account per hour. AI providers have separate hourly budgets, with extra daily limits for generation and Claude.
@@ -113,6 +117,10 @@
 - Resumed from [fdf5bca6 on GitHub](https://github.com/litterthanlit/studio-os/actions/runs/53040577919). All six jobs passed, including app, cloud and the embedded bundle check. Found four local commits, five modified files and the picture folder. Reran all 16 import tests including cancellation after another tab saved.
 - The new stale Delete checks failed on the old code. At 712bf721 all 32 deletion and Home tests passed, including replacement during import rollback, same-time samples, a new import and a cloud project. All six related proof scripts and the 16 import tests passed again.
 - Two lost replies reproduced an unsafe second Undo offer. The local file journey passed with 535abf61 and the consent link check passed with bc4a1fde. Rebuilt the editor in d0c0bf2a (2,093,962 bytes, 610,736 compressed). A second build produced identical files.
+- [b87bf4b5 CI](https://github.com/litterthanlit/studio-os/actions/runs/53070158939) passed lint, types and the embedded bundle check. Verification stopped on one broken link in this document, leaving app, cloud and the browser jobs skipped. Reproduced locally, then passed all 15 repository checks after c9a24a6f.
+- Astra reviewed the seven stages on d0c0bf2a. Both original deletion issues and the lost Undo confirmation were clear. Follow-up findings covered the first file of an expired import, Open, focused text and size edits, sign-out, newer code consent and a fifth screen in Keep.
+- The storage outage test failed before fbd55b14. All three file cleanup cases passed after it. Convex code generation on a local anonymous backend left the bindings unchanged. The 36-case Home and deletion suite passed, including leaving Home during a 16-second wait, late success, late failure and browser cleanup retry.
+- The 13 connected-repo cases passed after 2a2df9bd. Four simultaneous-editor tests failed on the old code and passed after a4a33b91 and 04838cc0. The seven editor code proof groups passed. The nine hosted recovery checks now test a changed warning across two new revisions. A closing comparison also reproduced a null message source. Both frame checks passed with 9341bf4d.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

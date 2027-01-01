@@ -140,7 +140,7 @@ test("Re-sync explains an incomplete GitHub project without copying file diagnos
   assert.doesNotMatch(warnings.join(" "), /truncated|recursive|rootPath|deployment|routes/i);
 });
 
-for (const stage of ["stalled", "failed", "cancelled"]) {
+for (const stage of ["stalled", "failed", "cancelled", "timeout", "login_wall"]) {
   test("Re-sync accounts for a " + stage + " picture without dropping finished pages or uploading late", async t => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const pending = Promise.withResolvers<string>();
@@ -166,10 +166,12 @@ for (const stage of ["stalled", "failed", "cancelled"]) {
     const warnings: string[] = [], titles: string[] = [];
     const controller = new AbortController();
     const picture = { ok: true, width: 1440, height: 900, jpegBase64: "MQ==" };
+    const unavailable = stage === "login_wall" || stage === "timeout";
     t.mock.method(globalThis, "fetch", async (url: string) => {
       if (url === "/api/projects/analyze-repo") return Response.json({ analysis, previewUrl: "https://tea.test" });
       if (url === "/api/projects/capture-pages") return Response.json({ pages: [
-        { ...picture, path: "/" }, { ...picture, path: "/pricing" },
+        { ...picture, path: "/" },
+        unavailable ? { ok: false, path: "/pricing", reason: stage } : { ...picture, path: "/pricing" },
       ] });
       ++uploads;
       return Response.json({ storageId: "file" });
@@ -196,7 +198,8 @@ for (const stage of ["stalled", "failed", "cancelled"]) {
         return canvas;
       },
     });
-    await Promise.all([first.promise, slow.promise]);
+    await first.promise;
+    if (!unavailable) await slow.promise;
     await new Promise(resolve => setImmediate(resolve));
     if (stage === "cancelled") controller.abort();
     else if (stage === "failed") pending.reject(new Error("Upload unavailable"));
@@ -210,7 +213,13 @@ for (const stage of ["stalled", "failed", "cancelled"]) {
     if (stage === "cancelled") assert.deepEqual(titles, []);
     else {
       assert.equal(titles.length, 1);
-      assert.match(warnings.join(" "), /1 of 2.*picture.*try again/i);
+      if (unavailable) {
+        assert.deepEqual(titles, ["/"]);
+        assert.match(warnings[0] ?? "", /\/pricing/);
+        assert.match(warnings[0] ?? "", stage === "timeout" ? /try again/i : /sign-in.*signed out/i);
+      } else {
+        assert.match(warnings.join(" "), /1 of 2.*picture.*try again/i);
+      }
     }
   });
 }

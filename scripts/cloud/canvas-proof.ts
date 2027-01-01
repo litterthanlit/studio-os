@@ -151,6 +151,7 @@ async function proof() {
         }
         const turn=++calls;
         if(turn===1) await new Promise(resolve=>window.releaseOld=resolve);
+        if(turn===2 && params.has("returning")) await new Promise(resolve=>window.releaseReturn=resolve);
         if(turn===3) throw new TypeError("disconnected");
         return Response.json({recent:[{file:"app/work/shop/page.tsx", name:"default", designId:"saved-"+turn, updatedAt:turn, edited:turn===2}]});
       };
@@ -160,7 +161,7 @@ async function proof() {
       CloudPage({searchParams: Promise.resolve(Object.fromEntries(params))}).then(node=>root.render(node),e=>root.render(e.message));
     else if (location.pathname==="/home")
       root.render(["one","two"].map(id=><ProjectPlay key={id} projectId={id} name={id} version="abc"/>));
-    else root.render(<LiveScreens projectId="brand" editorEnabled={params.has("editor")}><div id="canvas">{params.has("picture")&&<SavedScreen item={screen}/>}Saved canvas
+    else root.render(<LiveScreens projectId="brand" editorEnabled={params.has("editor")}><div id="canvas">{(params.has("picture")||params.has("returning"))&&<SavedScreen item={screen}/>}Saved canvas
     <input aria-label="Local edit"/>{params.has("editor")&&<><EditScreen item={screen}/><ScreenEdits item={screen}/></>}<LiveCanvasStart>Local start</LiveCanvasStart><ScreenMenu/><RedesignScreen route="/work/shop"/><LiveScreenRow/></div></LiveScreens>);`,
     },
     define: { "process.env.NODE_ENV": '"production"', "process.env.STUDIO_CLOUD_ENABLED": "window.cloudEnabled",
@@ -482,6 +483,24 @@ async function proof() {
     await page.waitForFunction("window.reads === 2");
     await retryPictures.waitFor();
     assert.equal(await page.evaluate("window.reads"), 2, "A failed picture retries only on request");
+    // Both the cold read and the return from Edit are still in flight
+    // when another refresh fails. Neither old response can clear the error.
+    await page.goto(origin + "&editor&returning");
+    await page.waitForFunction("!!window.releaseOld");
+    await page.evaluate(id => dispatchEvent(new CustomEvent("studio:refresh-pages", { detail: id })), item.id);
+    await page.waitForFunction("!!window.releaseReturn");
+    const checking = page.getByText("Checking saved edits…", { exact: true });
+    assert(await checking.isVisible());
+    await refresh();
+    await retryPictures.waitFor();
+    await page.evaluate("window.releaseOld();window.releaseReturn()");
+    const unavailable = page.getByText("Picture unavailable", { exact: true });
+    assert(await unavailable.isVisible(), "A failed lookup cannot uncover the old picture as the current version");
+    assert.equal(await checking.count(), 0);
+    await retryPictures.click();
+    await page.waitForFunction(() => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes("saved-4"));
+    assert.equal(await unavailable.count() + await checking.count() + await retryPictures.count(), 0,
+      "A successful retry with no active edits uncovers the original");
     console.log("PASS stale reads cannot replace the last edit, failed picture refresh can be retried");
     for (const mode of ["first", "resume"] as const) {
       landing = mode;

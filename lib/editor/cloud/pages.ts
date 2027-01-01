@@ -73,6 +73,16 @@ export function pageName(file: string) {
   return route && pageTitle(route);
 }
 
+/** The routes that can confirm which page a capture represents. */
+export function captureRoutes(snapshot: { routes: { path: string }[]; summary: unknown } | null | undefined) {
+  if (snapshot === undefined) return;
+  if (!snapshot) return [];
+  // GitHub may omit a more specific page even in a short list.
+  const { summary } = snapshot;
+  if (summary && typeof summary === "object" && "treeTruncated" in summary && summary.treeTruncated) return [];
+  return snapshot.routes.map(it => it.path);
+}
+
 /** A saved parameterized page can only represent a capture once the
  * project's route list confirms there isn't a more specific page. */
 export function savedPageFor<T extends { route: string }>(saved: T[], path: string, routes?: string[]) {

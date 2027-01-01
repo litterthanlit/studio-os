@@ -16,7 +16,7 @@ import { useCanvas } from "@/lib/canvas/canvas-context";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
 import { liveRoute, screenLaunch, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
 import { editorPath } from "@/lib/editor/cloud/link";
-import { editable, savedPageFor, savedRoute } from "@/lib/editor/cloud/pages";
+import { captureRoutes, editable, savedPageFor, savedRoute } from "@/lib/editor/cloud/pages";
 import type { Recent as SavedDesign } from "@/lib/editor/cloud/session";
 import { cn } from "@/lib/utils";
 import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
@@ -64,7 +64,7 @@ export function LiveScreens({ projectId, editorEnabled, overlay, children }: { p
   const setup = !id && signedIn && token && project?.source === "convex" && project.linkedRepo?.source === "github"
     ? project.convexProjectId : undefined;
   const { snapshot } = useRepoSnapshot(projectId);
-  const routes = useMemo(() => snapshot === undefined ? undefined : snapshot?.routes.map(it => it.path) ?? [], [snapshot]);
+  const routes = useMemo(() => captureRoutes(snapshot), [snapshot]);
   // The editor runs React apps. Any other kind keeps the action it had.
   const opens = editorEnabled && (!snapshot || !("framework" in snapshot) || editable(snapshot.framework));
   // Resolving eligibility must not remount the canvas underneath a local edit.

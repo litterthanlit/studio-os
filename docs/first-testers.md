@@ -13,7 +13,7 @@
 | Import, edit, recover, Keep and Undo | [Six real apps](../scripts/editor/journey.md) passed, including five mapped pages and a component from a hash-routed app. GitHub and sandbox services were simulated. The shorter CI test also writes and restores a real local file. |
 | Two changes without help | Two independent rounds passed on desktop and at 390 px. In the [second trial](#second-trial), each reviewer copied two separate drafts and reopened their changes. The reviewers were agents using browser screenshots with no walkthrough. |
 | Lost work, blocked controls and misleading status | Cancel can only remove an unpublished import. Delete checks the original project identity. A private offline draft needs matching owner and revision records before Studio allows an unguarded exit. If the browser refuses storage, forcing the tab closed despite the warning can still lose the only copy. |
-| CI and production build | [4db3f63b](https://github.com/litterthanlit/studio-os/actions/runs/53079320032) passed all six jobs. [b53cb593](https://github.com/litterthanlit/studio-os/actions/runs/53082272716) passed 28/28 local production checks. On GitHub, Chromium reached its job limit during the last proof. The other five jobs passed. |
+| CI and production build | [4db3f63b](https://github.com/litterthanlit/studio-os/actions/runs/53079320032) passed all six jobs. [b53cb593](https://github.com/litterthanlit/studio-os/actions/runs/53082272716) passed 28/28 local production checks. [21b58b9d](https://github.com/litterthanlit/studio-os/actions/runs/53085804208) is running seven CI jobs after separating the hosted suite. |
 
 <details>
 <summary>Changes by stage and review round</summary>
@@ -75,8 +75,8 @@
 </details>
 
 ## Next
-1. Finish checking the phone selection edges and the GitHub Settings follow-up. Regenerate the embedded editor and verify the split CI jobs.
-2. Have Astra recheck the changes. Repeat the six public projects, production build and pictures.
+1. Monitor the split CI jobs on 21b58b9d. Verify the signed-in production build and update the pictures for 85221e38.
+2. Repeat the six public projects and check the revised wording with fresh reviewers. Resolve any remaining review findings.
 3. Full CI and independent Astra review on the final SHA. Keep the PR a draft.
 
 ## Decisions
@@ -201,6 +201,10 @@ The fresh reviewers used production Studio at b53cb593 in separate Chromium prof
 - At c833041d, 11 reach checks and 13 focused browser cases passed with the copy counts for each edit. The visible instruction to hold Original failed at 3f16340d. The keyboard test then found that holding Space and tabbing could hide the edits indefinitely. After 45f002d6 the style visibly switched from 20 to 16 px and back on release and on focus change.
 - [Chromium at b53cb593](https://github.com/litterthanlit/studio-os/actions/runs/53082272716/job/164376636972) passed the short journey, the hosted suite and the first strict browser group. GitHub cancelled it at 20 minutes during the last HTML import. At 68eacd6a, a comparison of the parsed workflows confirmed identical setup and all five Chromium steps across two jobs. The three CI selection checks passed on Node 22.
 - The 390 px overflow case failed at 587bd6cb. At 598652a3, the phone kept four handles on a full button, two on a clipped one and no outline for the offscreen one. The review still verified all three in the rebuilt code. At a847ce3f the longer comparison label obscured the menu at 560 px. After 9e32a164 all nine widths from 390 to 1366 px passed. Rebuilding the embedded apps twice at d3cb9dab produced identical files.
+- The Disconnect case at f740eab9 required a new account check after an uncertain result. Fixed in 2a471673. The old 403 covering a newer Connect error at 9e644421 was fixed in b550104f. Rejected Connect requests had no trace at 57f6c6b8. At 21b58b9d the 429, 401 and 400 cases passed with safe references. Astra cleared these paths and the picker fix. Onboarding caught timer cleanup ahead of the queue release. After ae7e92f5 the unchanged check passed.
+- [21b58b9d](https://github.com/litterthanlit/studio-os/actions/runs/53085804208) pushed to #279. The six input branches and main were unchanged when checked at 04:01 UTC. GitHub access, 36 connection checks, four session checks, 15 repository checks and all 76 first-tester checks passed locally. Astra cleared the CI split, comparison controls and phone selection, and found that Keep could say zero changes when the first repeated button already had the new width. The new browser case failed at 523511eb.
+- GitHub verify passed at 21b58b9d, including the bundle check. Local Chromium and route tests passed 96/96 for GitHub and 50/50 for deletion and Home. The deletion tests cover same-clock replacements, failed cleanup, retries and different accounts. All seven TypeScript projects passed in the local run during this update.
+- At c1cd032d the browser compared widths of 180, 140 and 140 px with 180, 180 and 180 px. Keep reported the two changed copies and the correct old width. The same test passed for all seven Size properties. Conflicting CSS triggered a warning without claiming an unverified count. Astra confirmed the fix. At 85221e38 both embedded builds matched on a second run. The editor measured 2,096,772 bytes raw and 611,613 compressed.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

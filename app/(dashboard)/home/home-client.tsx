@@ -412,10 +412,14 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
   const deleteProjectMutation = useMutation(api.projects.deleteProject);
   const ensurePreviewMutation = useMutation(api.projects.ensureProjectPreview);
 
-  const [searchQuery, setSearchQuery] = React.useState("");
+  const [search, setSearch] = React.useState<{ owner?: string; text: string }>();
+  const searchQuery = !waiting && search?.owner === currentOwner ? search?.text ?? "" : "";
+  const setSearchQuery = (text: string) => setSearch({ owner: currentOwner, text });
   const [metaTick, setMetaTick] = React.useState(0);
   const [projectPendingDelete, setProjectPendingDelete] = React.useState<DeletionTarget | null>(null);
   const [deleteProblem, setDeleteProblem] = React.useState<string | null>(null);
+  const changedAccount = projectPendingDelete && (projectPendingDelete.ownerId !== currentOwner ||
+    (account !== undefined && account !== signedIn));
   const stage = deletions.find(request => request.project.convexProjectId === projectPendingDelete?.convexProjectId)?.stage;
   const deleting = stage === "waiting";
   const cloudRemoved = stage === "cleanup";
@@ -434,9 +438,10 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
     };
   }, [projectPendingDelete]);
   React.useLayoutEffect(() => {
-    if (deleting) cancelDelete.current?.focus();
-  }, [deleting]);
-  const deleteError = deleteProblem ?? (cloudRemoved
+    if (deleting || changedAccount) cancelDelete.current?.focus();
+  }, [deleting, changedAccount]);
+  const deleteError = changedAccount ? "Sign in with the account that owns the project to check its status." :
+    deleteProblem ?? (cloudRemoved
     ? "Studio couldn’t clear all browser copies. Close the project’s other tabs, allow site data and try again."
     : stage === "failed" ? "Studio couldn’t confirm deletion. Check your connection and account, then try again." : null);
   const handledGithubParamRef = React.useRef(false);
@@ -579,7 +584,7 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
   }
 
   async function handleConfirmDelete() {
-    if (!projectPendingDelete || deleting) return;
+    if (!projectPendingDelete || deleting || changedAccount) return;
     setDeleteProblem(null);
     const { ownerId, convexProjectId, id } = projectPendingDelete;
     if (projectPendingDelete.convexProjectId && convexReady && signedIn) {
@@ -683,7 +688,7 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
           ) : null}
         </div>
 
-        {deletions.map(({ project, stage }) => {
+        {!waiting && deletions.map(({ project, stage }) => {
           const projectId = project.convexProjectId;
           if (!projectId || projectId === projectPendingDelete?.convexProjectId) return null;
           return (
@@ -1039,9 +1044,11 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
       >
         <div data-surface="shell" className="surface-overlay rounded-dialog px-4 py-3 text-text-primary md:px-6 md:py-4">
           <DialogHeader>
-            <DialogTitle id="delete-title">{deleting ? "Waiting for Studio" : cloudRemoved ? "Clear browser copies?" : "Delete project?"}</DialogTitle>
+            <DialogTitle id="delete-title">{changedAccount ? "Your account changed" : deleting ? "Waiting for Studio" : cloudRemoved ? "Clear browser copies?" : "Delete project?"}</DialogTitle>
             <DialogDescription id="delete-about" aria-live="polite">
-              {deleting
+              {changedAccount
+                ? "This window can no longer manage the project. A deletion you already requested may still finish."
+                : deleting
                 ? `Studio is waiting to confirm deletion of “${projectPendingDelete?.name}”. Check your connection. Closing this window won’t cancel the request.`
                 : cloudRemoved
                 ? `Studio removed “${projectPendingDelete?.name}” from your projects. Try again to clear its remaining data from this browser.`
@@ -1065,9 +1072,9 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
               className="rounded-[4px] border border-border bg-transparent text-text-secondary hover:border-border-hover hover:text-text-primary"
               onClick={closeDelete}
             >
-              {deleting ? "Back to projects" : cloudRemoved ? "Close" : "Cancel"}
+              {deleting || changedAccount ? "Back to projects" : cloudRemoved ? "Close" : "Cancel"}
             </Button>
-            {!deleting && <Button
+            {!deleting && !changedAccount && <Button
               ref={confirmDelete}
               type="button"
               variant="danger"

@@ -71,7 +71,7 @@ import {
   type RemoteCanvasDocument,
 } from "./canvas-convex-sync";
 import { prepareCanvasDocumentSave } from "./canvas-document";
-import { hasSharedCanvasDraft } from "./canvas-persistence";
+import { hasSharedCanvasDraft, touchLocalCanvasSyncMetadata } from "./canvas-persistence";
 import {
   conflictBackupEntry,
   createGestureHold,
@@ -608,9 +608,13 @@ function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: 
   // before choosing between the editor and an account prompt.
   const inBrowser = React.useSyncExternalStore(subscribeNoop, () => true, () => false);
   const [marker] = useState(signOutMarker);
-  const [cached] = useState(() => readCanvasCache(projectId));
-  const [hasCopy] = useState(() => !!(cached.cloudId || cached.localOnly || cached.meta ||
-    (!cloudId && loadSavedUnifiedCanvas(projectId))));
+  const [cached] = useState(() => {
+    const copy = readCanvasCache(projectId);
+    const hasCopy = !!(copy.cloudId || copy.localOnly || copy.meta || (!cloudId && loadSavedUnifiedCanvas(projectId)));
+    // A later sign-in cannot claim an unlisted canvas that was already here.
+    const localOnly = copy.localOnly || (hasCopy && !copy.cloudId && !ownerId);
+    return { ...copy, hasCopy, localOnly };
+  });
   const [opened, setOpened] = useState({ ownerId, cloudId });
   const [openedLocally, setOpenedLocally] = useState(false);
   const [guestVisit, setGuestVisit] = useState(false);
@@ -692,10 +696,10 @@ function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: 
   if (!inBrowser) return <CheckingCanvasAccount />;
   const needsIdentity = !opened.cloudId && !cloudId && !openedLocally;
   const checking = needsIdentity && configured &&
-    (currentUser === undefined || (!!cached.cloudId && !ownerId && !!authToken) || lookup.isLoading);
+    (currentUser === undefined || (!ownerId && !!authToken) || lookup.isLoading);
   // An unbound copy could be a brand new import or a browser-only card with
   // the same name. Don't let a drag change either until the lookup resolves.
-  if (checking && hasCopy) return <CheckingCanvasAccount />;
+  if (checking && cached.hasCopy) return <CheckingCanvasAccount />;
   if (needsIdentity && !checking) {
     // An untouched blank canvas has no private content. Allow a new,
     // independent browser canvas without inheriting the old cloud ID.
@@ -727,7 +731,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   // replaced this slug's cache. Read its binding again at hydration.
   const [{ localMeta, foreignCache, replaced, blank, preserveLocal }] = useState(() => {
     const { meta, cloudId, localOnly } = readCanvasCache(projectId);
-    const preserveLocal = localOnly && !!convexProjectId;
+    const preserveLocal = !!convexProjectId && (localOnly || (cached.localOnly && !cloudId));
     const foreignCache = preserveLocal || Boolean((cloudId && cloudId !== convexProjectId) || (meta?.guest && ownerId));
     return {
       localMeta: foreignCache ? null : meta,
@@ -865,6 +869,15 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       ? projectRemoved(binding.ownerId, binding.projectId)
       : localRemoval.current?.() ?? false;
   }, [projectId, replaced, sessionEnded]);
+  // A fresh tab may already know the new account. Preserve the guest
+  // identity of an unlisted copy even after this visit ends.
+  useEffect(() => {
+    if (!preserveLocal || wasDeleted()) return;
+    const { meta, cloudId, localOnly } = readCanvasCache(projectId);
+    if (cloudId || localOnly || meta?.guest) return;
+    const hash = getSavedUnifiedCanvasHash(projectId);
+    if (hash) touchLocalCanvasSyncMetadata(projectId, hash, { revision: 0, guest: true });
+  }, [preserveLocal, projectId, wasDeleted]);
   const [askingAgain, setAskingAgain] = useState(false);
   const [askedAgainFor, setAskedAgainFor] = useState<string | null>(null);
   const readsRemote = convexSyncEnabled && Boolean(convexProjectId) && !askingAgain;

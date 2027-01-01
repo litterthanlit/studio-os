@@ -134,7 +134,12 @@ function recentPages(items: Recent[]) {
   }
   if (homes.size < 2) return items;
   const choices = [...homes.values()];
-  const home = choices.find(item => item.activeEdited ?? item.edited) ?? choices[0];
+  const edited = choices.filter(item => item.activeEdited ?? item.edited);
+  const eligible = edited.length ? edited : choices;
+  // When both have edits (or neither does), prefer the mounted app. Only
+  // mounting could have assigned "/" to a file or export that isn't an index.
+  const home = eligible.find(item => item.name !== "default" ||
+    extractRoutesFromPaths([item.file], "", "vite-react")[0]?.path !== "/") ?? eligible[0];
   return items.map(item => savedRoute(item) === "/" && (item.file !== home.file || item.name !== home.name)
     ? { ...item, route: COMPONENT_ONLY } : item);
 }

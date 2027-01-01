@@ -75,8 +75,8 @@
 </details>
 
 ## Next
-1. Cover the copied-tab Undo case and the unclear save status and pictures in the third trial.
-2. Repeat the six public projects, update the pictures and run the signed-in build. Resolve any remaining review findings.
+1. Rerun the signed-in build, six public projects and seven CI jobs with the fixes from the third trial.
+2. Update the gallery, repeat the unaided trial on the candidate and resolve any remaining review findings.
 3. Full CI and independent Astra review on the final SHA. Keep the PR a draft.
 
 ## Decisions
@@ -96,6 +96,8 @@
 - Run the existing hosted suite in a separate CI job. Chromium keeps the short journey, strict browser proofs and the isolated HTML import. The checks, permissions and timeouts are unchanged.
 - Closing a canvas after sign-out stops writes and removes its content. A screen with no safe backup stays locked in the original tab until the account that opened it returns. A screen with a safe backup can close.
 - If a comparison reaches its limit before the last element, report what was left unchecked. A difference that was measured still counts.
+- A duplicated browser tab inherits its preview, including edits that the original tab may later undo. Recover confirmed backups automatically. If only a temporary copy differs from the same saved revision, ask whether to restore it. Choosing the saved version keeps the unsaved values from every tab available to copy. If the server has advanced, preserve disputed values for review and protect any pending Undo without reversing a newer save.
+- Home shows a static cover. Label it so no one expects it to show draft edits. The canvas draws the saved version once Studio knows the screen has edits. Show the loading or failure message over the original picture until the saved version arrives.
 
 ## Evidence
 
@@ -232,6 +234,14 @@ Two new reviewers used the production build at 020335d6. Each had a fresh browse
 - At 1366 × 850, the reviewer changed all three Pricing buttons to 20 px, returned via Projects and reload, then renamed the heading to “Find your tea ritual.” First review at 1m55s, both edits visible at 3m18s, complete in 5 minutes. The reviewer understood the shared buttons. A drag worked after an initial click and overshoot. Review correctly retained the width at Keep, which surprised the reviewer after switching sizes.
 - At 390 × 844, the reviewer changed the Home heading from 96 to 48 px, returned through Projects after reload and changed the panel corners from 24 to 100 px. First review at 1m45s, both changes in the review at 3m10s, complete in 4 minutes. The original picture was still visible on the way back through the canvas and Projects.
 - Both reopened their two edits after another reload, checked the expected file and copied the draft locally. Neither needed help. Both understood that the repository was unchanged, but both hesitated at Keep because they could not tell whether the draft was saved. Both had to scroll sideways to find one of the values in the code.
+
+### After the third trial
+
+- At 9e5a2b66 Chromium opened a second tab while the only backup was temporary. The original owner chose Undo and closed the tab. Both tests caught the duplicate silently bringing the preview back. At f3c2d88d both choices passed by keyboard at 390 px, along with four existing exit cases and nine recovery groups. “Use saved version” kept the edit available to copy, while “Restore edits” saved it once through another reload.
+- Astra reproduced two related cases at f3c2d88d. The failure at e079b91c applied a different tab’s offline edits despite the saved-version choice. At fdffca24 all 31 storage tests passed. At ced9d345 a copied Undo could reverse a delayed 41 px save on the original revision. At 1021d098 all 13 cloud-store groups passed, including both orders of arrival with and without another edit. At 2046d15f the test also checks the revision before each race.
+- The hosted review failed both widths at 29af4106 and clipped shared previews on phones at f8e7a63a. At 5d2cac7e and 2b17082a the comparison names where the draft was saved and the width at Keep. The 1,600 and 390 px checks passed, including byte-for-byte copying after wrapping long lines. The regenerated embedded editor at e022bf9e is 2,097,332 bytes and 611,773 compressed. A second build matched.
+- The delayed picture test failed at 351d0832. At 715102b3 all three canvas proof groups passed. A separate 390 px fixture at 21% zoom showed the loading message, then the saved 48 px heading. Failure offered Retry pictures. The Home cover case failed at c7cf34a3 and passed at 3de52c9e, including removal of the cover label after a failed image.
+- Astra cleared both copied-tab findings and the tester feedback fixes on 3de52c9e. At 04:58 UTC main was still 06b0459c. The six input branches and the draft status of #279 were unchanged.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

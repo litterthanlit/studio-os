@@ -154,6 +154,8 @@ async function main() {
     await button("Run and open").click();
     const title = page.frameLocator(".object iframe").locator("h1");
     await title.waitFor();
+    const restored = page.getByText("Your saved edits are here. Use Keep to review the code.", { exact: true });
+    assert.equal(await restored.count(), 0, "A new page has no restored edits");
     assert.equal(await button("Use the app (I)").evaluate(el => getComputedStyle(el).borderTopWidth), "0px");
     const designId = new URL(page.url()).searchParams.get("designId")!;
     assert.equal(designId, await agent.latest(entry));
@@ -202,6 +204,8 @@ async function main() {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
     await page.addScriptTag({ content: js });
+    await button("Keep").waitFor();
+    assert(await restored.isVisible(), "Explain why Keep is back after reloading the saved draft on a phone");
     await title.evaluate(async el => {
       for (let i = 0; i < 100; i++) {
         if (getComputedStyle(el).fontSize === "30px") return;

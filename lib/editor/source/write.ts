@@ -8,7 +8,7 @@ import type { Entry } from "../reach";
 import { cssOf, stateCss, type Declarations } from "../style";
 import type { Change, FileChanges, Files, Lost, NoChange, Unresolved } from "./change";
 import { takesLook, type Takes } from "./accept";
-import { hasRule, putInRule, type Put } from "./css";
+import { hasRule, plainColor, putInRule, type Put } from "./css";
 import type { Places } from "./places";
 import { readFile, type ReadFile, type ReadPart, type Words } from "./read";
 import { classFor, gathered } from "./words";
@@ -79,7 +79,7 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
             for (const property of Object.keys(css)) no(property, `${part.tag} can’t look different in one place yet. ${why} Change it everywhere, or ask your agent.`);
             continue;
           }
-          const own = putInline(part, css, no);
+          const own = putInline(part, text, css, no);
           const writes = [...own.puts, ...addInline(part, own.rest, no)];
           add(part.file, ...writes);
           if (takes.door && writes.length) {
@@ -89,7 +89,7 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
           continue;
         }
       }
-      const inline = putInline(part, css, no);
+      const inline = putInline(part, text, css, no);
       add(part.file, ...inline.puts);
       if (source.look.tailwind) add(part.file, ...putClasses(part, text, inline.rest, stateCss(edit.style), source.look, lost.filter((l) => l.part === id).map((l) => l.property), no, (n) => notes.add(n)));
       else {
@@ -148,7 +148,7 @@ const meets = (a: string[], b: string[]) => a.some((p) => b.includes(p));
 const literal = (value: string) => (/^-?\d+(?:\.\d+)?px$/.test(value) ? value.slice(0, -2) : value === "0" ? "0" : JSON.stringify(value));
 
 /** An inline style beats every class, so a property that is set there is changed there. */
-function putInline(part: ReadPart, css: Declarations, no: Refuse): { puts: Put[]; rest: Declarations } {
+function putInline(part: ReadPart, source: string, css: Declarations, no: Refuse): { puts: Put[]; rest: Declarations } {
   const rest = { ...css };
   const puts: Put[] = [];
   if (part.inline.how !== "object") return { puts, rest };
@@ -159,9 +159,20 @@ function putInline(part: ReadPart, css: Declarations, no: Refuse): { puts: Put[]
     const set = Object.keys(keys).filter((k) => meets(longhands(kebab(k)), mine));
     if (!set.length) continue;
     delete rest[property];
+    const last = set.at(-1)!;
+    const { start, end, key } = keys[last];
+    const previous = kebab(last);
+    const fill = property === "background-color" && previous === "background" && !css.background &&
+      /["']/.test(source[start]) && plainColor(source.slice(start + 1, end - 1)) && plainColor(value);
     if (set.some((k) => !keys[k].fixed)) no(property, "The code works this out while the app runs.");
-    else if (set.length === 1 && covers(mine, longhands(kebab(set[0])))) puts.push({ start: keys[set[0]].start, end: keys[set[0]].end, text: literal(value) });
-    else added.push(`${camel(property)}: ${literal(value)}`);
+    else if (previous === property || fill) puts.push({ start, end, text: literal(value) });
+    else if (set.length === 1 && covers(mine, longhands(previous)) && !Object.hasOwn(css, previous)) {
+      // One corner becomes all corners. Keep any comment between the key and value.
+      puts.push({ ...key, text: camel(property) }, { start, end, text: literal(value) });
+    } else if (Object.hasOwn(keys, camel(property))) {
+      // An earlier key loses to a later shorthand. A duplicate key would fail TypeScript.
+      no(property, "Another style overrides this one. Studio can’t safely change it here.");
+    } else added.push(`${camel(property)}: ${literal(value)}`);
   }
   if (added.length) puts.push({ start: at, end: at, text: `, ${added.join(", ")}` });
   return { puts, rest };

@@ -15,7 +15,7 @@ export type Classes =
   | { how: "code" };
 export type Inline =
   | { how: "none" }
-  | { how: "object"; at: number; empty: boolean; keys: Record<string, Span & { fixed: boolean }> }
+  | { how: "object"; at: number; empty: boolean; keys: Record<string, Span & { key: Span; fixed: boolean }> }
   | { how: "code" };
 export type Copy = (Span & { text: string; quoted: boolean }) | null;
 export type ReadPart = Part & {
@@ -272,7 +272,8 @@ function inlineOf(value: Node | null): Inline {
     // What a spread holds could be anything, so nothing here is sure.
     if (p.type !== "ObjectProperty" || p.computed) return { how: "code" };
     const [key, it] = [p.key as Node, p.value as Node];
-    keys[String(key.name ?? key.value)] = { start: it.start, end: it.end, fixed: /^(?:String|Numeric)Literal$/.test(it.type) || (it.type === "UnaryExpression" && (it.argument as Node).type === "NumericLiteral") };
+    keys[String(key.name ?? key.value)] = { start: it.start, end: it.end, key: { start: key.start, end: key.end },
+      fixed: /^(?:String|Numeric)Literal$/.test(it.type) || (it.type === "UnaryExpression" && (it.argument as Node).type === "NumericLiteral") };
   }
   return { how: "object", at: properties.length ? properties.at(-1)!.end : value.start + 1, empty: !properties.length, keys };
 }

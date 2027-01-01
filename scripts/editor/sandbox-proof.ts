@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
+import { gunzipSync, gzipSync } from "node:zlib";
 import type { Sandbox } from "@vercel/sandbox";
 import { applyEdits } from "../../lib/cloud/edits";
 import { buildHostedComponent, type EditorBuildInput } from "../../lib/cloud/runner/editor";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { applyOps } from "../../lib/editor/document";
-import { changeFor } from "../../lib/editor/source/write";
+import type { OpenedParts } from "../../lib/editor/source/open";
+import { changeFor, hashOf } from "../../lib/editor/source/write";
 import { launchBrowser } from "../cloud/runner/browser";
-import type { PageParts } from "../../lib/editor/lock";
 import { callsOut, CLONE, listen } from "./outside";
 
 const fixture = "scripts/cloud/runner/vite";
@@ -40,7 +42,18 @@ export function ConfidenceBadge({ confidence }: { confidence: number }) {
   return <span className="confidence-badge" style={{ fontSize: 11 }}>{step}{Math.round(confidence * 100)}%</span>;
 }
 `);
-type Fault = "port" | "network" | "cancel" | "install" | "permissions" | "timeout" | "failure" | "large" | "wrong-source" | "wrong-part" | "shutdown";
+type Fault = "port" | "network" | "cancel" | "install" | "permissions" | "timeout" | "failure" | "large" | "bomb" | "wrong-source" | "wrong-part" | "shutdown" | keyof typeof wrongPieces;
+
+/** A piece of the app's code that the page would start without. */
+const piece = { name: "badge.js", needs: [], code: "exports.late=1", parts: [badge + "#ConfidenceBadge.span.1"],
+  files: { [badge]: hashOf(input.files[rootPath + "/" + badge]) }, classes: {} };
+const wrongPieces = {
+  "piece-name": [{ ...piece, name: "../badge.js" }],
+  "piece-twice": [piece, piece],
+  "piece-source": [{ ...piece, files: { [badge]: "0".repeat(64) } }],
+  "piece-file": [{ ...piece, files: { "../../other/Checkout.jsx": hashOf("SECRET") }, parts: [] }],
+  "piece-part": [{ ...piece, parts: [...piece.parts, file + "#Checkout.main.1"] }],
+};
 
 // Only locally checked-in fixture code runs. Use the actual Next build helper
 // and app dependencies, with the Vercel SDK and npm install simulated.
@@ -50,7 +63,7 @@ async function proof() {
   const app = join(temp, "project", rootPath);
   mkdirSync(app, { recursive: true });
   symlinkSync(resolve("node_modules"), join(app, "node_modules"), "dir");
-  let raw: Buffer | undefined, planted: ((page: PageParts) => void) | undefined;
+  let raw: Buffer | undefined, planted: ((reply: OpenedParts) => void) | undefined;
   try {
     const run = async (fault?: Fault, files = input.files, wanted = input.wanted) => {
       const controller = new AbortController();
@@ -126,15 +139,17 @@ async function proof() {
         },
         async readFile() {
           assert(raw);
-          if (fault === "large") return Readable.from([Buffer.alloc(6_100_001)]);
-          const reply = JSON.parse(raw.toString());
+          if (fault === "large") return Readable.from([Buffer.alloc(9_000_001)]);
+          if (fault === "bomb") return Readable.from([gzipSync(Buffer.alloc(30_000_001, " "))]);
+          const reply = JSON.parse(gunzipSync(raw).toString());
           if (fault === "wrong-source") reply.doc.source.files[file] = "0".repeat(64);
           if (fault === "wrong-part") reply.doc.parts.fake = { file };
           reply.doc.source.drawn = { props: { confidence: 0 }, example: "forged" };
           reply.html = "<script>forged</script>";
-          planted?.(reply.page);
+          if (fault && fault in wrongPieces) reply.later = wrongPieces[fault as keyof typeof wrongPieces];
+          planted?.(reply);
           reply.doc.variants[0].edits.forged = { style: { padding: 88 } };
-          return Readable.from([Buffer.from(JSON.stringify(reply))]);
+          return Readable.from([gzipSync(JSON.stringify(reply))]);
         },
       };
       const built = buildHostedComponent({ ...input, files, wanted, signal: controller.signal }, async options => {
@@ -177,7 +192,7 @@ async function proof() {
 
     const outside = await listen();
     // A build that has been taken over answers with whatever it likes. See lock-proof.ts for each way out on its own.
-    planted = page => {
+    planted = ({ page }) => {
       const call = callsOut(outside.port), frame = `<iframe srcdoc='<script>function globalThis(){}${call}</script>'></iframe>`;
       page.scripts.push(`function globalThis(){}${call}`, `let Object;${call}`, `}catch{}let globalThis;try{${call}`);
       page.styles.push(`</style>${frame}`);
@@ -186,9 +201,23 @@ async function proof() {
       page.main = `${CLONE}${call};${page.main}`;
     };
     const taken = await run();
+    planted = reply => {
+      reply.later = [piece, { ...piece, name: "out.js", parts: [], files: {}, code: '})()});})();let Object;(function(){__studio.add("x.js",[],function(){(function(){' }] as never;
+      reply.reads = [file, "../../other/Checkout.jsx", "src/made.js"];
+    };
+    const split = await run();
+    planted = reply => { reply.doc.parts = {}; reply.later = [piece] as never; };
+    assert.deepEqual((await run())?.later?.map(it => it.name), ["badge.js"], "A large app may keep everything there is to edit in its later code");
+    planted = reply => { reply.doc.parts = {}; reply.later = [{ ...piece, parts: [], files: {} }] as never; };
+    await assert.rejects(run(), /doesn't match/, "An app with nothing to edit anywhere is refused");
     planted = undefined;
+    assert.deepEqual(split?.later?.map(it => [it.name, Object.entries(it.parts).map(([id, part]) => [id, part.name, part.line]), it.files]),
+      [["badge.js", [[piece.parts[0], "Confidence badge", 3]], piece.files]], "A piece says what GitHub's bytes say, and one that can't be sealed is left out");
+    assert(split?.html.includes(createHash("sha256").update(split.later![0].script).digest("base64")), "The page may run exactly the piece that comes with it");
+    assert.deepEqual(split?.reads, [rootPath + "/" + file, "other/Checkout.jsx", rootPath + "/src/made.js"]);
     const opened = await run();
-    assert(opened);
+    assert(opened && !opened.later);
+    assert(opened.reads?.includes(rootPath + "/" + file) && opened.reads.some(it => it.endsWith("/node_modules/react")), "The page names its own code and the packages it uses");
     assert.deepEqual(opened.doc.variants[0].edits, {});
     assert.equal(opened.doc.source.commit, input.commit);
     assert.equal(opened.doc.source.root, rootPath);
@@ -199,7 +228,7 @@ async function proof() {
     const filled = await run(undefined, prepared, { file: badge, name: "ConfidenceBadge", props: { confidence: 0.85 } });
     assert.deepEqual(filled?.doc.source.drawn, { props: { confidence: 0.85 } });
     assert((await run("shutdown"))?.html, "A shutdown error must not discard an accepted component");
-    for (const fault of ["port", "network", "cancel", "install", "permissions", "timeout", "failure", "large", "wrong-source", "wrong-part"] as const)
+    for (const fault of ["port", "network", "cancel", "install", "permissions", "timeout", "failure", "large", "bomb", "wrong-source", "wrong-part", ...Object.keys(wrongPieces) as (keyof typeof wrongPieces)[]] as const)
       await run(fault);
     const browser = await launchBrowser();
     try {

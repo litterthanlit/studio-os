@@ -57,17 +57,17 @@ export async function unpack(body: Readable, root: string, omitted?: string[]) {
     }
     if (candidate) seen.add(path);
     const include = candidate && !exclude(path);
-    if (candidate && !include && !sampleEnv(path)) omitted?.push(path);
+    // Sample settings stay out too, and only a real key among them is worth a warning.
+    const sample = !!omitted && candidate && !include && sampleEnv(path);
+    if (candidate && !include && !sample) omitted?.push(path);
     const chunks: Buffer[] = [];
     stream.on("data", (chunk) => {
-      if (include) chunks.push(chunk);
+      if (include || sample) chunks.push(chunk);
     });
     stream.on("end", () => {
-      if (include) {
-        const content = Buffer.concat(chunks);
-        if (omitted && likelySecretContent(path, content)) omitted.push(path);
-        else files[path] = content;
-      }
+      const content = Buffer.concat(chunks);
+      if (omitted && (include || sample) && likelySecretContent(path, content)) omitted.push(path);
+      else if (include) files[path] = content;
       next();
     });
     stream.resume();
@@ -179,6 +179,7 @@ async function pinnedSource(link: CloudLink, route: string, editor: boolean) {
 
 async function archiveSource(link: CloudLink, token: string, editor: boolean, omitted: string[]) {
   const response = await request(link, "/tarball/" + link.baseSha, token);
+  if (response.status >= 500 || isGithubRateLimitedResponse(response)) throw new CloudError("GitHub is unavailable. Try again.", 503);
   const location = response.headers.get("location");
   if (response.status !== 302 || !location) throw new CloudError("Pinned source is unavailable.", 409);
   const url = new URL(location);

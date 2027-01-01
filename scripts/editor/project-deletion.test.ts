@@ -18,7 +18,7 @@ import { createProjectFromAnalysis } from "../../lib/repo/create-project-from-an
 import { resyncProject } from "../../lib/repo/resync-project";
 import { setupErrorFrom } from "../../lib/repo/setup-requests";
 import { createEmptyCanvas } from "../../lib/canvas/unified-canvas-state";
-import { testStore } from "../cloud/test-store";
+import { answerFetch, stopClock, testStore } from "../cloud/test-store";
 import { launchBrowser } from "./browser";
 
 function guestStorage(t: TestContext) {
@@ -58,7 +58,7 @@ test("local tabs retain their project across edits but recognize replacement wit
 test("Re-sync cannot join a different project with the same name", async t => {
   const linkedRepo = { source: "github" as const, fullName: "owner/tea", githubRepoId: 7, installationId: 11 };
   const failure = Promise.withResolvers<Response>();
-  const request = t.mock.method(globalThis, "fetch", () => failure.promise);
+  const request = answerFetch(t, () => failure.promise);
   const sync = (convexProjectId: string) => resyncProject({ id: "tea", convexProjectId, linkedRepo }, { convex: null });
   const first = sync("old"), second = sync("new");
   failure.resolve(Response.json({}, { status: 502 }));
@@ -76,7 +76,7 @@ test("Re-sync cannot leave a caller waiting for capture once the shared save sta
     files: [{ path: "app/page.tsx", content: "export default function Cup(){ return <h1>Tea</h1>; }" }],
   });
   const read = Promise.withResolvers<Response>();
-  const fetcher = t.mock.method(globalThis, "fetch", () => read.promise);
+  const fetcher = answerFetch(t, () => read.promise);
   const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
   const saving: string[] = [], warnings: string[] = [];
   const project = { id: "tea", convexProjectId: "cloud", linkedRepo: analysis.linkedRepo };
@@ -111,7 +111,7 @@ test("Re-sync cannot start a write if its last warning closed the project", asyn
     githubRepoId: 7, installationId: 11, rootPath: "", defaultBranch: "main",
     files: [{ path: "app/page.tsx", content: "export default function Cup(){ return <h1>Tea</h1>; }" }],
   });
-  t.mock.method(globalThis, "fetch", async () => Response.json({ analysis, appRoots: [], previewUrl: null }));
+  answerFetch(t, async () => Response.json({ analysis, appRoots: [], previewUrl: null }));
   const controller = new AbortController();
   let changes = 0;
   const result = await resyncProject({ id: "tea", convexProjectId: "cloud", linkedRepo: analysis.linkedRepo }, {
@@ -131,7 +131,7 @@ for (const failed of [false, true]) {
       githubRepoId: 7, installationId: 11, rootPath: "", defaultBranch: "main",
       files: [{ path: "app/page.tsx", content: "export default function Cup(){ return <h1>Tea</h1>; }" }],
     });
-    t.mock.method(globalThis, "fetch", async () => Response.json({ analysis, appRoots: [], previewUrl: null }));
+    answerFetch(t, async () => Response.json({ analysis, appRoots: [], previewUrl: null }));
     const controller = new AbortController();
     const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
     let merges = 0, writes = 0;
@@ -185,7 +185,7 @@ for (const timing of ["before the read", "during the read", "during an online sa
     }
     if (timing === "before the read") replace();
     let calls = 0, merges = 0;
-    t.mock.method(globalThis, "fetch", async () => {
+    answerFetch(t, async () => {
       ++calls;
       if (timing === "during the read") replace();
       return Response.json({ analysis, appRoots: [], previewUrl: null });
@@ -371,7 +371,7 @@ test("the 61st file survives a failed cleanup batch and is retried in the backgr
 });
 
 test("only the owner can delete a project, its editor pages, frames and exclusive files", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(stopClock(t.mock.timers));
   const { db, auth, projectId, ownerId, otherId, installId } = await testStore("0".repeat(40));
   const { sibling, shared, exclusive, capture } = await db.run(async ctx => {
     const sibling = await ctx.db.insert("projects", { ownerId, slug: "sibling", name: "Sibling", status: "active",

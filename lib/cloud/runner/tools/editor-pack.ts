@@ -19,13 +19,14 @@ export async function buildEditorRunner(root: string) {
         import { openParts } from "./lib/editor/source/open";
         import { ComponentIssue } from "./lib/editor/source/issues";
         import { readFile, writeFile } from "node:fs/promises";
+        import { gzipSync } from "node:zlib";
         const [request, result] = process.argv.slice(2);
-        const { file, name, props, next, packages, left } = JSON.parse(await readFile(request, "utf8"));
-        const built = await openParts({ folder: process.cwd(), file, name, props, next, packages, left }, ${JSON.stringify(runtime)}).catch(error => {
+        const { large, ...opening } = JSON.parse(await readFile(request, "utf8"));
+        const built = await openParts({ ...opening, folder: process.cwd() }, ${JSON.stringify(runtime)}, large).catch(error => {
           if (error instanceof ComponentIssue) return { issue: error.issue };
           throw error;
         });
-        await writeFile(result, JSON.stringify(built));
+        await writeFile(result, gzipSync(JSON.stringify(built)));
       `,
     },
   }).outputFiles[0].contents;

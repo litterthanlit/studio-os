@@ -8,6 +8,7 @@ import { changeFor, hashOf, type Change } from "../../lib/editor/source/write";
 import type { FileChanges } from "../../lib/editor/source/change";
 import { designPart, readFile as readParts } from "../../lib/editor/source/read";
 import { openParts } from "../../lib/editor/source/open";
+import { component } from "../../lib/editor/component";
 import { serverHost } from "../../lib/editor/local";
 import { fileStore } from "../../lib/editor/files";
 import type { Json } from "../../lib/editor/patch";
@@ -15,7 +16,7 @@ import { designSession } from "../../lib/editor/session";
 import { test } from "node:test";
 import { hostedRequest, hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
-import { savedPageFor, savedRoute } from "../../lib/editor/cloud/pages";
+import { pageTitle, savedPageFor, savedRoute } from "../../lib/editor/cloud/pages";
 import { carry, MAX_VARIANTS, newDoc, NO_LOOK, rememberKept, type EditorDoc } from "../../lib/editor/document";
 import { agree, hasAgreed } from "../../app/cloud/editor/visit";
 import { testStore } from "../cloud/test-store";
@@ -167,8 +168,8 @@ for (const { root, file, route, nextRoute } of [
     build: async ({ commit, wanted }) => {
       builds++;
       assert.deepEqual(wanted, entry);
-      const doc = newDoc({ ...source, entry, root, commit, files: { [file]: "0".repeat(64) } }, { title: { ...title, file } });
-      return { doc, html: "<h1>Title</h1>", route: "/untrusted" };
+      const doc = newDoc({ ...source, entry, route: "/untrusted", root, commit, files: { [file]: "0".repeat(64) } }, { title: { ...title, file } });
+      return { doc, html: "<h1>Title</h1>" };
     },
   };
   const send = (body: object) => hostedSession(services, hostedRequest.parse({ projectId, ...body }));
@@ -184,6 +185,8 @@ for (const { root, file, route, nextRoute } of [
     const [item] = await store.recent();
     const route = savedRoute(item);
     const saved = savedPageFor(route ? [{ ...item, route }] : [], path);
+    const doc = (await store.read(item.designId))!.doc as unknown as EditorDoc;
+    assert.deepEqual([component.title(doc), doc.source.route], [pageTitle(path), path]);
     return [route, saved?.designId, saved?.activeEdited ?? saved?.edited];
   };
   const { designId } = await send({ action: "build", pin: await choose(route), entry }) as { designId: string };
@@ -252,7 +255,10 @@ async function viteHome(folder: string, appFile = "src/App.tsx", beforeBuild?: (
     assert.equal(reads, before, "The canvas only needs saved metadata");
     return result.recent;
   };
-  const previous = async (entry: typeof app) => (await store.create({ ...drawn(entry), route: "/" }, await store.link())).designId;
+  const previous = async (entry: typeof app) => {
+    const { doc, html } = drawn(entry);
+    return (await store.create({ doc: { ...doc, source: { ...doc.source, route: "/" } }, html }, await store.link())).designId;
+  };
   return { app, body, store, send, catalog, open, edit, recent, previous };
 }
 

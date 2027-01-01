@@ -1,10 +1,18 @@
-import type { BuiltDoc, Drawn, EditorDoc, PartId } from "./document";
+import type { BuiltDoc, Drawn, EditorDoc, Facts, PartId } from "./document";
 import type { Drawing, Entry, Reach } from "./reach";
 import type { Kept, Lost } from "./source/change";
 
 /** Which component to open, as someone would say it. */
 export type Wanted = Drawn & { file: string; name?: string };
-export type Built = { doc: BuiltDoc; html: string; /** The path it answers, for a page whose file name doesn't say. */ route?: string };
+export type Built = {
+  doc: BuiltDoc; html: string;
+  /** The code of a big app that its page starts without, nearest first. */
+  later?: LaterCode[];
+  /** Every file of the repo the page is made of. */
+  reads?: string[];
+};
+/** A piece of a page's code, by the name the page asks for it. */
+export type LaterCode = Facts & { name: string; script: string };
 export type Found = { file: string; names: string[] };
 export type Done = { ok: true; note: string } | { ok: false; why: string };
 export type Review = { designId: string; revision: number };
@@ -39,6 +47,26 @@ export interface Workshop {
 /** A chat app can drop a reply of more than about 150,000 characters, so a page travels in pieces. */
 export const PIECE = 100_000;
 export type PagePiece = { page: string; text: string; next?: number };
+/** All the code a hosted page may start without, packed. An app with more than this shows what it does while loading. */
+export const MAX_LATER = 6_000_000;
+/** Code a page asked for by name, as packed as a page. What isn't coming is `missing`. What is in neither list is asked for again. */
+export type LaterReply = { code: { name: string; text: string }[]; missing: string[] };
+
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** Asks for code by name until every name has an answer. What a request fails for three times isn't coming either. */
+export async function bring(names: string[], ask: (names: string[]) => Promise<LaterReply>): Promise<LaterCode[]> {
+  const found: LaterCode[] = [];
+  const left = new Set(names);
+  for (let failed = 0; left.size && failed < 3;) {
+    const before = left.size;
+    const { code, missing } = await ask([...left]).catch((): LaterReply => ({ code: [], missing: [] }));
+    for (const name of missing) left.delete(name);
+    found.push(...await Promise.all(code.filter((it) => left.delete(it.name)).map(async ({ name, text }): Promise<LaterCode> =>
+      ({ ...JSON.parse(await unpack([text])) as Omit<LaterCode, "name">, name }))));
+    if (left.size === before) await pause(400 * 2 ** failed++);
+  }
+  return found;
+}
 
 /** Built pages, ready to send. They can always be built again, so only the last few are held: enough for every place a
  *  change reaches, before and after. */

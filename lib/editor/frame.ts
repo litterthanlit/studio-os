@@ -1,7 +1,7 @@
 // The editor's end of the line to a running component. See page/protocol.ts for what is said on it.
 import { activeOf, type EditorDoc, type PartId } from "./document";
 import { cssOf, stateCss, type Style } from "./style";
-import { PROTOCOL, fromPage, type FromPage, type Shown, type ToPage } from "./page/protocol";
+import { AT, PROTOCOL, fromPage, type FromPage, type Shown, type ToPage } from "./page/protocol";
 
 export type Live = {
   send(message: ToPage): void;
@@ -35,6 +35,7 @@ export const shownIn = (doc: EditorDoc, cache?: WeakMap<Style, Pick<Shown, "css"
   });
 
 export const SILENT = "Your component didn’t start here. This app may block it, or its code may be waiting for something.";
+export const PARTIAL = "Studio couldn’t load part of this page.";
 
 /**
  * A sandboxed page can still send itself to another address, with whatever it knows in the link. Its own policy
@@ -56,17 +57,24 @@ function keepFramesHere(document: Document) {
 const FRAME = 20;
 const AHEAD = 3;
 
-type Hand = (frame: HTMLIFrameElement, message: object, ports: MessagePort[]) => void;
-/**
- * Runs the page in `frame` on an origin of its own. It can run its scripts and nothing else. The page only takes its
- * line from the document it stands in, so a frame inside another document needs that document's own `hand`.
- */
+/** Pieces of a page's own code, as scripts it is allowed to run. */
+export type Later = (names: string[]) => Promise<string[]>;
+type Lines = {
+  /** The page only takes its line from the document it stands in, so a frame inside another document needs that document's own. */
+  hand?(frame: HTMLIFrameElement, message: object, ports: MessagePort[]): void;
+  /** Where a page that came without all of its code gets the rest. */
+  later?: Later;
+  /** The address the app starts at, such as "/settings". Left out, it is the one the page was written for. */
+  at?: string;
+};
+/** Runs the page in `frame` on an origin of its own. It can run its scripts and nothing else. */
 export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message: FromPage) => void,
-  hand: Hand = (it, message, ports) => it.contentWindow!.postMessage(message, "*", ports)): Live {
+  { hand = (it, message, ports) => it.contentWindow!.postMessage(message, "*", ports), later = async () => [], at }: Lines = {}): Live {
   const home = frame.ownerDocument, view = home.defaultView!;
   const channel = new MessageChannel();
   const port = channel.port1;
   let ready = false;
+  let closed = false;
   let watches = false;
   let watching: PartId[] = [];
   let seq = 0;
@@ -113,6 +121,15 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
       scanning.get(data.seq)?.(data);
       scanning.delete(data.seq);
       return;
+    } else if (data.type === "later") {
+      const { names } = data;
+      void later(names).catch(() => []).then((scripts) => {
+        if (closed) return;
+        // Told that one isn't coming, the page stops waiting for it.
+        port.postMessage({ type: "later", names, scripts } satisfies ToPage);
+        if (scripts.length < names.length) hear({ type: "problem", message: PARTIAL, blank: false });
+      });
+      return;
     }
     hear(data);
   };
@@ -129,7 +146,8 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   keepFramesHere(home);
   frame.setAttribute("sandbox", "allow-scripts");
   frame.referrerPolicy = "no-referrer";
-  frame.srcdoc = html;
+  // The first of two attributes with the same name counts.
+  frame.srcdoc = at === undefined ? html : html.replace("<html", () => `<html ${AT}="${at.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"`);
   return {
     send,
     show(shown, live) {
@@ -157,6 +175,7 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
       if (watches) port.postMessage({ type: "watch", parts } satisfies ToPage);
     },
     close() {
+      closed = true;
       clearTimeout(late);
       clearTimeout(soon);
       view.removeEventListener("message", greet);

@@ -45,7 +45,7 @@ async function pacing() {
   const got: Extract<ToPage, { type: "show" }>[] = [];
   let page!: MessagePort;
   const live = openFrame({ contentWindow, setAttribute() {}, ownerDocument: { defaultView: view, head: { querySelector: () => true } } } as unknown as HTMLIFrameElement,
-    "", () => {}, (_, __, [port]) => { page = port; });
+    "", () => {}, { hand: (_, __, [port]) => { page = port; } });
   view.dispatchEvent(Object.assign(new Event("message"), { source: contentWindow, data: { studio: "editable", protocol: PROTOCOL } }));
   page.onmessage = ({ data }) => { if (data.type === "show") got.push(data); };
   page.postMessage({ type: "ready", protocol: PROTOCOL });

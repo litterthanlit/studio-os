@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { opSchema } from "@/lib/editor/kind";
+import { MOST_PIECES } from "@/lib/editor/page/protocol";
 import type { DesignSnapshot } from "@/lib/editor/session";
 import { STUDIO_EDITOR_APP_HTML, STUDIO_EDITOR_APP_MIME_TYPE, STUDIO_EDITOR_APP_URI } from "@/lib/mcp-apps/studio-editor-app-html";
 import type { McpAppToolHelpers } from "./mcp-app-tools";
@@ -193,6 +194,7 @@ export function registerEditorTools(server: McpServer, { callStudioApi, resolveP
   panelTool("app_load_design", "Used by the open editor to load the running component.", {
     ...(!hosted ? { again: z.boolean().optional(), without: z.string().optional(), key: z.string().optional() } : {}),
     page: z.string().optional(), at: z.number().int().nonnegative().optional(),
+    ...(hosted ? { later: z.array(z.string()).max(MOST_PIECES).optional() } : {}),
   }, ({ without, key }) => {
     if (without !== undefined && (!components || key !== components.key))
       throw new Error("Only the person can do this, in the editor.");

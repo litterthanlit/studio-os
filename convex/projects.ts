@@ -158,6 +158,7 @@ const PROJECT_CHILD_TABLES = [
   { table: "cloudFrames", index: "by_project_and_session", heavy: true, maxBatch: 2 },
   { table: "cloudPreferences", index: "by_project", heavy: false, maxBatch: 1 },
   { table: "editorPages", index: "by_project_and_design", heavy: true, maxBatch: 4 },
+  { table: "editorCode", index: "by_project_and_design", heavy: true, maxBatch: 4 },
   { table: "editorDesignStates", index: "by_project_and_design", heavy: true, maxBatch: 4 },
   { table: "editorDesigns", index: "by_project_and_design", heavy: false, maxBatch: 60 },
   { table: "canvasDocuments", index: "by_project", heavy: true, maxBatch: 1 },
@@ -244,7 +245,7 @@ async function purgeProjectChildrenBatch(
     }
 
     for (const row of toDelete) {
-      if ((table === "captures" || table === "assets") && row.storageId) {
+      if ((table === "captures" || table === "assets" || table === "editorCode") && row.storageId) {
         // Keep the storage ID until deletion succeeds. Captures are private.
         // An asset may still be needed by another row besides this one.
         const shared = table === "assets" && (await ctx.db.query("assets")

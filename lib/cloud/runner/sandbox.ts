@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
+import { gunzipSync } from "node:zlib";
 import type { Sandbox, SandboxMounts, Session } from "@vercel/sandbox";
 import { z } from "zod";
 import { issues } from "../../editor/source/issues";
@@ -124,7 +125,7 @@ export function sanitizeFrame(data: unknown, input: RenderInput): CloudFrame {
 
 // Scoped to a single owner response. Never part of CloudFrame, storage, or a lease.
 export type LayoutRequest = { option: CloudOption; receive: (raw: unknown) => void };
-async function readResult(session: Session, signal: AbortSignal, path: string, limit: number, adaptive = false) {
+async function readBytes(session: Session, signal: AbortSignal, path: string, limit: number, adaptive = false) {
   const file = await session.readFile({ path }, { signal });
   if (!file) throw new Error("Frame missing");
   const chunks: Buffer[] = [];
@@ -135,8 +136,9 @@ async function readResult(session: Session, signal: AbortSignal, path: string, l
     if (!Buffer.isBuffer(chunk) || size > limit) throw new Error("Frame too large");
     chunks.push(chunk);
   }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  return Buffer.concat(chunks);
 }
+const readResult = async (...from: Parameters<typeof readBytes>) => JSON.parse((await readBytes(...from)).toString("utf8"));
 
 async function toolchain() {
   const base = join(process.cwd(), "lib/cloud/runner");
@@ -173,7 +175,7 @@ function sourceFiles(input: RenderInput, prefix: string, styles: string[], edito
  */
 type Editing = { pool: PrivatePool; edit: EditRun };
 type ComponentRequest = {
-  component: { file: string; name?: string; props?: Record<string, unknown> };
+  component: { file: string; name?: string; props?: Record<string, unknown>; large?: boolean };
   installs?: InstallStore;
   /** Lets npm install every package, for a page that turned out to need more than its code shows. */
   npm?: boolean;
@@ -473,11 +475,12 @@ export async function runIsolated(
         await session.writeFiles([
           { path: bundle, content: await readFile(join(process.cwd(), "build/editor-runner.mjs")), mode: 0o644 },
           { path: target, content: Buffer.from(JSON.stringify(opening)), mode: 0o644 },
-          { path: result, content: Buffer.from("{}"), mode: 0o644 },
+          { path: result, content: Buffer.alloc(0), mode: 0o644 },
         ], { signal });
         await run("chown", ["studioapp", result], home, true);
         await asApp(["node", bundle, target, result]);
-        const built = await readResult(session, signal, result, 6_100_000);
+        const packed = await readBytes(session, signal, result, 9_000_000);
+        const built = JSON.parse(gunzipSync(packed, { maxOutputLength: 30_000_000 }).toString("utf8"));
         signal.throwIfAborted();
         await editor.accept(built, runtime.sources);
         componentAccepted = true;

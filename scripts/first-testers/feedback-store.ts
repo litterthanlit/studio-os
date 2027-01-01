@@ -4,6 +4,7 @@ import { makeFunctionReference } from "convex/server";
 import { convexToJson, jsonToConvex, type Value } from "convex/values";
 import { convexTest } from "convex-test";
 import schema from "../../convex/schema";
+import { answerFetch } from "../cloud/test-store";
 
 /** Studio's database functions in memory. The app reaches them through its own client. */
 export function feedbackStore(t: TestContext) {
@@ -15,7 +16,7 @@ export function feedbackStore(t: TestContext) {
     "/convex/feedback.ts": () => import("../../convex/feedback"),
     "/convex/providerSecurity.ts": () => import("../../convex/providerSecurity"),
   });
-  const http = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+  const http = answerFetch(t, async (url: string, init: RequestInit) => {
     assert.equal(url, "https://store.invalid/api/mutation");
     const { path, args } = JSON.parse(String(init.body));
     const value = await db.mutation(makeFunctionReference<"mutation">(path), jsonToConvex(args[0]) as Record<string, Value>);

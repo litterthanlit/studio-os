@@ -11,6 +11,8 @@ export type CodeHost = EditorHost<EditorDoc, Kept> & {
   reach?(parts: PartId[]): Promise<Reach>;
   /** Other places, built from the code as it is or with a kept change in it. */
   draw?(places: Entry[], change?: string): Promise<Drawing[]>;
+  /** Code a big app's page started without, for the page that asks. Missing where every page comes whole. */
+  later?(html: string, names: string[]): Promise<string[]>;
   /** Set when drawing costs something, so the person asks for it. Says what it costs. */
   drawAsked?: string;
   /** Takes back what was written last. */

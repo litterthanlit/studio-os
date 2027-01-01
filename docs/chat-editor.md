@@ -49,6 +49,12 @@ The install uses stripped manifests and a reduced lock with the original package
 
 Saved installs are off for first testers. Where explicitly enabled, a new build can reuse a [private copy of the installed packages](editor-installs.md) for the same owner and project for up to 24 hours. A different lockfile, selected dependency tree, runtime or install settings requires another install. Packages stay read-only during preparation and build. Preparation scripts get a fresh, writable `node_modules/.cache` on every build, including when storage is disabled. Opening a saved design at its original commit still skips the build entirely.
 
+### How does a big app open?
+
+Some apps bring all of their code along with every page, which is too much to send at once. On the hosted editor, such a page starts with the code its first screen needs. Studio keeps the rest beside the design, up to 6 MB compressed. When the app wants more of it, for example for another screen, the editor fetches that part and hands it to the page. The page can only run code from its own build.
+
+The page also has an address of its own, so the app's router works while you use the app. A link that would load a new page stays where it is. If a part doesn't arrive, Studio says **Studio couldn’t load part of this page** and the rest keeps working.
+
 ### What a Next.js component sees
 
 Studio runs the isolated React build with a separately pinned copy of Vite. It reads the root App Router layout or Pages Router `_app` for direct global CSS imports. It handles tsconfig aliases, the app's PostCSS and Tailwind configuration, CSS modules and static layout classes. For the standard Turbopack `*.css` rule, Studio runs the app’s locked `@tailwindcss/turbopack` loader offline. It does not evaluate Next config or run arbitrary loader chains. Middleware, API routes and the Next.js server stay off.
@@ -99,7 +105,7 @@ Select a part that belongs to a shared component to see where else Studio found 
 | There are more than 12 places (4 on the hosted page) | The rest by name, under **Not checked** |
 | A name can only be known while the app runs, such as `components[kind]` | Nothing. This is a gap. |
 
-It compares size, position, words and styles at one width, just after each screen opens. It doesn't compare other widths, other themes, hover, or anything behind a click or a sign-in. The places are components drawn on their own. They aren't your signed-in screens with real data.
+It compares size, position, words and styles at one width. A screen can arrive in steps or show one example after another, so Studio looks for up to five seconds and reports only what differed the whole time. On a screen that never stands still, it leaves positions out. It doesn't compare other widths, other themes, hover, or anything behind a click or a sign-in. The places are components drawn on their own. They aren't your signed-in screens with real data.
 
 On the hosted page every picture is a private build and counts toward the owner's 20 an hour, so Studio lists the places and draws them when the owner asks. It stays a draft there. Approve, Write and Undo need the local editor.
 
@@ -126,7 +132,7 @@ The sample design has no layers list. Wrapping layers in a real element in the s
 | `edit_open_design` | Agent | Changes named properties, words or layout, adds a version, or suggests a group of layers. Returns the values that are now on screen. |
 | `app_sync_design` | Panel only | Saves hand edits and picks up the agent’s. |
 | `find_component` | Agent | Searches the local app. Hosted search checks the most recent shared component and links to the owner’s private search. |
-| `app_load_design` | Panel only | Sends the running component in pieces, because Claude [drops a reply of more than about 150,000 characters](https://claude.com/docs/connectors/building/mcp-apps/troubleshooting.md). |
+| `app_load_design` | Panel only | Sends the running component in pieces, because Claude [drops a reply of more than about 150,000 characters](https://claude.com/docs/connectors/building/mcp-apps/troubleshooting.md). Also sends the code a big app [asks for later](#how-does-a-big-app-open). |
 | `app_keep_design` | Panel only, local only | Keep, Approve, Write and Undo, and the other places a change reaches. It needs a key that only the panel is given, so an agent can’t approve even in a chat app that shows it this tool. |
 
 ## Rules
@@ -143,7 +149,7 @@ The sample design has no layers list. Wrapping layers in a real element in the s
 - **A typed number shows as you type.** `40` and `40px` both work. Escape goes back. Another unit is ignored.
 - **Styles are checked.** The agent can set known properties to numbers, colors and listed words. Anything else is refused with a reason.
 
-The panel is one page with nothing to fetch, so it does not need a chat to allow other sites. It is about 1.95 MB, 0.56 MB compressed. After changing the editor, run `npm run build:mcp-app` and commit the result.
+The panel is one page with nothing to fetch, so it does not need a chat to allow other sites. It is about 1.9 MB, 0.6 MB compressed. After changing the editor, run `npm run build:mcp-app` and commit the result.
 
 The panel asks for changes every 1.5 seconds for two minutes after the person leaves it to write, every 4 seconds while they edit, and every 15 seconds when it is idle. It stops when hidden. These calls have their own hourly limit, so they cannot use up the agent’s.
 

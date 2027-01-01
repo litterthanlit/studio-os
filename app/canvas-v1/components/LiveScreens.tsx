@@ -21,6 +21,7 @@ import { captureRoutes, editable, savedPageFor, savedRoute } from "@/lib/editor/
 import type { Recent as SavedDesign } from "@/lib/editor/cloud/session";
 import { cn } from "@/lib/utils";
 import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
+import type { LoadPage } from "./SavedScreen";
 
 const SavedPage = dynamic(() => import("./SavedScreen"), {
   ssr: false,
@@ -56,7 +57,7 @@ type Bridge = {
   /** Pages with work saved in the editor, by path. */
   saved: { route: string; edited: boolean; local: boolean; designId: string; updatedAt: number }[];
   /** A saved page, as it was built and with its edits. Never runs a build. */
-  page: (designId: string, signal: AbortSignal) => Promise<{ text: string; doc: unknown }>;
+  page: (designId: string, ...args: Parameters<LoadPage>) => Promise<object>;
 };
 const Context = createContext<Bridge | undefined>(undefined);
 const Setup = createContext<string | undefined>(undefined);
@@ -111,7 +112,7 @@ function BridgeProvider({ id, ownerId, canvas, name, token, version, routes, chi
     }
   }
   const blocked = usePlayCheck(id, version, token);
-  const page = useCallback((designId: string, signal: AbortSignal) => ownerRequest({ action: "page", projectId: id, designId }, token, signal), [id, token]);
+  const page = useCallback<Bridge["page"]>((designId, signal, more) => ownerRequest({ action: "page", projectId: id, designId, ...more }, token, signal), [id, token]);
   const [boundId, setBoundId] = useState(id);
   if (boundId !== id) {
     setBoundId(id);
@@ -469,7 +470,7 @@ export function SavedScreen({ item }: { item: CanvasItem }) {
   const { page, pictureAttempt, pictureFailed } = useContext(Context) ?? {};
   const { edited, waiting } = useSavedScreen(item);
   const { designId, updatedAt } = edited ?? {};
-  const load = useCallback((signal: AbortSignal) => page!(designId!, signal), [page, designId]);
+  const load = useCallback<LoadPage>((...args) => page!(designId!, ...args), [page, designId]);
   const onFailure = useCallback(() => pictureFailed?.(designId!, updatedAt!), [pictureFailed, designId, updatedAt]);
   if (waiting) return <span role="status" className="pointer-events-none absolute inset-0 grid place-items-center bg-card-bg text-center text-text-secondary"
     style={{ fontSize: 13 / Math.max(state.viewport.zoom, 0.1) }}>{waiting}</span>;

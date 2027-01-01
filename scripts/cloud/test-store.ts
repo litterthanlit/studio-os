@@ -1,3 +1,4 @@
+import type { mock, TestContext } from "node:test";
 import { cloudTarget } from "../../lib/cloud/approval-target";
 import { convexTest } from "convex-test";
 import schema from "../../convex/schema";
@@ -30,6 +31,41 @@ export function testDatabase() {
     "/convex/projects.ts": () => import("../../convex/projects"),
     "/convex/cloudSessions.ts": () => import("../../convex/cloudSessions"),
   });
+}
+
+/** Stops the clock until the returned function runs. The test database declares these globals itself, so the clock's own
+ * reset puts that declaration back and leaves the stopped timer in it. Every later wait in the process would then hang. */
+export function stopClock(timers: typeof mock.timers, apis: ("setTimeout" | "Date")[] = ["setTimeout"]) {
+  const running = Object.fromEntries(apis.map(api => [api, globalThis[api]]));
+  timers.enable({ apis, now: Date.now() });
+  return () => {
+    timers.reset();
+    Object.assign(globalThis, running);
+  };
+}
+
+/** Answers `fetch` for one test. The test database wraps this global itself, so it can't be mocked as a method. */
+export function answerFetch<F extends (...args: never[]) => unknown>(t: TestContext, answer: F) {
+  const before = globalThis.fetch, mocked = t.mock.fn(answer);
+  globalThis.fetch = mocked as never;
+  t.after(() => { globalThis.fetch = before; });
+  return mocked;
+}
+
+/** The test database gives a stored file an address nobody answers. This answers it the way the real one does. */
+export function serveFiles(db: ReturnType<typeof testDatabase>) {
+  const elsewhere = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const sha256 = /^https:\/\/some-deployment\.convex\.cloud\/api\/storage\/(.+)$/.exec(String(input))?.[1];
+    if (!sha256) return elsewhere(input, init);
+    const file = await db.run(async ctx => {
+      const row = (await ctx.db.system.query("_storage").collect()).find(it => it.sha256 === sha256);
+      return row && await (await ctx.storage.get(row._id))!.arrayBuffer();
+    });
+    if (!file) return new Response(null, { status: 404 });
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get("range") ?? "") ?? [];
+    return from ? new Response(file.slice(Number(from), Number(to) + 1), { status: 206 }) : new Response(file);
+  };
 }
 
 export async function testStore(baseSha: string, repo = "test/flora", rootPath = "", db = testDatabase()) {

@@ -8,7 +8,7 @@ import type { RenderInput } from "../../lib/cloud/types";
 import { analyzeRepoFiles } from "../../lib/repo/analyze-repo";
 import { createProjectFromAnalysis, saveRepoBootstrap } from "../../lib/repo/create-project-from-analysis";
 import { filterAllowlistedPaths } from "../../lib/repo/repo-file-filter";
-import { withTestExpiry } from "../cloud/test-store";
+import { stopClock, withTestExpiry } from "../cloud/test-store";
 import type { ScreenCase } from "./journey-apps";
 
 // convex-test starts transactions against a process-wide database. Keep it
@@ -72,7 +72,7 @@ export async function importProject(
 /** Reproduce an earlier app's five-minute expiry during a later journey.
  * Advance only the local imports, before launching builds or the browser. */
 export async function checkImportExpiry(app: ScreenCase, files: RenderInput["files"]) {
-  mock.timers.enable({ apis: ["setTimeout"] });
+  const restart = stopClock(mock.timers);
   try {
     const first = await importProject(app, files, async () => []);
     const second = await importProject({ ...app, repo: app.repo + "-second" }, files, async () => []);
@@ -84,5 +84,5 @@ export async function checkImportExpiry(app: ScreenCase, files: RenderInput["fil
       const mine = await auth.query(api.projects.listMine, {});
       assert.deepEqual(mine.map(project => project._id), [projectId], "Each owner keeps only their own import");
     }
-  } finally { mock.timers.reset(); }
+  } finally { restart(); }
 }

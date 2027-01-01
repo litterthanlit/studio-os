@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import { z } from "zod";
 import { newDoc, type Part } from "../../editor/document";
 import { componentsIn, passedOn } from "../../editor/source/exports";
 import { issues } from "../../editor/source/issues";
+import { PIECE_NAME } from "../../editor/source/pieces";
 import { designPart, readFile as readParts } from "../../editor/source/read";
-import { writePage, type PageParts } from "../../editor/lock";
+import { pathIn } from "../../editor/source/write";
+import { laterScript, writePage, type LaterScript, type PageParts } from "../../editor/lock";
 import type { Built, Wanted } from "../../editor/workshop";
 import type { InstallStore } from "../../editor/cloud/install";
 import { CloudError, editable } from "../edits";
@@ -18,12 +21,16 @@ export type EditorBuildInput = {
   repo: string;
   commit: string;
   wanted: Wanted;
+  /** Lets a big app's page start with only some of its code, as long as whoever shows it can send the rest. */
+  large?: boolean;
   installs?: InstallStore;
   signal?: AbortSignal;
 };
 
 const leftOut = z.strictObject({ issue: z.literal("packages") });
 const properties = z.array(z.string().max(128)).max(256).optional();
+const classes = z.record(z.string(), z.object({ base: properties, screen: properties, state: properties }));
+const piece = z.string().regex(PIECE_NAME);
 const result = z.object({
   page: z.object({ html: z.string(), body: z.string(), styles: z.array(z.string()), runtime: z.string(), scripts: z.array(z.string()).max(64), main: z.string().min(1) }),
   doc: z.object({
@@ -33,11 +40,13 @@ const result = z.object({
       look: z.object({
         tailwind: z.boolean(), v4: z.boolean(), step: z.number().finite(),
         radii: z.record(z.string().regex(/^[\w-]{1,128}$/), z.number().nonnegative().finite()),
-        classes: z.record(z.string(), z.object({ base: properties, screen: properties, state: properties })),
+        classes,
       }),
     }),
     parts: z.record(z.string(), z.object({ file: z.string() })),
   }),
+  later: z.array(z.object({ name: piece, needs: z.array(piece), code: z.string(), parts: z.array(z.string()), files: z.record(z.string(), z.string()), classes })).max(5_000).default([]),
+  reads: z.array(z.string().max(1_024)).max(20_000),
 });
 
 function checked(input: EditorBuildInput, entry: { file: string; name: string }, raw: unknown, props?: Wanted["props"]): Built {
@@ -45,7 +54,7 @@ function checked(input: EditorBuildInput, entry: { file: string; name: string },
   const failure = z.object({ issue: z.string() }).strict().safeParse(raw);
   if (failure.success && Object.hasOwn(issues, failure.data.issue))
     throw new CloudError(issues[failure.data.issue as keyof typeof issues], 422);
-  const { page, doc } = result.parse(raw);
+  const { page, doc, later, reads } = result.parse(raw);
   if (Buffer.byteLength(JSON.stringify(page)) > 5_500_000 || Buffer.byteLength(JSON.stringify(doc)) > 250_000)
     throw new CloudError("Choose a smaller component to open.", 413);
   const mismatch = () => new CloudError("The component doesn't match its pinned source. Reopen it from the project.", 409);
@@ -55,37 +64,48 @@ function checked(input: EditorBuildInput, entry: { file: string; name: string },
 
   // Reread the JSX at the pin. The VM cannot supply an arbitrary file path,
   // description, line number, or even one pending edit to the stored design.
-  const parts: Record<string, Part> = {};
   let size = 0;
-  for (const [file, hash] of Object.entries(source.files)) {
-    const path = root ? root + "/" + file : file;
-    if (!validPath(file) || !editable(path, root) || !/\.(?:[jt]sx|css)$/.test(file) || !Object.hasOwn(files, path))
-      throw mismatch();
-    const bytes = files[path];
-    if ((size += bytes.byteLength) > 4_000_000 || createHash("sha256").update(bytes).digest("hex") !== hash)
-      throw mismatch();
-    if (file.endsWith(".css")) continue;
-    for (const p of readParts(Buffer.from(bytes).toString("utf8"), file).parts) {
-      if (doc.parts[p.id]?.file !== file) continue;
-      parts[p.id] = designPart(p, source.look.tailwind);
+  const reread = (hashes: Record<string, string>, ids: string[]) => {
+    const wanted = new Set(ids);
+    const parts: Record<string, Part> = {};
+    for (const [file, hash] of Object.entries(hashes)) {
+      const path = pathIn(root, file);
+      if (!validPath(file) || !editable(path, root) || !/\.(?:[jt]sx|css)$/.test(file) || !Object.hasOwn(files, path))
+        throw mismatch();
+      const bytes = files[path];
+      if ((size += bytes.byteLength) > 16_000_000 || createHash("sha256").update(bytes).digest("hex") !== hash)
+        throw mismatch();
+      if (file.endsWith(".css")) continue;
+      for (const p of readParts(Buffer.from(bytes).toString("utf8"), file).parts)
+        if (wanted.has(p.id)) parts[p.id] = designPart(p, source.look.tailwind);
     }
-  }
-  if (!Object.keys(parts).length || Object.keys(parts).length !== Object.keys(doc.parts).length) throw mismatch();
+    if (Object.keys(parts).length !== wanted.size) throw mismatch();
+    return parts;
+  };
+  const parts = reread(source.files, Object.keys(doc.parts));
+  if (new Set(later.map(it => it.name)).size !== later.length) throw mismatch();
   const design = newDoc({ repo, commit, root, entry, files: source.files, look: source.look,
     // As the owner asked for it. What the VM says it drew is never stored.
     ...(props ? { drawn: { props } } : {}) }, parts);
   if (Buffer.byteLength(JSON.stringify(design)) > 250_000)
     throw new CloudError("Choose a smaller component to open.", 413);
+  // The app can replace the build process and every byte of its answer, so its page is written out here.
+  const scripts = later.flatMap(it => {
+    const script = laterScript(it);
+    return script ? [{ ...it, script, parts: reread(it.files, it.parts) }] : [];
+  });
+  if (!Object.keys(parts).length && !scripts.some(it => Object.keys(it.parts).length)) throw mismatch();
   return {
     doc: design,
-    // The app can replace the build process and every byte of its answer, so its page is written out here.
-    html: safePage(page),
+    html: safePage(page, scripts),
+    reads: reads.map(file => posix.join(root, file)),
+    ...(scripts.length ? { later: scripts.map(({ name, script, parts, files, classes }) => ({ name, script, parts, files, classes })) } : {}),
   };
 }
 
-function safePage(page: PageParts) {
+function safePage(page: PageParts, later: LaterScript[]) {
   try {
-    return writePage(page);
+    return writePage(page, later);
   } catch (error) {
     throw new CloudError((error as Error).message, 422);
   }
@@ -124,7 +144,7 @@ export async function buildHostedComponent(
 ): Promise<Built> {
   if (process.env.STUDIO_CLOUD_RUNNER !== "vercel")
     throw new CloudError("Private preview is not configured for this environment.", 503);
-  const { wanted, repo, commit, signal } = input;
+  const { wanted, repo, commit, signal, large } = input;
   const rootPath = input.rootPath === "." ? "" : input.rootPath;
   const prefix = rootPath ? rootPath + "/" : "";
   const { file } = wanted;
@@ -139,7 +159,7 @@ export async function buildHostedComponent(
   const name = wanted.name ?? (names.includes("default") ? "default" : names.length === 1 ? names[0] : undefined);
   if (!name || !names.includes(name)) throw new CloudError("Choose which component to open in this file.", 422);
   const props = Object.keys(wanted.props ?? {}).length ? wanted.props : undefined;
-  const component = { file, name, ...(props ? { props } : {}) };
+  const component = { file, name, ...(props ? { props } : {}), ...(large ? { large } : {}) };
   let built: Built | undefined;
   let short = false;
   const run = (npm: boolean) => runIsolated({ files: input.files, rootPath, signal, route: "/", theme: "light", reducedMotion: true },

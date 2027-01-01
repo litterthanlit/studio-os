@@ -22,7 +22,7 @@ test("a late greeting from a removed comparison cannot reopen its message channe
   const messages = await page.evaluate(protocol => {
     const frame = document.querySelector("iframe")!;
     let attempts = 0;
-    const line = (window as unknown as Owner).bridge.openFrame(frame, "", () => {}, () => { attempts++; });
+    const line = (window as unknown as Owner).bridge.openFrame(frame, "", () => {}, { hand() { attempts++; } });
     frame.remove();
     // Both the queued greeting's source and contentWindow can now be null.
     window.dispatchEvent(new MessageEvent("message", { source: null, data: { studio: "editable", protocol } }));

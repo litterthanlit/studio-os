@@ -381,7 +381,8 @@
   gap: 12px;
 }
 .mobile .else-two {
-  grid-template-columns: 1fr;
+  /* Keep the full-width iframe inside the crop, including after a resize. */
+  grid-template-columns: minmax(0, 1fr);
 }
 .else-wrote {
   position: absolute;

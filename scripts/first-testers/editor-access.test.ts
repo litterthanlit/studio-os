@@ -29,21 +29,28 @@ const runtime = buildSync({
   entryPoints: ["lib/editor/page/runtime.ts"], bundle: true, globalName: "StudioEditable",
   format: "iife", write: false, minify: true,
 }).outputFiles[0].text + ";StudioEditable.start(true)";
-type Layout = "collapsed" | "long" | "visibility:hidden" | "opacity:0 ancestor";
+type Layout = "collapsed" | "long" | "visibility:hidden" | "opacity:0 ancestor" | "clipped" | "scrollable";
 const screen = (heading: "Orders" | "Tea plans", faded = false, layout?: Layout) => writePage({
   html: "", body: "", scripts: [], styles: ["h1{font-size:32px}" + (faded ? "main{opacity:0.8}" : "")], runtime,
   main: `
     const root = document.querySelector("#root");
-    const items = '<span data-studio-part="${file}#Card.span.1"></span>'.repeat(${layout === "long" ? 1499 : 0});
+    const layout = "${layout ?? ""}";
+    const items = '<span data-studio-part="${file}#Card.span.1"></span>'.repeat(layout === "long" ? 1499 : 0);
     const title = '<h1 data-studio-part="${headingId}">${heading}</h1>';
     const open = () => root.innerHTML='<main data-studio-part="${card}">'+items+title+'</main>';
-    if (${layout === "collapsed"}) {
+    if (layout === "collapsed") {
       root.innerHTML='<main data-studio-part="${card}"><button>Open orders</button></main>';
       root.querySelector("button").onclick = open;
-    } else if (${layout === "visibility:hidden" || layout === "opacity:0 ancestor"}) {
+    } else if (layout && layout !== "long") {
       root.innerHTML='<main data-studio-part="${card}"><button>Open orders</button><section>'+title+'</section></main>';
-      const hidden = root.querySelector("${layout === "visibility:hidden" ? "h1" : "section"}");
-      hidden.style.cssText = "${layout === "visibility:hidden" ? "visibility:hidden" : "opacity:0"}";
+      const hidden = root.querySelector(layout === "visibility:hidden" ? "h1" : "section");
+      hidden.style.cssText = {
+        "visibility:hidden": "visibility:hidden",
+        "opacity:0 ancestor": "opacity:0",
+        clipped: "height:0;overflow:hidden",
+        scrollable: "height:12px;overflow:auto",
+      }[layout];
+      if (layout === "scrollable") root.querySelector("h1").style.marginTop = "40px";
       root.querySelector("button").onclick = () => hidden.removeAttribute("style");
     } else open();`,
 });
@@ -326,7 +333,7 @@ test("Keep identifies the scan limit when a visible text-only edit falls beyond 
   check();
 });
 
-for (const layout of ["collapsed", "visibility:hidden", "opacity:0 ancestor", "long", undefined] as const) {
+for (const layout of ["collapsed", "visibility:hidden", "opacity:0 ancestor", "clipped", "scrollable", "long", undefined] as const) {
   test("a visible opacity change cannot mask a missing text comparison, " + (layout ?? "both visible"), async t => {
     const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
     t.after(() => page.close());
@@ -347,7 +354,7 @@ for (const layout of ["collapsed", "visibility:hidden", "opacity:0 ancestor", "l
     const copy = await review.innerText();
     assert.match(copy, /Opacity/);
     assert.doesNotMatch(copy, /Not in this change|Doesn’t match your edit/);
-    if (layout) {
+    if (layout && layout !== "scrollable") {
       const notice = await results.innerText();
       assert.match(notice, /Not checked\s+Card[\s\S]*Tea plans/);
       assert.match(notice, layout === "long" ? /1,500 elements/ : /isn’t on screen/);

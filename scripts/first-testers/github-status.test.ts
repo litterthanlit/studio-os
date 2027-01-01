@@ -346,7 +346,10 @@ async function statusViews() {
       window.pending = []; window.others = [];
       window.fetch = (url, options = {}) => new Promise(resolve => window.requests.push({
         path: url.split("?")[0].split("/").pop(), signal: options.signal,
-        reply: (body, status = 200) => resolve(Response.json(body, { status, headers: { "Retry-After": "65" } })),
+        report: url === "/api/feedback" ? JSON.parse(options.body) : undefined,
+        reply: (body, status = 200) => resolve(Response.json(body, {
+          status, headers: { "Retry-After": "65", "x-studio-error-id": "${trace}" },
+        })),
         holdBody() {
           resolve({ ok: true, status: 200, json: () => new Promise(finish => { this.finish = finish; }) });
         },
@@ -598,6 +601,32 @@ test("Settings and canvas GitHub status", async suite => {
     if (changed) await page.waitForFunction("window.runs.length === 2");
     await page.clock.runFor(100);
     assert.deepEqual(await runs(), changed ? [["tea", 7, false, true], ["tea", 7, true, true]] : [["tea", 7, false, true]]);
+  });
+});
+
+test("GitHub Settings feedback names the screen and contains only the error category and trace", async suite => {
+  const { open, account } = await connectionFixture(suite);
+  for (const step of ["status", "disconnect"]) await suite.test(step, async t => {
+    const { page, button, request, alert } = await open("settings");
+    t.after(() => page.close());
+    if (step === "disconnect") {
+      await request(0, "status", account);
+      await button("Disconnect").click();
+    }
+    const index = step === "status" ? 0 : 1;
+    await request(index, step, { error: privateText }, 502);
+    await alert.waitFor();
+    assert(await button("Send feedback").isVisible(), "A failed GitHub action needs a way to include its reference");
+    await button("Send feedback").click();
+    const dialog = page.getByRole("dialog");
+    assert.match(await dialog.innerText(), /GitHub settings/);
+    assert.doesNotMatch(await dialog.innerText(), /garden|PRIVATE|shop\/tea/);
+    await button("Send report").click();
+    await request(index + 1, "feedback", { id: trace.slice(4) });
+    assert.deepEqual(await page.evaluate("window.requests.at(-1).report"), {
+      screen: "settings", error: "unavailable", reason: "failed", trace,
+    });
+    await button("Done").click();
   });
 });
 

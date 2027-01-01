@@ -132,6 +132,19 @@ function getStorage(): Storage | null {
   }
 }
 
+/** Older input to migrateToV3 has a local project name but no account or project ID. */
+export function hasLegacyCanvasInput(projectId: string): boolean {
+  const storage = getStorage();
+  if (!storage) return false;
+  try {
+    return [REFERENCES_PREFIX, CANVAS_SESSION_PREFIX, COMPOSE_WORKSPACE_PREFIX, PROJECT_STATE_PREFIX]
+      .some(prefix => storage.getItem(prefix + projectId) !== null);
+  } catch {
+    // A failed read cannot establish that these inputs are safe to migrate online.
+    return true;
+  }
+}
+
 function isQuotaExceededError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   const name = "name" in err ? String((err as { name?: unknown }).name ?? "") : "";

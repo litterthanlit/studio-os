@@ -31,7 +31,7 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { projectRemoved, watchProjectRemoval } from "@/lib/project-deletion";
 import {
-  getProjectById, localProjectRemovalCheck, protectNewCanvas, SESSION_CLEARED_KEY, subscribeToProjects,
+  getProjectById, hasLegacyCanvasInput, localProjectRemovalCheck, protectNewCanvas, SESSION_CLEARED_KEY, subscribeToProjects,
 } from "@/lib/project-store";
 import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
 import {
@@ -610,7 +610,8 @@ function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: 
   const [marker] = useState(signOutMarker);
   const [cached, setCached] = useState(() => {
     const copy = readCanvasCache(projectId);
-    const hasCopy = !!(copy.cloudId || copy.localOnly || copy.meta || loadSavedUnifiedCanvas(projectId));
+    const hasCopy = !!(copy.cloudId || copy.localOnly || copy.meta ||
+      hasLegacyCanvasInput(projectId) || loadSavedUnifiedCanvas(projectId));
     // A later sign-in cannot claim an unlisted canvas that was already here.
     const localOnly = copy.localOnly || (hasCopy && !copy.cloudId && !ownerId);
     // Older revisions can lack both a project and a guest marker.
@@ -752,7 +753,9 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   // replaced this slug's cache. Read its binding again at hydration.
   const [{ localMeta, foreignCache, replaced, blank, preserveLocal }] = useState(() => {
     const { meta, cloudId, localOnly } = readCanvasCache(projectId);
-    const preserveLocal = !!convexProjectId && (localOnly || (cached.localOnly && !cloudId));
+    // A name alone cannot authorize migrating an older browser workspace.
+    const legacy = hasLegacyCanvasInput(projectId) && !loadSavedUnifiedCanvas(projectId);
+    const preserveLocal = !!convexProjectId && (localOnly || legacy || (cached.localOnly && !cloudId));
     const foreignCache = preserveLocal || Boolean((cloudId && cloudId !== convexProjectId) || (meta?.guest && ownerId));
     return {
       localMeta: foreignCache ? null : meta,

@@ -8,7 +8,7 @@ export function DarkCards() {
           
           {/* Card 1 */}
           <div className="bg-[#0C0C14] rounded-[6px] p-6 flex flex-col justify-between aspect-square group relative overflow-hidden shadow-sm hover:-translate-y-1 transition-transform duration-300">
-            <h3 className="font-['Noto_Serif'] font-medium text-white text-2xl leading-tight mb-4 z-10 w-[80%]">
+            <h3 className="font-serif font-medium text-white text-2xl leading-tight mb-4 z-10 w-[80%]">
               Shared Canvas.<br/>Individual Flow.
             </h3>
             
@@ -34,7 +34,7 @@ export function DarkCards() {
 
           {/* Card 2 */}
           <div className="bg-[#D1E4FC] rounded-[6px] p-6 flex flex-col justify-between aspect-square relative overflow-hidden shadow-sm hover:-translate-y-1 transition-transform duration-300">
-            <h3 className="font-['Noto_Serif'] font-medium text-[#0C0C14] text-2xl leading-tight mb-4 z-10 w-[80%]">
+            <h3 className="font-serif font-medium text-[#0C0C14] text-2xl leading-tight mb-4 z-10 w-[80%]">
               Immutable Logic.<br/>Predicted State.
             </h3>
             
@@ -63,7 +63,7 @@ export function DarkCards() {
 
           {/* Card 3 */}
           <div className="bg-[#4B57DB] rounded-[6px] p-6 flex flex-col justify-between aspect-square relative overflow-hidden shadow-sm hover:-translate-y-1 transition-transform duration-300">
-            <h3 className="font-['Noto_Serif'] font-medium text-white text-2xl leading-tight mb-4 z-10 w-[80%]">
+            <h3 className="font-serif font-medium text-white text-2xl leading-tight mb-4 z-10 w-[80%]">
               Intent,<br/>Mapped.
             </h3>
             
@@ -100,7 +100,7 @@ export function DarkCards() {
 
           {/* Card 4 */}
           <div className="bg-[#0C0C14] rounded-[6px] p-6 flex flex-col justify-between aspect-square relative overflow-hidden shadow-sm hover:-translate-y-1 transition-transform duration-300">
-            <h3 className="font-['Noto_Serif'] font-medium text-white text-2xl leading-tight mb-4 z-10 w-[80%]">
+            <h3 className="font-serif font-medium text-white text-2xl leading-tight mb-4 z-10 w-[80%]">
               Prompt.<br/>Generate.<br/>Build.
             </h3>
             

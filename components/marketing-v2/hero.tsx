@@ -9,7 +9,7 @@ export function Hero() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-[20px] w-full max-w-[1440px] px-5 md:px-[80px] mx-auto z-10 flex-grow pt-10">
         {/* Left Column */}
         <div className="flex flex-col justify-center items-start pr-10">
-          <h1 className="font-['Noto_Serif'] text-white text-[42px] leading-[1.1] tracking-tight mb-6 max-w-[400px]">
+          <h1 className="font-serif text-white text-[42px] leading-[1.1] tracking-tight mb-6 max-w-[400px]">
             The Design OS, Integrated.
           </h1>
           <p className="font-sans text-white/60 text-[18px] mb-10 max-w-[400px]">

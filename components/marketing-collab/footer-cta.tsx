@@ -5,7 +5,7 @@ export function FooterCta() {
         {/* Left: headline + CTA */}
         <div className="flex-1 min-w-0">
           <div className="font-mono text-[10px] uppercase tracking-[1px] text-white/40 mb-5">── Studio OS ──</div>
-          <h2 className="font-['Noto_Serif'] font-medium text-white text-[clamp(48px,6vw,76px)] leading-[1.05] mb-6">
+          <h2 className="font-serif font-medium text-white text-[clamp(48px,6vw,76px)] leading-[1.05] mb-6">
             Your taste.<br /><em style={{ fontStyle: 'italic' }}>Amplified.</em>
           </h2>
           <p className="font-sans font-medium text-white/70 text-[18px] leading-[1.65] mb-9 max-w-[380px] text-pretty">

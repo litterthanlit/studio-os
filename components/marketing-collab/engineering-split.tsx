@@ -17,7 +17,7 @@ export function EngineeringSplit() {
         {/* Left Half Content */}
         <div className="w-full md:w-1/2 py-10 md:py-[80px] md:pr-10 flex flex-col justify-between">
           <div className="pt-10">
-            <h2 className="font-['Noto_Serif'] font-medium text-white text-[32px] md:text-[42px] leading-tight mb-10 max-w-[300px]">
+            <h2 className="font-serif font-medium text-white text-[32px] md:text-[42px] leading-tight mb-10 max-w-[300px]">
               Precision<br/>meets<br/>intuition.
             </h2>
           </div>
@@ -36,7 +36,7 @@ export function EngineeringSplit() {
 
         {/* Right Half Content */}
         <div className="w-full md:w-1/2 py-10 md:py-[80px] md:pl-10 relative">
-          <h2 className="font-['Noto_Serif'] font-medium text-[#0C0C14] text-[32px] md:text-[42px] leading-tight mb-[40px] relative z-10">
+          <h2 className="font-serif font-medium text-[#0C0C14] text-[32px] md:text-[42px] leading-tight mb-[40px] relative z-10">
             Structural Metronome.
           </h2>
 

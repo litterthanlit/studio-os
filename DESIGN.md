@@ -133,12 +133,14 @@ Blur belongs to the float material only.
 
 | Token (TS) | Family | Size | Use |
 | --- | --- | --- | --- |
-| `type.display` | Bespoke Serif | 40px, 56px line height | Marketing and empty-state headlines. |
+| `type.display` | Studio Serif | 40px, 56px line height | Marketing and empty-state headlines. Use `font-serif`. |
 | `type.title` | Geist 600 | 20px | Page and panel titles. |
 | `type.body` | Geist 400 | 14px, 1.5 line height | Body copy and controls. |
 | `type.label` | IBM Plex Mono | 11px | Uppercase kickers and section labels (`.mono-kicker`). |
 
 IBM Plex Mono is the only monospace family.
+
+Studio Serif is our own typeface, drawn for the wordmark and headlines and inspired by Noto Serif. It is one variable file with weights 400 to 700. It covers Western and Central European Latin. Cyrillic and Greek fall back to a system serif. Keep it at 13px or larger and use Geist for controls and long copy. The [drawings and build script](fonts/studio-serif/README.md) explain how to change a letter.
 
 ## Space
 

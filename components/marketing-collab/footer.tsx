@@ -26,7 +26,7 @@ export function Footer() {
           <div className="font-mono text-[10px] text-text-muted leading-relaxed">
             © 2026 Studio OS.<br />All rights reserved.
           </div>
-          <div className="font-['Noto_Serif'] text-[22px] text-[#0C0C14] mt-8 text-right">
+          <div className="font-serif text-[22px] text-[#0C0C14] mt-8 text-right">
             Your taste. <em style={{ fontStyle: 'italic', color: '#4B57DB' }}>Amplified.</em>
           </div>
         </div>

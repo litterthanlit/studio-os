@@ -21,11 +21,13 @@ export async function landingSite() {
   const from = path.join(root, "app/globals.css");
   const styles = await postcss([tailwind({ base: root })]).process(readFileSync(from, "utf8"), { from });
   const font = readFileSync(path.join(root, "node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2"));
+  const serif = readFileSync(path.join(root, "app/fonts/StudioSerif.woff2"));
   const files: Record<string, [string, string | Buffer]> = {
     "/": ["text/html", '<!doctype html><html lang="en" data-theme="light"><title>Studio OS</title><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/site.css"><body><div id="root"></div><script src="/site.js"></script>'],
-    "/site.css": ["text/css", `@font-face{font-family:Geist;src:url(/geist.woff2);font-weight:100 900}\n${styles.css}\n${built(".css")}\nbody{font-family:Geist,sans-serif}`],
+    "/site.css": ["text/css", `@font-face{font-family:Geist;src:url(/geist.woff2);font-weight:100 900}\n@font-face{font-family:"Studio Serif";src:url(/studio-serif.woff2);font-weight:400 700}\n:root{--font-studio-serif:"Studio Serif"}\n${styles.css}\n${built(".css")}\nbody{font-family:Geist,sans-serif}`],
     "/site.js": ["text/javascript", built(".js")],
     "/geist.woff2": ["font/woff2", font],
+    "/studio-serif.woff2": ["font/woff2", serif],
   };
   const server = createServer((req, res) => {
     const known = files[req.url!];

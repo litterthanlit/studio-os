@@ -3,7 +3,7 @@ import React from "react";
 export function Testimonials() {
   return (
     <section className="w-full px-5 md:px-[60px] py-[60px] bg-white border-t border-[#0C0C14]/5">
-      <h2 className="font-['Noto_Serif'] text-[#0C0C14] text-[32px] mb-8">
+      <h2 className="font-serif text-[#0C0C14] text-[32px] mb-8">
         Testimonials
       </h2>
       

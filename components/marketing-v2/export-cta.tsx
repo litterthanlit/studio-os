@@ -6,14 +6,14 @@ export function ExportCta() {
     <section id="export" className="w-full bg-[#4B57DB] py-[120px] px-5 md:px-[80px] relative overflow-hidden min-h-[600px] border-b border-[#0C0C14]/20 flex justify-center scroll-mt-[72px]">
       
       {/* Background Graphic */}
-      <h2 className="absolute -bottom-10 -right-10 font-['Noto_Serif'] text-white/[0.08] text-[120px] leading-none whitespace-nowrap pointer-events-none z-0">
+      <h2 className="absolute -bottom-10 -right-10 font-serif text-white/[0.08] text-[120px] leading-none whitespace-nowrap pointer-events-none z-0">
         Now you can.
       </h2>
 
       <div className="w-full max-w-[1440px] mx-auto flex flex-col md:flex-row justify-between relative z-10 w-full h-full min-h-[400px]">
         {/* Left Column */}
         <div className="w-full md:w-1/2 flex flex-col justify-between z-10 relative">
-          <h2 className="font-['Noto_Serif'] text-white text-[42px] leading-tight max-w-[400px]">
+          <h2 className="font-serif text-white text-[42px] leading-tight max-w-[400px]">
             From sketch to source.<br/>Effortlessly.
           </h2>
 

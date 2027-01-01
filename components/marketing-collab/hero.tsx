@@ -26,7 +26,7 @@ export function Hero({ primaryCta = "Start designing" }: HeroProps) {
             <div className="w-[5px] h-[5px] rounded-full bg-[#4B57DB] animate-pulse" />
             Now in early access
           </div>
-          <h1 className="font-['Noto_Serif'] font-medium text-[#0C0C14] text-[clamp(48px,5vw,64px)] leading-[1.05] tracking-tight mb-6 text-balance">
+          <h1 className="font-serif font-medium text-[#0C0C14] text-[clamp(48px,5vw,64px)] leading-[1.05] tracking-tight mb-6 text-balance">
             AI that designs<br />
             <span className="italic text-[#4B57DB]">like you.</span>
           </h1>

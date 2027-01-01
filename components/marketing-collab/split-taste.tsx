@@ -17,7 +17,7 @@ export function SplitTaste() {
         <div className="w-full md:w-1/2 py-16 md:py-[80px] md:pr-12 flex flex-col justify-between">
           <div>
             <div className="font-mono text-[10px] uppercase tracking-[1px] text-white/40 mb-4">── Taste engine ──</div>
-            <h2 className="font-['Noto_Serif'] text-white text-[clamp(32px,3.5vw,52px)] leading-[1.08] mb-6 max-w-[380px]">
+            <h2 className="font-serif text-white text-[clamp(32px,3.5vw,52px)] leading-[1.08] mb-6 max-w-[380px]">
               From references<br/>to results.
             </h2>
             <p className="font-sans text-white/70 text-[15px] leading-[1.65] max-w-[340px] text-pretty">
@@ -75,7 +75,7 @@ export function SplitTaste() {
             <div className="mb-3 pb-3 border-b border-[#EFEFEC]">
               <div className="text-[10px] text-[#6B6B6B] mb-1">Typography</div>
               <div className="flex gap-2 items-baseline">
-                <span className="font-['Noto_Serif'] text-[18px] text-[#0C0C14] leading-none">Aa</span>
+                <span className="font-serif text-[18px] text-[#0C0C14] leading-none">Aa</span>
                 <div>
                   <div className="font-mono text-[9px] text-[#4B57DB]">Editorial serif</div>
                   <div className="font-mono text-[8px] text-text-muted">Display — 48–72px</div>

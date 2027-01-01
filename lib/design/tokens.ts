@@ -134,7 +134,7 @@ export const designTokens = {
     },
   },
   type: {
-    display: { family: "Bespoke Serif", size: "40px", lineHeight: "56px" },
+    display: { family: "Studio Serif", size: "40px", lineHeight: "56px" },
     title: { family: "Geist", size: "20px", weight: 600 },
     body: { family: "Geist", size: "14px", lineHeight: "1.5", weight: 400 },
     label: { family: "IBM Plex Mono", size: "11px", utility: "mono-kicker" },

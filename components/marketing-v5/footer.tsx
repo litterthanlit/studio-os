@@ -37,7 +37,7 @@ export function Footer() {
               Deep Cobalt (#4B57DB)
             </div>
             
-            <div className="font-['Noto_Serif'] text-[24px] text-[#0C0C14] mt-8 text-right w-full">
+            <div className="font-serif text-[24px] text-[#0C0C14] mt-8 text-right w-full">
               Now you can.
             </div>
           </div>

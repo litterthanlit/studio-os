@@ -164,6 +164,7 @@ async function competingDraft(storageFull = false) {
   saved(10);
   if (storageFull) {
     equal(/before (leaving|closing)/i.test(document.body.innerText), true, "Warn that the draft needs saving now");
+    equal(await closeTab(), false, "Ask before closing the only copy");
   } else {
     equal(!!localStorage.getItem(key), true, "A disputed draft has a browser backup");
     await act(async () => root.render(null));
@@ -197,6 +198,7 @@ async function competingDraft(storageFull = false) {
   equal(copies.length, 1, "One draft");
   equal(JSON.parse(await copies[0].text()).items[0].x, 16, "The local file contains the disputed edit");
   equal(server.writes.length, 1, "Downloading never sends the disputed change");
+  equal(await closeTab(), true, "A downloaded copy no longer blocks leaving");
 }
 
 async function duringSave(secondEdit: () => Promise<void>, expected: number, hold = 100) {
@@ -723,6 +725,8 @@ const cases: Record<string, () => Promise<void>> = {
     await publish(undefined);
     await dispatch({ type: "ADD_ITEM", item: createCodeItem({ id: "guest", x: 51, y: 0 }) });
     await advance(550);
+    await publish(undefined);
+    equal(document.querySelector("[data-canvas-probe]")?.textContent, "51", "An account refresh leaves the guest canvas open");
     await act(async () => root.render(null));
     equal(loadCanvasSyncMetadata(slug)?.cloudId, undefined, "The guest edit has no online binding");
     await publish(undefined);

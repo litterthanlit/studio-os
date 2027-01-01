@@ -5,7 +5,7 @@ import { Typed } from "./controls";
 
 /** The sizes are in docs/editor-look.md.
  *  `on` never changes, so only the slider in the hand draws again while it moves. */
-export const Tune = memo(function Tune({ id, label, name = label, min = 0, max, value, suffix = "px", mixed, on, describedBy }) {
+export const Tune = memo(function Tune({ id, label, name = label, min = 0, max, value, suffix = "px", mixed, otherSide, on, describedBy }) {
   // The track keeps its length under a hand, also when the value came from past its end.
   const [end, setEnd] = state(Math.max(max, value));
   const held = ref(false);
@@ -44,7 +44,7 @@ export const Tune = memo(function Tune({ id, label, name = label, min = 0, max, 
         <Matte id={"s-" + id} label={label} aria-describedby={describedBy} value={value} onValueChange={slide} range={{ min, max: end }} format={(n) => n + suffix} />
       </div>
       {/* A size past the end of the track can still be typed, and the track grows to reach it. */}
-      <Typed min={min} max={suffix === "px" ? Math.max(end, 400) : end} change={change} finish={on.finish} cancel={on.cancel} {...{ name, value, suffix, mixed, describedBy }} />
+      <Typed min={min} max={suffix === "px" ? Math.max(end, 400) : end} change={change} finish={on.finish} cancel={on.cancel} {...{ name, value, suffix, mixed, otherSide, describedBy }} />
     </div>
   );
 });

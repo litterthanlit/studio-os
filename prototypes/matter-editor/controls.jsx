@@ -34,9 +34,12 @@ const typed = (text, suffix) => {
   return digits && (!tail || tail.toLowerCase() === suffix) ? Math.round(+digits) : undefined;
 };
 /** The number next to a slider. It can always be typed, and it stays once the field is left. */
-export function Typed({ name, min, max, value, suffix, change, finish, cancel, mixed, describedBy }) {
+export function Typed({ name, min, max, value, suffix, change, finish, cancel, mixed, otherSide, describedBy }) {
   const [entry, setEntry] = state(null);
-  const shown = mixed ? "" : String(value);
+  // Two unequal sides both display a dash. Track the pair so a change to
+  // either one invalidates text that hasn't made a valid preview yet.
+  const pair = otherSide !== undefined;
+  const shown = !mixed ? String(value) : pair ? value + "/" + otherSide : "";
   // Keep the text (including partial numbers and units) while its preview
   // is current. Another tab can replace that value without moving focus.
   // Blur and the next arrow key must then use the new number.
@@ -47,9 +50,11 @@ export function Typed({ name, min, max, value, suffix, change, finish, cancel, m
   const type = (text) => {
     // Until it is a number this control can show, such as the 4 of 40, the part looks as it did.
     const next = typed(text, suffix);
-    const preview = !mixed && text !== start && next >= min && next <= max;
+    // Paired padding has a reversible preview. Include both sides in the
+    // draft before blur so a competing hand edit can be reviewed.
+    const preview = (!mixed || pair) && text !== start && next >= min && next <= max;
     setEntry({ start, text, preview: preview ? String(next) : start });
-    if (mixed) return;
+    if (mixed && !pair) return;
     if (preview) change(next);
     else cancel();
   };
@@ -69,7 +74,7 @@ export function Typed({ name, min, max, value, suffix, change, finish, cancel, m
         title={mixed ? "Mixed. Type a number to set them all." : undefined}
         onFocus={(e) => {
           // Mixed starts empty, so typing the first side's own number still sets them all.
-          setEntry({ start: shown, text: shown, preview: shown });
+          setEntry({ start: shown, text: mixed ? "" : shown, preview: shown });
           e.target.select();
         }}
         onBlur={() => {

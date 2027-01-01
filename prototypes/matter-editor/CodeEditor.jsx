@@ -1407,6 +1407,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   );
   const side = (id, label, names) => slide(id, label, look.padding[names[0]], 64, {
     name: label + " padding",
+    otherSide: names.length > 1 ? look.padding[names[1]] : undefined,
     mixed: look.padding[names[0]] !== look.padding[names.at(-1)],
   });
   const faint = look && words && seen.drives.ink && !gesture && unreadable({ ...seen.reads, size: look.fontSize, weight: look.fontWeight });

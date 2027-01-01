@@ -370,6 +370,18 @@
 .dialog.review:has(#review-warning) {
   scroll-padding-bottom: 132px;
 }
+.dialog.review:has(.copy-result:not(:empty)) {
+  scroll-padding-bottom: 184px;
+}
+.dialog.review .copy-result {
+  order: -1;
+  width: 100%;
+  line-height: 1.4;
+  font-size: 13px;
+}
+.dialog.review .copy-result:empty {
+  position: absolute;
+}
 .dialog.review .foot {
   flex-wrap: wrap;
   position: sticky;

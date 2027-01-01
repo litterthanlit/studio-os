@@ -1099,15 +1099,6 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       note(error.message);
     }
   };
-  const copyPatch = async () => {
-    try {
-      await navigator.clipboard.writeText(kept.change.diff);
-      note("Copied. Paste it to your coding agent and ask it to apply the change");
-    } catch {
-      code(true);
-      note("This window blocks copying. Select the code to copy it");
-    }
-  };
   const goOn = async () => {
     if (writing.current || !approved || kept.doc !== current.current) return;
     writing.current = true;
@@ -2091,9 +2082,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                     {host.next.label}
                   </B>
                 ) : approved || !host.approve ? (
-                  <B className="ink" i={Copy} aria-describedby={reviewWarning} disabled={!kept.change.diff} onClick={copyPatch}>
-                    Copy for your coding agent
-                  </B>
+                  <CopyPatch diff={kept.change.diff} warning={reviewWarning} code={code} />
                 ) : (
                   <B
                     className={rows?.some((r) => r.state === "differs") ? "soft" : "ink"}
@@ -2170,6 +2159,30 @@ export const Version = React.memo(function Version({ edits, ...rest }) {
   );
   return <Small shown={shown} {...rest} />;
 });
+
+// A clipboard prompt can outlive the review. Only this button may show its result.
+function CopyPatch({ diff, warning, code }) {
+  const [message, report] = state("");
+  const latest = ref(0);
+  const copy = async ({ currentTarget }) => {
+    const attempt = ++latest.current;
+    report("");
+    try {
+      await navigator.clipboard.writeText(diff);
+      if (latest.current === attempt) report("Copied. Paste the draft into your coding agent.");
+    } catch {
+      if (!currentTarget.isConnected || latest.current !== attempt) return;
+      code(true);
+      report("This window blocks copying. Select the code above to copy it.");
+    }
+  };
+  return <>
+    <B className="ink" i={Copy} aria-describedby={warning} disabled={!diff} onClick={copy}>
+      Copy for your coding agent
+    </B>
+    <span className="copy-result" role="status">{message}</span>
+  </>;
+}
 
 function Review({ kept, parts, html, width, theme, showcode, code, approved, why, reason, here, places, children }) {
   const { change, checked, unresolved } = kept;

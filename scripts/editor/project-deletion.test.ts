@@ -582,6 +582,29 @@ test("a replacement account cannot see the previous project in the deletion dial
   }
 });
 
+test("Home distinguishes a project cover from saved edits and clears the label if the image fails", async suite => {
+  const open = await homeFixture(suite);
+  const { home } = await open();
+  suite.after(() => home.context().close());
+  await home.setViewportSize({ width: 390, height: 844 });
+  const project = {
+    _id: "cloud", ownerId: "owner", name: "Tea", slug: "studio", cloudEligible: true,
+    linkedRepo: { source: "github", fullName: "flora/tea-shop" },
+    preview: { rects: [], screenCount: 3, coverImageUrl: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>' },
+  };
+  await home.evaluate(`window.show({ projects: [${JSON.stringify(project)}] })`);
+  const card = home.getByRole("listitem").filter({ hasText: "flora/tea-shop" });
+  const cover = card.getByRole("img", { name: "Tea" });
+  await cover.waitFor();
+  await cover.evaluate(image => (image as HTMLImageElement).decode());
+  assert.match(await card.innerText(), /Cover excludes drafts/);
+  assert.equal(await card.getByRole("link", { name: "Open Tea" }).count(), 1);
+  await cover.dispatchEvent("error");
+  await cover.waitFor({ state: "detached" });
+  assert.doesNotMatch(await card.innerText(), /Cover excludes drafts/);
+  assert.match(await card.innerText(), /flora\/tea-shop/);
+});
+
 test("Home explains when deletion takes effect and how long a sample lasts", async suite => {
   const open = await homeFixture(suite);
   const { home, ask, dialog } = await open();

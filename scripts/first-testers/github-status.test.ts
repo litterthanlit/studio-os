@@ -561,7 +561,7 @@ test("Settings and canvas GitHub status", async suite => {
   });
 
   await suite.test("Settings shows paused accounts and rechecks after managing access", async t => {
-    const { page, request, button, completePopup } = await open("settings");
+    const { page, request, button, completePopup, refresh } = await open("settings");
     t.after(() => page.close());
     await request(0, "status", { ...disconnected, installations: [
       { installationId: 8, accountLogin: "team", accountType: "Organization", repositorySelection: "all",
@@ -577,9 +577,13 @@ test("Settings and canvas GitHub status", async suite => {
     await button("Disconnect").click();
     await request(3, "disconnect", { error: privateText }, 502);
     assert.doesNotMatch(await page.getByRole("alert").innerText(), /PRIVATE/);
+    assert.equal(await button("Disconnect").count(), 0);
+    await refresh.click();
+    await request(4, "status", account);
+    await page.getByText("@garden").waitFor();
     await button("Disconnect").click();
-    await request(4, "disconnect", { ok: true });
-    await request(5, "status", disconnected);
+    await request(5, "disconnect", { ok: true });
+    await request(6, "status", disconnected);
     await button("Connect GitHub").waitFor();
     assert.doesNotMatch(await page.locator("main").innerText(), /garden/);
   });
@@ -672,6 +676,35 @@ test("GitHub Settings feedback names the screen and contains only the error cate
       screen: "settings", error: "unavailable", reason: "failed", trace,
     });
     await button("Done").click();
+  });
+});
+
+test("Disconnect errors require a fresh connection check", async suite => {
+  const { open, account } = await connectionFixture(suite);
+  for (const code of [502, 401, 429]) await suite.test("Disconnect returns " + code, async t => {
+    const { page, button, request, refresh, alert, sync } = await open("settings");
+    t.after(() => page.close());
+    await request(0, "status", account);
+    await page.getByText("@garden").waitFor();
+    await button("Disconnect").click();
+    await request(1, "disconnect", { error: privateText }, code);
+    const message = await alert.innerText();
+    assert.doesNotMatch(message, /PRIVATE/);
+    assert.match(message, code === 401 ? /sign in/i : code === 429 ? /try again in 2 minutes/i : /couldn’t confirm.*refresh/i);
+    if (code === 401) assert.equal(await alert.getByRole("link", { name: "Sign in" }).getAttribute("href"),
+      "/auth/login?next=/settings");
+    assert.doesNotMatch(await page.locator("main").innerText(), /garden|Connected|Manage Repos|Disconnecting/);
+    assert.equal(await page.locator("main [class*=emerald]").count(), 0, "No green connection indicators until checked");
+    assert.equal(await button("Disconnect").count(), 0);
+    assert(await sync.isDisabled());
+    assert(await refresh.isEnabled());
+    await refresh.click();
+    await request(2, "status");
+    assert.equal(await button("Disconnect").count(), 0);
+    await request(2, "status", disconnected);
+    await button("Connect GitHub").waitFor();
+    assert.equal(await alert.count(), 0);
+    assert.deepEqual(await page.evaluate("window.requests.map(r => r.path)"), ["status", "disconnect", "status"]);
   });
 });
 

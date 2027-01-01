@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { after, before, test, type TestContext } from "node:test";
 import { gzipSync } from "node:zlib";
+import { resolve } from "node:path";
+import tailwind from "@tailwindcss/postcss";
 import axe from "axe-core";
 import { buildSync } from "esbuild";
+import postcss from "postcss";
 import type { Browser, Locator, Page } from "playwright";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { applyOps, newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
@@ -927,6 +930,32 @@ async function tabTo(page: Page, target: Locator, surface = target, key = "Tab")
   }
   assert.fail("Cannot tab to " + target);
 }
+
+test("the project menu and comparison controls stay reachable at each header breakpoint", async t => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  const { button, check } = await open(page);
+  // The Workshop fixture normally omits the app utilities used by Send feedback.
+  const css = await postcss([tailwind({ optimize: false })]).process(
+    '@import "tailwindcss" source(none); @source "../components/send-feedback.tsx";',
+    { from: resolve("app/globals.css") });
+  await page.addStyleTag({ content: css.css });
+  const blocked: Record<number, (string | null)[]> = {};
+  for (const width of [390, 559, 560, 640, 768, 819, 820, 1024, 1366]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.locator(width < 560 ? "main.mobile" : width < 820 ? "main.snug" : "main.wide:not(.snug)").waitFor();
+    await button("Studio OS · Project menu").waitFor();
+    await button("Hold for the original (O)").waitFor();
+    const clipped = await page.locator("header :is(a, button:enabled):visible").evaluateAll(controls => controls.filter(el => {
+      const { left, right, width, top, height } = el.getBoundingClientRect();
+      return left < 0 || right > innerWidth || width < 24 ||
+        !el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    }).map(el => el.getAttribute("aria-label") || el.getAttribute("title") || el.textContent));
+    if (clipped.length) blocked[width] = clipped;
+  }
+  assert.deepEqual(blocked, {}, "Header controls hidden by viewport width");
+  check();
+});
 
 test("Escape returns focus to the project menu after using it or opening Help", async t => {
   const page = await browser.newPage({ viewport: { width: 1360, height: 844 } });

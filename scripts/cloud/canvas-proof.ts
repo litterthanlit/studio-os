@@ -119,7 +119,7 @@ async function proof() {
       const listen=fn=>{addEventListener("renew",fn);return ()=>removeEventListener("renew",fn)};
       export const useAuthToken=()=>useSyncExternalStore(listen,()=>window.sessionToken??"test-only");`,
     "@/lib/repo/use-repo-snapshot":
-      'export const useRepoSnapshot=id=>({snapshot:{projectId:id, routes:["/pay","/(store)/pay","/shop","/invoice/:id","/docs/*"].map(path=>({path}))}});',
+      'export const useRepoSnapshot=id=>({snapshot:{projectId:id, routes:(location.search.includes("orderDetail")?["/orders/[id]","/orders/new"]:["/pay","/(store)/pay","/shop","/invoice/:id","/docs/*"]).map(path=>({path}))}});',
     "@/hooks/use-studio-projects":
       'import {useState} from "react"; export const useStudioProjects=()=>{const [ready,set]=useState(!location.search.includes("disabled"));window.enableProject=()=>set(true);return {signedIn:true,ownerId:"current-owner",projects:ready?[{id:"brand",name:"Test App",convexProjectId:"project",source:"convex",linkedRepo:{source:"github",lastSyncedRef:new URLSearchParams(location.search).get("ref")??undefined},cloudEligible:!location.search.includes("setup")}]:[]}};',
     "@/lib/canvas/canvas-context":
@@ -139,13 +139,15 @@ async function proof() {
     const params=new URLSearchParams(location.search);
     const root=createRoot(document.getElementById("root"));
     const screen=${JSON.stringify(item)};
+    if (params.has("orderDetail")) screen.sourceUrl="https://site.invalid/orders/"+params.get("orderDetail");
     if (params.has("editor")) {
       const fetch=window.fetch;
       let calls=0;
       window.fetch=async (url,options)=>{
         if(url!=="/api/cloud/editor") return fetch(url,options);
         if (params.has("localWords")) {
-          const entry = {file:"app/work/shop/page.tsx", name:"default", edited:false};
+          window.readLists=(window.readLists??0)+1;
+          const entry = {file:params.has("orderDetail")?"app/orders/[id]/page.tsx":"app/work/shop/page.tsx", name:"default", edited:false};
           return Response.json({recent:[{...entry, designId:"newer", updatedAt:8},{...entry, designId:"mine", updatedAt:7}]});
         }
         if (params.has("picture")) {
@@ -203,7 +205,7 @@ async function proof() {
   const browser = await launchBrowser();
   try {
     await verifyPreloader(browser);
-    const page = await browser.newPage();
+    const page = await (await browser.newContext()).newPage();
     const calls: CloudRequest[] = [];
     const errors: string[] = [];
     let granted = false, changeHint = true;
@@ -559,6 +561,35 @@ async function proof() {
     }, journal);
     await lastSaved();
     assert.equal(await pending.count(), 0);
+    // Both windows remain visible while a previously clean design gets
+    // its first edit in another tab. There is no visibility event on save.
+    const peer = await page.context().newPage();
+    await peer.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<main>Other tab</main>" }));
+    await peer.goto(origin);
+    await page.bringToFront();
+    await lastSaved();
+    const start = Number(await page.evaluate("window.readLists"));
+    await peer.evaluate(key => {
+      for (let i = 0; i < 10; i++) localStorage.setItem(key, "private text " + i);
+    }, journal);
+    const sawEdit = await pending.waitFor({ timeout: 5000 }).then(() => true, () => false);
+    await peer.evaluate(key => localStorage.removeItem(key), journal);
+    await lastSaved();
+    const reads = Number(await page.evaluate("window.readLists")) - start;
+    await peer.close();
+    assert(reads <= 2, "A new edit and its save must not cause a lookup for every character");
+    await page.evaluate(key => localStorage.setItem(key, "private text"), journal);
+    await page.goto(origin + "&editor&localWords&orderDetail=42");
+    await pending.waitFor();
+    const id = new URL((await edit.getAttribute("href"))!, origin).searchParams.get("designId");
+    assert.deepEqual({ sawEdit, id }, { sawEdit: true, id: "mine" },
+      "A second window sees the new backup and Check edits opens its verified design even on a dynamic page");
+    await page.goto(origin + "&editor&localWords&orderDetail=new");
+    await edit.waitFor();
+    await page.waitForFunction("window.readLists === 1");
+    assert.equal(await pending.count(), 0, "A more specific page never inherits another page's draft");
+    assert.doesNotMatch((await edit.getAttribute("href"))!, /designId=/);
+    await page.evaluate(key => localStorage.removeItem(key), journal);
     console.log("PASS stale reads cannot replace the last edit, failed picture refresh can be retried");
     for (const mode of ["first", "resume"] as const) {
       landing = mode;

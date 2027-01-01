@@ -77,6 +77,7 @@ export function ownerDraft(
   ownerId: string, projectId: string, designId: string, warn: (warning?: DraftWarning) => void,
 ): ChatDraft<EditorDoc> & { reserve(signal: AbortSignal): Promise<void>; atRisk(): boolean } {
   let journal: Awaited<ReturnType<typeof reserveJournal>>;
+  let browserTab = false;
   const key = "studio:pending:" + JSON.stringify([ownerId, projectId, designId]);
   let previous: Pending[] = [];
   let last: string | null = null;
@@ -148,6 +149,8 @@ export function ownerDraft(
   return {
     atRisk: () => !protectedCopy && !projectRemoved(ownerId, projectId),
     async reserve(signal) {
+      // The browser reserves its tab before loading, even without Web Locks.
+      browserTab = true;
       journal = await reserveJournal(ownerId, projectId, designId, signal);
     },
     restore(doc, sourceRevision = 1, pending, current) {
@@ -190,22 +193,22 @@ export function ownerDraft(
               }
               const write = takeStamp(items);
               if (!writable.length) localWrite = write;
-              if (session && journal.fallback && name === journal.key) {
+              if (session) {
                 // A duplicated tab can inherit a fallback and load only after
                 // the original tab has saved a different, newer durable edit.
                 const inherited = copies.get(session)!;
                 if (same(items, inherited)) {
                   copies.delete(session);
                   session = null;
-                } else if (!replaces || replaces !== write) {
+                } else if (journal.fallback && name === journal.key) {
+                  if (replaces && replaces === write) {
+                    writable.push(name);
+                    continue;
+                  }
                   copies.set(session, inherited.map(entry => ({ ...entry, unmatched: true })));
-                } else {
-                  writable.push(name);
-                  continue;
                 }
               }
               copies.set(value, items);
-              if (value === session) session = null;
             }
             writable.push(name);
           }
@@ -228,6 +231,7 @@ export function ownerDraft(
       }
       try {
         const saved = [...copies.values()].flat();
+        const temporary = browserTab && session ? copies.get(session) : undefined;
         const matches = (item: Pending) => item.commit === doc.source.commit && !item.unmatched &&
           Number.isSafeInteger(item.revision ?? 1) && (item.revision ?? 1) >= sourceRevision &&
           (!current || (item.revision ?? 1) <= current.revision);
@@ -236,9 +240,12 @@ export function ownerDraft(
         let outstanding = fields(doc);
         let sends = 0, saveId: string | undefined;
         for (const entry of saved.filter(matches)) {
-          // On an old server without path history, a newer revision can't
-          // safely be treated as the one that first received this edit.
-          const history = current?.hand ?? (current ? [{ path: [], revision: current.revision }] : []);
+          // A duplicated tab can inherit a temporary copy before the original
+          // tab discards a follow-up edit. A server receipt only confirms what
+          // was sent. Without a durable copy or path history, treat a newer
+          // revision as touching every field, keeping differing values for review.
+          const history = (temporary?.includes(entry) ? undefined : current?.hand) ??
+            (current ? [{ path: [], revision: current.revision }] : []);
           const next = replay(local, doc, entry, history);
           if (next) {
             local = next.doc;

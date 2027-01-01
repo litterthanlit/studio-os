@@ -238,6 +238,130 @@ test("a duplicate can't resend an edit that the first tab fenced off with Undo u
   assert.match(next.warning()?.pending ?? "", /"value": 41/);
 });
 
+test("a delayed duplicate never autosaves a discarded follow-up to a confirmed edit", async t => {
+  const { open, local, journals } = fixture(t);
+  local.full();
+  const first = await open();
+  first.draft.save(doc, size(47), 1, size(41), saveId);
+  const duplicate = storage();
+  Object.assign(duplicate.values, first.session.values);
+  first.draft.save(size(41), size(41), 2);
+  await first.close();
+  assert.deepEqual(journals(), []);
+  let retries = 0;
+  const retry = () => { retries++; };
+  const delayed = await open(duplicate);
+  assert.deepEqual(delayed.draft.restore(size(41), 1, retry, receipt), size(41));
+  assert.equal(retries, 0);
+  assert.match(delayed.warning()?.pending ?? "", /"value": 47/);
+  await delayed.close();
+  local.allow();
+  const restored = await open(duplicate);
+  assert.deepEqual(restored.draft.restore(size(41), 1, retry, receipt), size(41));
+  assert.match(restored.warning()?.pending ?? "", /"value": 47/);
+  assert(!restored.warning()?.unavailable);
+  await restored.close();
+  const fresh = await open();
+  assert.deepEqual(fresh.draft.restore(size(41), 1, retry, receipt), size(41));
+  assert.match(fresh.warning()?.pending ?? "", /"value": 47/);
+  assert.equal(retries, 0);
+});
+
+for (const locks of [true, false]) {
+  test("a temporary copy cannot revive a discarded edit on a newer unrelated revision • locks " + locks, async t => {
+    const { open, local } = fixture(t);
+    if (!locks) Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
+    local.full();
+    const first = await open();
+    first.draft.save(doc, size(47), 1);
+    const duplicate = storage();
+    Object.assign(duplicate.values, first.session.values);
+    first.draft.save(doc, doc, 1);
+    await first.close();
+    local.allow();
+    const other = structuredClone(doc);
+    other.variants[0].edits.title = { style: { gap: 20 } };
+    const hand = [{ path: [...fontPath.slice(0, -1), "gap"], revision: 2 }];
+    const delayed = await open(duplicate);
+    assert.deepEqual(delayed.draft.restore(other, 1, undefined, { revision: 2, hand }), other);
+    assert.match(delayed.warning()?.pending ?? "", /"value": 47/);
+  });
+}
+
+test("a temporary request can only resume against its original server revision", async t => {
+  const { open, local } = fixture(t);
+  local.full();
+  const first = await open();
+  first.draft.save(doc, size(47), 1, size(41), saveId);
+  const original = storage(), newer = storage();
+  Object.assign(original.values, first.session.values);
+  Object.assign(newer.values, first.session.values);
+  await first.close();
+  const retry: unknown[] = [];
+  const resume = (sent: unknown, id?: string) => { retry.push([sent, id]); };
+  const same = await open(original);
+  assert.deepEqual(same.draft.restore(doc, 1, resume, { revision: 1, hand: [] }), size(47));
+  assert.deepEqual(retry, [[size(41), saveId]]);
+  await same.close();
+  retry.length = 0;
+  const uncertain = await open(newer);
+  assert.deepEqual(uncertain.draft.restore(doc, 1, resume, { revision: 2, hand: [] }), doc);
+  assert.deepEqual(retry, [], "Do not resend or fence a request inherited from a stale tab");
+  assert.match(uncertain.warning()?.pending ?? "", /"value": 47/);
+});
+
+test("an uncertain session copy never blocks independent edits from a durable journal", async t => {
+  const { open, local } = fixture(t);
+  local.full();
+  const first = await open();
+  first.draft.save(doc, size(47), 1, size(41), saveId);
+  const duplicate = storage();
+  Object.assign(duplicate.values, first.session.values);
+  first.draft.save(size(41), size(41), 2);
+  await first.close();
+  local.allow();
+  const other = await open();
+  const gap = structuredClone(doc);
+  gap.variants[0].edits.title = { style: { gap: 8 } };
+  other.draft.save(doc, gap, 1);
+  await other.close();
+  const expected = size(41);
+  expected.variants[0].edits.title.style.gap = 8;
+  const delayed = await open(duplicate);
+  assert.deepEqual(delayed.draft.restore(size(41), 1, undefined, receipt), expected);
+  assert.match(delayed.warning()?.pending ?? "", /"value": 47/);
+  assert.doesNotMatch(delayed.warning()?.pending ?? "", /gap/);
+});
+
+test("a matching durable backup still confirms the pending edit if its tab pointer is missing", async t => {
+  const { open } = fixture(t);
+  const first = await open();
+  first.draft.save(doc, size(47), 1, size(41), saveId);
+  await first.close();
+  delete first.session.values[prefix];
+  const recovered = await open(first.session);
+  assert.deepEqual(recovered.draft.restore(size(41), 1, undefined, receipt), size(47));
+  assert.equal(recovered.warning(), undefined);
+});
+
+test("an inherited copy with exactly the saved value needs no review or new write", async t => {
+  const { open, local, journals } = fixture(t);
+  local.full();
+  const first = await open();
+  first.draft.save(doc, size(41), 1, size(41), saveId);
+  const duplicate = storage();
+  Object.assign(duplicate.values, first.session.values);
+  first.draft.save(size(41), size(41), 2);
+  await first.close();
+  local.allow();
+  const delayed = await open(duplicate);
+  let retries = 0;
+  assert.deepEqual(delayed.draft.restore(size(41), 1, () => { retries++; }, receipt), size(41));
+  assert.equal(retries, 0);
+  assert.equal(delayed.warning(), undefined);
+  assert.deepEqual(journals(), []);
+});
+
 for (const [action, current] of [["unchanged", size(41)], ["Undo", doc], ["further edit", size(47)]] as const) {
   test("recovering a saved edit after a lost reply and reload • " + action, async t => {
     const { open, journals } = fixture(t);

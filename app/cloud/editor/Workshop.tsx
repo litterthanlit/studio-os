@@ -118,13 +118,13 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
     if (!worth) noteStopped(designId);
     return worth;
   };
-  const [asking, ask] = useState<SharedConsent & { answer(agreed: boolean): void }>();
+  const [asking, ask] = useState<SharedConsent & { omitted?: string[]; answer(agreed: boolean): void }>();
   useEffect(() => {
     let closed = false;
     const controller = new AbortController();
     // Kept for this tab, so a second choice about lost edits doesn't ask about the same files again.
     let shared = agreedPlan;
-    const agree = (consent: SharedConsent) => new Promise<boolean>(resolve => {
+    const agree = (consent: SharedConsent, omitted?: string[]) => new Promise<boolean>(resolve => {
       const answer = (agreed: boolean) => {
         controller.signal.removeEventListener("abort", stop);
         ask(undefined);
@@ -132,7 +132,7 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       };
       const stop = () => answer(false);
       controller.signal.addEventListener("abort", stop);
-      ask({ ...consent, answer });
+      ask({ ...consent, omitted, answer });
     });
     const call = async (action: string, args: object) => {
       try {
@@ -145,7 +145,8 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
         // The code can move again while the list is open. Show each new list.
         while (!closed && action === "page" && "consent" in reply) {
           const consent = reply.consent as SharedConsent;
-          if (!await agree(consent)) throw new Error("Studio didn’t open the newer code. Your design and edits are unchanged.");
+          const omitted = "omitted" in reply && Array.isArray(reply.omitted) ? reply.omitted : undefined;
+          if (!await agree(consent, omitted)) throw new Error("Studio didn’t open the newer code. Your design and edits are unchanged.");
           shared = consent.confirmation;
           reply = await send();
         }

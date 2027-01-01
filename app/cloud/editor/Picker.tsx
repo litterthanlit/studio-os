@@ -43,6 +43,15 @@ export function OmittedFiles({ paths }: { paths: string[] }) {
   </ul>;
 }
 
+export function OmissionWarning({ paths }: { paths?: string[] }) {
+  if (!paths?.length) return null;
+  return <div className={styles.omitted}>
+    <strong>Left out of the copy</strong>
+    <p>These files may contain credentials. Check the rest of the app for secrets before running it.</p>
+    <OmittedFiles paths={paths} />
+  </div>;
+}
+
 function BuildWait({ page, canvas }: { page: boolean; canvas: boolean }) {
   const [slow, show] = useState(false);
   useEffect(() => {
@@ -101,11 +110,7 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
       {!!catalog.workspaces.length && <p>Included workspaces · {catalog.workspaces.join(", ")}</p>}
       {!!catalog.sharedFiles?.length && <p>Shared styles from outside the {catalog.root} folder · {catalog.sharedFiles.join(", ")}</p>}
       {!!catalog.prepare.length && <p>Preparation scripts · {catalog.prepare.map(script => "node " + script).join(", ")}</p>}
-      {!!catalog.omitted?.length && <div className={styles.omitted}>
-        <strong>Left out of the copy</strong>
-        <p>These files may contain credentials. Check the rest of the app for secrets before running it.</p>
-        <OmittedFiles paths={catalog.omitted} />
-      </div>}
+      <OmissionWarning paths={catalog.omitted} />
       <details><summary>What runs</summary><code>{catalog.install}</code>
         {catalog.next && <p>Studio installs its own pinned Vite and fonts separately with the same command. {route ? "It builds this page inside the app’s own layouts." : "It builds just this component, inside the app’s own providers."} The Next.js server, other routes and sign-in services stay off.</p>}
         <code>vite build</code>

@@ -242,6 +242,18 @@ Two new reviewers used the production build at 020335d6. Each had a fresh browse
 - The hosted review failed both widths at 29af4106 and clipped shared previews on phones at f8e7a63a. At 5d2cac7e and 2b17082a the comparison names where the draft was saved and the width at Keep. The 1,600 and 390 px checks passed, including byte-for-byte copying after wrapping long lines. The regenerated embedded editor at e022bf9e is 2,097,332 bytes and 611,773 compressed. A second build matched.
 - The delayed picture test failed at 351d0832. At 715102b3 all three canvas proof groups passed. A separate 390 px fixture at 21% zoom showed the loading message, then the saved 48 px heading. Failure offered Retry pictures. The Home cover case failed at c7cf34a3 and passed at 3de52c9e, including removal of the cover label after a failed image.
 - Astra cleared both copied-tab findings and the tester feedback fixes on 3de52c9e. At 04:58 UTC main was still 06b0459c. The six input branches and the draft status of #279 were unchanged.
+- At 2046d15f the seven TypeScript projects passed. The local production build passed 30/30 on the first attempt, including the delayed picture and the second cold load after Back. All 170 changed files in the smoke checkout matched the commit. The extra changes at 9794d072 are documentation only.
+- At 2046d15f the 390 px sign-in, project list, data page, feedback and import picker and the desktop project list had no axe violations in the tested WCAG A and AA rules. Password had a 2 px keyboard focus outline. The sampled controls used zero-duration transitions under reduced motion. The GitHub list was simulated. Updated the [pictures](first-testers/README.md) with the selected repository, Hold for the original and the current canvas picture.
+- Local production timing at 2046d15f used the same Chromium setup as aa6ff921 with three samples each. These include the automated permission step, a real signed-in account on local Convex and a simulated runner. The first visible change took 3,088–5,405 ms on this build and 2,766–10,091 ms on the baseline. These observations are sensitive to machine load.
+
+| Median measurement | Combined branches | Candidate |
+| --- | ---: | ---: |
+| Edit to permission | 1,645 ms | 1,469 ms |
+| Permission to visible page | 1,526 ms | 1,185 ms |
+| Edit to first visible change | 4,270 ms | 3,351 ms |
+| Reopen the edited page | 1,800 ms | 1,555 ms |
+| Drag | 28 fps | 34 fps |
+| Frame interval during drag, 95th percentile | 76 ms | 51 ms |
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

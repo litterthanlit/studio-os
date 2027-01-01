@@ -1,6 +1,6 @@
 # The first two changes
 
-These are unretouched Chromium screenshots. The first three comparisons show the combined branches at [aa6ff921](https://github.com/litterthanlit/studio-os/commit/aa6ff921) and [the release build](https://github.com/litterthanlit/studio-os/commit/c637e87e). Both versions ran locally. Studio built the screens using disposable accounts, a simulated GitHub installation and a local preview runner. Open any picture to inspect it at full size.
+These are unretouched Chromium screenshots. The first three comparisons show the combined branches at [aa6ff921](https://github.com/litterthanlit/studio-os/commit/aa6ff921) and [the release build](https://github.com/litterthanlit/studio-os/commit/2046d15f). Both versions ran locally. Studio built the screens using disposable accounts, a simulated GitHub installation and a local preview runner. Open any picture to inspect it at full size.
 
 ## Getting in at 390 px
 
@@ -8,7 +8,7 @@ These are unretouched Chromium screenshots. The first three comparisons show the
 | --- | --- | --- |
 | Move to the password field with Tab | ![Before, password field](before/login-phone.png) | ![After, visible keyboard focus on Password](after/login-phone.png) |
 | Choose a repository or try the sample | ![Before, first visit](before/first-phone.png) | ![After, first visit and choices](after/first-phone.png) |
-| Identify a private repository | ![Before, clipped repository name and search hint](before/import-phone.png) | ![After, full repository name above the badges](after/import-phone.png) |
+| Identify a private repository | ![Before, clipped repository name and search hint](before/import-phone.png) | ![After, checked repository and signed-out page notice](after/import-phone.png) |
 
 ## Editing the Pricing page at 1,440 px
 

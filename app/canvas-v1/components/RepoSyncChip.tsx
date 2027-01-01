@@ -254,7 +254,9 @@ function ProjectSync({ project }: { project: LinkedProject }) {
           role="status"
           className="editor-menu absolute left-0 top-full z-50 mt-2 flex w-[300px] items-start gap-2 p-3 text-[12.5px] leading-snug text-[var(--text-primary)]"
         >
-          <span className="min-w-0 flex-1">{status.warnings[0]}</span>
+          <div className="max-h-[50dvh] min-w-0 flex-1 space-y-2 overflow-y-auto wrap-anywhere">
+            {status.warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+          </div>
           <button
             type="button"
             onClick={() => dismiss(project)}

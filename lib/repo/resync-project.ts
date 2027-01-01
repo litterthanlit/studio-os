@@ -728,20 +728,21 @@ async function runResync(
 
     // The repo can sync successfully while none of its screens could be refreshed.
     const warnings = [...resyncWarnings];
-    const pictures = captured.filter(page => page.ok).length;
     const missed = captured.filter(page => !page.ok);
+    const pictures = captured.length - missed.length;
+    if (pictures > references.length) {
+      warnings.push(`Studio saved ${references.length} of ${pictures} page pictures. Check your connection and try again.`);
+    }
     if (!result.previewUrl) {
       warnings.push("Studio couldn’t find a public website to refresh the pictures. Add your website on GitHub or paste a screenshot.");
-    } else if (pictures > references.length) {
-      warnings.unshift(`Studio saved ${references.length} of ${pictures} page pictures. Check your connection and try again.`);
     } else if (missed.length) {
       const failures = missed.slice(0, 3).map(page => page.path + (page.reason === "login_wall"
         ? " needs sign-in" : page.reason === "timeout" ? " took too long to load" : " didn’t load"));
       const action = missed.every(page => page.reason === "login_wall")
         ? "Studio opens pages signed out. Paste a screenshot of the signed-in view."
         : "Check that the pages work signed out and try again.";
-      warnings.unshift(`Studio couldn’t refresh ${missed.length === 1 ? "one picture" : missed.length + " pictures"}. ${failures.join(", ")}. ${action}`);
-    } else if (!references.length && !artboards.length) {
+      warnings.push(`Studio couldn’t refresh ${missed.length === 1 ? "one picture" : missed.length + " pictures"}. ${failures.join(", ")}. ${action}`);
+    } else if (!pictures && !artboards.length) {
       warnings.push("Studio couldn’t refresh the pictures. Check that the pages work without signing in and try again.");
     }
     phase.warnings = warnings;

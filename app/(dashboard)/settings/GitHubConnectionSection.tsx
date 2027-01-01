@@ -228,7 +228,7 @@ function GitHubAccount() {
               const state = statusFor(project);
               const syncing = state?.status === "syncing";
               const pending = syncing && state.pending;
-              const warning = state?.status === "synced" && state.warnings?.[0];
+              const warnings = state?.status === "synced" ? state.warnings : undefined;
               const syncedAt = Math.max(repo.lastAnalyzedAt ?? 0, state?.status === "synced" ? state.at : 0) || undefined;
               return (
                 <li key={resyncKey(project, project.ownerId)} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
@@ -255,7 +255,11 @@ function GitHubAccount() {
                         <button type="button" className="shell-focus underline" onClick={() => checkSave(project)}>Check save</button>
                       </p>
                     ) : null}
-                    {warning ? <p role="status" className="mt-1 text-[12px] text-text-secondary">{warning}</p> : null}
+                    {warnings?.length ? (
+                      <div role="status" className="mt-1 space-y-1 text-[12px] wrap-anywhere text-text-secondary">
+                        {warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+                      </div>
+                    ) : null}
                     {state?.status === "error" ? (
                       <p role="alert" className="mt-1 text-[12px] text-red-500">
                         {state.error.message}

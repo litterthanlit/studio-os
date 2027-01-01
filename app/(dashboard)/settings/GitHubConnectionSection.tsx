@@ -5,6 +5,8 @@ import { useQuery } from "convex/react";
 import { Check, GitBranch, Lock, RefreshCw, Unlink } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { clearIssue, rememberResponse } from "@/lib/feedback";
+import { SendFeedback } from "@/components/send-feedback";
 import { readWithin } from "@/lib/repo/setup-requests";
 import { BlockedInstallationNotes } from "@/components/github/BlockedInstallationNotes";
 import { useGithubStatus } from "@/components/github/useGithubStatus";
@@ -60,7 +62,7 @@ export function GitHubConnectionSection() {
 }
 
 function GitHubAccount() {
-  const { status: visibleStatus, installations = [], error: statusError, refresh, dismiss } = useGithubStatus("import");
+  const { status: visibleStatus, installations = [], error: statusError, refresh, dismiss } = useGithubStatus("settings");
   const [disconnecting, setDisconnecting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [justConnected, setJustConnected] = React.useState(false);
@@ -110,6 +112,7 @@ function GitHubAccount() {
     if (disconnect.current) return;
     const caller = new AbortController();
     disconnect.current = caller;
+    clearIssue("settings");
     setDisconnecting(true);
     setError(null);
     setJustConnected(false);
@@ -118,6 +121,7 @@ function GitHubAccount() {
         fetch("/api/integrations/github/disconnect", { method: "POST", signal }));
       if (caller.signal.aborted) return;
       if (!res.ok) {
+        rememberResponse("settings", res);
         setError("Studio couldn’t disconnect GitHub. Try again or refresh to check your connection.");
         return;
       }
@@ -346,6 +350,7 @@ function GitHubAccount() {
           <RefreshCw size={12.5} strokeWidth={1.6} className={loading ? "animate-spin motion-reduce:animate-none" : ""} />
           <span>Refresh</span>
         </button>
+        {(statusError || error || connectError) && <SendFeedback screen="settings" />}
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { rememberResponse } from "@/lib/feedback";
+import { clearIssue, rememberResponse } from "@/lib/feedback";
 import { INSTALLATION_BLOCK_MESSAGE } from "@/lib/repo/installation-access";
 import { GITHUB_WAIT_MS, githubFailure } from "./useGithubConnect";
 
@@ -37,7 +37,7 @@ async function readStatus(signal: AbortSignal) {
 }
 
 /** One check per mounted account. A late response cannot restore old access or start a re-sync. */
-export function useGithubStatus(screen: "import" | "canvas") {
+export function useGithubStatus(screen: "settings" | "canvas") {
   const [check, setCheck] = React.useState<Check>({});
   const active = React.useRef<AbortController | null>(null);
   const mounted = React.useRef(true);
@@ -53,6 +53,7 @@ export function useGithubStatus(screen: "import" | "canvas") {
   const refresh = React.useCallback(async () => {
     if (!mounted.current) return;
     active.current?.abort();
+    if (screen === "settings") clearIssue(screen);
     const controller = new AbortController();
     active.current = controller;
     setCheck({ checking: true });

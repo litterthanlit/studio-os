@@ -1,6 +1,7 @@
 /** The report vocabulary is deliberately closed. Never accept page text or app identifiers. */
 export const screens = {
-  signIn: "Sign-in", projects: "Projects", import: "GitHub import", canvas: "Canvas", editor: "Page editor",
+  signIn: "Sign-in", projects: "Projects", import: "GitHub import", settings: "GitHub settings",
+  canvas: "Canvas", editor: "Page editor",
 } as const;
 export const reasons = {
   failed: "Something didn’t work", stuck: "I couldn’t find the next step",
@@ -15,6 +16,10 @@ export type Screen = keyof typeof screens;
 export type Issue = { error: keyof typeof errors; trace?: string };
 export const tracePattern = /^err_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const recent = new Map<Screen, { issue: Issue; time: number }>();
+
+export function clearIssue(screen: Screen) {
+  recent.delete(screen);
+}
 
 export function rememberResponse(screen: Screen, response: Response) {
   if (response.ok) return;

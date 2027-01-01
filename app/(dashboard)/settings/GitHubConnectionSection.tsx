@@ -40,7 +40,7 @@ export function GitHubConnectionSection() {
     return (
       <div className="space-y-3">
         <p className="text-[13px] text-text-secondary">
-          Connect a GitHub account to import design tokens, fonts, routes, and component libraries from your repositories.
+          Connect GitHub to bring your app’s pages, styles and components into Studio.
         </p>
         <div className="flex items-center gap-2 text-[11px] text-text-muted">
           <Lock size={12} strokeWidth={1.6} className="shrink-0 text-accent" />
@@ -146,16 +146,16 @@ function GitHubAccount() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-1">
           <p className="text-[13px] text-text-secondary">
-            Import Tailwind tokens, CSS variables, typography, routes, and component catalogs directly when starting a project.
+            Studio reads the files and project details you choose. It also checks GitHub for your public website to get page pictures.
           </p>
-          <p className="flex items-start gap-1.5 text-[11px] text-text-muted">
+          <p className="flex items-start gap-1.5 text-[12px] text-text-secondary">
             <Lock size={11.5} strokeWidth={1.7} className="mt-0.5 shrink-0 text-accent" />
-            <span>
-              Read-only access (<code className="font-mono text-[10.5px]">contents: read</code>,{" "}
-              <code className="font-mono text-[10.5px]">metadata: read</code>). Studio OS never
-              writes or pushes to your repository.
-            </span>
+            <span>Read-only access. Studio never changes your GitHub repository.</span>
           </p>
+          <details className="text-[12px] text-text-secondary">
+            <summary className="shell-focus w-fit cursor-pointer py-1 underline">GitHub permissions</summary>
+            <p>Studio asks GitHub for <code>contents: read</code>, <code>metadata: read</code> and <code>deployments: read</code>.</p>
+          </details>
         </div>
 
         <span
@@ -186,7 +186,7 @@ function GitHubAccount() {
 
       {visibleStatus && !visibleStatus.configured ? (
         <p className="rounded-[6px] border border-border bg-bg-input p-3.5 text-[12px] text-text-secondary">
-          Private repository access is not available on this deployment. Public GitHub URL import and
+          Studio can’t connect to private repositories here. Public GitHub URL import and
           Upload Folder still work.
         </p>
       ) : null}

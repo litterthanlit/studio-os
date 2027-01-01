@@ -501,7 +501,7 @@ function SettingsContent() {
               <div>
                 <h2 className="text-[13.5px] font-medium text-text-primary">GitHub</h2>
                 <p className="mt-0.5 text-[12px] text-text-muted">
-                  Connect repositories to import tokens, fonts, routes, and component catalogs.
+                  Connect your personal GitHub account to open your React app in Studio.
                 </p>
               </div>
               <div className="rounded-[6px] border border-border bg-card-bg p-5">

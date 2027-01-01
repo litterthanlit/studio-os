@@ -31,7 +31,7 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { projectRemoved, watchProjectRemoval } from "@/lib/project-deletion";
 import {
-  localProjectRemovalCheck, protectNewCanvas, SESSION_CLEARED_KEY, subscribeToProjects,
+  getProjectById, localProjectRemovalCheck, protectNewCanvas, SESSION_CLEARED_KEY, subscribeToProjects,
 } from "@/lib/project-store";
 import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
 import {
@@ -47,6 +47,7 @@ import {
   clearLocalCanvasCache,
   createEmptyCanvas,
   getSavedUnifiedCanvasHash,
+  loadSavedUnifiedCanvas,
   loadUnifiedCanvas,
   saveUnifiedCanvas,
   syncLocalCanvasCache,
@@ -538,6 +539,22 @@ function signOutMarker() {
   catch { return undefined; }
 }
 
+// A new import caches its pictures before the canvas has read a revision.
+// The card can restrict access to that copy, but cannot prove a revision.
+function readCanvasCache(projectId: string) {
+  const meta = loadCanvasSyncMetadata(projectId);
+  let card;
+  if (!meta?.cloudId && !meta?.guest) {
+    try { card = getProjectById(projectId); }
+    catch { /* Missing access to the project list does not prove a local project. */ }
+  }
+  return {
+    meta,
+    cloudId: meta?.cloudId ?? card?.convexProjectId,
+    localOnly: !!card && !card.convexProjectId,
+  };
+}
+
 export function CanvasProvider(props: CanvasProps) {
   const [visit, reopen] = useReducer((previous: number) => previous + 1, 0);
   return <CanvasSession key={props.projectId + ":" + visit} {...props} reopen={reopen} />;
@@ -591,9 +608,11 @@ function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: 
   // before choosing between the editor and an account prompt.
   const inBrowser = React.useSyncExternalStore(subscribeNoop, () => true, () => false);
   const [marker] = useState(signOutMarker);
-  const [cached] = useState(() => loadCanvasSyncMetadata(projectId));
+  const [cached] = useState(() => readCanvasCache(projectId));
+  const [hasCopy] = useState(() => !!(cached.cloudId || cached.localOnly || cached.meta ||
+    (!cloudId && loadSavedUnifiedCanvas(projectId))));
   const [opened, setOpened] = useState({ ownerId, cloudId });
-  const [openedBlank, setOpenedBlank] = useState(false);
+  const [openedLocally, setOpenedLocally] = useState(false);
   const [guestVisit, setGuestVisit] = useState(false);
   const markGuest = useCallback(() => setGuestVisit(true), []);
   const [closed, setClosed] = useState(false);
@@ -656,12 +675,12 @@ function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: 
   // never bind its state to a newly authenticated project with this slug.
   // The token may arrive first and the account query can disappear again.
   // Once sign-in starts, this guest visit must stay closed.
-  if (guestVisit && (ownerId || authToken)) {
+  if ((guestVisit && (ownerId || authToken)) || (openedLocally && cloudId)) {
     setClosed(true);
     return <ClosedCanvas />;
   }
   const signedOut = currentUser === null && !authToken;
-  if (cached?.guest && !opened.ownerId && !ownerId && configured) {
+  if (cached.meta?.guest && !opened.ownerId && !ownerId && configured) {
     if (!signedOut && !guestVisit) return <CheckingCanvasAccount />;
     if (!guestVisit) setGuestVisit(true);
   }
@@ -671,45 +690,50 @@ function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: 
   // Another account can have the same slug. Don't hydrate its predecessor
   // while the fresh lookup is pending, or fall back to it after a miss.
   if (!inBrowser) return <CheckingCanvasAccount />;
-  if (cached?.cloudId && !opened.cloudId && !cloudId && !openedBlank) {
-    if (configured && (currentUser === undefined || (!ownerId && authToken) || lookup.isLoading)) {
-      return <CheckingCanvasAccount />;
-    }
+  const needsIdentity = !opened.cloudId && !cloudId && !openedLocally;
+  const checking = needsIdentity && configured &&
+    (currentUser === undefined || (!!cached.cloudId && !ownerId && !!authToken) || lookup.isLoading);
+  // An unbound copy could be a brand new import or a browser-only card with
+  // the same name. Don't let a drag change either until the lookup resolves.
+  if (checking && hasCopy) return <CheckingCanvasAccount />;
+  if (needsIdentity && !checking) {
     // An untouched blank canvas has no private content. Allow a new,
     // independent browser canvas without inheriting the old cloud ID.
-    if (getSavedUnifiedCanvasHash(projectId) !== hashCanvasPersistState(createEmptyCanvas())) {
+    if (cached.cloudId && getSavedUnifiedCanvasHash(projectId) !== hashCanvasPersistState(createEmptyCanvas())) {
       return <ClosedCanvas needsOwner />;
     }
-    // Future edits now belong to this visit. A re-render must not test
-    // those edits against the blank canvas this visit already replaced.
-    setOpenedBlank(true);
+    // A temporary loss of the lookup must not unmount a local editor.
+    if (lookup.isResolved || signedOut || cached.cloudId) setOpenedLocally(true);
   }
   return <ActiveCanvas projectId={projectId} ownerId={ownerId} lookup={lookup}
-    signedOut={signedOut} sessionEnded={sessionEnded} cached={cached}
+    signedOut={signedOut} sessionEnded={sessionEnded} cached={cached} checking={checking}
     onGuestEdit={signedOut && !opened.ownerId ? markGuest : undefined}>
     {children}
   </ActiveCanvas>;
 }
 
-function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cached, onGuestEdit, children }: CanvasProps & {
+function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cached, checking, onGuestEdit, children }: CanvasProps & {
   ownerId?: string;
   lookup: ReturnType<typeof useConvexProjectIdStatus>;
   signedOut: boolean;
+  checking: boolean;
   sessionEnded: () => boolean;
   onGuestEdit?: () => void;
-  cached: CanvasSyncMetadata | null;
+  cached: ReturnType<typeof readCanvasCache>;
 }) {
   const convexSyncEnabled = isConvexCanvasSyncConfigured() && Boolean(ownerId);
   const { projectId: convexProjectId, isResolved: projectLookedUp } = lookup;
   // The account lookup can take long enough for a different tab to have
   // replaced this slug's cache. Read its binding again at hydration.
-  const [{ localMeta, foreignCache, replaced, blank }] = useState(() => {
-    const meta = loadCanvasSyncMetadata(projectId);
-    const foreignCache = Boolean((meta?.cloudId && meta.cloudId !== convexProjectId) || (meta?.guest && ownerId));
+  const [{ localMeta, foreignCache, replaced, blank, preserveLocal }] = useState(() => {
+    const { meta, cloudId, localOnly } = readCanvasCache(projectId);
+    const preserveLocal = localOnly && !!convexProjectId;
+    const foreignCache = preserveLocal || Boolean((cloudId && cloudId !== convexProjectId) || (meta?.guest && ownerId));
     return {
       localMeta: foreignCache ? null : meta,
       foreignCache,
-      replaced: foreignCache && meta?.cloudId !== cached?.cloudId,
+      preserveLocal,
+      replaced: foreignCache && cloudId !== cached.cloudId,
       blank: foreignCache && !convexProjectId,
     };
   });
@@ -1061,13 +1085,13 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   // stale revision found at hydration to be corrected (e.g. recreated cloud
   // document), but never roll back a newer revision written by another tab.
   const canUpdateCache = useCallback((revision: number, stored = loadCanvasSyncMetadata(projectId)) => {
-    if (wasDeleted()) return false;
+    if (wasDeleted() || preserveLocal) return false;
     if (stored?.guest && !guestEdit.current) return false;
     if (stored?.cloudId && stored.cloudId !== cloudIdRef.current) {
       // Only a fresh, verified visit can replace the unrelated copy it
       // found on arrival. An older tab must leave a new binding alone.
-      return foreignCache && (!!cloudIdRef.current || blank) && stored.cloudId === cached?.cloudId &&
-        stored.revision === cached.revision && stored.savedAt === cached.savedAt && stored.contentHash === cached.contentHash;
+      return foreignCache && (!!cloudIdRef.current || blank) && stored.cloudId === cached.meta?.cloudId &&
+        stored.revision === cached.meta.revision && stored.savedAt === cached.meta.savedAt && stored.contentHash === cached.meta.contentHash;
     }
     // A lower revision can still carry the only copy of a newer edit in
     // another tab. Only the visit that read or wrote that draft may replace
@@ -1081,7 +1105,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     const initial = initialLocalMetaRef.current;
     return stored.revision === initial?.revision &&
       (stored.savedAt === initial.savedAt || hasPreReconcileUserEditRef.current);
-  }, [blank, cached, foreignCache, projectId, wasDeleted]);
+  }, [blank, cached, foreignCache, preserveLocal, projectId, wasDeleted]);
 
   // Edits made before the cloud answers must upload on a later visit if this one never connects.
   // Only a cache the cloud confirmed can be marked for upload: a drifted one would replace
@@ -1682,7 +1706,9 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     const revision = earlyEdit ? 0 : sent?.revision ?? appliedRemoteRevisionRef.current ?? initialLocalMetaRef.current?.revision ?? 0;
     const cloudId = cloudIdRef.current;
     const stored = loadCanvasSyncMetadata(projectId);
-    let canWrite = canUpdateCache(revision, stored);
+    // A blank editor can accept input during lookup, but an unbound write
+    // would not be recoverable. Keep protecting the only copy until then.
+    let canWrite = !checking && canUpdateCache(revision, stored);
     const binding = opened.current;
     // The usual cache belongs to another tab's pending edit. A clean tab
     // must leave it untouched. If we also edited this same online project,
@@ -1745,7 +1771,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       }
     }
     return saved;
-  }, [blank, canUpdateCache, getCurrentPersistHash, hasUnstoredEdit, projectId, wasDeleted]);
+  }, [blank, canUpdateCache, checking, getCurrentPersistHash, hasUnstoredEdit, projectId, wasDeleted]);
 
   // Debounced localStorage cache. Viewport/selection still persist locally without
   // re-hashing during render; dirty detection runs lazily on the debounced write boundary.
@@ -2507,7 +2533,9 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
         )}
         <ExternalCanvasUpdateToast
           visible={localSaveFailure?.dismissed === false && !toastVisible && saveFailure !== "visible" && failedPicks.length === 0}
-          message="Your latest changes aren’t saved. Allow site data or free up storage, then retry before leaving."
+          message={checking
+            ? "Your latest changes aren’t saved. Wait for Studio to check this project before leaving."
+            : "Your latest changes aren’t saved. Allow site data or free up storage, then retry before leaving."}
           actionLabel="Retry"
           onReload={() => flushLocalDraft()}
           onDismiss={() => setLocalSaveFailure((prev) => prev && { ...prev, dismissed: true })}

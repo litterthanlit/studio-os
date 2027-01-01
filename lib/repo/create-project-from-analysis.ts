@@ -4,7 +4,6 @@ import type { Id } from "@/convex/_generated/dataModel";
 import {
   deleteProject as deleteLocalProject,
   LOCAL_PROJECT_SAVE_ERROR,
-  saveProject,
   trySaveLocalProject,
   uniqueProjectSlug,
   upsertProjectState,
@@ -335,8 +334,11 @@ export async function createProjectFromAnalysis(
       localProjectSaved = trySaveLocalProject(project);
       if (!localProjectSaved) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
     }
-    if (id === available) {
-      if (convexProjectId) saveProject({ ...project, convexProjectId });
+    // Until the first canvas read the card is the only link between these
+    // pictures and their cloud project. Without it, open the published copy.
+    const cacheProject = id === available && (!convexProjectId || trySaveLocalProject({ ...project, convexProjectId }));
+    let fit = !!convexProjectId && addedItems.length > 0;
+    if (cacheProject) {
       const { colors } = analysis.designTokens;
       const savedState = upsertProjectState(id, {
         repoIndex: convexProjectId ? undefined : { components: analysis.components, routes: analysis.routes },
@@ -373,11 +375,13 @@ export async function createProjectFromAnalysis(
       }
       const savedCanvas = loadSavedUnifiedCanvas(id) !== null;
       if (!convexProjectId && !savedCanvas) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
-      if (!convexProjectId) savedReferences = references.filter(ref => kept.includes(ref));
-      // First open frames the pictures and artboards that survived storage limits.
-      const fit = convexProjectId ? addedItems.length > 0 : kept.length > 0 && savedCanvas;
-      if (fit) markFitOnOpen(id);
+      if (!convexProjectId) {
+        savedReferences = references.filter(ref => kept.includes(ref));
+        fit = kept.length > 0;
+      }
     }
+    // First open frames the pictures and artboards that survived storage limits.
+    if (id === available && fit) markFitOnOpen(id);
   } catch (err) {
     const uncertain = await cleanupAbortedProject();
     if (signal?.aborted) throw createAbortError();

@@ -418,6 +418,13 @@ async function proof() {
   // The same component with other values is another design. Without values, the latest of either will do.
   const drawnWith = (props: Record<string, unknown>) => ({ ...built, doc: { ...doc, source: { ...doc.source, drawn: { props } } } });
   const { designId: filled } = await owner().create(drawnWith({ tone: "calm", at: { x: 1, y: 2 } }), pin);
+  // A concurrent first build joins only the same export, source and values.
+  await assert.rejects(agent().create(built, pin, true), /FORBIDDEN/);
+  await assert.rejects(owner().create(built, { ...pin, repoId: 99 }, true), /LINK_CHANGED/);
+  const duplicate = await owner().create(drawnWith({ at: { y: 2, x: 1 }, tone: "calm" }), pin, true);
+  assert.equal(duplicate.designId, filled);
+  assert.equal(duplicate.initial, undefined);
+  assert.equal((await owner().create(built, pin, true)).designId, designId);
   assert.equal(await agent().latest({ ...entry, props: { at: { y: 2, x: 1 }, tone: "calm" } }), filled);
   assert.equal(await agent().latest({ ...entry, props: { tone: "loud" } }), undefined);
   assert.equal(await agent().latest({ ...entry, props: {} }), designId);

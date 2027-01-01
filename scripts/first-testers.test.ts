@@ -5,6 +5,7 @@ import { takeEdit, matchesCanvas, visitTo, returnScreen } from "../app/cloud/edi
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { importNotice } from "../lib/repo/setup-requests";
+import { REPO_ROUTE_SUMMARY_LIMIT } from "../lib/repo/repo-types";
 
 const connected = { source: "github" as const, fullName: "person/example", installationId: 1 };
 const app = { framework: "vite-react" as const, linkedRepo: connected };
@@ -123,6 +124,17 @@ test("Back from another page waits for a screen belonging to that route", () => 
   assert.equal(returnScreen(change, screens.slice(0, 1), routes), undefined);
   assert.equal(returnScreen(change, [...screens, { id: "other", path: "/orders/99" }], routes), undefined);
   assert.equal(returnScreen(visitTo(change, "/orders/new"), screens, routes), "static");
+});
+
+test("Back never guesses a different capture from a capped route summary", () => {
+  const screens = [{ id: "static", path: "/orders/new" }];
+  const origin = { projectId: "owner", canvas: "shop", item: "static" };
+  const detail = "/orders/[id]";
+  const routes = [...Array.from({ length: REPO_ROUTE_SUMMARY_LIMIT - 1 }, (_, i) => "/a" + i), detail];
+  assert.equal(returnScreen(visitTo(origin, detail), screens, routes), undefined);
+  assert.equal(returnScreen(origin, screens, routes), "static");
+  assert.equal(returnScreen(visitTo(origin, "/orders/new"), screens, routes), "static");
+  assert.equal(returnScreen(visitTo(origin, detail), [{ id: "detail", path: "/orders/42" }], [detail]), "detail");
 });
 
 test("a save to a removed version keeps the unsaved value visible after reload", () => {

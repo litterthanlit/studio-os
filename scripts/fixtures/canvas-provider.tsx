@@ -668,7 +668,7 @@ function resync(name: string): CanvasAction[] {
   ];
 }
 
-async function returnAfterSignOut(change: "none" | "owner" | "project" | "unverified") {
+async function returnAfterSignOut(change: "none" | "owner" | "project" | "unverified" | "delayed") {
   const url = location.href;
   const render = () => act(async () => root.render(
     <ScreenEditorHost canvas={slug}>
@@ -686,9 +686,18 @@ async function returnAfterSignOut(change: "none" | "owner" | "project" | "unveri
     const doc = frame.contentDocument!;
     const hold = (event: Event) => event.preventDefault();
     doc.addEventListener("studio:check-close", hold);
-    doc.addEventListener("studio:lock-draft", hold);
+    if (change !== "delayed") doc.addEventListener("studio:lock-draft", hold);
     await otherTabSignsOut()();
     equal(frame.isConnected, true, "The only copy is still open");
+    if (change === "delayed") {
+      equal(frame.classList.contains("hidden"), true, "An unacknowledged lock hides the draft");
+      doc.addEventListener("studio:lock-draft", hold);
+      const retry = Array.from(document.querySelectorAll("dialog button")).find(button => button.textContent === "Try again");
+      equal(!!retry, true, "A delayed lock can be retried without leaving the tab");
+      await act(async () => (retry as HTMLButtonElement).click());
+      equal(frame.classList.contains("hidden"), false, "The original frame can show the sign-in question");
+      equal(frame.contentDocument === doc, true, "Retry never reloads the document");
+    }
     session.token = "renewed";
     if (change === "owner") server.ownerId = "visitor";
     if (change === "project") server.projectId = "replacement";
@@ -702,7 +711,7 @@ async function returnAfterSignOut(change: "none" | "owner" | "project" | "unveri
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     equal(frame.isConnected, false, "Back closed the protected editor");
-    equal(document.querySelector("[data-canvas-probe]")?.textContent, change === "none" ? "65" : undefined,
+    equal(document.querySelector("[data-canvas-probe]")?.textContent, change === "none" || change === "delayed" ? "65" : undefined,
       "Only the verified original owner can return to the same project, loaded fresh");
     equal(server.writes.length, 0, "Never restore the signed-out canvas over the new one");
   } finally { history.replaceState(null, "", url); }
@@ -1248,6 +1257,7 @@ const cases: Record<string, () => Promise<void>> = {
     equal(server.writes.some(write => write.state.items.some(item => item.x === 40)), false, "Never seed the new project from the old copy");
   },
   "after recovering a locked edit Back reopens the original canvas": () => returnAfterSignOut("none"),
+  "a delayed editor lock can be retried without losing the only copy": () => returnAfterSignOut("delayed"),
   "after sign-out Back waits for the editor to verify its owner": () => returnAfterSignOut("unverified"),
   "after sign-out Back never opens a replacement project with the same slug": () => returnAfterSignOut("project"),
   "after sign-out Back never opens a new owner's canvas": () => returnAfterSignOut("owner"),

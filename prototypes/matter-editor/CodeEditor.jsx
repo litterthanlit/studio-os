@@ -1388,8 +1388,11 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     opacity: (v) => ({ opacity: v / 100 }),
   };
   const hand = useStable({ set: (id, v) => adjust(sets[id](v)), finish, cancel });
+  const sizeNoteId = React.useId();
+  const sizeNote = <p id={sizeNoteId} className="hint size-note">Size changes apply across preview widths, including phones.</p>;
   const slide = (id, label, value, max, more) => (
-    <panel.Tune key={spot.part + id} id={id} label={label} max={max} value={Math.round(value)} on={hand} {...more} />
+    <panel.Tune key={spot.part + id} id={id} label={label} max={max} value={Math.round(value)} on={hand}
+      describedBy={id === "opacity" ? undefined : sizeNoteId} {...more} />
   );
   const side = (id, label, names) => slide(id, label, look.padding[names[0]], 64, {
     name: label + " padding",
@@ -1744,7 +1747,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                 />
               </div>
             )}
-            {look && <p className="hint">Size changes apply across preview widths, including phones.</p>}
+            {look && (full || !words) && sizeNote}
             {!look ? (
               <p className="hint">This part isn’t on screen right now.</p>
             ) : full ? (
@@ -1811,6 +1814,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                     onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
                   />
                 )}
+                {words && sizeNote}
                 {panel && (
                   <>
                     <section className="tunes" aria-label="Padding">

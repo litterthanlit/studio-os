@@ -34,7 +34,7 @@ const typed = (text, suffix) => {
   return digits && (!tail || tail.toLowerCase() === suffix) ? Math.round(+digits) : undefined;
 };
 /** The number next to a slider. It can always be typed, and it stays once the field is left. */
-export function Typed({ name, min, max, value, suffix, change, finish, cancel, mixed }) {
+export function Typed({ name, min, max, value, suffix, change, finish, cancel, mixed, describedBy }) {
   const [typing, setTyping] = state(null);
   const start = ref("");
   const undo = ref(false);
@@ -56,6 +56,7 @@ export function Typed({ name, min, max, value, suffix, change, finish, cancel, m
     <div className="value">
       <input
         aria-label={name + " value"}
+        aria-describedby={describedBy}
         inputMode="numeric"
         value={typing ?? (mixed ? "–" : value)}
         title={mixed ? "Mixed. Type a number to set them all." : undefined}

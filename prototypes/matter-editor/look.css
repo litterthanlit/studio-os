@@ -448,6 +448,10 @@ main[data-code] {
 [data-code] .code-words {
   margin: 0 0 16px;
 }
+[data-code] .size-note {
+  margin: 0 0 14px;
+  text-align: left;
+}
 [data-code] .paints {
   display: grid;
   gap: 4px;

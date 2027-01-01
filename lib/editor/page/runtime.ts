@@ -1,7 +1,9 @@
 // Runs in the component's page, before its first script. It draws edits over the running component and says where
 // things are. It never reads or writes the project, and it reaches nothing but the editor that opened it.
 import type { Style } from "../style";
-import { PROTOCOL, type Box, type FromPage, type Mark, type Shown, type Spot, type ToPage } from "./protocol";
+import { browser } from "./browser";
+import { pieces } from "./pieces";
+import { AT, PROTOCOL, type Box, type FromPage, type Mark, type Shown, type Spot, type ToPage } from "./protocol";
 
 const PART = "data-studio-part";
 const USE = "data-studio-use";
@@ -34,6 +36,9 @@ export function start(hosted = false, fontFallback = false) {
   let where = "";
   let size = "";
   const say = (message: FromPage) => port?.postMessage(message);
+  const { location, scope } = browser(document.documentElement.getAttribute(AT) ?? undefined);
+  const code = pieces(scope, (names) => say({ type: "later", names }));
+  Object.defineProperty(globalThis, "__studio", { value: Object.freeze({ ...code.page, location, scope }) });
   let stopped = false;
   let notice: HTMLElement | undefined;
   let emptySince = 0;
@@ -85,7 +90,7 @@ export function start(hosted = false, fontFallback = false) {
       return height + above(box) + Math.ceil(parseFloat(body.paddingTop) + parseFloat(body.paddingBottom));
     }
     emptySince ||= performance.now();
-    if (!stopped && performance.now() - emptySince < 800) return window.innerHeight;
+    if (!stopped && (code.wanted().length || performance.now() - emptySince < 800)) return window.innerHeight;
     if (!notice) {
       notice = document.createElement("p");
       notice.setAttribute("role", "alert");
@@ -97,16 +102,6 @@ export function start(hosted = false, fontFallback = false) {
       say({ type: "problem", message: notice.textContent, blank: true });
     }
     return Math.ceil(notice.getBoundingClientRect().height);
-  }
-
-  // A sandboxed page has no storage, and code that only remembers a theme shouldn't fail for that.
-  for (const name of ["localStorage", "sessionStorage"]) {
-    try {
-      void (globalThis as unknown as Record<string, Storage>)[name].length;
-    } catch {
-      const kept = new Map<string, string>();
-      Object.defineProperty(globalThis, name, { value: { getItem: (k: string) => kept.get(String(k)) ?? null, setItem: (k: string, v: string) => void kept.set(String(k), String(v)), removeItem: (k: string) => void kept.delete(String(k)), clear: () => kept.clear(), key: (i: number) => [...kept.keys()][i] ?? null, get length() { return kept.size; } } });
-    }
   }
 
   /* Light and dark */
@@ -581,6 +576,15 @@ export function start(hosted = false, fontFallback = false) {
       where = "";
       look();
     } else if (message.type === "theme") dress(message.theme);
+    else if (message.type === "later") {
+      for (const text of message.scripts) {
+        const script = document.createElement("script");
+        script.textContent = text;
+        document.head.append(script);
+        script.remove();
+      }
+      code.arrived(message.names);
+    }
     else {
       selected = message.spot;
       last = "";
@@ -657,6 +661,7 @@ export function start(hosted = false, fontFallback = false) {
     port = event.ports[0];
     port.onmessage = (e) => hear(e.data as ToPage);
     say({ type: "ready", protocol: PROTOCOL, watches: true });
+    if (code.wanted().length) say({ type: "later", names: code.wanted() });
     follow();
   });
   const here = () => window.parent !== window && window.parent.postMessage({ studio: "editable", protocol: PROTOCOL }, "*");

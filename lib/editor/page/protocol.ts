@@ -5,6 +5,10 @@ import type { Declarations, Style } from "../style";
 import type { InteractionState } from "@/lib/canvas/interaction-states";
 
 export const PROTOCOL = 1;
+/** On the page's <html>, the address its app starts at. */
+export const AT = "data-studio-at";
+/** At a time. */
+export const MOST_PIECES = 1_000;
 
 export type Box = { x: number; y: number; w: number; h: number };
 /** One copy of a part on screen, counted from the top of the page. */
@@ -26,7 +30,9 @@ export type ToPage =
   /** Say where these parts are, now and whenever they move. Only for a page that said it can. */
   | { type: "watch"; parts: PartId[] }
   /** Light or dark, without starting the component again. */
-  | { type: "theme"; theme: "light" | "dark" };
+  | { type: "theme"; theme: "light" | "dark" }
+  /** The pieces of its code the app asked for. One of the names with no script isn't coming. */
+  | { type: "later"; names: string[]; scripts: string[] };
 
 export type FromPage =
   /** `watches` is missing on a page saved before it could. */
@@ -51,6 +57,8 @@ export type FromPage =
   | { type: "scan"; seq: number; marks: Mark[]; more: boolean }
   /** Every copy of each watched part. One that isn't on screen is left out. */
   | { type: "watched"; boxes: Record<PartId, Box[]> }
+  /** The app wants pieces of its own code that the page came without. Only a page too large to send whole asks. */
+  | { type: "later"; names: string[] }
   /** `blank` says whether nothing but the reason is on the page. Pages built before it was sent leave it out. */
   | { type: "problem"; message: string; blank?: boolean };
 
@@ -63,6 +71,7 @@ const short = (it: unknown, most = LONG): it is string => typeof it === "string"
 const count = (it: unknown): it is number => Number.isInteger(it) && (it as number) >= 0;
 const list = <T>(it: unknown, is: (one: unknown) => one is T): it is T[] => Array.isArray(it) && it.length <= MANY && it.every(is);
 const table = (it: unknown, is: (one: unknown) => boolean): it is Plain => plain(it) && Object.keys(it).length <= MANY && Object.entries(it).every(([k, v]) => k.length <= LONG && is(v));
+const isPiece = (it: unknown): it is string => typeof it === "string" && /^[\w-]{1,64}\.js$/.test(it);
 const isHex = (it: unknown): it is string => typeof it === "string" && /^#[\dA-F]{6}$/.test(it);
 const isBox = (it: unknown): it is Box => plain(it) && [it.x, it.y, it.w, it.h].every(Number.isFinite);
 const isSpot = (it: unknown): it is Plain & Spot & { box: Box } => plain(it) && short(it.part) && Number.isInteger(it.copy) && isBox(it.box);
@@ -85,6 +94,7 @@ export function fromPage(it: unknown): FromPage | undefined {
     pan: () => Number.isFinite(it.x) && Number.isFinite(it.y),
     scan: () => count(it.seq) && list(it.marks, isMark) && typeof it.more === "boolean",
     watched: () => table(it.boxes, (v) => list(v, isBox)),
+    later: () => list(it.names, isPiece) && it.names.length <= MOST_PIECES,
     problem: () => short(it.message, 10_000),
   } satisfies Record<FromPage["type"], () => boolean>;
   if (typeof it.type !== "string" || !Object.hasOwn(fine, it.type) || !fine[it.type as FromPage["type"]]()) return;

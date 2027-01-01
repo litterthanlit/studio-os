@@ -1,10 +1,10 @@
 // Runs one real component from a repo. Vite builds the component and its styles into a single page that
 // needs no server, and every element in that page carries the name of the code that draws it.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, dirname, join, resolve } from "node:path";
+import { isAbsolute, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ownFile } from "@/packages/instrument/src/app";
-import { newDoc, NO_LOOK, type EditorDoc, type Part } from "../document";
+import { newDoc, NO_LOOK, type EditorDoc, type Look, type Part, type PartId } from "../document";
 import { lookOf } from "./css";
 import { nextApp, providersIn, type Around, type With } from "./next";
 import { rootOf } from "./root";
@@ -12,6 +12,7 @@ import { quietServices } from "./services";
 import { ComponentIssue } from "./issues";
 import { inspectComponents } from "./props";
 import { designPart, readFile, type ReadPart } from "./read";
+import { cut, inPage, nameIn, startOf, type Chunk, type Piece } from "./pieces";
 import { hashOf } from "./write";
 import { writePage, type PageParts } from "../lock";
 import { componentsIn, passedOn } from "./exports";
@@ -38,18 +39,24 @@ export type Opening = {
   packages?: string[];
   /** Installed paths of the app's packages that aren't there, relative to the app. The page doesn't seem to need them. */
   left?: string[];
+  /** Pieces of its code the page has asked for before, so it starts with them. */
+  later?: string[];
 };
 export type Opened = { doc: EditorDoc; html: string };
+/** A piece the page starts without, with what the editor learns from it: the parts it draws and the files they are in. */
+export type LaterPiece = Piece & { parts: PartId[]; files: Record<string, string>; classes: Look["classes"] };
 /** What a build gives back before its page is written. Whoever shows the page writes it. */
-export type OpenedParts = { doc: EditorDoc; page: PageParts };
+export type OpenedParts = { doc: EditorDoc; page: PageParts; /** Nearest first. Missing when the page has everything. */ later?: LaterPiece[] };
 
 type Plugin = { name: string; enforce?: "pre"; resolveId?(id: string, importer?: string): string | undefined; load?(id: string): string | undefined; transform?(this: { resolve(from: string, by: string): Promise<{ id: string } | null> }, code: string, id: string): Promise<{ code: string; map: null } | undefined> };
 type Config = Record<string, unknown> & { plugins?: unknown[] };
-type Output = { type: "chunk" | "asset"; fileName: string; code?: string; source?: string | Uint8Array; isEntry?: boolean };
+type Output = { type: "asset"; fileName: string; source: string | Uint8Array } | ({ type: "chunk" } & Chunk);
 type Vite = { rolldownVersion?: string; build(config: object): Promise<unknown>; loadConfigFromFile(env: object, file: undefined, root: string): Promise<{ config: Config } | null> };
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const START = "studio-entry";
+/** Above this much code, or this much to say about its parts, a page that is sent over a network starts with only what it needs at once. */
+const WHOLE = { code: 3_000_000, parts: 800 };
 
 async function viteFor(folder: string): Promise<Vite> {
   const { viteOf } = await import("@/packages/instrument/src/server");
@@ -77,8 +84,9 @@ function inFolder<T>(folder: string, run: () => Promise<T>): Promise<T> {
   return now;
 }
 
-export const openParts = (opening: Opening, runtime?: string): Promise<OpenedParts> =>
-  inFolder(realpathSync(opening.folder), () => build(opening, runtime));
+/** With `large`, a big app's page comes in pieces. */
+export const openParts = (opening: Opening, runtime?: string, large = false): Promise<OpenedParts> =>
+  inFolder(realpathSync(opening.folder), () => build(opening, runtime, large));
 
 export async function openComponent(opening: Opening): Promise<Opened> {
   const { doc, page } = await openParts(opening);
@@ -88,12 +96,12 @@ export async function openComponent(opening: Opening): Promise<Opened> {
 type Tried = { way: With; /** Something was drawn around it. */ around: boolean; /** It asked for a package that was left out. */ short: boolean };
 
 /** Draws a page inside the app's own layouts, and any component inside the app's own providers. What can't be bundled is left out. */
-async function build(opening: Opening, runtime?: string): Promise<OpenedParts> {
+async function build(opening: Opening, runtime: string | undefined, large: boolean): Promise<OpenedParts> {
   let first: unknown;
   for (const way of opening.next ? ["layouts", "providers", "nothing"] as const : ["providers", "nothing"] as const) {
     const tried: Tried = { way, around: false, short: false };
     try {
-      const opened = await draw(opening, runtime, tried);
+      const opened = await draw(opening, runtime, large, tried);
       if (tried.short) throw new ComponentIssue("packages");
       return opened;
     } catch (error) {
@@ -107,7 +115,7 @@ async function build(opening: Opening, runtime?: string): Promise<OpenedParts> {
   throw first;
 }
 
-async function draw({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "", next, packages, left = [] }: Opening, runtime: string | undefined, tried: Tried): Promise<OpenedParts> {
+async function draw({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "", next, packages, left = [], later: wanted = [] }: Opening, runtime: string | undefined, large: boolean, tried: Tried): Promise<OpenedParts> {
   const folder = realpathSync(at);
   if (ownFile(folder, join(folder, file)) !== file || !/\.[jt]sx$/.test(file) || !existsSync(join(folder, file))) throw new Error(`${file} isn't a component in this app.`);
   const entry = name ?? exportOf(readFileSync(join(folder, file), "utf8"), file);
@@ -193,7 +201,8 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   };
 
   const { plugins = [], resolve: resolving, define, css, esbuild, oxc } = theirs;
-  const built = await vite.build({
+  const named = nameIn(folder);
+  const bundle = (output: object) => vite.build({
     root: folder,
     configFile: false,
     mode: "production",
@@ -201,33 +210,60 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
     publicDir: false,
     plugins: [...(absent.size ? [short] : []), mark, start, quietServices, ...plugins],
     resolve: resolving ?? { alias: aliasesOf(folder) },
-    // Next puts this name in every browser bundle, and code written for it expects it there.
-    define: { "process.env.NODE_ENV": '"production"', ...(define as object | undefined) },
+    // Next puts the first name in every browser bundle, and code written for it expects it there. A document's own
+    // address is the one thing page/browser.ts can't stand in for.
+    define: { "process.env.NODE_ENV": '"production"', "document.location": "__studio.location", ...(define as object | undefined) },
     ...(css ? { css } : {}), ...(esbuild ? { esbuild } : {}), ...(oxc ? { oxc } : {}),
     build: {
       write: false, target: "es2022", modulePreload: false, cssCodeSplit: false, cssMinify: false, assetsInlineLimit: 100_000_000, reportCompressedSize: false,
-      rollupOptions: { input: { [START]: START }, output: { format: "es", ...(vite.rolldownVersion ? { codeSplitting: false } : { inlineDynamicImports: true }) } },
+      rollupOptions: { input: { [START]: START }, output },
     },
-  }).catch(error => { throw held ?? adapter?.failure() ?? error; });
+  });
+  let inPieces = true;
+  const built = await bundle({ format: "cjs", entryFileNames: named, chunkFileNames: named }).catch((error) => {
+    // Code that waits at the top of a file can't be taken apart, so it stays one module.
+    if (!/top-level await/i.test(String((error as Error)?.message))) throw error;
+    inPieces = false;
+    return bundle({ format: "es", ...(vite.rolldownVersion ? { codeSplitting: false } : { inlineDynamicImports: true }) });
+  }).catch((error) => { throw held ?? adapter?.failure() ?? error; });
   const output = [built].flat().flatMap((b) => (b as { output: Output[] }).output);
-  const script = output.filter((o) => o.type === "chunk").map((o) => o.code).join("\n");
-  const styles = output.filter((o) => o.type === "asset" && o.fileName.endsWith(".css")).map((o) => (typeof o.source === "string" ? o.source : Buffer.from(o.source!).toString("utf8"))).join("\n");
+  const chunks = output.filter((o) => o.type === "chunk");
+  const styles = output.flatMap((o) => (o.type === "asset" && o.fileName.endsWith(".css") ? [typeof o.source === "string" ? o.source : Buffer.from(o.source).toString("utf8")] : [])).join("\n");
 
   // What the build left out isn't on screen and can't be taken hold of.
-  const used = [...parts.values()].filter((p) => script.includes(p.id));
-  if (next && !used.some(p => passed ? !adapter?.around.layouts.includes(join(folder, p.file)) : p.file === file)) throw new ComponentIssue("empty");
+  const byFile = new Map<string, ReadPart[]>();
+  for (const p of parts.values()) byFile.set(p.file, [...(byFile.get(p.file) ?? []), p]);
+  const drawnBy = new Map(chunks.map(({ fileName, code, moduleIds }) => [fileName,
+    moduleIds.flatMap((id) => byFile.get(relative(folder, id.split("?")[0])) ?? []).filter((p) => code.includes(p.id))]));
+  const drawn = (pieces: Piece[]) => pieces.flatMap((it) => drawnBy.get(it.name)!);
+  const all = inPieces ? cut(chunks, wanted) : { entry: "", first: chunks.map(({ fileName: name, code }) => ({ name, code, needs: [] })), later: [] };
+  const everything = [...all.first, ...all.later];
+  const whole = !large || (everything.reduce((size, it) => size + it.code.length, 0) <= WHOLE.code && drawn(everything).length <= WHOLE.parts);
+  const pieces = whole ? everything : all.first;
+  const present = new Set(drawn(pieces));
+  const used = [...parts.values()].filter((p) => present.has(p));
+  const everywhere = whole ? used : drawn(everything);
+  if (next && !everywhere.some(p => passed ? !adapter?.around.layouts.includes(join(folder, p.file)) : p.file === file)) throw new ComponentIssue("empty");
   const usedFiles = new Set([file, ...used.map((p) => p.file)]);
   // A Next layout can mix prefixed utilities, global rules and modules.
   // Keep the edit local to this component (or its CSS module). Generating
   // a utility outside Tailwind's content globs would silently lose the edit.
-  const look = adapter ? NO_LOOK : lookOf(styles,
-    used.flatMap(p => p.classes.how === "written" ? p.classes.words.flatMap(w => w.text.split(/\s+/)) : []));
+  const wordsOf = (some: ReadPart[]) => some.flatMap(p => p.classes.how === "written" ? p.classes.words.flatMap(w => w.text.split(/\s+/)) : []);
+  const looks = adapter ? NO_LOOK : lookOf(styles, wordsOf(everywhere));
+  const classesOf = (some: ReadPart[]) => Object.fromEntries([...new Set(wordsOf(some))].flatMap((word) => (Object.hasOwn(looks.classes, word) ? [[word, looks.classes[word]]] : [])));
+  const look = whole ? looks : { ...looks, classes: classesOf(used) };
   const known = Object.fromEntries(Object.entries(files).filter(([f]) => usedFiles.has(f) ||
     (adapter ? f.endsWith(".module.css") : f.endsWith(".css") && !look.tailwind)));
   const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, designPart(p, look.tailwind)]));
   const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look, ...(example !== undefined ? { drawn: { example } } : Object.keys(props).length ? { drawn: { props } } : {}) }, table);
   const { html, body, scripts } = page;
-  return { doc, page: { html, body, scripts, styles: [windowed(adapter ? adapter.css(styles) : styles)], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start(${!!runtime || !!adapter},${!!adapter?.fontFallback});`, main: script } };
+  return {
+    doc, page: { html, body, scripts, styles: [windowed(adapter ? adapter.css(styles) : styles)], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start(${!!runtime || !!adapter},${!!adapter?.fontFallback});`, main: inPieces ? startOf(all.entry, pieces) : "await " + inPage(pieces[0].code, "async ") },
+    ...(whole ? {} : { later: all.later.map((it) => {
+      const own = drawnBy.get(it.name)!;
+      return { ...it, parts: own.map((p) => p.id), files: Object.fromEntries(own.map((p) => [p.file, files[p.file]])), classes: classesOf(own) };
+    }) }),
+  };
 }
 
 type Way = { imports: string[]; tree: string };

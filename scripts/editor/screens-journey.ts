@@ -180,13 +180,36 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await shot("page-editor");
 
     // The way back leads to the same screen on the canvas, not to a list of projects.
+    const summary = Promise.withResolvers<void>();
+    control.recalling = summary.promise;
     const picture = Promise.withResolvers<void>();
     control.picture = picture.promise;
-    await editor.getByRole("link", { name: "Back to canvas" }).click();
-    await page.waitForURL(url => url.pathname === "/canvas" && !url.searchParams.has("edit"));
-    await editLink.waitFor();
+    const coversPage = (el: HTMLElement | SVGElement) => {
+      const image = el.closest(".canvas-reference")!.querySelector("img")!;
+      const cover = el.getBoundingClientRect(), original = image.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return image.alt === "/pricing" && style.pointerEvents === "none" && style.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+        cover.left <= original.left + 1 && cover.top <= original.top + 1 &&
+        cover.right >= original.right - 1 && cover.bottom >= original.bottom - 1;
+    };
+    const checking = page.getByText("Checking saved edits…", { exact: true });
+    try {
+      const read = page.waitForRequest(request => request.url() === base + "/api/cloud/editor" && request.postDataJSON()?.action === "recent");
+      await editor.getByRole("link", { name: "Back to canvas" }).click();
+      await page.waitForURL(url => url.pathname === "/canvas" && !url.searchParams.has("edit"));
+      await editLink.waitFor();
+      await read;
+      await page.waitForFunction(() => document.activeElement?.matches("[data-testid=edit-selected-screen]"));
+      assert(await checking.isVisible(), "Back must not show the old picture as current while looking up saved edits");
+      assert(await checking.evaluate(coversPage), "Only the page we left should be covered, without blocking clicks");
+      await shot("checking-edits");
+    } finally {
+      summary.resolve();
+      control.recalling = undefined;
+    }
     // The picture is of the published page, so it has to say that there is a newer version.
     await page.getByText("Edited in Studio, not in your code yet").first().waitFor();
+    assert.equal(await checking.count(), 0, "The saved picture takes over as soon as the edit is known");
     assert.equal(await editLink.innerText(), "Continue editing");
     const bar = (await editLink.boundingBox())!;
     assert(await editLink.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [bar.x + bar.width / 2, bar.y + bar.height / 2]), "Edit is on top");
@@ -195,14 +218,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     const loading = page.getByText("Loading saved page…", { exact: true });
     try {
       await loading.waitFor();
-      assert(await loading.evaluate(el => {
-        const image = el.closest(".canvas-reference")!.querySelector("img")!;
-        const cover = el.getBoundingClientRect(), original = image.getBoundingClientRect();
-        const style = getComputedStyle(el);
-        return style.pointerEvents === "none" && style.backgroundColor !== "rgba(0, 0, 0, 0)" &&
-          cover.left <= original.left + 1 && cover.top <= original.top + 1 &&
-          cover.right >= original.right - 1 && cover.bottom >= original.bottom - 1;
-      }), "The original picture stays covered while the saved edit opens, without blocking clicks");
+      assert(await loading.evaluate(coversPage), "The original picture stays covered while the saved edit opens, without blocking clicks");
     } finally {
       picture.resolve();
       control.picture = undefined;

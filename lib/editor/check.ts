@@ -1,7 +1,7 @@
 // Is the changed code what was on screen? Two fresh copies of the component run side by side out of sight: the code
 // as it is with the edits drawn over it, and the code with the change built in. Every edited property has to agree.
 import { type EditorDoc, type PartId } from "./document";
-import { differences, sentence, type Difference } from "./differences";
+import { both, differences, sentence, without, type Difference } from "./differences";
 import { openFrame, shownIn, type Live, type Scan } from "./frame";
 import type { CodeHost } from "./local";
 import type { Shown } from "./page/protocol";
@@ -36,16 +36,13 @@ export async function checkChange(doc: EditorDoc, change: Change, before: string
   const shown = edits.filter((s) => Object.keys(s.css).length);
   const ask = Object.fromEntries(shown.map((s) => [s.part, Object.keys(s.css).flatMap(longhands)]));
   const worded = edits.filter((s) => s.text !== undefined).map((s) => s.part);
-  const [[old, was], now] = await Promise.all([
-    onPage(before, width, async (live) => {
-      // Nothing is drawn over a page that just opened. A second `show` would wait for the first, and the read would overtake it.
-      const css = await live.read(ask);
-      const marks = worded.length ? (await live.scan([])).marks : [];
-      live.show(shown, false);
-      return [{ css, marks }, await live.read(ask)] as const;
-    }, later),
-    onPage(after, width, (live) => live.read(ask), later),
-  ]);
+  const [old, was, now] = await onPages([before, after], width, async ([live, built]) => {
+    // Nothing is drawn over a page that just opened. A second `show` would wait for the first, and the read would overtake it.
+    const css = await live.read(ask);
+    const marks = worded.length ? (await live.scan([])).marks : [];
+    live.show(shown, false);
+    return [{ css, marks }, await live.read(ask), await built.read(ask)] as const;
+  }, later);
   const lost: Checked["lost"] = [];
   const unseen = new Set(worded.filter((part) => !visible(old.marks, part)));
   for (const [part, properties] of Object.entries(ask)) {
@@ -75,50 +72,80 @@ function previousValue(was: Checked["before"][PartId] | undefined, property: str
 const LONG = 15_000;
 /** What an app does as soon as it is on screen, such as asking for more of its code. */
 const FIRST = 100;
+/** Past this a page that grows as it is seen, such as a feed, isn't followed any further. */
+const TALLEST = 20_000;
 
-/** Runs the page out of sight for as long as it takes to ask it something. */
-async function onPage<T>(html: string, width: number, run: (live: Live) => Promise<T>, later?: CodeHost["later"]): Promise<T> {
-  const frame = document.createElement("iframe");
-  Object.assign(frame.style, { position: "fixed", left: "0", top: "0", width: `${width}px`, height: "900px", opacity: "0", pointerEvents: "none", zIndex: "-1", border: "0" });
-  frame.setAttribute("aria-hidden", "true");
-  frame.tabIndex = -1;
-  let close = () => {};
-  let soon: ReturnType<typeof setTimeout> | undefined;
+/** Runs the pages out of sight for as long as it takes to ask them something. `calm` is whether none of them waits for code. */
+async function onPages<T>(pages: string[], width: number, run: (lives: Live[], calm: () => boolean) => Promise<T>, later?: CodeHost["later"], opened?: (live: Live, page: number) => void): Promise<T> {
+  const closes: (() => void)[] = [];
+  const waiting = new Set<number>();
+  let late: ReturnType<typeof setTimeout> | undefined;
+  const inTime = <It>(work: Promise<It>) => {
+    clearTimeout(late);
+    return Promise.race([work, new Promise<never>((_, reject) => {
+      late = setTimeout(() => reject(new Error("The component took too long to draw.")), LONG);
+    })]);
+  };
+  const open = (html: string, page: number) => new Promise<Live>((resolve) => {
+    const frame = document.createElement("iframe");
+    // At an opacity of 0 Chrome only lets a page of another origin draw once a second, and it arrives that much later.
+    Object.assign(frame.style, { position: "fixed", left: "0", top: "0", width: `${width}px`, opacity: "0.001", pointerEvents: "none", zIndex: "-1", border: "0", transformOrigin: "0 0" });
+    // An app can leave out what isn't near the screen, so the whole page is made to fit on it.
+    const fit = (height: number) => Object.assign(frame.style, { height: `${height}px`, transform: `scale(${Math.min(1, innerWidth / width, innerHeight / height)})` });
+    fit(900);
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    let soon: ReturnType<typeof setTimeout> | undefined;
+    const live = openFrame(frame, html, (m) => {
+      if (m.type !== "size") return;
+      if (m.waiting) waiting.add(page);
+      else waiting.delete(page);
+      if (m.height > frame.offsetHeight) fit(Math.min(m.height, TALLEST));
+      if (m.height && !m.waiting) soon ??= setTimeout(() => resolve(live), FIRST);
+      else soon = void clearTimeout(soon);
+    }, { later: later && ((names) => later(html, names)) });
+    closes.push(() => (clearTimeout(soon), live.close(), frame.remove()));
+    opened?.(live, page);
+    document.body.append(frame);
+  });
   try {
-    return await new Promise<T>((resolve, reject) => {
-      const late = setTimeout(() => reject(new Error("The component took too long to draw.")), LONG);
-      let started = false;
-      const start = () => {
-        started = true;
-        void run(live).then(resolve, reject);
-      };
-      const live = openFrame(frame, html, (m) => {
-        if (m.type !== "size" || started) return;
-        if (m.height && !m.waiting) soon ??= setTimeout(start, FIRST);
-        else soon = void clearTimeout(soon);
-      }, { later: later && ((names) => later(html, names)) });
-      close = () => (clearTimeout(late), clearTimeout(soon), live.close());
-      document.body.append(frame);
-    });
+    return await inTime(run(await inTime(Promise.all(pages.map(open))), () => !waiting.size));
   } finally {
-    close();
-    frame.remove();
+    clearTimeout(late);
+    for (const close of closes) close();
   }
 }
 
 /* Every place a change reaches */
 
 const settle = (ms: number) => new Promise((done) => setTimeout(done, ms));
-/** Looks until two looks agree, so a screen that is still arriving isn't taken for a different one. */
-async function still(live: Live): Promise<Scan & { moving: boolean }> {
-  let was = await live.scan([]);
-  for (let i = 0; i < 8; i += 1) {
+/** How long a slow screen gets to arrive, for how long at the end something has to differ to count, and after how many
+ *  looks in a row that weren't the same a screen never stands still. */
+const PATIENCE = 5_000, LASTING = 3_000, RESTLESS = 8;
+type Looks = { was: Scan; wanted: Scan; now: Scan; /** It never stands still. */ moving: boolean; wrong: Difference[] };
+/** Looks at the page with the edits over it and at the built one until they agree and `all` is there. A screen that is still
+ *  arriving, or shows one thing after another, differs from itself as well. So they only disagree where they did at every look. */
+async function compare([live, built]: Live[], calm: () => boolean, shown: Shown[], all: (scan: Scan) => boolean): Promise<Looks> {
+  const end = performance.now() + PATIENCE;
+  let last: { was: Scan; now: Scan } | undefined;
+  let lasting: Difference[] | undefined;
+  for (let restless = 0; ; ) {
+    // What was there before the edits went on and after them didn't come in between.
+    const [over, now] = await Promise.all([shown.length ? live.scan(shown) : undefined, built.scan([])]);
+    const was = await live.scan([]), wanted = over ?? was;
+    const own = last && [...differences(last.was.marks, was.marks), ...differences(last.now.marks, now.marks)];
+    const still = !!own && !own.length && calm() && !!was.marks.length && !!now.marks.length;
+    restless = still ? 0 : restless + 1;
+    const moving = restless >= RESTLESS;
+    // What moves by itself pushes the rest around.
+    const real = (found: Difference[]) => (moving ? without(found, own ?? []) : found);
+    const found = differences(wanted.marks, now.marks);
+    if ((still || moving) && all(was) && !real(found).length) return { was, wanted, now, moving, wrong: [] };
+    if (performance.now() > end - LASTING) lasting = lasting ? both(lasting, found) : found;
+    if (performance.now() > end) return { was, wanted, now, moving, wrong: real(lasting!) };
+    last = { was, now };
     await settle(80);
-    const now = await live.scan([]);
-    if (now.marks.length && was.more === now.more && !differences(was.marks, now.marks).length) return { ...now, moving: false };
-    was = now;
   }
-  return { ...was, moving: true };
 }
 
 /** What a place says about a change, once its page was built both ways. */
@@ -166,22 +193,20 @@ export async function checkPlace({ before, after, shown = [], parts = [], here, 
   /** After Write or Undo, compare the whole approved page without drawing the edits again. */
   recheck?: boolean;
 }): Promise<Verdict> {
+  const on = (scan: Scan) => !parts.length || scan.marks.some((m) => parts.includes(m.part) && m.box.w && m.box.h);
   try {
-    const [[was, wanted], now] = await Promise.all([
-      onPage(before, width, async (live) => [await still(live), await live.scan(shown)] as const, later),
-      onPage(after, width, still, later),
-    ]);
+    // The part someone just changed was on this screen. It can take a moment to come back.
+    const { was, wanted, now, moving, wrong } = await onPages([before, after], width, (lives, calm) => compare(lives, calm, shown, here ? on : () => true), later,
+      // Drawn from the start, the edits decide what the app finds on the screen and draws, as the built ones do.
+      (live, page) => { if (!page && shown.length) live.show(shown, false); });
     if (!was.marks.length || !now.marks.length) return { state: "unchecked", words: EMPTY };
     if (recheck && [wanted, now].some((scan) => scan.marks.some((m) => m.visible === undefined)))
       return { state: "unchecked", words: "Studio couldn’t confirm what was visible here." };
-    const loose = was.moving || now.moving;
     const limited = was.more || wanted.more || now.more;
-    const real = (found: Difference[]) => (loose ? found.filter((d) => d.looks.length) : found);
-    const wrong = real(differences(wanted.marks, now.marks));
     // A partial comparison can prove a mismatch, never a match. This also applies after Write and Undo.
     if (wrong.length) return { state: "differs", words: `The built version isn’t what you saw. ${limited ? SCAN_LIMIT : sentence(wrong)}` };
-    const changes = real(differences(was.marks, now.marks));
-    const seen = !parts.length || was.marks.some((m) => parts.includes(m.part) && m.box.w && m.box.h);
+    const changes = differences(was.marks, wanted.marks);
+    const seen = on(was);
     // A different screen can share the card without its heading. A truncated
     // scan can't tell whether the missing heading is farther down the page.
     const missing = shown.flatMap(({ part, text }) => {
@@ -193,9 +218,9 @@ export async function checkPlace({ before, after, shown = [], parts = [], here, 
       const why = limited ? SCAN_LIMIT + " Check the rest in your app." : "It isn’t on screen when this opens, so look at it yourself.";
       return { state: "unchecked", words: why + (missing.length ? " Studio couldn’t compare " + missing.join(", ") + "." : "") };
     }
-    const more = loose ? " This screen keeps moving, so positions weren’t compared." : "";
-    const repeated = here && !loose ? repeatedEdits(shown, was, now) : undefined;
-    return { state: changes.length ? "changes" : "same", words: sentence(changes) + more, repeated };
+    const more = moving ? " This screen keeps moving, so positions weren’t compared." : "";
+    const repeated = here && !moving ? repeatedEdits(shown, was, wanted) : undefined;
+    return { state: changes.length ? "changes" : "same", words: sentence(changes, shown.map((s) => s.part)) + more, repeated };
   } catch (error) {
     return { state: "unchecked", words: (error as Error).message };
   }

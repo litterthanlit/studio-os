@@ -191,7 +191,7 @@ function PlaceCard({ Live, place, page, shown, width, theme, part, dragging, tel
             <figcaption>After. Your edit, not saved yet</figcaption>
             <Crop {...crop} html={page.html} shown={shown} line={line} title={place.title + ", after"} empty="It isn’t on screen when this opens." />
           </figure>
-          {!!shown.length && result && <p className={changes ? "else-says on" : "else-says"}>{says ? sentence(says) : SCAN_LIMIT}</p>}
+          {!!shown.length && result && <p className={changes ? "else-says on" : "else-says"}>{says ? sentence(says, shown.map((it) => it.part)) : SCAN_LIMIT}</p>}
         </>
       )}
     </article>

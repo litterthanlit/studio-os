@@ -66,11 +66,34 @@ export function differences(before: Mark[], after: Mark[]): Difference[] {
   return out;
 }
 
-/** One line for a person: what changes first, then whether anything else has to make room. */
-export function sentence(found: Difference[]): string {
-  if (!found.length) return "Stays as it is.";
-  const looks = [...new Set(found.flatMap((d) => d.looks.map((l) => l.words)))];
-  const pushed = new Set(found.filter((d) => !d.looks.length).map((d) => d.part)).size;
+const keyOf = ({ part, copy }: Difference) => `${part}\n${copy}`;
+/** What differs in the same way both times. */
+export function both(one: Difference[], other: Difference[]): Difference[] {
+  const again = new Map(other.map((d) => [keyOf(d), d]));
+  return one.flatMap((d) => {
+    const it = again.get(keyOf(d));
+    const looks = d.looks.filter((l) => it?.looks.some((m) => m.words === l.words));
+    const moved = d.moved && !!it?.moved;
+    return looks.length || moved ? [{ ...d, looks, moved }] : [];
+  });
+}
+/** What differs apart from what a screen that never stands still changes by itself. Where things are says nothing then. */
+export function without(found: Difference[], own: Difference[]): Difference[] {
+  const alive = new Map(own.map((d) => [keyOf(d), new Set(d.looks.map((l) => l.property))]));
+  return found.flatMap((d) => {
+    const looks = d.looks.filter((l) => !alive.get(keyOf(d))?.has(l.property));
+    return looks.length ? [{ ...d, looks }] : [];
+  });
+}
+
+/** One line for a person: what changes first, then whether anything else has to make room. Around the `edited` parts, a new
+ *  size only follows from what is inside. */
+export function sentence(found: Difference[], edited?: PartId[]): string {
+  const told = found.map((d) => !edited || edited.includes(d.part) ? d
+    : { ...d, looks: d.looks.filter((l) => !["width", "height", "grid-template-columns"].includes(l.property)) });
+  const looks = [...new Set(told.flatMap((d) => d.looks.map((l) => l.words)))];
+  const pushed = told.some((d) => !d.looks.length && d.moved);
+  if (!looks.length && !pushed) return "Stays as it is.";
   const first = looks.length ? `${looks.slice(0, 3).join(". ")}${looks.length > 3 ? `. And ${looks.length - 3} more` : ""}.` : "";
   return [first, pushed ? (first ? "Things around it make room." : "Things move to make room.") : "Nothing else moves."].filter(Boolean).join(" ");
 }

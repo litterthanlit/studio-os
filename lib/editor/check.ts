@@ -27,7 +27,8 @@ export function written(doc: EditorDoc, unresolved: Unresolved[]): Shown[] {
   }));
 }
 
-const visible = (marks: Scan["marks"], part: PartId) => marks.some((m) => m.part === part && m.box.w && m.box.h);
+// A style edit can intentionally hide a part. Its words still need a visible copy to compare.
+const visible = (marks: Scan["marks"], part: PartId) => marks.some((m) => m.part === part && m.visible && m.box.w && m.box.h);
 
 export async function checkChange(doc: EditorDoc, change: Change, before: string, after: string, width: number): Promise<Checked> {
   const edits = written(doc, change.unresolved);

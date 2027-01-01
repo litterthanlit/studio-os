@@ -262,6 +262,8 @@ export function start(hosted = false, fontFallback = false) {
     const r = element.getBoundingClientRect();
     return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
   };
+  // An invisible element can still occupy space. Check opacity through its ancestors, too.
+  const visible = (e: Element) => e.checkVisibility?.({ opacityProperty: true, visibilityProperty: true });
   function at(x: number, y: number) {
     const path: (Spot & { box: Box; lent?: true; says?: true })[] = [];
     const under = document.elementsFromPoint(x - scrollX, y - scrollY)[0];
@@ -355,7 +357,7 @@ export function start(hosted = false, fontFallback = false) {
     for (const e of within.querySelectorAll("*")) {
       const box = e.getBoundingClientRect();
       if (box.left >= at.right - 1 || box.right <= at.left + 1 || box.top >= at.bottom - 1 || box.bottom <= at.top + 1) continue;
-      if (e.contains(words) || !(e.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true)) continue;
+      if (e.contains(words) || visible(e) === false) continue;
       if (/^(?:img|picture|video|canvas|svg|iframe|object|embed)$/i.test(e.tagName) || paints(getComputedStyle(e)) || filled(e)) return true;
     }
     return false;
@@ -429,7 +431,7 @@ export function start(hosted = false, fontFallback = false) {
     const marks = all.slice(0, MOST).flatMap((e): Mark[] => {
       const style = getComputedStyle(e);
       const text = [...e.childNodes].flatMap((n) => (n.nodeType === 3 ? [(n as Text).data] : [])).join(" ").trim().slice(0, 2000);
-      const it = { box: boxOf(e), css: Object.fromEntries(LOOKS.map((p) => [p, style.getPropertyValue(p).slice(0, 1000)])), text };
+      const it = { box: boxOf(e), visible: visible(e), css: Object.fromEntries(LOOKS.map((p) => [p, style.getPropertyValue(p).slice(0, 1000)])), text };
       return [PART, USE, LENT].flatMap((name) => {
         const part = e.getAttribute(name);
         if (!part) return [];

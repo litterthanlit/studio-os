@@ -500,7 +500,7 @@ test("a visible shared style cannot verify words beyond that screen’s scan lim
   check();
 });
 
-test("the shared preview cannot claim nothing changed past the scan limit", async t => {
+test("the shared preview discloses an incomplete comparison at the scan limit", async t => {
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
   t.after(() => page.close());
   const { button, check } = await savedScreen(page, {

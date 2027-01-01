@@ -1142,9 +1142,10 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     let said = "";
     try {
       if (was?.length) {
-        const { count, wrong } = await recheck({ host, rows: was, html: now, want });
+        const { count, wrong, uncheckedHere } = await recheck({ host, rows: was, html: now, want });
         const like = want === "before" ? "as before" : "like the version you approved";
-        if (!count) said = "Studio couldn’t compare these files. Open the screen again to check the change.";
+        if (uncheckedHere && !wrong.length) said = "Studio couldn’t verify this screen. " + uncheckedHere;
+        else if (!count) said = "Studio couldn’t compare these files. Open the screen again to check the change.";
         else {
           said = wrong.length ? "Look at " + wrong.join(" and ") + ". It isn’t " + like + "." : count === 1 ? "Checked again from your files. It looks " + like + "." : "Checked again from your files. All " + count + " places look " + like + ".";
           if (count < was.length) said += " Some screens were not checked.";
@@ -2263,7 +2264,7 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
           ? "Approved. Your code hasn’t changed yet, and nothing was published."
           : !checked ? "This hasn’t been built yet."
           : here && !here.state ? "Built. Checking this screen…"
-          : here?.state === "unchecked" ? "Built. Check your edit in the app before using this change."
+          : here?.state === "unchecked" || here?.state === "differs" ? "Built. Check your edit in the app before using this change."
           : checked.unseen.length ? "Studio couldn’t compare " + plural(checked.unseen.length, "part") + ". Check the change in your app."
           : "Built and compared with what you made. Hover and pressed looks aren’t compared."}
       </p>

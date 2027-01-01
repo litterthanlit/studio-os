@@ -2,7 +2,7 @@
 import React, { useEffect as effect, useRef as ref, useState as state } from "react";
 import { Check, Eye, TriangleAlert } from "lucide-react";
 import { differences, sentence } from "../../lib/editor/differences";
-import { checkPlace, written } from "../../lib/editor/check";
+import { checkPlace, SCAN_LIMIT, written } from "../../lib/editor/check";
 import { keyOf } from "../../lib/editor/reach";
 import { B, ic } from "./controls";
 
@@ -154,7 +154,8 @@ function PlaceCard({ Live, place, page, shown, width, theme, part, dragging, tel
     let here = true;
     const look = setTimeout(async () => {
       const [was, now] = [await line.current?.scan(NONE), await line.current?.scan(shown)];
-      if (here && was?.marks.length) say({ shown, found: differences(was.marks, now.marks) });
+      if (here && was?.marks.length && now?.marks.length)
+        say({ shown, found: was.more || now.more ? null : differences(was.marks, now.marks) });
       // Someone who is still typing or holding a slider gets the answer once they pause.
     }, dragging ? 400 : 60);
     return () => {
@@ -163,7 +164,8 @@ function PlaceCard({ Live, place, page, shown, width, theme, part, dragging, tel
     };
   }, [shown, dragging, page]);
   // An answer about an earlier edit says nothing about this one.
-  const says = said?.shown === shown ? said.found : null;
+  const result = said?.shown === shown ? said : null;
+  const says = result?.found;
   const changes = !!says?.length;
   effect(() => tell(place.id, says && changes), [changes, !says, place.id, tell]);
   const target = place.uses.find((u) => u.part === part)?.part ?? place.uses[0]?.part ?? part;
@@ -189,7 +191,7 @@ function PlaceCard({ Live, place, page, shown, width, theme, part, dragging, tel
             <figcaption>After. Your edit, not saved yet</figcaption>
             <Crop {...crop} html={page.html} shown={shown} line={line} title={place.title + ", after"} empty="It isn’t on screen when this opens." />
           </figure>
-          {!!shown.length && says && <p className={changes ? "else-says on" : "else-says"}>{sentence(says)}</p>}
+          {!!shown.length && result && <p className={changes ? "else-says on" : "else-says"}>{says ? sentence(says) : SCAN_LIMIT}</p>}
         </>
       )}
     </article>
@@ -297,6 +299,7 @@ export async function checkPlaces({ host, doc, title, change, unresolved, before
 
 /** The files again, after they were written or put back. Every place has to look like the version it is meant to be. */
 export async function recheck({ host, rows, html, want }) {
+  let uncheckedHere = rows.find(r => r.here && r.state === "unchecked")?.words;
   const open = rows.filter((r) => r[want] && r.state !== "unchecked");
   const others = open.filter((r) => !r.here);
   const made = others.length ? await host.draw(others.map((r) => ({ file: r.place.draw.file, name: r.place.draw.name }))) : NONE;
@@ -306,11 +309,14 @@ export async function recheck({ host, rows, html, want }) {
     const now = row.here ? { ok: true, html } : made[others.indexOf(row)];
     if (!now?.ok) continue;
     const said = await checkPlace({ before: row[want], after: now.html, width: row.width, recheck: true });
-    if (said.state === "unchecked") continue;
+    if (said.state === "unchecked") {
+      if (row.here) uncheckedHere = said.words;
+      continue;
+    }
     count++;
     if (said.state !== "same") wrong.push(row.title);
   }
-  return { count, wrong };
+  return { count, wrong, uncheckedHere };
 }
 
 const MARK = { changes: Check, same: Check, differs: TriangleAlert, unchecked: TriangleAlert };

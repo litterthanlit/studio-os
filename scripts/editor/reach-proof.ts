@@ -492,7 +492,7 @@ async function afterTruncated(browser: Browser, html: string) {
   await wrote.getByText(/Checked again|couldn’t compare|Look at |1,500 elements/).waitFor({ timeout: 40_000 });
   assert.equal(await parts.count(), 1501);
   await at.shot("after-truncated");
-  assert.match(await wrote.innerText(), /couldn’t compare|1,500 elements/);
+  assert.match(await wrote.innerText(), /Only the first 1,500 elements were compared\./);
   assert.doesNotMatch(await wrote.innerText(), /looks like the version you approved|All \d+ places/);
   await button("Undo this change").click();
   await wrote.getByText(/Checked again from your files\. It looks as before\./).waitFor({ timeout: 40_000 });

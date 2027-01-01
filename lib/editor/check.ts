@@ -107,7 +107,7 @@ async function still(live: Live): Promise<Scan & { moving: boolean }> {
   for (let i = 0; i < 8; i += 1) {
     await settle(80);
     const now = await live.scan([]);
-    if (now.marks.length && !differences(was.marks, now.marks).length) return { ...now, moving: false };
+    if (now.marks.length && was.more === now.more && !differences(was.marks, now.marks).length) return { ...now, moving: false };
     was = now;
   }
   return { ...was, moving: true };
@@ -122,6 +122,7 @@ export type Verdict = {
   repeated?: Record<PartId, Record<string, { count: number; old?: string }>>;
 };
 export const EMPTY = "It drew nothing here. It may need a sign-in, data or a value.";
+export const SCAN_LIMIT = "Only the first 1,500 elements were compared.";
 
 /** Count a copy once per edit, even when one declaration sets four corners.
  * The first copy's value and the currently selected layer cannot tell us this. */
@@ -166,25 +167,26 @@ export async function checkPlace({ before, after, shown = [], parts = [], here, 
     if (recheck && [wanted, now].some((scan) => scan.marks.some((m) => m.visible === undefined)))
       return { state: "unchecked", words: "Studio couldn’t confirm what was visible here." };
     const loose = was.moving || now.moving;
+    const limited = was.more || wanted.more || now.more;
     const real = (found: Difference[]) => (loose ? found.filter((d) => d.looks.length) : found);
     const wrong = real(differences(wanted.marks, now.marks));
-    if (wrong.length) return { state: "differs", words: `The built version isn’t what you saw. ${sentence(wrong)}` };
+    // A partial comparison can prove a mismatch, never a match. This also applies after Write and Undo.
+    if (wrong.length) return { state: "differs", words: `The built version isn’t what you saw. ${limited ? SCAN_LIMIT : sentence(wrong)}` };
     const changes = real(differences(was.marks, now.marks));
     const seen = !parts.length || was.marks.some((m) => parts.includes(m.part) && m.box.w && m.box.h);
-    const limit = was.more || now.more ? "Only the first 1,500 elements were compared." : "";
     // A different screen can share the card without its heading. A truncated
     // scan can't tell whether the missing heading is farther down the page.
     const missing = shown.flatMap(({ part, text }) => {
-      if (text === undefined || (!here && !limit && !was.marks.some((m) => m.part === part))) return [];
+      if (text === undefined || (!here && !limited && !was.marks.some((m) => m.part === part))) return [];
       if (visible(was.marks, part) && visible(now.marks, part)) return [];
       return [text ? `“${text.length > 80 ? text.slice(0, 80) + "…" : text}”` : "deleted words"];
     });
-    if (missing.length || (!changes.length && !seen)) {
-      const why = limit ? limit + " Open this screen to check the rest." : "It isn’t on screen when this opens, so look at it yourself.";
+    if (limited || missing.length || (!changes.length && !seen)) {
+      const why = limited ? SCAN_LIMIT + " Check the rest in your app." : "It isn’t on screen when this opens, so look at it yourself.";
       return { state: "unchecked", words: why + (missing.length ? " Studio couldn’t compare " + missing.join(", ") + "." : "") };
     }
-    const more = limit ? " " + limit : loose ? " This screen keeps moving, so positions weren’t compared." : "";
-    const repeated = here && !limit && !loose ? repeatedEdits(shown, was, now) : undefined;
+    const more = loose ? " This screen keeps moving, so positions weren’t compared." : "";
+    const repeated = here && !loose ? repeatedEdits(shown, was, now) : undefined;
     return { state: changes.length ? "changes" : "same", words: sentence(changes) + more, repeated };
   } catch (error) {
     return { state: "unchecked", words: (error as Error).message };

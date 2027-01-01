@@ -25,15 +25,15 @@ export function pieces(scope: Scope, send: (names: string[]) => void) {
     const run = here.get(name);
     // A library looks for an optional package this way, and catches what comes back.
     if (!run) throw Object.assign(new Error(`Cannot find module '${path}'`), { code: "MODULE_NOT_FOUND" });
-    const module: Module = { exports: {} };
-    made.set(name, module);
+    const now: Module = { exports: {} };
+    made.set(name, now);
     try {
-      run(module, module.exports, require, ...scope);
+      run(now, now.exports, require, ...scope);
     } catch (error) {
       made.delete(name);
       throw error;
     }
-    return module.exports;
+    return now.exports;
   }) as Require;
   require.later = (name) => {
     const names = missing(name);

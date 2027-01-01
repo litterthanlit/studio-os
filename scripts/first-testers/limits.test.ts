@@ -9,7 +9,7 @@ import { NextRequest } from "next/server";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import schema from "../../convex/schema";
-import { testStore } from "../cloud/test-store";
+import { answerFetch, testStore } from "../cloud/test-store";
 import { editorRoute } from "../../lib/editor/http";
 import { newDoc, NO_LOOK } from "../../lib/editor/document";
 import type { Catalog } from "../../lib/editor/cloud/session";
@@ -89,7 +89,7 @@ async function setup(t: TestContext) {
   // quota decisions still run inside the application's own Convex handlers.
   const unexpected: string[] = [];
   t.after(() => assert.deepEqual(unexpected, [], "Only the in-memory Convex transport may be called"));
-  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+  answerFetch(t, async (url: string, init: RequestInit) => {
     if (!/^https:\/\/limits\.invalid\/api\/(query|mutation)$/.test(url)) {
       unexpected.push(String(url));
       throw new Error("Unexpected network request");

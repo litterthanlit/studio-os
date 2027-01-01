@@ -7,7 +7,7 @@ import { extractRoutesFromPaths } from "@/lib/repo/analyze-repo";
 import type { CloudLink } from "@/lib/cloud/store";
 import type { RenderInput } from "@/lib/cloud/types";
 import { component } from "../component";
-import { linesOf, type EditorDoc } from "../document";
+import { fileOf, knowing, linesOf, type EditorDoc } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
 import { editorPath } from "./link";
 import { COMPONENT_ONLY, pageFor, savedRoute } from "./pages";
@@ -22,7 +22,7 @@ import { placesIn, readable, type Sources } from "../source/places";
 import { quietNote } from "../source/services";
 import { changeFor, hashOf, pathIn } from "../source/write";
 import type { Built } from "../workshop";
-import { drawnKey, type CloudDesignStore, type KeepAttempt } from "./store";
+import { drawnKey, type CloudDesignStore, type HostedBuilt, type KeepAttempt } from "./store";
 import type { InstallStore } from "./install";
 
 const validFile = (file: string) => validPath(file) && editable(file, "") && /\.[jt]sx$/.test(file);
@@ -39,7 +39,7 @@ const ownerInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default(""), route: z.string().max(2000).optional() }).strict(),
   z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64),
     props: propValues.default({}), fresh: z.boolean().optional() }).strict(),
-  pageRequest.omit({ page: true }).extend({ projectId, again: z.literal(true), at: z.literal(0).default(0),
+  pageRequest.omit({ page: true, later: true }).extend({ projectId, again: z.literal(true), at: z.literal(0).default(0),
     without: confirmation.optional(), shared: confirmation.optional() }),
 ]);
 export const hostedRequest = z.union([ownerInput, designRequest]);
@@ -75,7 +75,7 @@ export type WorkshopServices = {
   source(link: CloudLink, omitted?: string[]): Promise<Files>;
   head(link: CloudLink): Promise<string>;
   installs?(link: CloudLink): InstallStore;
-  build(input: { files: Files; rootPath: string; repo: string; commit: string; wanted: Drawing; signal?: AbortSignal; installs?: InstallStore }): Promise<Built>;
+  build(input: { files: Files; rootPath: string; repo: string; commit: string; wanted: Drawing; large?: boolean; first?: string[]; signal?: AbortSignal; installs?: InstallStore }): Promise<Built>;
   signal?: AbortSignal;
 };
 
@@ -235,20 +235,39 @@ async function isBehind(services: WorkshopServices, designId: string) {
   const { source } = component.parse(record.doc);
   const link = await newest(services);
   if (link.baseSha === source.commit) return false;
-  return moved(source, (await ownerSource(services, link)).files);
+  return moved(services, designId, source, (await ownerSource(services, link)).files);
 }
 
-const moved = ({ root, files }: EditorDoc["source"], now: Files) => Object.entries(files).some(([file, hash]) => {
-  const path = pathIn(root, file);
-  return !Object.hasOwn(now, path) || hashOf(now[path]) !== hash;
-});
+/** Half a hash tells two versions of a file apart. */
+const stampOf = (bytes: Uint8Array) => hashOf(bytes).slice(0, 32);
+async function moved({ store }: WorkshopServices, designId: string, { root, files }: EditorDoc["source"], now: Files) {
+  // An older design only knows the files it can edit.
+  const made = await store.made(designId) ?? Object.fromEntries(Object.entries(files).map(([file, hash]) => [pathIn(root, file), hash.slice(0, 32)]));
+  return Object.entries(made).some(([path, stamp]) => !Object.hasOwn(now, path) || stampOf(now[path]) !== stamp);
+}
 
-async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, omitted: string[], keep?: KeepAttempt) {
+/** The files of the repo a page was made of. A step that runs before the build can write some of what it reads, such as
+ *  styles copied from elsewhere in the repo. Then the files that step names in its own code count too. */
+function madeOf(files: Files, reads: string[], steps: string[]) {
+  const made = new Set(reads.filter(path => Object.hasOwn(files, path)));
+  if (made.size < reads.length) {
+    const named = new Set<string>();
+    for (const step of steps.filter(path => Object.hasOwn(files, path))) {
+      made.add(step);
+      for (const [, name] of Buffer.from(files[step]).toString().matchAll(/["'`/]([\w@.-]+\.\w+)["'`]/g)) named.add(name);
+    }
+    for (const path of Object.keys(files)) if (named.has(path.slice(path.lastIndexOf("/") + 1))) made.add(path);
+  }
+  return Object.fromEntries([...made].sort().map(path => [path, stampOf(files[path])]));
+}
+
+type How = Pick<Plan, "omitted" | "generators"> & { keep?: KeepAttempt; /** Files the page has to start with. */ first?: string[]; /** One file, for a page nobody can send the rest to. */ alone?: boolean };
+async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, { omitted, generators, keep, first, alone }: How): Promise<HostedBuilt> {
   const { store, signal } = services;
   signal?.throwIfAborted();
   await store.start(link, keep);
   const built = await services.build({ files, wanted, repo: link.repoKey, commit: link.baseSha, rootPath: link.rootPath,
-    signal, installs: services.installs?.(link) })
+    signal, installs: services.installs?.(link), large: !alone, first })
     .catch(error => {
       // Only name paths from the owner's scoped snapshot. A compiler or a
       // sandbox can put arbitrary text in its errors, including source bytes.
@@ -262,10 +281,31 @@ async function build(services: WorkshopServices, link: CloudLink, files: Files, 
       source.entry.file !== wanted.file || source.entry.name !== wanted.name || source.drawn?.example !== undefined ||
       drawnKey(source.drawn?.props) !== drawnKey(wanted.props) || !built.html)
     throw new DesignError("The build didn’t match the component you chose.", 409);
-  return { doc, html: built.html };
+  return { doc, html: built.html, ...(built.later ? { later: built.later } : {}),
+    ...(built.reads ? { made: madeOf(files, built.reads, generators.map(step => pathIn(link.rootPath, step))) } : {}) };
 }
 
 const drawing = ({ source }: EditorDoc): Drawing => ({ ...entry.parse(source.entry), ...(source.drawn?.props ? { props: source.drawn.props } : {}) });
+
+/** Files with a part someone changed or grouped. A page built again starts with them, so Studio can tell whether those parts are still there. */
+const touched = ({ variants, captures, groups, suggested }: EditorDoc) => [...new Set([
+  ...[...variants, ...captures].flatMap(it => Object.keys(it.edits)), ...Object.values({ ...groups, ...suggested }).flatMap(it => it.parts),
+].map(fileOf))];
+
+/** The design as a request needs it. It is saved with what its page started with, and learns about the rest when someone picks or changes it. */
+function learning(store: CloudDesignStore, input: Input): CloudDesignStore {
+  const named = new Set<string>();
+  const look = (it: unknown) => { if (typeof it === "string" && /^[^#\s]+\.[jt]sx#/.test(it)) named.add(it); };
+  JSON.stringify(input, (key, value) => { look(key); look(value); return value; });
+  return { ...store, async read(designId) {
+    const record = await store.read(designId);
+    if (record?.kind !== "component") return record;
+    const doc = record.doc as unknown as EditorDoc;
+    const unknown = [...named, ...(record.selection ? [record.selection.id] : [])].filter(id => !Object.hasOwn(doc.parts, id));
+    const facts = unknown.length ? await store.facts(designId, unknown) : undefined;
+    return facts ? { ...record, doc: knowing(doc, facts) as unknown as DesignRecord["doc"] } : record;
+  } };
+}
 
 export type ReopenConflict = { message: string; values: string; confirmation: string };
 
@@ -297,7 +337,7 @@ const sharedConsent = (designId: string, link: CloudLink, plan: Plan): SharedCon
 });
 
 /** Builds a saved component from the project's commit now, and puts the edits made so far on it. */
-async function reopen(services: WorkshopServices, designId: string, link: CloudLink, built: Built, without?: string) {
+async function reopen(services: WorkshopServices, designId: string, link: CloudLink, built: HostedBuilt, without?: string) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const record = await services.store.read(designId);
     if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
@@ -336,7 +376,6 @@ async function elsewhere(services: WorkshopServices, input: Extract<DesignReques
   const { source } = doc;
   const link = await openedAt(services, doc);
   const { files, plan } = await ownerSource(services, link);
-  const { omitted } = plan;
   if (input.action === "reach") return appIn(files, link.rootPath, plan.framework === "next").reachOf(input.parts, source.entry);
   let code = files;
   if (input.change !== undefined) {
@@ -350,7 +389,7 @@ async function elsewhere(services: WorkshopServices, input: Extract<DesignReques
     const wanted = entry.safeParse(place);
     if (!wanted.success) return { ok: false, why: "Studio can’t build this one here." };
     try {
-      const text = await packedPage((await build(services, link, code, wanted.data, omitted)).html);
+      const text = await packedPage((await build(services, link, code, wanted.data, { ...plan, alone: true })).html);
       return (room -= text.length) < 0 ? { ok: false, why: "These screens are too large to show together." } : { ok: true, page: "", text };
     } catch (error) {
       if (error instanceof DesignError || error instanceof CloudError) return { ok: false, why: error.message };
@@ -401,10 +440,10 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   const after = applyEdits(files, { rootPath: link.rootPath, paths }, change.edits);
   const attempt = crypto.randomUUID();
   try {
-    const { html } = await build(services, link, after, drawing(doc), omitted,
-      { designId, revision, attempt, previous: draft?.page });
+    const { html, later } = await build(services, link, after, drawing(doc),
+      { ...plan, first: touched(doc), keep: { designId, revision, attempt, previous: draft?.page } });
     // A concurrent edit or relink while Vite ran invalidates the save atomically.
-    const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html }, true, attempt);
+    const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html, later }, true, attempt);
     return { kept, page, text, next, omitted };
   } catch (error) {
     // If the connection is gone too the reservation expires by itself.
@@ -412,6 +451,9 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
     throw error;
   }
 }
+
+/** A reply has to fit through the host the site runs on, or through a chat app. */
+const MOST_LATER = { owner: 3_500_000, agent: 100_000 };
 
 export async function hostedSession(services: WorkshopServices, input: Input) {
   const { role, store, origin } = services;
@@ -440,10 +482,11 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     if (saved) {
       const { designId, doc } = saved, { source } = component.parse(doc);
       // Nothing moved, so there is nothing to build. Nor does a push elsewhere throw a kept draft away.
-      if (source.commit === link.baseSha || (!moved(source, files) && await store.draft(designId))) return { designId };
+      if (source.commit === link.baseSha || (await store.draft(designId) && !await moved(services, designId, source, files))) return { designId };
     }
     const wanted = { ...input.entry, ...(Object.keys(input.props).length ? { props: input.props } : {}) };
-    const built = { ...await build(services, link, files, wanted, plan.omitted), route: routeToSave(selected, selected.route) };
+    const first = saved && touched(component.parse(saved.doc));
+    const built = { ...await build(services, link, files, wanted, { ...plan, first }), route: routeToSave(selected, selected.route) };
     // Reuse the exact bytes just committed instead of fetching them again.
     if (!before) {
       const { designId, initial } = await store.create(built, link, !input.fresh);
@@ -454,6 +497,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     return { designId: before, ...result, ...(result.conflict && { shared: sharedConsent(before, link, plan).confirmation }) };
   }
   if (input.action === "page") {
+    if ("later" in input && input.later) return store.later(input.designId, input.page, input.later, MOST_LATER[role]);
     if (input.again) {
       if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
       const record = await store.read(input.designId);
@@ -469,7 +513,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       }
       const wanted = drawing(saved);
       const route = routeToSave(wanted, pagesIn(plan).routeOf(wanted));
-      const built = { ...await build(services, link, files, wanted, omitted), route };
+      const built = { ...await build(services, link, files, wanted, { ...plan, first: touched(saved) }), route };
       const { conflict, initial } = await reopen(services, input.designId, link, built,
         "without" in input ? input.without : undefined);
       return conflict ? { conflict, omitted } : { ...initial, omitted };
@@ -482,7 +526,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
   if (input.action === "read" && !input.designId) {
     const designId = await store.latest(undefined, true);
     if (!designId) throw new DesignError("No design is open yet. Use open_design_editor first.", 404);
-    return designSession(store, { ...input, designId });
+    return designSession(learning(store, input), { ...input, designId });
   }
   if (input.action === "find") {
     const id = await store.latest();
@@ -517,5 +561,5 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     const result = await designSession(store, { action: "open", projectId, designId });
     return { ...result, sessionUrl: ownerLink(origin, projectId, { designId }) };
   }
-  return designSession(store, input);
+  return designSession(learning(store, input), input);
 }

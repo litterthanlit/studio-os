@@ -240,6 +240,24 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
   };
 }
 
+/** The file a part is written in. */
+export const fileOf = (part: PartId) => part.slice(0, part.indexOf("#"));
+/** What a build says about some of the code: the parts it draws, the files they are in and the classes they use. */
+export type Facts = { parts: Record<PartId, Part>; files: Record<string, string>; classes: Look["classes"] };
+/** The same document, knowing more of the code it is about. */
+export const knowing = (doc: EditorDoc, { parts, files, classes }: Facts): EditorDoc => ({
+  ...doc, parts: { ...doc.parts, ...parts },
+  source: { ...doc.source, files: { ...doc.source.files, ...files }, look: { ...doc.source.look, classes: { ...doc.source.look.classes, ...classes } } },
+});
+/** Whether `doc` says everything that `less` says about the same code. It may know more of it. */
+export function covers(doc: EditorDoc, less: EditorDoc): boolean {
+  const rest = (source: Source) => ({ ...source, files: undefined, look: { ...source.look, classes: undefined } });
+  const facts = ({ parts, source: { files, look } }: EditorDoc): Plain[] => [parts, files, look.classes];
+  const all = facts(doc);
+  return same(rest(doc.source), rest(less.source)) &&
+    facts(less).every((some, i) => Object.entries(some).every(([key, value]) => has(all[i], key) && same(value, all[i][key])));
+}
+
 /** A plain container was called “Group” before layers could be grouped. Work saved then still finds it. */
 const titleOf = ({ name }: Part) => (name === "Group" ? "Box" : name);
 

@@ -11,7 +11,7 @@ import { cloudStore } from "../../lib/editor/cloud/store";
 import { newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
 import { designPart, readFile } from "../../lib/editor/source/read";
 import { hashOf, type Change, type NoChange } from "../../lib/editor/source/write";
-import { testStore } from "../cloud/test-store";
+import { answerFetch, testStore } from "../cloud/test-store";
 
 const file = "src/Panel.jsx", entry = { file, name: "Panel" };
 const first = "a".repeat(40), second = "b".repeat(40), third = "c".repeat(40);
@@ -195,7 +195,7 @@ test("when GitHub won't name the newest commit, the person hears why and what he
     GITHUB_APP_PRIVATE_KEY: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString() };
   let repository = () => Response.json(meta), commits = () => Response.json({ sha: second });
   const asked: string[] = [];
-  context.mock.method(globalThis, "fetch", async (input: string | URL) => {
+  answerFetch(context, async (input: string | URL) => {
     const path = new URL(input).pathname;
     asked.push(path);
     if (path === "/app/installations/17/access_tokens")

@@ -1,4 +1,4 @@
-import type { BuiltDoc, Drawn, EditorDoc, Look, Part, PartId } from "./document";
+import type { BuiltDoc, Drawn, EditorDoc, Facts, PartId } from "./document";
 import type { Drawing, Entry, Reach } from "./reach";
 import type { Kept, Lost } from "./source/change";
 
@@ -13,8 +13,6 @@ export type Built = {
   /** Every file of the repo the page is made of. */
   reads?: string[];
 };
-/** What the editor has to know about some of the code: the parts it draws, the files they are in and the classes they use. */
-export type Facts = { parts: Record<PartId, Part>; files: Record<string, string>; classes: Look["classes"] };
 /** A piece of a page's code, by the name the page asks for it. */
 export type LaterCode = Facts & { name: string; script: string };
 export type Found = { file: string; names: string[] };
@@ -51,6 +49,10 @@ export interface Workshop {
 /** A chat app can drop a reply of more than about 150,000 characters, so a page travels in pieces. */
 export const PIECE = 100_000;
 export type PagePiece = { page: string; text: string; next?: number };
+/** All the code a hosted page may start without, packed. An app with more than this shows what it does while loading. */
+export const MAX_LATER = 6_000_000;
+/** Code a page asked for by name, as packed as a page. What isn't coming is `missing`. What is in neither list is asked for again. */
+export type LaterReply = { code: { name: string; text: string }[]; missing: string[] };
 
 /** Built pages, ready to send. They can always be built again, so only the last few are held: enough for every place a
  *  change reaches, before and after. */

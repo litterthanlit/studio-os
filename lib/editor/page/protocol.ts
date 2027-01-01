@@ -97,6 +97,7 @@ export function fromPage(it: unknown): FromPage | undefined {
     later: () => list(it.names, isPiece) && it.names.length <= MOST_PIECES,
     problem: () => short(it.message, 10_000),
   } satisfies Record<FromPage["type"], () => boolean>;
-  if (typeof it.type !== "string" || !Object.hasOwn(fine, it.type) || !fine[it.type as FromPage["type"]]()) return;
+  const known: unknown[] = Object.keys(fine);
+  if (!known.includes(it.type) || !fine[it.type as FromPage["type"]]()) return;
   return it as FromPage;
 }

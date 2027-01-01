@@ -9,7 +9,7 @@ import { api } from "../../convex/_generated/api";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { deletionHeader, installLifetime, maxArchiveBytes } from "../../lib/editor/cloud/install";
 import { cloudStore, installStore } from "../../lib/editor/cloud/store";
-import { testStore } from "../cloud/test-store";
+import { answerFetch, testStore } from "../cloud/test-store";
 import { fixture } from "./benchmark-fixtures";
 import { testBuild, type BuildTimes } from "./test-build";
 
@@ -25,7 +25,7 @@ test("private installs serialize publication, reject stale writes, expire and fo
   const cleanup = new Set<string>();
   const attempts: string[] = [];
   let busy = false;
-  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+  answerFetch(t, async (url: string, init: RequestInit) => {
     assert.equal(url, site + "/api/cloud/editor/expire");
     assert.equal(init.redirect, "error");
     assert(!JSON.stringify(init).includes(project.serviceSecret));
@@ -38,10 +38,11 @@ test("private installs serialize publication, reject stale writes, expire and fo
     return new Response(null, { status: 204 });
   });
   const tick = async (ms: number) => {
-    t.mock.timers.tick(ms);
-    await db.finishInProgressScheduledFunctions();
-    t.mock.timers.tick(1);
-    await db.finishInProgressScheduledFunctions();
+    // An alarm can be due a fraction of a millisecond late, and what it schedules runs after it.
+    for (const step of [ms, 1, 1]) {
+      t.mock.timers.tick(step);
+      await db.finishInProgressScheduledFunctions();
+    }
   };
   const rows = () => db.run(ctx => ctx.db.query("editorInstalls").take(25));
   const active = async () => (await rows()).filter(row => row.projectId === projectId);
@@ -146,7 +147,7 @@ test("two simultaneous Vite opens build once each, then reuse until the raw lock
   await buildEditorRunner(process.cwd());
   // Hold Convex's expiry timers. The two real npm installs and builds still run concurrently.
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
+  answerFetch(t, async () => new Response(null, { status: 204 }));
   const { files, file } = fixture("vite");
   const commit = "a".repeat(40), repo = "test/vite";
   const { auth, project, ownerId } = await testStore(commit, repo);

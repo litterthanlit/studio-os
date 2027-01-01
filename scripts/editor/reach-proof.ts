@@ -282,6 +282,16 @@ async function repeated(browser: Browser, html: string) {
   const { page, button } = at;
   await at.pick("Taster");
   await page.locator(".inshead").getByText(/3 on screen/).waitFor();
+  async function checkScope(count: number) {
+    // The full explanation is below the fold. Make the effect clear before the first edit.
+    const header = page.locator(".inshead p");
+    assert.match(await header.innerText(), new RegExp(`Edits affect all ${count} on screen`));
+    assert.equal(await header.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      return el.scrollWidth <= el.clientWidth && bounds.top >= 0 && bounds.bottom <= innerHeight;
+    }), true, "The repeated selection warning must be visible without scrolling");
+  }
+  await checkScope(3);
   await page.locator(".inspector .else").getByText(/all 3 copies on this screen/).waitFor();
   // The actual app overflows. Keep the copy count, but never draw its outlines on Studio.
   const copies = page.locator(".code-copy:visible");
@@ -325,6 +335,8 @@ async function repeated(browser: Browser, html: string) {
   await button("Keep editing").click();
   await page.setViewportSize({ width: 1366, height: 844 });
   await at.pick("Two teas");
+  await page.locator(".inshead").getByText(/2 on screen/).waitFor();
+  await checkScope(2);
   await page.getByLabel("Type size value", { exact: true }).fill("20");
   await page.keyboard.press("Enter");
   const original = button("Hold for the original (O)");

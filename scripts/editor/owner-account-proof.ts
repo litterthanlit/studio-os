@@ -215,6 +215,9 @@ test("owner account checks", async suite => {
       const signIn = frame.getByRole("link", { name: "Sign in", exact: true });
       await signIn.waitFor();
       assert.equal(await signIn.getAttribute("target"), "_blank");
+      const verified = () => frame.evaluate(() =>
+        !document.dispatchEvent(new Event("studio:check-owner", { cancelable: true })));
+      assert.equal(await verified(), false, "Sign-out blocks returning to the canvas");
       assert(!await field.isVisible());
       if (event === "refresh in progress") {
         await frame.evaluate('window.expired = false; window.releaseRefresh("late")');
@@ -229,8 +232,10 @@ test("owner account checks", async suite => {
       await frame.evaluate('window.update({ token: "visitor" })');
       await frame.getByText("Use the account that opened this design.", { exact: true }).waitFor();
       assert(!await field.isVisible());
+      assert.equal(await verified(), false, "Another account cannot reopen the canvas");
       await frame.evaluate('window.update({ token: "returned" })');
       await draft(frame).waitFor();
+      assert.equal(await verified(), true, "Only the original owner can reopen the canvas");
       assert.equal(await field.inputValue(), "Work in progress");
       await frame.evaluate("window.save()");
       await frame.locator('body[data-save="saved"]').waitFor();

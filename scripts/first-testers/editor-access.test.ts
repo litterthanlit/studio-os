@@ -509,6 +509,44 @@ test("a fifth preview can be requested on its own without rebuilding the other f
   check();
 });
 
+for (const baselineReady of [false, true]) {
+  test(`Keep can finish the fifth shared screen without repeating a successful build (baseline ready: ${baselineReady})`, async t => {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    const names = ["Shop", "Menu", "Pricing", "Support", "Billing"];
+    const starts: string[] = [];
+    const { button, check } = await savedScreen(page, {
+      edited: true, screens: () => names,
+      draw: async ({ places, change }) => {
+        // The real endpoint only starts four builds per request.
+        starts.push(...places.slice(0, 4).map(p => p.name + " " + (change ?? "before")));
+      },
+    });
+    if (baselineReady) {
+      await page.getByRole("treeitem").last().click();
+      await button("Show before and after").click();
+      await button("Retry unchecked previews").click();
+      await page.locator(".inspector .else-not").waitFor({ state: "hidden" });
+      assert.equal(starts.length, 5);
+    }
+    await button("Keep").click();
+    if (!baselineReady) await button("Check these places").click();
+    const review = page.locator('.else-review[aria-busy="false"]');
+    await review.locator('li[data-state="unchecked"]').getByText("Billing", { exact: true }).waitFor();
+    assert.equal(starts.length, baselineReady ? 9 : 8);
+    assert.equal(await review.locator('li[data-state="changes"]').count(), 4);
+    const retry = review.getByRole("button", { name: "Retry unchecked previews" });
+    assert(await retry.isVisible(), await review.innerText());
+    assert.match(await review.innerText(), /counts as a run/);
+    await retry.click();
+    await review.locator('li[data-state="changes"]').getByText("Billing", { exact: true }).waitFor();
+    assert.equal(await review.locator('li[data-state="changes"]').count(), 5);
+    assert.deepEqual(starts.sort(), names.flatMap(n => [n + " before", n + " first"]).sort());
+    assert.equal(await retry.count(), 0);
+    check();
+  });
+}
+
 test("a failed shared preview offers another attempt and never starts it on its own", async t => {
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
   t.after(() => page.close());

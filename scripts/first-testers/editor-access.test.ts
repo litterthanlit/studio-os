@@ -175,6 +175,12 @@ for (const leave of ["reload", "browser Back", "Escape"]) {
     page.on("dialog", async dialog => { prompts.push(dialog.message()); await dialog.dismiss(); });
     if (leave === "reload") {
       assert.equal(await canClose(), false, "Warn before losing the only copy on reload");
+      const [warning] = await Promise.all([
+        page.waitForEvent("dialog"),
+        page.evaluate(() => location.reload()),
+      ]);
+      assert.equal(warning.type(), "beforeunload");
+      assert.equal(await title.innerText(), "Please keep this");
     } else {
       await page.evaluate(() => window.addEventListener("popstate", () => document.body.dataset.returned = "yes", { once: true }));
       if (leave === "Escape") await page.locator("dialog").evaluate(node =>
@@ -194,7 +200,7 @@ for (const leave of ["reload", "browser Back", "Escape"]) {
     assert.equal(((await read()).doc as EditorDoc).variants[0].edits[headingId].text, "Please keep this");
     await page.goBack();
     await page.locator('iframe[title="Screen editor"]').waitFor({ state: "detached" });
-    assert.equal(prompts.length, leave === "reload" ? 0 : 1, "No extra warning on Back after saving");
+    assert.equal(prompts.length, 1, "No extra warning on Back after saving");
     check();
   });
 }

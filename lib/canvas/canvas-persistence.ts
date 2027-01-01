@@ -26,6 +26,8 @@ export type CanvasSyncMetadata = {
   cloudId?: string;
   /** Content sent against `revision` before a newer local edit. Its reply may be lost on reload. */
   pendingHash?: string;
+  /** An anonymous edit is browser-only. Signing in does not authorize an upload. */
+  guest?: boolean;
 };
 
 export type SaveCanvasSyncMetadataOptions = {
@@ -49,6 +51,7 @@ function normalizeSyncMetadata(meta: CanvasSyncMetadata): CanvasSyncMetadata {
   }
   if (meta.cloudId) normalized.cloudId = meta.cloudId;
   if (meta.pendingHash) normalized.pendingHash = meta.pendingHash;
+  if (meta.guest) normalized.guest = true;
   return normalized;
 }
 
@@ -92,6 +95,7 @@ function parseCanvasSyncMetadata(raw: string | null): CanvasSyncMetadata | null 
     if (typeof rawCloudId === "string" && rawCloudId) meta.cloudId = rawCloudId;
     const pendingHash = parsed.pendingHash ?? parsed.p;
     if (typeof pendingHash === "string" && pendingHash) meta.pendingHash = pendingHash;
+    if (parsed.guest === true || parsed.g === true) meta.guest = true;
     return meta;
   } catch {
     return null;
@@ -106,6 +110,7 @@ function serializeUltraCompactSyncMetadata(meta: CanvasSyncMetadata): string {
     ...(meta.contentHash ? { h: meta.contentHash } : {}),
     ...(meta.cloudId ? { c: meta.cloudId } : {}),
     ...(meta.pendingHash ? { p: meta.pendingHash } : {}),
+    ...(meta.guest ? { g: true } : {}),
   });
 }
 
@@ -291,7 +296,7 @@ export function clearCanvasSyncMetadata(projectId: string): void {
 }
 
 /** The cloud save a local draft was made from. */
-export type CanvasDraftBase = Pick<CanvasSyncMetadata, "revision" | "cloudId" | "pendingHash">;
+export type CanvasDraftBase = Pick<CanvasSyncMetadata, "revision" | "cloudId" | "pendingHash" | "guest">;
 
 export function touchLocalCanvasSyncMetadata(
   projectId: string,
@@ -310,6 +315,7 @@ export function touchLocalCanvasSyncMetadata(
       ...(contentHash ? { contentHash } : {}),
       ...(cloudId ? { cloudId } : {}),
       ...(base?.pendingHash && base.pendingHash !== contentHash ? { pendingHash: base.pendingHash } : {}),
+      ...((base ?? existing)?.guest ? { guest: true } : {}),
     },
     { allowSessionFallback: true },
   );

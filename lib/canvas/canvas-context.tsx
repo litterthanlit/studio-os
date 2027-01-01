@@ -592,6 +592,8 @@ function CanvasSession({ projectId, children }: CanvasProps) {
   const [cached] = useState(() => loadCanvasSyncMetadata(projectId));
   const [opened, setOpened] = useState({ ownerId, cloudId });
   const [openedBlank, setOpenedBlank] = useState(false);
+  const [guestVisit, setGuestVisit] = useState(false);
+  const markGuest = useCallback(() => setGuestVisit(true), []);
   const [closed, setClosed] = useState(false);
   const revoked = useRef(false);
   const changed = Boolean((ownerId && opened.ownerId && ownerId !== opened.ownerId) ||
@@ -624,6 +626,14 @@ function CanvasSession({ projectId, children }: CanvasProps) {
 
   if (closed || changed) return <ClosedCanvas />;
 
+  // Let the anonymous editor flush its last local edit on unmount, but
+  // never bind its state to a newly authenticated project with this slug.
+  if (guestVisit && ownerId) return <ClosedCanvas />;
+  const signedOut = currentUser === null && !authToken;
+  if (cached?.guest && !ownerId && configured) {
+    if (!signedOut && !guestVisit) return <CheckingCanvasAccount />;
+    if (!guestVisit) setGuestVisit(true);
+  }
   if ((!opened.ownerId && ownerId) || (!opened.cloudId && cloudId)) {
     setOpened({ ownerId: opened.ownerId ?? ownerId, cloudId: opened.cloudId ?? cloudId });
   }
@@ -644,16 +654,18 @@ function CanvasSession({ projectId, children }: CanvasProps) {
     setOpenedBlank(true);
   }
   return <ActiveCanvas projectId={projectId} ownerId={ownerId} lookup={lookup}
-    signedOut={currentUser === null && !authToken} sessionEnded={sessionEnded} cached={cached}>
+    signedOut={signedOut} sessionEnded={sessionEnded} cached={cached}
+    onGuestEdit={signedOut && !opened.ownerId ? markGuest : undefined}>
     {children}
   </ActiveCanvas>;
 }
 
-function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cached, children }: CanvasProps & {
+function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cached, onGuestEdit, children }: CanvasProps & {
   ownerId?: string;
   lookup: ReturnType<typeof useConvexProjectIdStatus>;
   signedOut: boolean;
   sessionEnded: () => boolean;
+  onGuestEdit?: () => void;
   cached: CanvasSyncMetadata | null;
 }) {
   const convexSyncEnabled = isConvexCanvasSyncConfigured() && Boolean(ownerId);
@@ -662,7 +674,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   // replaced this slug's cache. Read its binding again at hydration.
   const [{ localMeta, foreignCache, replaced, blank }] = useState(() => {
     const meta = loadCanvasSyncMetadata(projectId);
-    const foreignCache = Boolean(meta?.cloudId && meta.cloudId !== convexProjectId);
+    const foreignCache = Boolean((meta?.cloudId && meta.cloudId !== convexProjectId) || (meta?.guest && ownerId));
     return {
       localMeta: foreignCache ? null : meta,
       foreignCache,
@@ -718,6 +730,8 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   const hasPreReconcileUserEditRef = useRef(false);
   const initialLocalStateRef = useRef<UnifiedCanvasState | null>(null);
   const initialLocalMetaRef = useRef<CanvasSyncMetadata | null>(null);
+  const knownDraft = useRef(localMeta);
+  const guestEdit = useRef(!!localMeta?.guest);
   /** Convex project this tab's revision belongs to. Kept after the session ends. */
   const cloudIdRef = useRef<string | undefined>(undefined);
   const initialLocalHashRef = useRef<string | null>(null);
@@ -1007,12 +1021,21 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   // document), but never roll back a newer revision written by another tab.
   const canUpdateCache = useCallback((revision: number, stored = loadCanvasSyncMetadata(projectId)) => {
     if (wasDeleted()) return false;
+    if (stored?.guest && !guestEdit.current) return false;
     if (stored?.cloudId && stored.cloudId !== cloudIdRef.current) {
       // Only a fresh, verified visit can replace the unrelated copy it
       // found on arrival. An older tab must leave a new binding alone.
       return foreignCache && (!!cloudIdRef.current || blank) && stored.cloudId === cached?.cloudId &&
         stored.revision === cached.revision && stored.savedAt === cached.savedAt && stored.contentHash === cached.contentHash;
     }
+    // A lower revision can still carry the only copy of a newer edit in
+    // another tab. Only the visit that read or wrote that draft may replace
+    // it. A fresh visit reconciles it against the actual cloud document.
+    const known = knownDraft.current;
+    if (stored?.source === "local" && stored.cloudId && stored.contentHash &&
+        (known?.contentHash !== stored.contentHash || known.pendingHash !== stored.pendingHash ||
+          known.savedAt !== stored.savedAt || known.revision !== stored.revision) &&
+        getSavedUnifiedCanvasHash(projectId) === stored.contentHash) return false;
     if (!stored || stored.revision <= revision) return true;
     const initial = initialLocalMetaRef.current;
     return stored.revision === initial?.revision &&
@@ -1157,7 +1180,8 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       }
 
       const existingMeta = loadCanvasSyncMetadata(projectId);
-      if (!canUpdateCache(result.revision, existingMeta)) {
+      const canCache = canUpdateCache(result.revision, existingMeta);
+      if (!canCache) {
         // A second tab already cached a revision newer than this response.
         persistedLocalEditSeqRef.current = 0;
       } else if (newerDraftState && newerDraftHash) {
@@ -1266,6 +1290,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
           persistedLocalEditSeqRef.current = 0;
         }
       }
+      if (canCache) knownDraft.current = loadCanvasSyncMetadata(projectId);
       settleEmbedPicks(result.revision);
       // The save landed, so nothing is waiting behind it. An undo or redo while it was on the
       // wire may have blocked saving because of this save's own echo; that block is stale now.
@@ -1494,6 +1519,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
             },
         { expectedHash: nextHash, clearOnFailure: true },
       );
+      if (syncedCache) knownDraft.current = loadCanvasSyncMetadata(projectId);
       persistedLocalEditSeqRef.current = syncedCache ? localEditSeqRef.current : 0;
       const replaced = resolved.conflicts.filter((conflict) => conflict.kind === "both-edited");
       if (replaced.length > 0 && remote) {
@@ -1530,6 +1556,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
           { expectedHash: nextHash, clearOnFailure: false },
         );
         if (syncedCache) {
+          knownDraft.current = loadCanvasSyncMetadata(projectId);
           persistedLocalEditSeqRef.current = Math.max(
             persistedLocalEditSeqRef.current,
             localEditSeqRef.current,
@@ -1599,8 +1626,11 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     // Undo can return to the last acknowledged state while its opposite
     // is still in flight. Preserve that intent across pagehide and reload.
     const pendingHash = sent?.contentHash ?? (!hasInitialReconciledRef.current ? initialLocalMetaRef.current?.pendingHash : undefined);
-    const draft = dirty || earlyEdit || !!sent;
-    const saved = saveUnifiedCanvas(projectId, state, { touchSyncMeta: draft, draftBase: { revision, cloudId, pendingHash } });
+    const draft = dirty || earlyEdit || !!sent || guestEdit.current;
+    const saved = saveUnifiedCanvas(projectId, state, {
+      touchSyncMeta: draft, draftBase: { revision, cloudId, pendingHash, guest: guestEdit.current },
+    });
+    if (saved && draft) knownDraft.current = loadCanvasSyncMetadata(projectId);
     const syncedHash = lastSavedHashRef.current;
     if (saved && !draft && syncedHash !== null) {
       // An undo can bring back the cloud copy. Say so, or edits made before the cloud answers
@@ -1916,26 +1946,26 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     };
   }, [flushLocalAndConvexNow]);
 
-  const flushLocalDraft = useCallback(() => {
-    if (!localOnly || !hasUnstoredEdit() || wasDeleted()) return true;
-    flushLocalAndConvexNow(true);
-    return !hasUnstoredEdit();
-  }, [flushLocalAndConvexNow, hasUnstoredEdit, localOnly, wasDeleted]);
-
-  // Ask before closing the only copy of an edit, even when the owner
-  // dismissed the download reminder to see the rest of the canvas.
+  // Both the Home link and the browser must ask before closing the only
+  // copy of an edit. A download request may still be cancelled.
   const onlyCopy = recovery && !recovery.stored ? recovery : null;
+  const flushLocalDraft = useCallback(() => {
+    if (wasDeleted()) return true;
+    if (onlyCopy?.dismissed) setRecovery({ ...onlyCopy, dismissed: false });
+    if (localOnly && hasUnstoredEdit()) flushLocalAndConvexNow(true);
+    return !onlyCopy && (!localOnly || !hasUnstoredEdit());
+  }, [flushLocalAndConvexNow, hasUnstoredEdit, localOnly, onlyCopy, wasDeleted]);
+
   useEffect(() => {
     if (!localOnly && !onlyCopy) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (flushLocalDraft() && (!onlyCopy || wasDeleted())) return;
-      if (onlyCopy?.dismissed) setRecovery({ ...onlyCopy, dismissed: false });
+      if (flushLocalDraft()) return;
       event.preventDefault();
       event.returnValue = true; // Older browsers ignore preventDefault here.
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [flushLocalDraft, localOnly, onlyCopy, wasDeleted]);
+  }, [flushLocalDraft, localOnly, onlyCopy]);
 
   // A pointer gesture or inline text edit ended, or a release was missed.
   // Apply a remote change that was waiting for it.
@@ -2046,6 +2076,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
           },
       { expectedHash: nextHash, clearOnFailure: true },
     );
+    if (syncedCache) knownDraft.current = loadCanvasSyncMetadata(projectId);
     persistedLocalEditSeqRef.current = syncedCache ? localEditSeqRef.current : 0;
 
     // Only items that now show the agent's version are reported; for
@@ -2164,6 +2195,10 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       suppressUnmodifiedCacheSaveRef.current = false;
       if (hasHydratedRef.current && !hasInitialReconciledRef.current) {
         hasPreReconcileUserEditRef.current = true;
+        if (onGuestEdit) {
+          guestEdit.current = true;
+          onGuestEdit();
+        }
       }
     }
     if (action.type === "UNDO" || action.type === "REDO") {
@@ -2179,7 +2214,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       }
     }
     dispatch(action);
-  }, []);
+  }, [onGuestEdit]);
 
   const authorship = authorshipFromCanvasDocument(remoteDoc);
   const livePresence = formatAgentPresence(authorship, presenceNowMs);
@@ -2350,7 +2385,9 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
         {recovery && recovery.ownerId === ownerId && recovery.cloudId === convexProjectId && (
           <ExternalCanvasUpdateToast
             visible={!recovery.dismissed && !toastVisible && saveFailure !== "visible" && !failedPicks.length}
-            message={recovery.stored
+            message={recovery.requested
+              ? "Check that the draft file was saved before leaving. If you cancelled, download it again."
+              : recovery.stored
               ? "The online canvas changed. Your unsent draft is backed up in this browser."
               : "The online canvas changed. This browser couldn’t back up your draft. Download it before leaving."}
             actionLabel="Download draft"
@@ -2362,8 +2399,9 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
               link.download = "Studio canvas draft.json";
               link.click();
               window.setTimeout(() => URL.revokeObjectURL(link.href), 1_000);
-              setRecovery(null);
+              setRecovery(recovery.stored ? null : { ...recovery, requested: true });
             }}
+            onConfirmSaved={recovery.requested ? () => setRecovery(null) : undefined}
             onDismiss={() => setRecovery(recovery.stored ? null : { ...recovery, dismissed: true })}
           />
         )}
@@ -2441,7 +2479,10 @@ function isEditingContentEditable(): boolean {
 
 const conflictBackupKey = (projectId: string) => `studio-os:canvas-conflict-backup:${projectId}`;
 
-type DraftRecovery = { ownerId: string; cloudId: string; state: UnifiedCanvasState; stored: boolean; dismissed?: boolean };
+type DraftRecovery = {
+  ownerId: string; cloudId: string; state: UnifiedCanvasState;
+  stored: boolean; requested?: boolean; dismissed?: boolean;
+};
 
 /** Reuse the bounded conflict list so project deletion and sign-out remove
  * these copies too. Only the matching account can download a draft. */

@@ -1655,9 +1655,19 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     // is still in flight. Preserve that intent across pagehide and reload.
     const pendingHash = sent?.contentHash ?? (!hasInitialReconciledRef.current ? initialLocalMetaRef.current?.pendingHash : undefined);
     const draft = dirty || earlyEdit || !!sent || guestEdit.current;
+    const guest = guestEdit.current;
+    // A session-only marker cannot protect a shared body in another tab.
+    // On the first private write require a matching localStorage binding.
+    // Existing bindings can still use the same-tab fallback for revisions.
+    const newBinding = draft && (cloudId || guest) && (cloudId !== stored?.cloudId || guest !== !!stored?.guest);
+    // Keep an older body intact if this one doesn't fit. Only clear a
+    // newly written body if its ownership cannot be recorded alongside it.
     const saved = canWrite && saveUnifiedCanvas(projectId, state, {
-      touchSyncMeta: draft, draftBase: { revision, cloudId, pendingHash, guest: guestEdit.current },
-    });
+      touchSyncMeta: draft && !newBinding, draftBase: { revision, cloudId, pendingHash, guest },
+    }) && (!newBinding || syncLocalCanvasCache(projectId, state, {
+      revision, cloudId, pendingHash, guest, source: "local",
+      savedAt: Math.max(Date.now(), (stored?.savedAt ?? 0) + 1),
+    }, { clearOnFailure: true }));
     if (saved && draft) knownDraft.current = loadCanvasSyncMetadata(projectId);
     const syncedHash = lastSavedHashRef.current;
     if (saved && !draft && syncedHash !== null) {

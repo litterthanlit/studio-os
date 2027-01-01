@@ -29,7 +29,7 @@ export type ChatDraft<Doc> = {
   restore(doc: Doc, sourceRevision?: number, pending?: (sent: Doc, saveId?: string) => void,
     current?: { revision: number; hand?: HandHistory }): Doc;
   save(base: Doc, current: Doc, revision?: number, sent?: Doc, saveId?: string): void;
-  /** Resolve a lost save exactly as on reload, including partial acknowledgments. */
+  /** Resolve a late or lost save as on reload, including partial acknowledgments. */
   reconcile?(server: Doc, current: Doc, pending: { base: Doc; revision: number; sent: Doc; saveId?: string; hand: HandHistory }): Doc;
 };
 export type ChatHost<Doc> = EditorHost<Doc> & {
@@ -190,8 +190,13 @@ export function chatHost<Doc>(
       setStatus("conflict");
       return;
     }
-    const confirmed = reply.confirmed && new Set(reply.confirmed.map(path => JSON.stringify(path)));
-    const recovery = checking && base && unconfirmed && reply.doc && reply.hand?.length ? {
+    // Another tab can have set exactly what we sent. Even a successful
+    // reply with an identical document can't authorize an Undo queued
+    // before we saw that edit. A retry can prove which fields are ours.
+    const confirmed = saveId && reply.confirmed ? new Set(reply.confirmed.map(path => JSON.stringify(path))) : undefined;
+    const others = reply.hand?.filter(path => !confirmed?.has(JSON.stringify(path)));
+    const crossedHand = !!others?.length && (!!live || (!!mine && !!sent && !same(kind.strip(mine), sent)));
+    const recovery = (checking || crossedHand) && base && unconfirmed && reply.doc && reply.hand?.length ? {
       base, revision, sent: unconfirmed, saveId,
       hand: reply.hand.map(path => ({ path, revision: reply.revision,
         saveId: confirmed?.has(JSON.stringify(path)) ? saveId : undefined })),
@@ -217,11 +222,7 @@ export function chatHost<Doc>(
     }
     const reconcile = recovery && draft?.reconcile;
     if (!reconcile) { unconfirmed = undefined; saveId = undefined; }
-    // On a read, every newer hand path belongs to another request. Undo
-    // can restore the exact document we started with while we were editing.
-    const poll = !change.length && !checking;
-    const crossedPoll = poll && !!reply.hand?.length && (!!live || steps().length > 0);
-    if (reply.doc === undefined || (!reconcile && !crossedPoll && sent && same(reply.doc, sent))) {
+    if (reply.doc === undefined || (!reconcile && !crossedHand && sent && same(reply.doc, sent))) {
       revision = reply.revision;
       base = sent;
       if (change.length || checking) backup();
@@ -255,12 +256,10 @@ export function chatHost<Doc>(
         }
         const hand = diff(sent as Json, screen).flatMap((step) => reach(sent as Json, step)).map(kind.property);
         const remote = diff(sent as Json, theirs as Json);
-        // A poll can start just before a drag and return after it. Don't
-        // advance our revision past another tab's conflicting hand edit:
-        // doing so would turn a stale write into an apparently current one.
-        if (!reconcile && hand.length && reply.hand?.length && diff(screen, theirs as Json).some(({ path }) =>
-          hand.some(local => touches(local, path)) && reply.hand!.some(other => touches(other, path)) &&
-          (poll || remote.some(change => touches(change.path, path))))) {
+        // Without a journal, leave a conflicting gesture on screen instead
+        // of silently promoting it to a write against the newer revision.
+        if (!reconcile && hand.length && others?.length && diff(screen, theirs as Json).some(({ path }) =>
+          hand.some(local => touches(local, path)) && others.some(other => touches(other, path)))) {
           held = undefined;
           mine = now;
           backup();

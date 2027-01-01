@@ -202,7 +202,10 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     // gesture before the reply arrives, even when no steps were sent.
     const newer = current.kind === "component" && input.revision < current.revision
       ? handSince(current.hand, input.revision) : [];
-    if (steps.length && newer.length && diff(current.doc, doc).some(step => newer.some(path => touches(path, step.path))))
+    // When two requests set the same value, only the first changed it.
+    // Applying a different field in this batch must not take over its receipt.
+    const written = steps.length && newer.length ? diff(current.doc, doc) : steps;
+    if (newer.length && written.some(step => newer.some(path => touches(path, step.path))))
       throw new DesignError(HAND_CHANGED, 409);
     if (steps.length && current.kind === "component" && !hasEditTargets(doc as EditorDoc, steps as Step[]))
       throw new DesignError(TARGET_CHANGED, 409);
@@ -215,9 +218,9 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
       .map(path => ({ path })) : [];
     // Tell the sender which individual fields still have its receipt.
     // Never return another tab’s ID, or treat a history cutoff as proof.
-    const confirmed = input.fence?.length && input.saveId ? newer.filter(path =>
+    const confirmed = input.saveId ? newer.filter(path =>
       path.length && current.handSaves?.[current.hand[JSON.stringify(path)]] === input.saveId) : [];
-    const hand = mark(current.hand, [...steps, ...fence], current.revision + 1, true);
+    const hand = mark(current.hand, [...written, ...fence], current.revision + 1, true);
     // A receipt distinguishes "my write landed" from a later hand edit
     // with an identical value. It never authorizes or bypasses a write.
     const handSaves = current.handSaves || input.saveId ? Object.fromEntries([...new Set(Object.values(hand))].flatMap(at => {

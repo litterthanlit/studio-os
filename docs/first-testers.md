@@ -42,15 +42,18 @@
 - Stage 3 follow-up. The picture count reflects what survived storage limits. The editor checks each edited word even when a style change elsewhere on the screen is visible. A hidden word or one beyond the scan limit stays unchecked.
 - Late Open now checks the saved project ID. A deleted or replaced project cannot redirect the tester to a different canvas. On Home, a pending account or list shows loading, with Retry after 15 seconds. Long duplicate names keep their unique suffix. Oversized pastes stay in an Unsaved words dialog for correction, including when a previous Keep finishes.
 - A confirmed Undo retires its receipt immediately. If the screen then fails to refresh, the owner can retry the picture without another file change. One lost Undo reply is checked against the exact local receipt.
+- Both release blockers have regression tests. Cancelling an import only removes an unpublished project. Delete and failed local import cleanup compare the browser card selected at the start with the one in storage before removing any data. Open tabs use the same check.
+- When both the Undo reply and its confirmation are lost, Check files reads the original receipt. The permission question now underlines the link to the project data policy.
 
 ## Next
-1. Recheck lost Undo and confirmation replies together, a stale local Delete dialog and a disconnected cloud deletion. Confirm account switches in the isolated signed-in run.
+1. Monitor the next six CI jobs on #279. Cover a disconnected cloud deletion and recheck account switches in the isolated signed-in run.
 2. Repeat independent desktop and phone trials with the fixes, the six real projects and signed-in timing. Capture the updated pictures.
 3. Full CI on the final SHA. Keep this PR a draft.
 
 ## Decisions
 - Preserve the selective installer and its npm fallback. Workspace Play and Edit install from the project root.
 - Local tests use fixture services. No execution of imported user projects or live sandbox calls. Saved installs stay off.
+- Browser projects get an independent ID on creation. Existing cards keep their previous identity on edit. Neither a reused name nor the same clock reading gives a new card the identity of the old one.
 - Keep the existing browser-only starter canvas for first-time exploration. Explain that the personal GitHub route opens real code. The sample never starts a preview service.
 - Feedback uses a closed list of screens, issues and error categories. No free text, URLs, source, uploaded images or credentials. Search server logs for the report number on a studio_feedback event, then its trace on a studio_error event for the recorded response status. Client-only issues have no server trace. The endpoint accepts sign-in reports without a session and limits them to 10 per hour per address.
 - Keep the existing budget rules. Edit and Play together permit 20 starts per account per hour. AI providers have separate hourly budgets, with extra daily limits for generation and Claude.
@@ -107,6 +110,9 @@
 - Two local smoke runs went back to login at agent consent after the sample browser used a copy of the owner's session. An independent sign-up for the sample passed all eight consent visits. A later account-switch assertion timed out under concurrent load. Home tests caught both the sign-in check and the pending list claiming an empty account. The full 25-case loading and deletion proof passed after cfdca166, including keyboard retry and recovery without a click.
 - At fa54a5ae the CI canvas proofs required all three saves to return through the common persistence function. All three failed locally and passed unchanged at 01ef5b7a (26 + 6 + 7 checks). All 16 import tests passed, including a rejected first save leaving the reservation private. Convex regenerated locally with no binding changes.
 - At fdf5bca6 Astra confirmed the earlier review fixes. A new review identified the old local Delete confirmation, a delayed cloud deletion and lost acknowledgement of both Undo and its readback. Rechecked all six source PRs and main on GitHub at 21:26 UTC. No head changed.
+- Resumed from [fdf5bca6 on GitHub](https://github.com/litterthanlit/studio-os/actions/runs/53040577919). All six jobs passed, including app, cloud and the embedded bundle check. Found four local commits, five modified files and the picture folder. Reran all 16 import tests including cancellation after another tab saved.
+- The new stale Delete checks failed on the old code. At 712bf721 all 32 deletion and Home tests passed, including replacement during import rollback, same-time samples, a new import and a cloud project. All six related proof scripts and the 16 import tests passed again.
+- Two lost replies reproduced an unsafe second Undo offer. The local file journey passed with 535abf61 and the consent link check passed with bc4a1fde. Rebuilt the editor in d0c0bf2a (2,093,962 bytes, 610,736 compressed). A second build produced identical files.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

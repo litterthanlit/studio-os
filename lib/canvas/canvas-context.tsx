@@ -1188,6 +1188,14 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       if (!canCache) {
         // A second tab already cached a revision newer than this response.
         persistedLocalEditSeqRef.current = 0;
+      } else if (newerDraftState && newerDraftHash && existingMeta?.cloudId !== convexProjectId) {
+        // The reply can arrive before this draft's first successful cache
+        // write. Its owner must be known to every tab that can read it.
+        const saved = syncLocalCanvasCache(projectId, newerDraftState, {
+          revision: result.revision, cloudId: convexProjectId, source: "local",
+          savedAt: Math.max(Date.now(), syncedAt + 1),
+        }, { expectedHash: newerDraftHash, clearOnFailure: true });
+        persistedLocalEditSeqRef.current = saved ? newerDraftEditSeq : 0;
       } else if (newerDraftState && newerDraftHash) {
         // Designer edited while this save was on the wire. NEVER overwrite a newer local
         // draft in localStorage with the older acknowledged `state`: first try to store the
@@ -1295,8 +1303,9 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
         }
       }
       if (canCache) knownDraft.current = loadCanvasSyncMetadata(projectId);
-      if (!isUnmountedRef.current && (!newerDraftState || persistedLocalEditSeqRef.current >= newerDraftEditSeq)) {
-        setLocalSaveFailure(null);
+      if (!isUnmountedRef.current) {
+        if (!newerDraftState || persistedLocalEditSeqRef.current >= newerDraftEditSeq) setLocalSaveFailure(null);
+        else setLocalSaveFailure(prev => prev?.edit === newerDraftEditSeq ? prev : { edit: newerDraftEditSeq, dismissed: false });
       }
       settleEmbedPicks(result.revision);
       // The save landed, so nothing is waiting behind it. An undo or redo while it was on the

@@ -239,6 +239,12 @@ export function loadCanvasSyncMetadata(projectId: string): CanvasSyncMetadata | 
   }
 
   if (localMeta && sessionMeta) {
+    // The fallback belongs to this tab. The shared body may now belong
+    // to a different project or a guest, regardless of revision order.
+    if (sessionMeta.cloudId !== localMeta.cloudId || !!sessionMeta.guest !== !!localMeta.guest) {
+      clearSessionSyncMetadata(projectId);
+      return localMeta;
+    }
     if (
       sessionMeta.revision > localMeta.revision ||
       (sessionMeta.revision === localMeta.revision && sessionMeta.savedAt >= localMeta.savedAt)

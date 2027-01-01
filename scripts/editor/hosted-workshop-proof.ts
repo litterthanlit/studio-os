@@ -252,6 +252,7 @@ async function main() {
     await title.waitFor();
     await button("Keep").click();
     await page.getByText("Your edits are saved.", { exact: false }).waitFor();
+    assert.equal(await restored.count(), 0, "A fast Keep must dismiss the opening hint, even when the code has moved");
     if (evidence) await page.screenshot({ path: join(evidence, "workshop-moved.png") });
     const sent = builds;
     const consent = page.getByRole("dialog", { name: "Review the newer code" });

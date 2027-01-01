@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { NextRequest } from "next/server";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ProjectData from "../../app/project-data/page";
 import { ownerRequest } from "../../app/cloud/editor/request";
 import { currentIssue, rememberResponse } from "../../lib/feedback";
 import { receiveReport, traceFailure } from "../../lib/feedback-server";
@@ -13,6 +16,14 @@ const submit = (body: object, referer = origin) => new NextRequest(origin + "/ap
   body: JSON.stringify(body),
 });
 const allow = async () => ({ configured: true, allowed: true, remaining: 5, retryAfterMs: 0 });
+
+test("the project data page distinguishes local sign-out cleanup, account recovery and queued deletion", () => {
+  const text = renderToStaticMarkup(createElement(ProjectData)).replace(/<[^>]*>/g, " ");
+  assert.match(text, /signing out.*starter canvas/i);
+  assert.match(text, /sign back in.*same account/i);
+  assert.match(text, /deletion.*connection/i);
+  assert.doesNotMatch(text, /access ends immediately/i);
+});
 
 test("a report number locates the actual failure without including request or response content", async t => {
   const logged: string[] = [];

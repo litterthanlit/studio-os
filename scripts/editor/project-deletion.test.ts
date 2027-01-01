@@ -1,14 +1,79 @@
 /** In-memory Convex functions and storage only. Never connect to a real project. */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { build } from "esbuild";
 import { api } from "../../convex/_generated/api";
 import type { MutationCtx } from "../../convex/_generated/server";
 import type { Id } from "../../convex/_generated/dataModel";
 import { deleteProject, purgeDeletedProjectBatch } from "../../convex/projects";
-import { deleteProject as deleteBrowserProject } from "../../lib/project-store";
+import {
+  deleteProject as deleteBrowserProject,
+  LOCAL_PROJECT_SAVE_ERROR,
+  localProjectRemovalCheck,
+  saveProject,
+} from "../../lib/project-store";
+import { analyzeRepoFiles } from "../../lib/repo/analyze-repo";
+import { createProjectFromAnalysis } from "../../lib/repo/create-project-from-analysis";
 import { testStore } from "../cloud/test-store";
 import { launchBrowser } from "./browser";
+
+function guestStorage(t: TestContext) {
+  const entries = new Map<string, string>();
+  const localStorage = {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => entries.set(key, value),
+    removeItem: (key: string) => entries.delete(key),
+  };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage, dispatchEvent() {} } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  });
+  return { entries, localStorage };
+}
+
+test("local tabs retain their project across edits but recognize replacement within a single clock tick", t => {
+  const { entries } = guestStorage(t);
+  const project = { id: "tea", name: "Tea", brief: "", color: "#222222", createdAt: "2026-03-01T00:00:00.000Z" };
+  entries.set("studio-os:projects", JSON.stringify([project]));
+  const legacyRemoved = localProjectRemovalCheck(project.id)!;
+  assert(saveProject({ ...project, name: "Renamed" }));
+  assert.equal(legacyRemoved(), false, "Editing a legacy card preserves its identity");
+  assert(deleteBrowserProject(project.id));
+  assert(saveProject(project));
+  assert.equal(legacyRemoved(), true, "A new project must not revive the legacy tab");
+  const removed = localProjectRemovalCheck(project.id)!;
+  assert(saveProject({ ...project, brief: "Edited" }));
+  assert.equal(removed(), false);
+  assert(deleteBrowserProject(project.id));
+  assert(saveProject(project));
+  assert.equal(removed(), true, "Two new projects can also share the same creation time");
+});
+
+for (const replace of [false, true]) {
+  test(`local import rollback deletes only its original project (replacement: ${replace})`, async t => {
+    const { entries, localStorage } = guestStorage(t);
+    const card = { id: "tea", name: "Tea", brief: "Mine", color: "#222222", createdAt: "2026-03-01T00:00:00.000Z" };
+    const body = "studio-os:canvas-v3:tea";
+    t.mock.method(localStorage, "setItem", (key: string, value: string) => {
+      if (key !== "studio-os:project-state:tea") return entries.set(key, value);
+      if (replace) {
+        entries.set("studio-os:projects", JSON.stringify([card]));
+        entries.set(body, "My new project");
+      }
+      throw new Error("Cannot save the import");
+    });
+    const analysis = analyzeRepoFiles({
+      source: "github", fullName: "owner/tea", ref: "a".repeat(40),
+      githubRepoId: 7, installationId: 11, rootPath: "", defaultBranch: "main",
+      files: [{ path: "app/page.tsx", content: "export default function Cup(){ return <h1>Tea</h1>; }" }],
+    });
+    await assert.rejects(createProjectFromAnalysis(analysis, { name: "Tea" }), { message: LOCAL_PROJECT_SAVE_ERROR });
+    assert.deepEqual(JSON.parse(entries.get("studio-os:projects")!), replace ? [card] : []);
+    assert.equal(entries.get(body), replace ? "My new project" : undefined);
+  });
+}
 
 for (const failure of ["conflict backup", "tasks with a card", "tasks with metadata", "tasks with session fallback"]) {
   test(`deletion retry keeps the slug binding after a failed write to ${failure}`, t => {
@@ -450,6 +515,70 @@ test("Home deletes the confirmed project and only that project", async suite => 
       await home.goto(origin + "/canvas" + (lookup === "missing" ? "?missing" : ""));
       await home.getByText(lookup === "missing" ? "Lookup empty" : "Canvas loaded").waitFor();
       assert.deepEqual(await home.evaluate(() => JSON.parse(localStorage.getItem("studio-os:projects")!)), card);
+    });
+  }
+  for (const sameTick of [false, true]) {
+    await suite.test(`a stale local Delete confirmation leaves the recreated sample intact (${sameTick ? "same tick" : "later"})`, async t => {
+      const { home, confirm, dialog } = await open();
+      t.after(() => home.context().close());
+      const other = await home.context().newPage();
+      const now = Date.UTC(2026, 2, 1);
+      await home.clock.setFixedTime(now);
+      await home.goto(origin + "/home?guest");
+      await home.getByRole("button", { name: "Open starter canvas", exact: true }).click();
+      await home.getByRole("button", { name: "Delete Starter Canvas" }).click();
+      await dialog.waitFor();
+      const card = () => home.evaluate(() => JSON.parse(localStorage.getItem("studio-os:projects")!)[0]);
+      const original = await card();
+      // Both tabs use the same Playwright clock. Advance it only after the
+      // first card exists so both creation-time cases are actually exercised.
+      await other.clock.setFixedTime(now + (sameTick ? 0 : 1_000));
+      await other.goto(origin + "/home?guest");
+      await other.getByRole("button", { name: "Delete Starter Canvas" }).click();
+      await other.getByRole("dialog").getByRole("button", { name: "Delete Project" }).click();
+      await other.getByRole("dialog").waitFor({ state: "hidden" });
+      await other.getByRole("button", { name: "Open starter canvas", exact: true }).click();
+      await other.goto(origin + "/canvas?guest");
+      await other.getByRole("button", { name: "Edit sample" }).click();
+      const body = "studio-os:canvas-v3:starter-canvas";
+      await other.waitForFunction(key => localStorage.getItem(key)?.includes("private-change"), body);
+      const replacement = await card();
+      assert.equal(original.createdAt === replacement.createdAt, sameTick);
+      await home.bringToFront();
+      await confirm();
+      assert.deepEqual(await card(), replacement, "The old confirmation cannot remove the replacement card");
+      assert(await home.evaluate(key => localStorage.getItem(key)?.includes("private-change"), body),
+        "The old confirmation cannot remove the replacement canvas");
+      assert.match(await dialog.getByRole("alert").innerText(), /changed|removed|replaced/i);
+      await home.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      assert.deepEqual(await home.evaluate("window.removed"), []);
+    });
+  }
+  for (const kind of ["import", "cloud"]) {
+    await suite.test(`a stale local Delete confirmation cannot delete a new ${kind} under the same name`, async t => {
+      const { home, ask, confirm, dialog } = await open();
+      t.after(() => home.context().close());
+      const original = { id: "studio", name: "Tea", color: "#222222", createdAt: "2026-03-01T00:00:00.000Z" };
+      await home.evaluate(card => localStorage.setItem("studio-os:projects", JSON.stringify([card])), original);
+      await home.goto(origin + "/home?guest");
+      await ask();
+      const replacement = { ...original, createdAt: "2026-03-02T00:00:00.000Z",
+        linkedRepo: { source: "github", fullName: "studio/tea" }, ...(kind === "cloud" ? { convexProjectId: "new" } : {}) };
+      const other = await home.context().newPage();
+      await other.goto(origin + "/home?guest");
+      await other.evaluate(card => {
+        localStorage.setItem("studio-os:projects", JSON.stringify([card]));
+        localStorage.setItem("studio-os:canvas-v3:studio", "new work");
+        localStorage.setItem("studio-os-tasks", JSON.stringify([{ projectId: "studio", text: "keep me" }]));
+      }, replacement);
+      await home.bringToFront();
+      await confirm();
+      assert.deepEqual(await home.evaluate(() => JSON.parse(localStorage.getItem("studio-os:projects")!)), [replacement]);
+      assert.equal(await home.evaluate(() => localStorage.getItem("studio-os:canvas-v3:studio")), "new work");
+      assert.deepEqual(await home.evaluate(() => JSON.parse(localStorage.getItem("studio-os-tasks")!)), [{ projectId: "studio", text: "keep me" }]);
+      assert.deepEqual(await home.evaluate("window.removed"), []);
+      assert.match(await dialog.getByRole("alert").innerText(), /changed|removed|replaced/i);
     });
   }
   for (const order of ["close first", "reopen first", "direct link without a card"]) {

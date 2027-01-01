@@ -11,7 +11,7 @@ import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
 import { api } from "../convex/_generated/api";
 import schema from "../convex/schema";
-import { describePasswordError, type PasswordFlow } from "../lib/auth/password-sign-in";
+import { describePasswordError, passwordErrorCode, type PasswordFlow } from "../lib/auth/password-sign-in";
 
 const cases: Array<[string, () => void | Promise<void>]> = [];
 function check(name: string, fn: () => void | Promise<void>) {
@@ -31,6 +31,18 @@ async function failure(flow: PasswordFlow, email: string, secret: string) {
   return { code: data.code as string, ...describePasswordError(new ConvexError(data), flow) };
 }
 
+check("a slow sign-in service gives a retry without suggesting the password was wrong", () => {
+  const reason = "Uncaught Error: Function execution timed out (maximum duration: 1s)";
+  const code = passwordErrorCode(reason);
+  assert.equal(code, "PASSWORD_SERVICE_TIMEOUT", "Return a public code before the service hides the message");
+  for (const flow of ["signUp", "signIn"] as const) {
+    const problem = describePasswordError(new ConvexError({ code }), flow);
+    assert.deepEqual(describePasswordError(new Error(reason), flow), problem);
+    assert.match(problem.title, /too long/);
+    assert.match(problem.detail!, /try again/i);
+    assert.doesNotMatch(problem.title + problem.detail, /email|password|execution|function|1s/i);
+  }
+});
 check("an existing email with the wrong password is told so on Create account", async () => {
   const { tokens } = await password("signUp", "nick@example.com", "right password");
   assert.ok(tokens, "a new email gets an account");

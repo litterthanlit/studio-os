@@ -89,6 +89,21 @@ test("a tester can recover from a sign-in problem without provider jargon", asyn
       assert.deepEqual(await page.evaluate("window.calls"), [["password", "signUp"]]);
     });
     const privateText = /PRIVATE|AUTH_|NEXT_PUBLIC|Convex|deployment|stack trace/i;
+    await suite.test("a delayed account setup gives a retry and keeps both fields", async t => {
+      const { page, button } = await open("PRIVATE Function execution timed out (maximum duration: 1s)");
+      t.after(() => page.close());
+      await button("Use a password instead").click();
+      const password = page.getByLabel("Password", { exact: true });
+      await password.fill("sample-password");
+      await button("Create account").click();
+      const message = await page.getByRole("alert").innerText();
+      assert.doesNotMatch(message, privateText);
+      assert.match(message, /too long/i);
+      assert.match(message, /try again/i);
+      assert.equal(await page.getByLabel("Email", { exact: true }).inputValue(), "tester@example.test");
+      assert.equal(await password.inputValue(), "sample-password");
+      assert(await button("Create account").isEnabled());
+    });
     for (const [label, reason] of [
       ["Continue with GitHub", "GitHub auth PRIVATE"],
       ["Continue with Google", "OAuth configuration PRIVATE"],

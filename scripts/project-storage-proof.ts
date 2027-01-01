@@ -4,7 +4,7 @@ import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
 import { getNodeTree } from "../lib/canvas/canvas-item-conversion";
 import { loadCanvasSyncMetadata, saveCanvasSyncMetadata } from "../lib/canvas/canvas-persistence";
 import { buildProjectPreviewSummary, sanitizePreviewImageUrl, sanitizePreviewPalette } from "../lib/canvas/canvas-preview-summary";
-import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
+import { decodeStoredCanvasState, encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import { migrateToSingleArtboard } from "../lib/canvas/migrate-responsive";
 import { hydrateStarterCanvas, persistStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "../lib/canvas/starter-canvas";
 import { hydrateSampleProjectCanvas, SAMPLE_PROJECT_ID } from "../lib/canvas/sample-project";
@@ -686,6 +686,40 @@ async function checkPr183ReviewRegressions() {
       },
     };
   };
+
+  // A published project still opens from Convex if the browser cannot store
+  // its card. Even if the pictures fit, nobody can identify their owner here.
+  for (const blocked of ["project list", "all writes", "site data"]) {
+    values.clear();
+    session.clear();
+    const db = new FakeConvex();
+    const owner = seedOwner(db, "uncached-owner");
+    db.as(owner.userId);
+    storage.setItem = (key, value) => {
+      if (blocked === "site data") throw new DOMException("Blocked", "SecurityError");
+      if (blocked === "all writes" || key === "studio-os:projects") throw new DOMException("Full", "QuotaExceededError");
+      setItem(key, value);
+    };
+    try {
+      let published: string | undefined;
+      const { projectId } = await createProjectFromAnalysis(makeAnalysis("Private", "acme/private") as never, {
+        convex: makeRealClient(db, owner.userId) as never,
+        references: makeSixScreens(),
+        onPublished: id => { published = id; },
+      });
+      assert.equal(projectId, "private");
+      const card = await db.run<{ _id: string }>(projectsMod.getBySlug, { slug: projectId });
+      assert.equal(card._id, published, `Published project opens with blocked ${blocked}`);
+      const doc = await db.run<{ state: string }>(projectsMod.loadCanvas, { projectId: card._id });
+      const canvas = decodeStoredCanvasState(doc.state) as { items: { id: string }[] };
+      assert.deepEqual(canvas.items.map(item => item.id), makeSixScreens().map(item => item.id));
+      assert.equal(getProjectById(projectId), null);
+      assert.equal(loadSavedUnifiedCanvas(projectId)?.items.length ?? 0, 0, "No private pictures without a card");
+      assert.equal(storage.getItem(`studio-os:references:${projectId}`), null, "No unbound copy in legacy references");
+    } finally {
+      storage.setItem = setItem;
+    }
+  }
 
   // 1. Critical: stale localStorage canvas under a reused slug must NEVER skip uploading all 6 screenshots.
   {

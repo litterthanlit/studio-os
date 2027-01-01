@@ -60,6 +60,7 @@ import { hydrateStarterCanvas } from "./starter-canvas";
 import { migrateToSingleArtboard } from "./migrate-responsive";
 import {
   isConvexCanvasSyncConfigured,
+  isValidRemoteCanvasState,
   loadCanvasSyncMetadata,
   reconcileCanvasSources,
   saveCanvasSyncMetadata,
@@ -680,6 +681,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     conflicts: CanvasMergeConflict[];
     backupFailed: boolean;
   }>({ conflicts: [], backupFailed: false });
+  const [recovery, setRecovery] = useState<DraftRecovery | null>(null);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const convexSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1421,6 +1423,18 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       cloudId: convexProjectId,
     });
 
+    // On a cold reload, a real competing revision wins. Save the verified
+    // draft before replacing its only browser copy. Never replay a disputed
+    // change or present a different account's backup.
+    if (ownerId && resolved.syncedHash) {
+      const disputed = resolved.action === "replace-local" && localMeta?.source === "local" &&
+        localMeta.cloudId === convexProjectId && localMeta.contentHash &&
+        localMeta.contentHash !== resolved.syncedHash &&
+        localMeta.contentHash === hashCanvasPersistState(initialLocalState);
+      setRecovery(recoverDraft(projectId, ownerId, convexProjectId,
+        disputed && remote ? { state: stripCanvasForPersistence(liveLocalState), revision: remote.revision } : undefined));
+    }
+
     hasInitialReconciledRef.current = true;
     cloudIdRef.current = convexProjectId;
     setInitialReconciledProjectId(projectId);
@@ -1552,6 +1566,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     isHydrated,
     loadLocalCanvasState,
     masterEditActive,
+    ownerId,
     projectId,
     remoteDoc,
     resetConvexRetryState,
@@ -2325,6 +2340,26 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
           headline={presence.headline}
           meta={presence.meta}
         />
+        {recovery && recovery.ownerId === ownerId && recovery.cloudId === convexProjectId && (
+          <ExternalCanvasUpdateToast
+            visible={!toastVisible && saveFailure !== "visible" && !failedPicks.length}
+            message={recovery.stored
+              ? "The online canvas changed. Your unsent draft is backed up in this browser."
+              : "The online canvas changed. This browser couldn’t back up your draft. Download it before leaving."}
+            actionLabel="Download draft"
+            onReload={() => {
+              if (wasDeleted()) return;
+              const file = new Blob([JSON.stringify(recovery.state)], { type: "application/json" });
+              const link = document.createElement("a");
+              link.href = URL.createObjectURL(file);
+              link.download = "Studio canvas draft.json";
+              link.click();
+              window.setTimeout(() => URL.revokeObjectURL(link.href), 1_000);
+              setRecovery(null);
+            }}
+            onDismiss={() => setRecovery(null)}
+          />
+        )}
         <ExternalCanvasUpdateToast
           visible={localOnly && localSaveFailure?.dismissed === false && !toastVisible && failedPicks.length === 0}
           message="Your latest changes aren’t saved. Allow site data or free up storage, then retry."
@@ -2397,17 +2432,47 @@ function isEditingContentEditable(): boolean {
   return active instanceof HTMLElement && active.isContentEditable;
 }
 
-/**
- * Append the designer's versions of items the agent also changed to the project's backup list
- * (newest CONFLICT_BACKUP_KEEP entries). On a storage error, retry once with only this entry.
- * Returns false when nothing could be written. Nothing reads the backup back yet.
- */
+const conflictBackupKey = (projectId: string) => `studio-os:canvas-conflict-backup:${projectId}`;
+
+type DraftRecovery = { ownerId: string; cloudId: string; state: UnifiedCanvasState; stored: boolean };
+
+/** Reuse the bounded conflict list so project deletion and sign-out remove
+ * these copies too. Only the matching account can download a draft. */
+function recoverDraft(
+  projectId: string,
+  ownerId: string,
+  cloudId: string,
+  draft?: { state: UnifiedCanvasState; revision: number },
+): DraftRecovery | null {
+  const key = conflictBackupKey(projectId);
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (draft) {
+      const entry = {
+        ...conflictBackupEntry(draft.revision, [], Date.now()),
+        ownerId, cloudId, draft: draft.state,
+      };
+      window.localStorage.setItem(key, JSON.stringify(nextConflictBackupValue(raw, entry)));
+      return { ownerId, cloudId, state: draft.state, stored: true };
+    }
+    const entries: unknown = raw && JSON.parse(raw);
+    if (Array.isArray(entries)) {
+      const entry = entries.findLast(item => item?.ownerId === ownerId && item.cloudId === cloudId);
+      if (isValidRemoteCanvasState(entry?.draft)) return { ownerId, cloudId, state: entry.draft, stored: true };
+    }
+  } catch {
+    if (draft) return { ownerId, cloudId, state: draft.state, stored: false };
+  }
+  return null;
+}
+
+/** Append the designer's versions of items the agent also changed. */
 function backupConflictItems(
   projectId: string,
   remoteRevision: number,
   conflicts: CanvasMergeConflict[],
 ): boolean {
-  const key = `studio-os:canvas-conflict-backup:${projectId}`;
+  const key = conflictBackupKey(projectId);
   try {
     const entry = conflictBackupEntry(remoteRevision, conflicts, Date.now());
     const previous = window.localStorage.getItem(key);

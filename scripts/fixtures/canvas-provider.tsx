@@ -167,6 +167,15 @@ async function competingDraft(storageFull = false) {
   } else {
     equal(!!localStorage.getItem(key), true, "A disputed draft has a browser backup");
     await act(async () => root.render(null));
+    server.ownerId = "visitor";
+    session.token = "second";
+    server.projectId = "visitor-project";
+    await publish(remote(63, 1));
+    equal(!!findButton("Download draft"), false, "A different account cannot download the backup");
+    await act(async () => root.render(null));
+    server.ownerId = "user";
+    session.token = "renewed";
+    server.projectId = "project";
     await publish(remote(22, 3));
   }
   const clickLink = HTMLAnchorElement.prototype.click;

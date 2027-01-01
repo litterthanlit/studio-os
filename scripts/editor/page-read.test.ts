@@ -1,11 +1,42 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { testStore } from "../cloud/test-store";
 import { cloudStore } from "../../lib/editor/cloud/store";
-import { hostedSession } from "../../lib/editor/cloud/session";
+import { hostedSession, type Catalog } from "../../lib/editor/cloud/session";
+import { componentsIn, passedOn } from "../../lib/editor/source/exports";
 import { newDoc, NO_LOOK } from "../../lib/editor/document";
 import { PIECE, unpack } from "../../lib/editor/workshop";
+
+test("inline declarations and aliases count as exports, examples in strings or comments do not", () => {
+  assert.deepEqual(componentsIn("'use client'; export default function New() { return <h1>New</h1> }"), ["default"]);
+  assert.deepEqual(componentsIn("import React from 'react'; export const Card = () => <div/>; export { Card as default };"), ["default", "Card"]);
+  assert.deepEqual(passedOn("'use client'; export { Form as default } from './form';"), { name: "Form", from: "./form" });
+  assert.deepEqual(componentsIn('const help = "; export default Page"; // example; export const Sample = 1;'), []);
+  assert.equal(passedOn('// example; export { default } from "./help";'), undefined);
+});
+
+for (const extra of [0, 110]) test("the requested static Next.js page wins among " + (extra + 2) + " routes", async () => {
+  const { auth, project, projectId } = await testStore("a".repeat(40));
+  const store = cloudStore(auth as never, project);
+  const files = Object.fromEntries(["package.json", "package-lock.json"].map(p => [p, readFileSync("scripts/editor/fresh-next/" + p)]));
+  const normal = Buffer.from("export default function Detail() { return <h1>Order</h1> }");
+  for (let i = 0; i < extra; i++) files[`app/a${i}/page.tsx`] = normal;
+  files["app/orders/[id]/page.tsx"] = normal;
+  const file = "app/orders/new/page.tsx";
+  files[file] = Buffer.from(extra ? "export default function New() { return <h1>New</h1> }"
+    : "'use client'; export default function New() { return <h1>New</h1> }");
+  const denied = async (): Promise<never> => assert.fail("Finding a page must never start a build");
+  const result = await hostedSession({
+    store, origin: "https://studio.invalid", role: "owner", head: denied, source: async () => files, build: denied,
+  }, { action: "catalog", projectId, words: "", route: "/orders/new" }) as Catalog;
+  const page = result.candidates.find(it => it.route === "/orders/new");
+  assert.equal(page?.file, file);
+  assert.equal(page?.label, "New");
+  assert.equal(page?.name, "default");
+  assert.equal(result.more, extra > 0);
+});
 
 test("the owner reopens a large page with one consistent read, chat keeps bounded pieces", async () => {
   const { db, auth, project, projectId, otherId } = await testStore("a".repeat(40));

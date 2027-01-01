@@ -541,6 +541,7 @@ export function CanvasProvider(props: CanvasProps) {
 }
 
 const canvasAction = "shell-focus inline-flex min-h-11 items-center underline";
+const subscribeNoop = () => () => {};
 
 function ClosedCanvas({ needsOwner = false }: { needsOwner?: boolean }) {
   return (
@@ -583,8 +584,11 @@ function CanvasSession({ projectId, children }: CanvasProps) {
   const ownerId = currentUser?._id;
   const lookup = useConvexProjectIdStatus(projectId, configured && !!ownerId);
   const cloudId = lookup.projectId;
+  // The server can't check this browser's copy. Wait for client hydration
+  // before choosing between the editor and an account prompt.
+  const inBrowser = React.useSyncExternalStore(subscribeNoop, () => true, () => false);
   const [marker] = useState(signOutMarker);
-  const [cached, setCached] = useState<CanvasSyncMetadata | null>();
+  const [cached] = useState(() => loadCanvasSyncMetadata(projectId));
   const [opened, setOpened] = useState({ ownerId, cloudId });
   const [closed, setClosed] = useState(false);
   const revoked = useRef(false);
@@ -597,11 +601,9 @@ function CanvasSession({ projectId, children }: CanvasProps) {
     return revoked.current || (current !== undefined && marker !== undefined && current !== marker);
   }, [marker]);
 
-  // Keep the first render identical on the server and in the browser.
   useLayoutEffect(() => {
     if (!sessionEnded()) protectNewCanvas(marker);
-    setCached(loadCanvasSyncMetadata(projectId));
-  }, [marker, projectId, sessionEnded]);
+  }, [marker, sessionEnded]);
 
   useLayoutEffect(() => {
     const check = () => {
@@ -625,7 +627,7 @@ function CanvasSession({ projectId, children }: CanvasProps) {
   }
   // Another account can have the same slug. Don't hydrate its predecessor
   // while the fresh lookup is pending, or fall back to it after a miss.
-  if (cached === undefined) return <CheckingCanvasAccount />;
+  if (!inBrowser) return <CheckingCanvasAccount />;
   if (cached?.cloudId && !opened.cloudId && !cloudId) {
     if (configured && (currentUser === undefined || (!ownerId && authToken) || lookup.isLoading)) {
       return <CheckingCanvasAccount />;
@@ -1002,7 +1004,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     if (stored?.cloudId && stored.cloudId !== cloudIdRef.current) {
       // Only a fresh, verified visit can replace the unrelated copy it
       // found on arrival. An older tab must leave a new binding alone.
-      return foreignCache && (hasInitialReconciledRef.current || blank) && stored.cloudId === cached?.cloudId &&
+      return foreignCache && (!!cloudIdRef.current || blank) && stored.cloudId === cached?.cloudId &&
         stored.revision === cached.revision && stored.savedAt === cached.savedAt && stored.contentHash === cached.contentHash;
     }
     if (!stored || stored.revision <= revision) return true;
@@ -1563,14 +1565,13 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   );
 
   const cacheLocalDraft = useCallback((state: UnifiedCanvasState, dirty: boolean) => {
-    // The localStorage revision can advance in a different tab before our
-    // subscription catches up. Do not tag this draft with that tab's revision.
-    // The lookup can verify a project before the first document arrives.
-    // Keep an early edit bound to that project, never just to its slug.
+    // Before the first document arrives, bind edits to the verified project,
+    // or drop an obsolete binding on a blank browser canvas. Never guess a
+    // revision from an unbound legacy copy or a newer write by another tab.
     const earlyEdit = !hasInitialReconciledRef.current && hasPreReconcileUserEditRef.current &&
-      !initialLocalMetaRef.current && !!opened.current;
+      !initialLocalMetaRef.current?.cloudId && (!!opened.current || blank);
     if (earlyEdit) cloudIdRef.current = opened.current?.projectId;
-    const revision = appliedRemoteRevisionRef.current ?? initialLocalMetaRef.current?.revision ?? 0;
+    const revision = earlyEdit ? 0 : appliedRemoteRevisionRef.current ?? initialLocalMetaRef.current?.revision ?? 0;
     if (!canUpdateCache(revision)) return false;
     const cloudId = cloudIdRef.current;
     const saved = saveUnifiedCanvas(projectId, state, { touchSyncMeta: dirty || earlyEdit, draftBase: { revision, cloudId } });
@@ -1594,7 +1595,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       }
     }
     return saved;
-  }, [canUpdateCache, hasUnstoredEdit, localOnly, projectId]);
+  }, [blank, canUpdateCache, hasUnstoredEdit, localOnly, projectId]);
 
   // Debounced localStorage cache. Viewport/selection still persist locally without
   // re-hashing during render; dirty detection runs lazily on the debounced write boundary.

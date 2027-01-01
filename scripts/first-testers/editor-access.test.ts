@@ -73,6 +73,7 @@ after(async () => browser?.close());
 type Drawing = { places: { name: string; file: string }[]; change?: string };
 async function savedScreen(page: Page, options: {
   edited?: boolean;
+  partial?: boolean;
   layout?: Layout;
   baseline?: string;
   built?: string;
@@ -90,6 +91,7 @@ async function savedScreen(page: Page, options: {
   const saved = structuredClone(doc);
   saved.parts[headingId].name = "“Orders”";
   if (options.edited) saved.variants[0].edits[headingId] = { style: {}, text: "Tea plans" };
+  if (options.partial) saved.variants[0].edits[card] = { style: { fontSize: 24, states: { hover: { opacity: 0.6 } } } };
   const { designId } = await store.create({ doc: saved, html: options.layout ? screen("Orders", false, options.layout) : html }, await store.link());
   const post = async (body: object) => {
     const { action, parts, again } = body as { action: string; parts: string[]; again?: boolean };
@@ -135,7 +137,10 @@ async function savedScreen(page: Page, options: {
     const replace = faded ? "<main style={{opacity: 0.8}}><h1>Tea plans</h1></main>" : "<main><h1>Tea plans</h1></main>";
     const kept = {
       ok: true, id: faded ? "second" : "first", edits: [{ path: file, find, replace }],
-      diff: "-" + find + "\n+" + replace, unresolved: [], notes: [], lines: [{ path: file, line: 2 }],
+      diff: "-" + find + "\n+" + replace, notes: [], lines: [{ path: file, line: 2 }],
+      unresolved: options.partial ? ["font-size", "opacity on hover"].map(field => ({
+        part: card, name: "Card", field, why: "The app sets this style while it runs.",
+      })) : [],
     };
     return { kept, page: "test", text: gzipSync(screen("Tea plans", faded, options.layout)).toString("base64") };
   };
@@ -663,6 +668,40 @@ for (const layout of ["collapsed", "visibility:hidden", "opacity:0 ancestor", "c
       assert.doesNotMatch(copy, /Not checked/);
       assert.match(copy, /Built and compared with what you made/);
     }
+    check();
+  });
+}
+
+for (const width of [390, 1366]) {
+  test("Keep warns about a partial draft before the previews and beside Copy at " + width + "px", async t => {
+    const page = await browser.newPage({ viewport: { width, height: 844 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    const { button, check } = await savedScreen(page, { edited: true, partial: true, shared: true });
+    await button("Keep").click();
+    const dialog = page.getByRole("dialog");
+    const copy = button("Copy for your coding agent");
+    await copy.waitFor();
+    const visible = await dialog.evaluate(review => {
+      const notice = review.querySelector(".code-left")!.getBoundingClientRect();
+      const preview = review.querySelector(".pair")!.getBoundingClientRect();
+      return notice.top >= 0 && notice.bottom <= Math.min(preview.top, review.querySelector(".foot")!.getBoundingClientRect().top);
+    });
+    assert(visible, "Show which edits are missing before the previews, without scrolling");
+    const note = await dialog.locator(".code-left").innerText();
+    assert.match(note, /Card.*Type size/);
+    assert.match(note, /Opacity on hover/);
+    assert.match(note, /Keep editing/);
+    assert.match(await dialog.locator("#draft-status").innerText(), /partial draft.*repository.*unchanged/i);
+    assert.equal(await dialog.locator(".diffrow").count(), 1, "Do not count omitted state changes");
+    assert.doesNotMatch(await dialog.innerText(), /Built and compared with what you made/);
+    await button("View code").click();
+    await dialog.evaluate(element => element.scrollTop = element.scrollHeight);
+    const reminder = dialog.locator(".foot").getByText(/2 edits need attention/i);
+    const rect = await reminder.boundingBox();
+    assert(rect && rect.y >= 0 && rect.y + rect.height <= 844 && rect.x >= 0 && rect.x + rect.width <= width);
+    assert.equal(await copy.getAttribute("aria-describedby"), await reminder.getAttribute("id"));
+    await copy.focus();
+    await audit(page);
     check();
   });
 }

@@ -269,6 +269,56 @@ export async function screensJourney(page: Page, base: string, projectId: string
     assert.equal(control.searches, 0, "Saved work opens straight from its screen");
     console.log("ok  canvas screen → Edit → its own page → edit → back to that screen → reopened with the edit");
 
+    // Browser Back can remove the editor before Words loses focus or a save
+    // reaches Studio. The server still has the old picture in either case.
+    const words = editor.getByRole("textbox", { name: "Words" });
+    const backup = page.getByText("Edits in this browser");
+    for (const [text, enter] of [["Choose a plan", false], ["Find your plan", true]] as const) {
+      const offline = (route: Route) => {
+        if (route.request().postDataJSON().action !== "sync") return route.fallback();
+        return route.abort("internetdisconnected");
+      };
+      await page.route("**/api/cloud/editor", offline);
+      await selectInArtboard(page, heading, 2, editor);
+      await words.fill(text);
+      await heading.getByText(text).waitFor();
+      if (enter) {
+        const sending = page.waitForRequest(req => req.url() === base + "/api/cloud/editor" &&
+          req.postDataJSON().action === "sync" && req.postData()?.includes(text) === true);
+        await words.press("Enter");
+        await sending;
+      }
+      const returned = page.waitForResponse(reply => reply.url() === base + "/api/cloud/editor" &&
+        reply.request().postDataJSON()?.action === "recent" && reply.ok());
+      await page.goBack();
+      await page.getByRole("dialog", { name: "Screen editor" }).waitFor({ state: "detached" });
+      await returned;
+      await page.unroute("**/api/cloud/editor", offline);
+      await page.waitForFunction(id => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes(id), design);
+      assert(await page.evaluate(id => Object.keys(localStorage).some(key =>
+        key.startsWith("studio:unsaved:") && key.includes(id)), design), "Browser Back retained the local words");
+      assert(await backup.isVisible(), "A current server reply cannot hide a local edit after browser Back");
+      assert(await backup.evaluate(coversPage), "The last server picture would show the wrong words");
+      assert.equal(await savedPage.count(), 0);
+      if (!enter) {
+        await shot("browser-edits");
+        await page.reload();
+        await backup.waitFor();
+        await screen("/pricing").click();
+      }
+      assert.equal(new URL(base + await editLink.getAttribute("href")).searchParams.get("designId"), design);
+      await editLink.click();
+      await page.waitForURL(reopened);
+      await heading.getByText(text).waitFor();
+      await editor.getByRole("link", { name: "Back to canvas" }).click();
+      await page.locator("[data-testid=saved-screen][data-drawn]").waitFor();
+      assert.equal(await backup.count(), 0, "A confirmed save removes the browser reminder");
+      await savedPage.contentFrame().locator("iframe").contentFrame().locator("h1").getByText(text).waitFor();
+      await editLink.click();
+      await page.waitForURL(reopened);
+      await heading.getByText(text).waitFor();
+    }
+
     // Everything the owner allowed is the same, so another page opens on a double-click with nothing to confirm.
     // The pictures are there before the project is, and a double-click in between still counts.
     let late = 1500;

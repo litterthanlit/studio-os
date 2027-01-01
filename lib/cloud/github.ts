@@ -5,7 +5,7 @@ import { createGunzip } from "node:zlib";
 import { extract } from "tar-stream";
 import { mintReadOnlyInstallationToken, validateGithubFullName } from "../repo/github-app";
 import { CloudError, editable } from "./edits";
-import { likelySecretPath, privateCloudPath } from "@/lib/repo/repo-file-filter";
+import { likelySecretPath, privateCloudPath, sampleEnv } from "@/lib/repo/repo-file-filter";
 import { likelySecretContent } from "./secret-files";
 import { sameLink, type CloudLink } from "./store";
 import type { CloudServices } from "./session";
@@ -57,7 +57,7 @@ export async function unpack(body: Readable, root: string, omitted?: string[]) {
     }
     if (candidate) seen.add(path);
     const include = candidate && !exclude(path);
-    if (candidate && !include) omitted?.push(path);
+    if (candidate && !include && !sampleEnv(path)) omitted?.push(path);
     const chunks: Buffer[] = [];
     stream.on("data", (chunk) => {
       if (include) chunks.push(chunk);

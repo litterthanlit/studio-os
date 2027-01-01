@@ -48,7 +48,8 @@ export function likelySecretPath(path: string) {
       /(?:^|\/)(?:\.pypirc|\.aws|\.azure|\.gnupg|\.kube|\.pgpass|\.htpasswd|\.git-credentials|\.config\/(?:gcloud|gh)|\.docker\/config\.json)(?:\/|$)/.test(name))
     return true;
   const file = name.slice(name.lastIndexOf("/") + 1).replace(/\.(?:bak|backup|old|orig)$/, "");
-  if (/\.(?:[jt]sx|s?css|sass|less|styl(?:us)?|pcss|postcss)$/.test(file) ||
+  // `env.d.ts` only says which settings exist, like any other declaration file.
+  if (/\.(?:[jt]sx|d\.[cm]?ts|s?css|sass|less|styl(?:us)?|pcss|postcss)$/.test(file) ||
       /(?:^|\.)env\.[cm]?[jt]s$/.test(file)) return false;
   if (/(?:^|\.)env(?:\.|$)/.test(file) || /^\.?(?:secrets?|credentials?)(?:\.[\w-]+)*$/.test(file) ||
       /^(?:service[._ -]?account(?:[._ -]?key)?|client[._ -]?secret|private[._ -]?key)$/.test(file)) return true;
@@ -56,6 +57,12 @@ export function likelySecretPath(path: string) {
   return /(?:^|\/)(?:secrets?|credentials?)\//.test(name) ||
     /(?:^|[._ -])(?:secrets?|credentials?|api[._ -]?keys?|private[._ -]?keys?)(?:[._ -]|$)/.test(file) ||
     /service[._ -]?account|firebase[._ -]?adminsdk|client[._ -]?secret|google[._ -]?credentials/.test(file);
+}
+
+/** `.env.example` and its kind name an app's settings without their values. They stay out of the copy
+ * like any other environment file, but there is nothing in them to warn about. */
+export function sampleEnv(path: string) {
+  return /(?:^|[\\/])(?:\.?env(?:\.[\w-]+)*\.(?:example|sample|template|dist)(?:\.txt)?|\.?(?:example|sample|template)\.env)$/i.test(path);
 }
 
 const BLOCKED_EXTENSIONS = new Set([

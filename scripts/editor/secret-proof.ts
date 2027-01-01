@@ -7,7 +7,7 @@ import { createGzip } from "node:zlib";
 import { pack } from "tar-stream";
 import { editorSource, unpack, unpackEditor } from "../../lib/cloud/github";
 import { prepareEditor } from "../../lib/cloud/runner/editor-plan";
-import { likelySecretPath } from "../../lib/repo/repo-file-filter";
+import { likelySecretPath, sampleEnv } from "../../lib/repo/repo-file-filter";
 
 const root = "apps/shop", marker = "omitted-fixture-bytes";
 const named = [
@@ -25,7 +25,9 @@ const renamed = {
   "downloads/settings.json": JSON.stringify({ installed: { client_secret: marker } }),
   "local.ini": "api_key = " + marker,
 };
-const keep = ["src/SecretCard.tsx", "src/CredentialsForm.jsx", "src/ServiceAccount.tsx", "tokens.css", "design-tokens.json", "public/secretary.json"];
+// Files that only name settings. They were called possible credentials in nearly every project.
+const samples = [".env.example", ".env.local.example", ".env.sample", ".env.template", "env.dist", "env.example.txt", "config/example.env"];
+const keep = ["src/env.d.ts", "types/secrets.d.mts", "src/SecretCard.tsx", "src/CredentialsForm.jsx", "src/ServiceAccount.tsx", "tokens.css", "design-tokens.json", "public/secretary.json"];
 const paths = [...named, ...Object.keys(renamed)].map(p => root + "/" + p).concat(["packages/labels/keys/credentials.json", "packages/content/.env"]).sort();
 const files: Record<string, Buffer> = {};
 for (const dir of ["", root + "/", "packages/content/", "packages/labels/"])
@@ -36,6 +38,7 @@ const safe = Object.keys(files).sort();
 for (const path of [...paths, "apps/other/secrets.json", "apps/shop-old/credentials.json", "private/secrets.json"])
   files[path] = Buffer.from(marker);
 for (const [file, value] of Object.entries(renamed)) files[root + "/" + file] = Buffer.from(value);
+for (const name of samples) files[root + "/" + name] = Buffer.from("API_KEY=" + marker);
 
 function archive() {
   const tar = pack();
@@ -87,6 +90,8 @@ async function cache() {
 async function proof() {
   for (const path of named) assert(likelySecretPath(path.replaceAll("/", "\\")), path);
   for (const path of keep) assert(!likelySecretPath(path), path);
+  for (const path of samples) assert(likelySecretPath(path) && sampleEnv(path) && sampleEnv(path.replaceAll("/", "\\")), path);
+  for (const path of [".env", ".env.production", ".env.examples/live", "environment.sample", "credentials.json.example"]) assert(!sampleEnv(path), path);
   const omitted: string[] = [];
   const snapshot = await unpackEditor(archive(), root, omitted);
   assert.deepEqual(omitted, paths);

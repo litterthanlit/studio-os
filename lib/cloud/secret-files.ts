@@ -1,4 +1,4 @@
-import { likelySecretPath } from "../repo/repo-file-filter";
+import { likelySecretPath, sampleEnv } from "../repo/repo-file-filter";
 import type { RenderInput } from "./types";
 
 const credentialField = /(?:^|[._-])(?:private[_-]?key|client[_-]?secret|api[_-]?key|(?:aws[_-]?)?secret(?:[_-]?access)?[_-]?key|password|(?:refresh|access|auth)?[_-]?token|secret)$/i;
@@ -69,7 +69,7 @@ export function withoutSecrets(files: RenderInput["files"], omitted: string[] = 
     if (!likelySecretPath(path) && !likelySecretContent(path, value)) continue;
     if (safe === files) safe = { ...files };
     delete safe[path];
-    omitted.push(path);
+    if (!sampleEnv(path)) omitted.push(path);
   }
   return safe;
 }

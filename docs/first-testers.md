@@ -11,9 +11,9 @@
 | Release check | Evidence so far |
 | --- | --- |
 | Import, edit, recover, Keep and Undo | [Six real apps](../scripts/editor/journey.md) passed, including five mapped pages and a component from a hash-routed app. GitHub and sandbox services were simulated. The shorter CI test also writes and restores a real local file. |
-| Two changes without help | Four independent rounds passed on desktop and at 390 px. Both [fifth trial](#fifth-trial) reviewers returned through Projects and checked both changes after reloading. The phone reviewer found a partial draft easy to mistake for a complete one. The reviewers were agents using browser screenshots with no walkthrough. |
+| Two changes without help | Both [sixth trial](#sixth-trial) reviewers returned through Projects, read the code for two edits and checked them again after reloading. A separate 390 px replay verified the partial draft warning found missing in the [fifth trial](#fifth-trial). The reviewers were agents using browser screenshots with no walkthrough. |
 | Lost work, blocked controls and misleading status | Cancel can only remove an unpublished import. Delete checks the original project identity. A private offline draft needs matching owner and revision records before Studio allows an unguarded exit. If the browser refuses storage, forcing the tab closed despite the warning can still lose the only copy. |
-| CI and production build | [f0f149fb](https://github.com/litterthanlit/studio-os/actions/runs/53097491786) passed all seven jobs including app, cloud, the hosted editor and all three browser engines before the partial draft fixes below. [Latest checks](https://github.com/litterthanlit/studio-os/pull/279/checks) |
+| CI and production build | [055a7b0f](https://github.com/litterthanlit/studio-os/actions/runs/53101101972) passed all seven jobs including app, cloud, the hosted editor and all three browser engines before the sixth trial fixes below. [Latest checks](https://github.com/litterthanlit/studio-os/pull/279/checks) |
 
 <details>
 <summary>Changes by stage and review round</summary>
@@ -304,6 +304,27 @@ At f0f149fb both reviewers used new local accounts, the production build and the
 - At 03f44f1a Astra’s example with a Tailwind app and a CSS Module dropped hover, pressed and focus changes while keeping the words. At d862323a all three remain available after a local Write. At 8927f250 the writer could also attach a new class to a generated name. At a2a4f497 six unsafe expressions stayed intact and three editable cases still accepted the new classes. The inspector warns when Studio cannot safely add a class.
 
 - Astra cleared the partial draft and class handling changes at a2a4f497. The browser portion of `proof:editor-code` passed again, including CSS Modules, inline styles, Tailwind states, a local file change, keyboard and phone controls. The offline Claude planning check covered 278 files in 16 groups.
+
+### Sixth trial
+
+At 055a7b0f Astra cleared the draft. All six public journeys passed again. The local production build passed 30 signed-in checks. Both the GitHub [app](https://github.com/litterthanlit/studio-os/actions/runs/53101101972/job/164435939039) and [cloud](https://github.com/litterthanlit/studio-os/actions/runs/53101101972/job/164435939026) jobs passed. The two fresh agent reviewers used disposable accounts and the same setup as in the fifth trial.
+
+- At 1,366 × 850, the reviewer increased the Home subtitle from 22 to 32 px and squared the green panel corners from 24 to 0 px. The first two Keep requests came at 2m15s and 4m21s. They inspected the two changes in `app/page.tsx` and saw both after reloading. They scrolled to find Run and open. On Back, the old thumbnail briefly suggested they had lost their edit.
+- At 390 × 844, the reviewer reduced the Home heading from 96 to 48 px and changed the panel corners from 24 to 48 px. The first two Keep requests came at 2m20s and 4m29s. Both changes survived another reload. They hesitated when Create account was dimmed and when Review changed back to Keep after reopening.
+- In a separate replay on the same phone layout, the Home heading changed from 96 to 52 px and the navigation side padding from 64 to 20 px. The inspector warned before the second change. Keep listed the two omitted sides above the comparison. The warning stayed beside Copy after scrolling and copying the draft. The patch still contained the heading change.
+
+### Returning to a saved edit
+
+- At 5cc8fdd6, both password entry paths left new testers guessing how to enable Create account. At e3b96d61, the form explains that the email and password fields are shared. All 29 sign-in and settings checks passed.
+- At c131bd6e, the permission button ended at 884 px on both 850 px and 720 px laptops. At 418affe2, the page name sits beside the picture on short laptops. The button ended at 652 px, the 390 px picture was unchanged and tabbing through the question never started a build.
+- At 5bb9939d, reloading the saved draft offered Keep with no explanation. At 088e2996, the editor confirms it reopened saved edits and tells the person how to review the code. Keep checks the current source before showing a fresh comparison. The hosted workshop passed with the same timeout after a busy local run timed out opening the initial page.
+- At 94504e6f, Back showed the old picture while the saved edit list was still loading. At 28c7e7d2, the same gap appeared before a failed refresh. At a2479b30, only the returning screen is covered while Studio checks it. An interrupted read cannot uncover it. A failure offers Retry pictures. All three canvas proof groups passed.
+- Astra found three more cases. At 4a5da208, renewing sign-in while a lookup was pending lost the list of affected screens. At 4d578cb2 the list stays with the same project until a current result arrives. A later error keeps the picture covered and offers a retry.
+- At ee59f620, returning from Wholesale through Pricing covered Pricing alone. At 3eba0360 the canvas checks every screen visited in the editor together. Only the last one gets focus.
+- At 24d3f212, using Keep immediately after reopening could bring the opening hint back over a warning about newer code. At fd7dab35 Keep clears that hint. The hosted workshop and canvas suites passed. Two embedded builds matched at 93229b08.
+- Astra cleared the three fixes at 93229b08. All seven signed-in screen checks passed against the local production build. With the lookup held open, both pictures stayed covered and focus returned to Pricing. Reopening Pricing restored its edit.
+- In three runs at 055a7b0f, the median time from Edit to the first change was 4.24 seconds, close to the 4.27 seconds at aa6ff921. Reopening went from 1.80 to 1.60 seconds. Dragging went from 28 to 32 frames per second and the 95th percentile frame time from 76 to 61 ms. These are local Chromium timings. All six accessibility scans passed.
+- A local account setup exceeded the sign-in service’s time limit. Studio suggested checking the password. At b636ae9c and ced775af the error tests reproduced this with the timeout visible and with the reason hidden. At 9df0ee47 Studio offers a retry and points to Send feedback, keeping both fields intact. All seven password checks and 30 sign-in and settings checks passed with no skips. Another embedded build matched both committed files.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

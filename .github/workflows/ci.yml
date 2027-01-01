@@ -142,10 +142,6 @@ jobs:
       - name: Editor journey through interrupted saves, Keep, changed code and Undo
         timeout-minutes: 4
         run: npm run test:editor:journey
-      - name: Hosted component editor with simulated sandbox and Linux permission checks
-        env:
-          STUDIO_EDITOR_TEST_SUDO: "1"
-        run: npm run test:editor:hosted
       - name: Render, layout, and lockdown proofs (real Chromium)
         run: |
           set -euo pipefail
@@ -180,6 +176,25 @@ jobs:
           # This one holds real imports to the product's 15-second page-load limit, so nothing else
           # may compete for the machine while it runs.
           npm run proof:all -- --strict proof:html-import
+
+  # A separate runner keeps the hosted journeys from using the render proofs' time budget.
+  editor-hosted:
+    needs: verify
+    if: needs.verify.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - *resolve-chromium
+      - name: Hosted component editor with simulated sandbox and Linux permission checks
+        env:
+          STUDIO_EDITOR_TEST_SUDO: "1"
+        run: npm run test:editor:hosted
 
   editor-browsers:
     needs: verify

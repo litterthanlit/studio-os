@@ -1,12 +1,17 @@
 /** A page chosen by its picture must win over the first 60 search results. */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Browser } from "playwright";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { hostedSession, type Catalog } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { testStore } from "../cloud/test-store";
-import { launchBrowser } from "./browser";
+import { evidence, launchBrowser } from "./browser";
 import { origin, serveOwner } from "./owner-browser";
 import { ownerPage } from "./owner-page";
+import Home from "./pages-app/app/page";
 import { pageTitle } from "../../lib/editor/cloud/pages";
 
 // Exercise all three app scopes. Only read their manifests and inspect the source text.
@@ -28,10 +33,60 @@ function appFiles(root: string): Record<string, Buffer> {
   return files;
 }
 
+// A click would scroll the button into view and hide a clipped permission question.
+async function firstRun(browser: Browser, bundle: Awaited<ReturnType<typeof ownerPage>>) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.setContent("<body style='margin:0'>" + renderToStaticMarkup(createElement(Home)));
+  const image = "data:image/jpeg;base64," + (await page.screenshot({ type: "jpeg" })).toString("base64");
+  const geist = readFileSync("prototypes/matter-editor/geist.woff2").toString("base64");
+  const html = bundle.html + `<style>@font-face{font-family:GeistSans;src:url(data:font/woff2;base64,${geist});font-weight:100 900}</style>`;
+  const unexpected: string[] = [];
+  const { button, check } = await serveOwner(page, { ...bundle, html }, async body => {
+    const { action } = body as { action: string };
+    if (action === "screens") return { screens: [{ route: "/", image }] };
+    if (action === "recent") return { recent: [] };
+    if (action === "catalog") return {
+      repo: "flora/tea-shop", root: "", commit: "a".repeat(40), install: "npm ci", next: true,
+      prepare: [], workspaces: [], omitted: [], candidates: [{ route: "/", file: "app/page.tsx", name: "default", pin: "home", props: [] }],
+    };
+    unexpected.push(action);
+    throw new Error("No run before consent");
+  });
+  const clipped: string[] = [];
+  for (const [width, height] of [[1366, 850], [1280, 720], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto(origin + "/cloud/editor?projectId=shop&canvas=demo&route=/");
+    const run = button("Run and open");
+    await run.waitFor();
+    await page.getByRole("heading", { name: "Home" }).waitFor();
+    const picture = page.locator("main img");
+    await picture.evaluate(el => (el as HTMLImageElement).decode());
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    if (evidence) await page.screenshot({ path: join(evidence, `permission-home-${width}.png`) });
+    assert(await picture.isVisible());
+    assert(await page.getByRole("link", { name: "What Studio reads, runs and stores" }).isVisible());
+    if (width === 390) {
+      await page.getByText("What runs", { exact: true }).press("Space");
+      await page.getByText("vite build", { exact: true }).waitFor();
+      await page.keyboard.press("Tab");
+      assert(await run.evaluate(el => document.activeElement === el), "Reach Run after reading the details");
+    }
+    const box = (await run.boundingBox())!;
+    if (box.y < 0 || box.y + box.height > height || box.x < 0 || box.x + box.width > width)
+      clipped.push(`${width}×${height} Run and open ends at ${box.y + box.height}px`);
+  }
+  check();
+  await page.close();
+  assert.deepEqual(unexpected, [], "Reviewing the question never runs the page");
+  assert.deepEqual(clipped, []);
+  console.log("PASS Home permission fits on laptops and remains reachable after expanding details on a phone");
+}
+
 async function proof() {
   const bundle = await ownerPage(true);
   const browser = await launchBrowser();
   try {
+    await firstRun(browser, bundle);
     const target = "/orders/custom-checkout";
     const picker = origin + "/cloud/editor?projectId=shop";
     const candidate = (route: string) => ({

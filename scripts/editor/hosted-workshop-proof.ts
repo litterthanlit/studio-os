@@ -29,8 +29,11 @@ async function main() {
     symlinkSync(resolve("node_modules"), join(folder, "node_modules"), "dir");
     let tip = commit, builds = 0;
     let during: (() => Promise<void>) | undefined;
+    /** What each commit held before the next one was pushed. */
+    const past: Record<string, typeof source> = {};
+    const push = (next: string) => { past[tip] = { ...source }; tip = next; };
     const services: WorkshopServices = {
-      store: owner, origin, role: "owner", source: async () => source, head: async () => tip,
+      store: owner, origin, role: "owner", source: async link => past[link.baseSha] ?? source, head: async () => tip,
       build: async ({ files, repo, commit, rootPath, wanted }) => {
         builds++;
         for (const [path, bytes] of Object.entries(files)) {
@@ -55,10 +58,7 @@ async function main() {
     const build = { action: "build", entry, pin: catalog.candidates[0].pin };
     await assert.rejects(send({ action: "catalog" }, "agent"), /signed-in owner/);
     await assert.rejects(send(build, "agent"), /signed-in owner/);
-    await assert.rejects(send({ ...build, pin: "0".repeat(64) }), /component changed/);
-    tip = "b".repeat(40);
-    await assert.rejects(send(build), /branch moved/);
-    tip = commit;
+    assert((await send({ ...build, pin: "0".repeat(64) }) as { moved?: Catalog }).moved, "Only what was shown can run");
     assert.equal(builds, 0);
     const { html, js } = await ownerPage();
     // Keep the artboard from gliding between measuring a part and clicking it.
@@ -134,6 +134,13 @@ async function main() {
       await page.getByRole("button", { name: /Checkout/ }).click();
       await button("Run and open").waitFor();
     }
+    // Someone pushes while the permission is on screen. It comes back for the newer code.
+    tip = "b".repeat(40);
+    await button("Run and open").click();
+    await page.getByText("This project has newer code.", { exact: false }).waitFor();
+    if (!await page.getByText("bbbbbbbb", { exact: false }).isVisible()) failures.push("The newer permission named the older commit");
+    if (evidence) await page.screenshot({ path: join(evidence, "workshop-newer-permission.png") });
+    tip = commit;
     assert.equal(builds, 0);
     assert.deepEqual(failures, []);
     console.log("PASS private errors, new designs with no Recent list, missing parts, fresh selection and renewed consent");
@@ -216,7 +223,8 @@ async function main() {
     assert.equal(builds, 2);
     if (evidence) await page.screenshot({ path: join(evidence, "workshop-phone.png") });
     tip = "c".repeat(40);
-    await assert.rejects(send(keep), /branch moved/);
+    await send(keep);
+    assert.equal(builds, 2, "A push elsewhere in the project leaves the kept draft as good as it was");
     tip = commit;
     const bump = async () => {
       const row = (await agent.read(designId))!;
@@ -226,30 +234,31 @@ async function main() {
     await assert.rejects(send(keep), /design changed/);
     during = bump;
     await assert.rejects(send({ ...keep, revision: keep.revision + 1 }), /REVISION_CONFLICT/);
-    during = async () => { tip = "d".repeat(40); };
-    await assert.rejects(send({ ...build, fresh: true }), /branch moved/);
-    assert.equal(await owner.latest(), designId);
-
     during = undefined;
-    // The project is re-synced to newer code. The owner still has the design, and Keep says what to do.
+    // Someone pushes to this page. The owner and the agent still have the design, and Studio says what to do.
     const newer = "e".repeat(40);
-    const relink = (lastSyncedRef: string) => db.run(async ctx => {
-      const { linkedRepo } = (await ctx.db.get(projectId))!;
-      await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef } });
-    });
-    await relink(newer);
-    tip = newer;
+    push(newer);
     source[root + "/" + file] = Buffer.from(before.replace("Bright, delicate", "Mellow, delicate").replace("export default", "// Moved\nexport default"));
     // The newer code also reads a stylesheet above the app, which nobody has agreed to yet.
     const theme = "design/tokens.css";
     source[theme] = Buffer.from(":root { --ink: black }");
     source[root + "/vite.config.mjs"] = Buffer.from('import { readFileSync } from "node:fs";\nconst tokens = readFileSync("../design/tokens.css", "utf8");\nexport default {};');
-    await assert.rejects(send({ action: "read", designId }, "agent"), /LINK_CHANGED/);
+    assert.equal((await send({ action: "read", designId }, "agent") as { designId: string }).designId, designId);
     await assert.rejects(send({ action: "page", designId, again: true }, "agent"), /signed-in owner/);
+    const reload = async () => {
+      await page.reload();
+      await page.addScriptTag({ content: js });
+      await title.waitFor();
+    };
+    const offer = page.getByText("This page has newer code.", { exact: false });
+    await reload();
+    await offer.waitFor();
+    if (evidence) await page.screenshot({ path: join(evidence, "workshop-newer-phone.png") });
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.reload();
-    await page.addScriptTag({ content: js });
-    await title.waitFor();
+    if (evidence) await page.screenshot({ path: join(evidence, "workshop-newer.png") });
+    await button("Dismiss").click();
+    assert.equal(await offer.count(), 0);
+    await reload();
     await button("Keep").click();
     await page.getByText("Your edits are saved.", { exact: false }).waitFor();
     assert.equal(await restored.count(), 0, "A fast Keep must dismiss the opening hint, even when the code has moved");
@@ -377,9 +386,7 @@ async function main() {
     assert.equal(await page.getByLabel("icon").evaluate(el => (el as HTMLTextAreaElement).checkValidity()), true);
 
     // Newer code where the badge is another element. Running it from the list says which edits had no place.
-    const later = "f".repeat(40);
-    await relink(later);
-    tip = later;
+    push("f".repeat(40));
     source[root + "/" + badge.file] = Buffer.from(source[root + "/" + badge.file].toString().replaceAll("span", "strong"));
     source[root + "/prepare.mjs"] = Buffer.from("");
     const manifest = source[root + "/package.json"];

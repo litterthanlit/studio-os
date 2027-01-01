@@ -50,7 +50,7 @@ for (const extra of [0, 110]) test("the requested static Next.js page wins among
     : "'use client'; export default function New() { return <h1>New</h1> }");
   const denied = async (): Promise<never> => assert.fail("Finding a page must never start a build");
   const result = await hostedSession({
-    store, origin: "https://studio.invalid", role: "owner", head: denied, source: async () => files, build: denied,
+    store, origin: "https://studio.invalid", role: "owner", head: async link => link.baseSha, source: async () => files, build: denied,
   }, { action: "catalog", projectId, words: "", route: "/orders/new" }) as Catalog;
   const page = result.candidates.find(it => it.route === "/orders/new");
   assert.equal(page?.file, file);

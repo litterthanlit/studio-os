@@ -1,4 +1,4 @@
-import { likelySecretPath } from "../repo/repo-file-filter";
+import { likelySecretPath, sampleEnv } from "../repo/repo-file-filter";
 import type { RenderInput } from "./types";
 
 const credentialField = /(?:^|[._-])(?:private[_-]?key|client[_-]?secret|api[_-]?key|(?:aws[_-]?)?secret(?:[_-]?access)?[_-]?key|password|(?:refresh|access|auth)?[_-]?token|secret)$/i;
@@ -38,6 +38,10 @@ function structuredSecret(root: unknown) {
   return false;
 }
 
+/** Sample settings are usually made up. One that reads like a real key is still worth a warning. */
+const madeUp = (value: string) => value.length < 16 || !/\d/.test(value) ||
+  /your|example|sample|placeholder|change|replace|insert|here|dummy|fake|xxx|\.{3}|[<>*]|1234|abc/i.test(value);
+
 /** Recognize renamed service accounts and credential files without logging
  * their contents. An assignment inside a JSON string isn't a config field. */
 export function likelySecretContent(path: string, value: Uint8Array) {
@@ -46,8 +50,8 @@ export function likelySecretContent(path: string, value: Uint8Array) {
   let start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
   while (start < bytes.length && bytes[start] <= 32) start++;
   const json = bytes[start] === 123 || bytes[start] === 91;
-  const passwords = /(?:^|\/)passwords?\.txt$/i.test(path);
-  if (!json && !passwords && !/\.(?:json\w*|ya?ml|toml|ini|conf|properties|tfvars)$/i.test(path)) return false;
+  const passwords = /(?:^|\/)passwords?\.txt$/i.test(path), sample = sampleEnv(path);
+  if (!json && !passwords && !sample && !/\.(?:json\w*|ya?ml|toml|ini|conf|properties|tfvars)$/i.test(path)) return false;
   const text = bytes.toString("utf8", start);
   if (json) {
     try { return structuredSecret(JSON.parse(text)); }
@@ -56,8 +60,9 @@ export function likelySecretContent(path: string, value: Uint8Array) {
   for (const line of text.split(/\r?\n/)) {
     const row = line.trim();
     if (!row || row.startsWith("#") || row.startsWith("//")) continue;
-    const field = /^(?:-\s+)?["']?([\w.-]+)["']?\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s#{}[\],]+))/.exec(row);
-    if (field && credential(field[1], field[2] ?? field[3] ?? field[4])) return true;
+    const field = /^(?:-\s+|export\s+)?["']?([\w.-]+)["']?\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s#{}[\],]+))/.exec(row);
+    const setting = field && (field[2] ?? field[3] ?? field[4]);
+    if (setting && credential(field[1], setting) && !(sample && madeUp(setting))) return true;
     if (passwords && credential("password", row.split(/[:=\s]+/).at(-1)!)) return true;
   }
   return false;
@@ -69,7 +74,7 @@ export function withoutSecrets(files: RenderInput["files"], omitted: string[] = 
     if (!likelySecretPath(path) && !likelySecretContent(path, value)) continue;
     if (safe === files) safe = { ...files };
     delete safe[path];
-    omitted.push(path);
+    if (!sampleEnv(path) || likelySecretContent(path, value)) omitted.push(path);
   }
   return safe;
 }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LegalPage, inlineLink, type LegalSection } from "@/components/legal/legal-page";
+import { reportDays } from "@/lib/feedback";
 
 const title = "What Studio reads, runs and stores";
 export const metadata: Metadata = {
@@ -42,7 +43,7 @@ const sections: LegalSection[] = [
     id: "delete",
     title: "Feedback and deletion",
     body: <>
-      <p>Feedback records your selected issue, Studio screen, error category and report references. It excludes screenshots, source code and credentials. Studio deletes reports after 90 days.</p>
+      <p>Feedback records your selected issue, Studio screen, error category and report references. It excludes screenshots, source code and credentials. Studio deletes reports after {reportDays} days.</p>
       <p>In Projects, choose the trash button on a card and confirm Delete Project. Online project deletion may wait for a connection. Access ends when Studio receives the request. Studio clears this browser’s copies and removes project files in the background. Clear site data on any other device that holds local copies.</p>
       <p>Pages you published have their own public link. Unpublish them before you delete the project.</p>
     </>,

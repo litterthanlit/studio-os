@@ -1,17 +1,19 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import type { consumeServerRouteLimit } from "@/lib/convex/server";
+import { api } from "@/convex/_generated/api";
+import { getConvexClient, getConvexInternalApiSecret, type consumeServerRouteLimit } from "@/lib/convex/server";
 import { readGuardedJson } from "@/lib/security/api-guard";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
 import { errors, reasons, screens, tracePattern, type Screen } from "./feedback";
 
 // Do not log request data, response bodies, query strings, account or project IDs.
 // A tester's browser only receives the random reference to this line.
-export function traceFailure<T extends Response>(response: T, screen: Screen): T {
+// `detail` holds words from Studio's own lists: the step that failed and the sentence on screen.
+export function traceFailure<T extends Response>(response: T, screen: Screen, detail?: { action?: string; said: string }): T {
   if (!response.ok) {
     const trace = "err_" + crypto.randomUUID();
     response.headers.set("X-Studio-Error-Id", trace);
-    console.error(JSON.stringify({ event: "studio_error", screen, status: response.status, trace }));
+    console.error(JSON.stringify({ event: "studio_error", screen, status: response.status, ...detail, trace }));
   }
   return response;
 }
@@ -37,5 +39,13 @@ export async function receiveReport(req: NextRequest, limiter?: typeof consumeSe
   if (!parsed.success) return new NextResponse(null, { status: 400, headers });
   const id = crypto.randomUUID();
   console.info(JSON.stringify({ event: "studio_feedback", id, ...parsed.data }));
+  try {
+    const client = getConvexClient(), serviceSecret = getConvexInternalApiSecret();
+    if (!client || !serviceSecret) throw new Error("Studio storage is unavailable.");
+    await client.mutation(api.feedback.save, { serviceSecret, reportId: id, ...parsed.data });
+  } catch (error) {
+    console.error("[feedback] could not save a report", error);
+    return new NextResponse(null, { status: 503, headers });
+  }
   return NextResponse.json({ id }, { headers });
 }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ContactEmail, Fact, LegalPage, inlineLink, list, type LegalSection } from "@/components/legal/legal-page";
+import { reportDays } from "@/lib/feedback";
 
 export const metadata: Metadata = {
   title: "Privacy policy",
@@ -56,7 +57,7 @@ const sections: LegalSection[] = [
       <p>You choose which repositories the Studio GitHub App can see. Its access is read-only. It covers file contents, basic repository details and deployments, which Studio uses to find your live site. Studio can also read a public repository from its address.</p>
       <ul className={list}>
         <li><strong>On import,</strong> Studio reads a limited set of files from the app you select. It saves a summary of its pages, components and styles.</li>
-        <li><strong>When you open a page to edit or play,</strong> Studio downloads a copy of the repository at one commit. It keeps the download in server memory for a few minutes.</li>
+        <li><strong>When you open a page to edit or play,</strong> Studio checks GitHub for newer code and downloads a copy of the repository at one commit. It keeps the download in server memory for a few minutes.</li>
         <li><strong>With your project,</strong> Studio saves the source needed for editing, the built page and your draft changes.</li>
       </ul>
       <p>Studio shows you code changes as drafts. It doesn’t write to your repository.</p>
@@ -81,7 +82,7 @@ const sections: LegalSection[] = [
     id: "secrets",
     title: "Secret files",
     body: <>
-      <p>Studio skips files that usually hold secrets, such as <code>.env</code> files, private keys, <code>.npmrc</code> and cloud credential folders. The screen editor also looks for keys and tokens inside configuration files, and lists what it left out.</p>
+      <p>Studio skips files that usually hold secrets, such as <code>.env</code> files, private keys, <code>.npmrc</code> and cloud credential folders. The screen editor also looks for keys and tokens inside configuration files. It lists what it left out, except sample settings such as <code>.env.example</code> that hold no real values.</p>
       <p>These checks can miss a secret, especially one written in ordinary source code. Remove secrets from the repository before you import it. If a secret was already committed, replace it.</p>
     </>,
   },
@@ -139,7 +140,7 @@ const sections: LegalSection[] = [
       <li><strong>Projects, code drafts and images</strong> stay until you delete the project. Studio keeps the 20 newest saved versions of each canvas.</li>
       <li><strong>Your account</strong> stays until you ask us to delete it.</li>
       <li><strong>Published pages</strong> stay until you ask us to delete them. Unpublishing takes a page offline but keeps our copy.</li>
-      <li><strong>Feedback</strong> is deleted after 90 days.</li>
+      <li><strong>Feedback</strong> is deleted after {reportDays} days.</li>
       <li><strong>Error logs</strong> stay at Vercel for up to 7 days.</li>
       <li><strong>The waitlist, usage counts, IP addresses in those counts and security records</strong> have no automatic deletion date yet. We delete them when you ask, unless we still need them for security or the law.</li>
     </ul>,

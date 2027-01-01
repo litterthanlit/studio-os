@@ -188,7 +188,9 @@ test("nested Vite config and predev read only the named styles after network iso
   const { name, file, pin: consent } = catalog.candidates[0];
   const request = hostedRequest.parse({ action: "build", projectId, entry: { name, file }, pin: consent });
   source = { ...nested, [shared[0]]: Buffer.from("changed") };
-  await assert.rejects(hostedSession(services, request), /component changed/);
+  const { moved } = await hostedSession(services, request) as { moved: Catalog };
+  assert.notEqual(moved.candidates[0].pin, consent, "Changed styles are shown again before anything runs");
+  assert.equal(await services.store.latest(), undefined);
   source = nested;
   process.env.STUDIO_CLOUD_RUNNER = "vercel";
   await buildEditorRunner(process.cwd());

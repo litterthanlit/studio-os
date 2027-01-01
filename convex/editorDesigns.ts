@@ -7,7 +7,7 @@ import { isCapturedPageReference } from "../lib/canvas/reference-selection";
 import { decodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import type { CanvasItem } from "../lib/canvas/unified-canvas-state";
 import { screenRoute } from "../lib/cloud/canvas";
-import { sameLink, type CloudLink } from "../lib/cloud/store";
+import { sameApp, sameLink, type CloudLink } from "../lib/cloud/store";
 import { activeOf, linesOf, rememberKept, type EditorDoc } from "../lib/editor/document";
 import { PIECE } from "../lib/editor/workshop";
 
@@ -26,14 +26,12 @@ function fail(code: string): never {
 }
 
 // A sample token may never be used to reopen a real component. On every cloud call,
-// even a poll or a single piece, check both the current installation and the stored pin.
-// After a re-sync the owner can still read and save their edits on the older commit, so
-// they can be put on the new code. An agent waits until the owner has opened it again.
+// even a poll or a single piece, check the current installation and the linked app.
+// A design stays on the commit its owner opened. Newer code on GitHub takes it from nobody.
 async function authorize(ctx: QueryCtx, args: Access & { cloud?: boolean }) {
   if (args.cloud) {
     const { ownerId, pinned } = await authorizeCloud(ctx, args);
-    return ({ component }: Doc<"editorDesigns">) => component?.ownerId === ownerId &&
-      sameLink(args.actingUserId ? component : { ...component, baseSha: pinned.baseSha }, pinned);
+    return ({ component }: Doc<"editorDesigns">) => component?.ownerId === ownerId && sameApp(component, pinned);
   }
   assertServiceSecret(args.serviceSecret);
   if (!args.actingUserId) fail("FORBIDDEN");
@@ -121,7 +119,7 @@ export const head = query({
     const matches = rows.filter(row => allowed(row) && (!args.file || args.file === row.component?.file)
       && (!args.name || args.name === row.component?.name)
       && (args.drawn === undefined || args.drawn === (row.component?.drawn ?? "")));
-    // Only count designs visible to this caller at the authorized project pin.
+    // Only count designs visible to this caller.
     return matches.length ? { ...summary(matches[0]), ambiguous: matches.length > 1 } : null;
   },
 });
@@ -225,7 +223,7 @@ export const start = mutation({
   handler: async (ctx, args) => {
     if (args.actingUserId) fail("FORBIDDEN");
     const { ownerId, pinned } = await authorizeCloud(ctx, args);
-    if (!sameLink(pinned, args.pin)) fail("LINK_CHANGED");
+    if (!sameApp(pinned, args.pin)) fail("LINK_CHANGED");
     // Reserve and charge a Keep together. A second request can reach a
     // different server while the first is building, before there's a draft.
     if (args.keep) {
@@ -234,7 +232,7 @@ export const start = mutation({
       const row = await headOf(ctx, key);
       const body = row && await stateOf(ctx, key);
       if (!row?.component || !body) fail("DESIGN_MISSING");
-      if (!sameLink(row.component, pinned)) fail("LINK_CHANGED");
+      if (!sameLink(row.component, args.pin)) fail("LINK_CHANGED");
       const kept = row.component.kept;
       if (row.revision !== revision || previous !== (kept?.revision === revision ? kept.page : undefined))
         fail("REVISION_CONFLICT");
@@ -280,14 +278,14 @@ async function savePage(ctx: MutationCtx, { projectId, designId }: Key, page: st
 const build = { ...access, designId: v.string(), pin: cloudLink, state: v.string(), page: v.string(), packed: v.string(), drawn: v.string(), route: v.optional(v.string()) };
 type Build = Access & Key & { pin: CloudLink; state: string; page: string; packed: string; drawn: string; route?: string };
 
-/** What a finished build is bound to, once the project is still at the commit it was built from. */
+/** What a finished build is bound to. Someone can push while it runs, so it keeps its own commit. */
 async function builtFrom(ctx: MutationCtx, args: Build) {
   if (args.actingUserId) fail("FORBIDDEN");
   const { ownerId, pinned } = await authorizeCloud(ctx, args);
   const { source } = JSON.parse(args.state).doc;
-  if (!sameLink(pinned, args.pin) || source.repo !== pinned.repoKey ||
-      source.commit !== pinned.baseSha || source.root !== pinned.rootPath) fail("LINK_CHANGED");
-  return { ownerId, ...pinned, file: source.entry.file as string, name: source.entry.name as string, page: args.page,
+  if (!sameApp(pinned, args.pin) || source.repo !== args.pin.repoKey ||
+      source.commit !== args.pin.baseSha || source.root !== args.pin.rootPath) fail("LINK_CHANGED");
+  return { ownerId, ...args.pin, file: source.entry.file as string, name: source.entry.name as string, page: args.page,
     ...(args.drawn ? { drawn: args.drawn } : {}), ...(args.route !== undefined ? { route: args.route } : {}) };
 }
 
@@ -331,7 +329,6 @@ export const keep = mutation({
     if (!row?.component) fail("DESIGN_MISSING");
     const { projectId, designId, page, revision } = args;
     if (row.revision !== revision) fail("REVISION_CONFLICT");
-    if (!sameLink(row.component, (await authorizeCloud(ctx, args)).pinned)) fail("LINK_CHANGED");
     if (bytes(args.change) > MAX_STATE) fail("DESIGN_LIMIT");
     // The preview expires on the next edit. The proof of which exact file
     // Keep produced must survive, even when a different version is edited.

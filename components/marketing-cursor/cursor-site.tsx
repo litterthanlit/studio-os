@@ -128,6 +128,9 @@ export function CursorSite() {
               <Link href="/privacy" className={textLink}>
                 Privacy
               </Link>
+              <Link href="/terms" className={textLink}>
+                Terms
+              </Link>
               <Link href="/auth/login" className={textLink}>
                 Sign in
               </Link>

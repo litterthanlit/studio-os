@@ -54,7 +54,9 @@ async function checkWaitlist(page: Page) {
   await page.click("#open");
   await page.waitForSelector("#waitlist-email:focus");
   assert.equal(await tab(true), "Close");
+  assert.equal(await tab(true), "privacy policy");
   assert.equal(await tab(true), "waitlist-email", "skip the disabled submit button");
+  assert.equal(await tab(), "privacy policy");
   assert.equal(await tab(), "Close");
   await page.focus("#open");
   await page.waitForSelector("#waitlist-email:focus");
@@ -66,13 +68,16 @@ async function checkWaitlist(page: Page) {
   await page.waitForSelector("#waitlist-email:focus");
   await page.keyboard.type("proof@example.com");
   assert.equal(await tab(), "Join waitlist");
+  assert.equal(await tab(), "privacy policy");
   assert.equal(await tab(), "Close");
+  assert.equal(await tab(true), "privacy policy");
   assert.equal(await tab(true), "Join waitlist");
   const pendingRequest = page.waitForRequest((req) => req.url().endsWith("/api/waitlist"));
   await page.keyboard.press("Enter");
   const request = await pendingRequest;
   await page.waitForSelector("#waitlist-email:read-only:focus");
-  assert.equal(await tab(), "Close", "skip the loading button");
+  assert.equal(await tab(), "privacy policy", "skip the loading button");
+  assert.equal(await tab(), "Close");
   await request.respond({ contentType: "application/json", body: '{"ok":true,"alreadyRegistered":false}' });
   await page.waitForFunction(() => document.activeElement?.textContent === "Done");
   assert.equal(await tab(), "Close");

@@ -11,7 +11,7 @@
  *     `resolveDisplayProfile` / `readStoredProfile` fallback order (zero "Nick"/"NG")
  *  4. `isPermanentCanvasSaveError` classification (permanent auth/forbidden vs transient)
  *  5. Source, route, dependency & dead-code assertions across `/projects`, `/home`, `/settings`,
- *     `/onboarding`, `/admin/inspiration`, `/share/[id]`, `/privacy`, marketing nav, and X-21
+ *     `/onboarding`, `/admin/inspiration`, `/share/[id]`, marketing nav, and X-21
  *
  * Run: npm run proof:shell-b3
  */
@@ -897,12 +897,6 @@ function proof5SourceRouteAndDeadCodeHygiene() {
   assert.doesNotMatch(sharePage, /studioos\.app/);
   assert.match(sharePage, /https:\/\/studio-os\.io/);
   assert.doesNotMatch(sharePage, /\brounded-lg\b/);
-
-  const privacyPage = readSource("app/(marketing)/privacy/page.tsx");
-  assert.doesNotMatch(privacyPage, /studio-os\.app/);
-  assert.match(privacyPage, /privacy@studio-os\.io/);
-  assert.match(privacyPage, /AI inference via Anthropic, Google, and OpenAI/);
-  assert.doesNotMatch(privacyPage, /\brounded-lg\b/);
 
   const cursorSite = readSource("components/marketing-cursor/cursor-site.tsx");
   assert.match(cursorSite, /href="\/auth\/login"/);

@@ -519,7 +519,12 @@ function LoginContent() {
         </AnimatePresence>
       </div>
 
-      <div className="mt-6 text-center text-text-secondary">
+      <div className="mt-6 max-w-[360px] text-center text-[13px] leading-normal text-text-secondary">
+        <p>
+          By creating an account, you accept the{" "}
+          <a href="/terms" target="_blank" rel="noopener" className="shell-focus rounded-md underline underline-offset-4">terms</a>. Read the{" "}
+          <a href="/privacy" target="_blank" rel="noopener" className="shell-focus rounded-md underline underline-offset-4">privacy policy</a>.
+        </p>
         <SendFeedback screen="signIn" />
       </div>
     </div>

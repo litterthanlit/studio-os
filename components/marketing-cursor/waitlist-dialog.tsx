@@ -100,7 +100,7 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
       }
       if (e.key !== "Tab") return;
       // The submit button can be disabled or replaced by Done while open.
-      const controls = dialog.querySelectorAll<HTMLElement>("button:enabled, input:enabled");
+      const controls = dialog.querySelectorAll<HTMLElement>("button:enabled, input:enabled, a[href]");
       const first = controls[0];
       const last = controls[controls.length - 1];
       if (!dialog.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
@@ -252,6 +252,10 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
                   >
                     {state.status === "loading" ? "Joining…" : "Join waitlist"}
                   </button>
+                  <p className="mt-3 text-[13px] leading-relaxed text-shell-secondary">
+                    See what we do with your email in the{" "}
+                    <a href="/privacy" target="_blank" rel="noopener" className="shell-focus rounded-md underline underline-offset-4">privacy policy</a>.
+                  </p>
                 </form>
               )}
             </motion.div>

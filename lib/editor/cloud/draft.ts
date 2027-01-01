@@ -78,6 +78,10 @@ export function ownerDraft(
 ): ChatDraft<EditorDoc> & { reserve(signal: AbortSignal): Promise<void>; atRisk(): boolean } {
   let journal: Awaited<ReturnType<typeof reserveJournal>>;
   let browserTab = false;
+  // An inherited save ID can identify the request to protect against. It
+  // cannot authorize reversing a write that landed since the page was read.
+  let protectionOnly: string | undefined;
+  const receipt = (id?: string) => id === protectionOnly ? undefined : id;
   const key = "studio:pending:" + JSON.stringify([ownerId, projectId, designId]);
   let previous: Pending[] = [];
   let last: string | null = null;
@@ -253,6 +257,7 @@ export function ownerDraft(
             if (next.waiting?.length) {
               outstanding = patch(outstanding, next.waiting);
               saveId = ++sends === 1 ? entry.saveId : undefined;
+              if (review) protectionOnly = entry.saveId;
             }
           }
           else previous.push({ ...entry, unmatched: true });
@@ -288,7 +293,7 @@ export function ownerDraft(
       }
     },
     reconcile(server, current, { base, revision, sent, saveId, hand }) {
-      const entry = pendingEdit(base, current, revision, sent, saveId);
+      const entry = pendingEdit(base, current, revision, sent, receipt(saveId));
       const next = replay(server, server, entry, hand);
       if (!next) previous.push({ ...entry, unmatched: true });
       else if (next.rejected) previous.push(next.rejected);
@@ -297,7 +302,7 @@ export function ownerDraft(
     },
     save(base, current, revision, sent, saveId) {
       if (projectRemoved(ownerId, projectId)) return;
-      const entry = pendingEdit(base, current, revision, sent, saveId);
+      const entry = pendingEdit(base, current, revision, sent, receipt(saveId));
       const saved = entry.steps.length || entry.after?.length ? [...previous, entry] : previous;
       // A failure reading a previous journal blocks writes, but it does not
       // mean there is a new unsaved change until the person edits.
@@ -351,11 +356,18 @@ function replay(doc: EditorDoc, server: EditorDoc, entry: Pending, history: Hand
   const conflicts = diff(current, patch(current, requested)).filter(step =>
     review || changed.some(other => touches(step.path, other.path)) ||
     newer.some(hand => touches(step.path, hand.path) && !confirmed(step, hand)));
-  // Keep version creation, selection, groups and ordering atomic. Independent
-  // element values from the same journal can still be recovered one by one.
-  if (conflicts.length && requested.some(({ path }) => path[2] !== "edits" || !["style", "text"].includes(path[4]))) return;
   const blocked = (step: Step) => conflicts.some(other => touches(step.path, other.path));
   const allowed = (step: Step) => !blocked(step);
+  // Protect an explicit Undo that already matches the server, even when
+  // the rest of the draft needs review. This never writes the undone value.
+  const undone = (step: Step) => undo.some(back => touches(step.path, back.path));
+  const waiting = sent.filter(step => allowed(step) && !landed.includes(step) &&
+    (!review || undone(step)) && !newer.some(hand => touches(step.path, hand.path)));
+  // Keep version creation, selection, groups and ordering atomic. Independent
+  // element values from the same journal can still be recovered one by one.
+  if (conflicts.length && requested.some(({ path }) => path[2] !== "edits" || !["style", "text"].includes(path[4]))) {
+    return { doc, waiting: waiting.filter(undone), rejected: { ...entry, unmatched: true } };
+  }
   const safe = steps.filter(allowed);
   const edits = patch(current, safe);
   const checked = parseDoc({ ...doc, ...edits });
@@ -364,11 +376,7 @@ function replay(doc: EditorDoc, server: EditorDoc, entry: Pending, history: Hand
       same(edits.groups ?? {}, checked.groups ?? {}) && same(edits.suggested ?? {}, checked.suggested ?? {}))
     return {
       doc: diff(current, fields(checked)).length ? { ...checked, source: doc.source, parts: doc.parts } : doc,
-      // On an uncertain restore we can still protect an explicit Undo that
-      // already matches the server. This records the field without editing it.
-      waiting: sent.filter(step => allowed(step) && !landed.includes(step) &&
-        (!review || undo.some(back => touches(step.path, back.path))) &&
-        !newer.some(hand => touches(step.path, hand.path))),
+      waiting,
       rejected: conflicts.length ? { ...entry, unmatched: true, steps: entry.steps.filter(blocked),
         before: entry.before?.filter(blocked), sending: entry.sending?.filter(blocked), after: entry.after?.filter(blocked) } : undefined,
     };

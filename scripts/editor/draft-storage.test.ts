@@ -352,6 +352,34 @@ test("a version awaiting review cannot drop protection for an independent Undo",
   assert.deepEqual(waiting, [[fence, saveId]], "Keep an undone field protected even when the version cannot be applied");
 });
 
+test("choosing the saved version keeps a second tab’s unsaved changes for review too", async t => {
+  const { open, local } = fixture(t);
+  local.full();
+  const first = await open();
+  first.draft.save(doc, size(41), 1);
+  const duplicate = storage();
+  Object.assign(duplicate.values, first.session.values);
+  first.draft.save(doc, doc, 1);
+  await first.close();
+  local.allow();
+  const other = await open();
+  other.draft.save(doc, size(47), 1);
+  await other.close();
+
+  const delayed = await open(duplicate);
+  let decisions = 0;
+  await delayed.draft.confirmRecovery(doc, 1, async () => { decisions++; return false; });
+  assert.equal(decisions, 1);
+  const current = { revision: 1, hand: [] };
+  for (const tab of [delayed, undefined]) {
+    const visit = tab ?? await open();
+    assert.deepEqual(visit.draft.restore(doc, 1, () => assert.fail("Unexpected save"), current), doc);
+    assert.match(visit.warning()?.pending ?? "", /"value": 41/);
+    assert.match(visit.warning()?.pending ?? "", /"value": 47/);
+    await visit.close();
+  }
+});
+
 test("an uncertain session copy never blocks independent edits from a durable journal", async t => {
   const { open, local } = fixture(t);
   local.full();

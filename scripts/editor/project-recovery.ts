@@ -321,6 +321,7 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
       await page.bringToFront();
       await login.waitFor();
       await mounted();
+      await frame.waitFor({ state: "hidden" });
       await checkSize(38);
       await Promise.all([savedEdit(), signBackIn("owner")]);
       await mounted();

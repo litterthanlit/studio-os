@@ -190,6 +190,58 @@ test("owner account checks", async suite => {
     assert.deepEqual(await posts(frame), ["Bearer initial", "Bearer renewed"]);
   });
 
+  for (const event of ["storage", "pageshow", "refresh in progress"]) {
+    await suite.test("an explicit sign-out hides a live draft until the owner returns • " + event, async t => {
+      const { page, frame } = await open();
+      t.after(() => page.close());
+      const field = (await draft(frame).elementHandle())!;
+      if (event === "refresh in progress") {
+        await frame.evaluate("window.expired = true; window.save()");
+        await frame.locator("body[data-refresh]").waitFor();
+      }
+      if (event === "pageshow") {
+        await frame.evaluate(() => {
+          localStorage.setItem("studio:session-cleared", "closed");
+          window.dispatchEvent(new Event("pageshow"));
+        });
+      } else {
+        // The provider can still report a valid token in this tab.
+        await page.evaluate(() => localStorage.setItem("studio:session-cleared", "closed"));
+      }
+      const signIn = frame.getByRole("link", { name: "Sign in", exact: true });
+      await signIn.waitFor();
+      assert.equal(await signIn.getAttribute("target"), "_blank");
+      assert(!await field.isVisible());
+      if (event === "refresh in progress") {
+        await frame.evaluate('window.expired = false; window.releaseRefresh("late")');
+        await frame.locator('body[data-save]:not([data-save="saving"])').waitFor();
+      }
+      await frame.evaluate("window.save()");
+      await frame.locator('body[data-save]:not([data-save="saving"])').waitFor();
+      assert.deepEqual(await posts(frame), event === "refresh in progress" ? ["Bearer initial"] : []);
+      await frame.evaluate("window.update({ token: null })");
+      await signIn.waitFor();
+      assert(!await field.isVisible());
+      await frame.evaluate('window.update({ token: "visitor" })');
+      await frame.getByText("Use the account that opened this design.", { exact: true }).waitFor();
+      assert(!await field.isVisible());
+      await frame.evaluate('window.update({ token: "returned" })');
+      await draft(frame).waitFor();
+      assert.equal(await field.inputValue(), "Work in progress");
+      await frame.evaluate("window.save()");
+      await frame.locator('body[data-save="saved"]').waitFor();
+      assert.equal((await posts(frame)).at(-1), "Bearer returned");
+    });
+  }
+
+  await suite.test("temporary expiry leaves the existing draft available", async t => {
+    const { page, frame } = await open();
+    t.after(() => page.close());
+    await frame.evaluate("window.update({ token: null })");
+    await frame.locator('section[data-notice="signin"]').waitFor();
+    assert.equal(await draft(frame).inputValue(), "Work in progress");
+  });
+
   for (const how of ["timeout", "cancel", "different account"]) await suite.test("forced refresh • " + how, async t => {
     const { page, frame } = await open();
     t.after(() => page.close());

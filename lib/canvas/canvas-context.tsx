@@ -639,15 +639,16 @@ function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: 
     window.addEventListener("studio:resume-canvas", resume);
     return () => window.removeEventListener("studio:resume-canvas", resume);
   }, [closed, opened, projectId]);
+  // Invalidate a mismatched request before it can commit a return. A later
+  // visit with the original name must not satisfy this earlier request.
+  if (returning && (changed || signOutMarker() !== returning.marker || (lookup.isResolved && !cloudId))) {
+    setReturning(undefined);
+  }
   useLayoutEffect(() => {
-    if (!returning) return;
-    if (changed || signOutMarker() !== returning.marker || (lookup.isResolved && !cloudId)) {
-      setReturning(undefined);
-    } else if (authToken && ownerId === opened.ownerId && cloudId === opened.cloudId) {
-      // Start a fresh visit. The revoked session must never resume its writes.
-      reopen();
-    }
-  }, [returning, changed, lookup.isResolved, authToken, ownerId, cloudId, opened, reopen]);
+    // Start a fresh visit. The revoked session must never resume its writes.
+    if (returning && authToken && ownerId === opened.ownerId && cloudId === opened.cloudId &&
+        signOutMarker() === returning.marker) reopen();
+  }, [returning, authToken, ownerId, cloudId, opened, reopen]);
 
   if (closed || changed) return returning && !changed ? <CheckingCanvasAccount /> : <ClosedCanvas />;
 

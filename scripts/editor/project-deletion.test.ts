@@ -68,6 +68,42 @@ test("Re-sync cannot join a different project with the same name", async t => {
   assert.deepEqual(results.map(r => r.status), ["rejected", "rejected"]);
 });
 
+test("Re-sync cannot leave a caller waiting for capture once the shared save starts", async t => {
+  guestStorage(t);
+  const analysis = analyzeRepoFiles({
+    source: "github", fullName: "owner/tea", ref: "b".repeat(40),
+    githubRepoId: 7, installationId: 11, rootPath: "", defaultBranch: "main",
+    files: [{ path: "app/page.tsx", content: "export default function Cup(){ return <h1>Tea</h1>; }" }],
+  });
+  const read = Promise.withResolvers<Response>();
+  const fetcher = t.mock.method(globalThis, "fetch", () => read.promise);
+  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const saving: string[] = [], warnings: string[] = [];
+  const project = { id: "tea", convexProjectId: "cloud", linkedRepo: analysis.linkedRepo };
+  const join = (name: string, signal?: AbortSignal) => resyncProject(project, {
+    signal, applyCanvas: () => createEmptyCanvas(),
+    convex: { mutation: async () => { started.resolve(); await finish.promise; } } as never,
+    onSaving: () => saving.push(name),
+    onWarnings: items => { if (items.length) warnings.push(name); },
+  });
+  const left = new AbortController();
+  const first = join("canvas");
+  assert.equal(first, join("closed", left.signal));
+  assert.equal(first, join("settings"));
+  left.abort();
+  assert.deepEqual(saving, []);
+  read.resolve(Response.json({ analysis, appRoots: [], previewUrl: null }));
+  await started.promise;
+  assert.equal(first, join("reopened"));
+  const beforeReply = [...saving];
+  finish.resolve();
+  assert.equal(await first, "applied");
+  assert.equal(fetcher.mock.callCount(), 1);
+  assert.deepEqual(beforeReply, ["canvas", "settings", "reopened"]);
+  assert.deepEqual(saving, beforeReply);
+  assert.deepEqual(warnings, beforeReply);
+});
+
 test("Re-sync cannot start a write if its last warning closed the project", async t => {
   guestStorage(t);
   const analysis = analyzeRepoFiles({

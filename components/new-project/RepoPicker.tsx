@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useQuery } from "convex/react";
-import { ChevronDown, Loader2, Search } from "lucide-react";
+import { Check, ChevronDown, Loader2, Search } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { rememberResponse } from "@/lib/feedback";
@@ -610,6 +610,9 @@ function Picker({
                   {pushed ? (
                     <span className="hidden w-14 shrink-0 text-right text-[13px] text-shell-secondary sm:block">{relativeProjectTime(pushed)}</span>
                   ) : null}
+                  <span className="size-4 shrink-0 text-accent-text" aria-hidden="true">
+                    {index === focusedIndex && <Check size={16} strokeWidth={2} />}
+                  </span>
                 </button>
               </li>
             );

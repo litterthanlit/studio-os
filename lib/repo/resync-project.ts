@@ -27,7 +27,7 @@ import { ProjectSetupError, findInstalledRepo, repoInputError } from "@/lib/repo
 import type { GithubRepoSummary } from "@/lib/repo/github-app";
 import { mergeRepoVariables } from "@/lib/repo/repo-variables";
 import type { LinkedRepoInfo, RepoAnalysisResult } from "@/lib/repo/repo-types";
-import { analyzeTarget, editorOpens, readWithin, requestCapture, uploadCapturesAndArtboards, type AnalyzeTarget } from "@/lib/repo/setup-requests";
+import { analyzeTarget, editorOpens, readWithin, requestCapture, setupErrorFrom, uploadCapturesAndArtboards, type AnalyzeTarget } from "@/lib/repo/setup-requests";
 import {
   CAPTURE_ARTBOARD_ID_PREFIX,
   hashDesignTree,
@@ -420,8 +420,8 @@ const running = new Map<string, Promise<ResyncOutcome>>();
  * Re-reads the linked repo (same repo, branch and app root as before), retakes the page captures,
  * merges them into the canvas with `mergeResync`, then saves the repo snapshot (with the merged
  * variables) through the same mutation as onboarding. A second call for a project already
- * re-syncing joins the running one; a run whose signal aborted is dropped at once, so a later call
- * starts afresh. Errors carry onboarding's copy (`setupErrorFrom` maps them for display).
+ * re-syncing joins the running one. An aborted read is dropped at once. Once the canvas can
+ * change, keep the same run and its actual outcome until the last write has settled.
  */
 export function resyncProject(project: ResyncProjectRef, opts: ResyncOptions): Promise<ResyncOutcome> {
   const original = getProjectById(project.id);
@@ -431,13 +431,15 @@ export function resyncProject(project: ResyncProjectRef, opts: ResyncOptions): P
   const key = JSON.stringify(identity);
   const existing = running.get(key);
   if (existing) return existing;
-  const run = runResync(project, opts, original);
+  const phase = { saving: false };
+  const run = runResync(project, opts, original, phase);
   running.set(key, run);
   const drop = () => {
     if (running.get(key) === run) running.delete(key);
   };
-  opts.signal?.addEventListener("abort", drop, { once: true });
-  void run.then(drop, drop).finally(() => opts.signal?.removeEventListener("abort", drop));
+  const dropRead = () => { if (!phase.saving) drop(); };
+  opts.signal?.addEventListener("abort", dropRead, { once: true });
+  void run.then(drop, drop).finally(() => opts.signal?.removeEventListener("abort", dropRead));
   return run;
 }
 
@@ -639,7 +641,12 @@ async function analyzeResyncTargetWithRecovery(
   }
 }
 
-async function runResync(project: ResyncProjectRef, opts: ResyncOptions, original: StoredProject | null): Promise<ResyncOutcome> {
+async function runResync(
+  project: ResyncProjectRef,
+  opts: ResyncOptions,
+  original: StoredProject | null,
+  phase: { saving: boolean },
+): Promise<ResyncOutcome> {
   const repo = project.linkedRepo;
   if (!repo || repo.source !== "github") throw new ProjectSetupError("This project is not linked to a GitHub repo.");
   const signal = opts.signal ?? new AbortController().signal;
@@ -725,19 +732,26 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions, origina
       }
       return next;
     };
-    // From here on nothing is aborted: the canvas, then the repo snapshot, then the link.
+    if (signal.aborted) return "aborted";
     requireOriginalCard();
     if (project.convexProjectId && !convex) throw new ProjectSetupError("Sign in again before updating this project.");
+    // From here on nothing is aborted: the canvas, then the repo snapshot, then the link.
+    phase.saving = true;
     const saved = opts.applyCanvas
       ? opts.applyCanvas(merge)
       : convex && convexProjectId
         ? await mergeIntoRemoteCanvas(convex, convexProjectId, merge, { snapshot: true })
         : saveLocalCanvas(project.id, merge);
     if (convex && convexProjectId) {
-      await saveRepoBootstrap(convex, convexProjectId, analysis, saved.variables ?? analysis.variableStore, {
-        treeTruncated: result.treeTruncated,
-        warnings: resyncWarnings,
-      });
+      try {
+        await saveRepoBootstrap(convex, convexProjectId, analysis, saved.variables ?? analysis.variableStore, {
+          treeTruncated: result.treeTruncated,
+          warnings: resyncWarnings,
+        });
+      } catch (error) {
+        if (setupErrorFrom(error).action === null) throw error;
+        throw new ProjectSetupError("The canvas updated, but Studio couldn’t confirm the project was saved. Check your connection and try again.");
+      }
     }
     if (!project.convexProjectId) {
       requireOriginalCard();
@@ -751,7 +765,7 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions, origina
     }
     return "applied";
   } catch (error) {
-    if (signal.aborted) return "aborted";
+    if (signal.aborted && !phase.saving) return "aborted";
     throw error;
   }
 }

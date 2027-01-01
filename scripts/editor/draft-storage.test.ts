@@ -126,6 +126,90 @@ test("a stale session fallback cannot undo a later durable edit or its acknowled
   assert.deepEqual((await open(first.session)).draft.restore(doc), doc);
 });
 
+test("a delayed duplicate must keep the owner's newer durable edit and offer the older fallback for review", async t => {
+  const { open, local, journals } = fixture(t);
+  local.full();
+  const first = await open();
+  first.draft.save(doc, size(41), 1);
+  const duplicate = storage();
+  Object.assign(duplicate.values, first.session.values);
+  local.allow();
+  first.draft.save(doc, size(47), 1);
+  assert.equal(first.warning(), undefined);
+  await first.close();
+  const returned = await open(duplicate);
+  assert.deepEqual(returned.draft.restore(doc), size(47), "The inherited value cannot replace the later edit");
+  assert.match(returned.warning()?.pending ?? "", /"value": 41/);
+  assert.equal(journals().length, 1);
+  assert.match(local.values[journals()[0]], /"value":47/);
+  assert.match(local.values[journals()[0]], /"value":41/);
+  await returned.close();
+  const fresh = await open();
+  assert.deepEqual(fresh.draft.restore(doc), size(47));
+  assert.match(fresh.warning()?.pending ?? "", /"value": 41/);
+});
+
+test("a fallback can supersede its own previous durable version, but cannot supersede a later one", async t => {
+  const { open, local } = fixture(t);
+  const first = await open();
+  first.draft.save(doc, size(37), 1);
+  local.full();
+  first.draft.save(doc, size(41), 1);
+  const duplicate = storage();
+  Object.assign(duplicate.values, first.session.values);
+  await first.close();
+  local.allow();
+  const recovered = await open(first.session);
+  assert.deepEqual(recovered.draft.restore(doc), size(41), "The fallback really is newer than 37");
+  assert.equal(recovered.warning(), undefined);
+  recovered.draft.save(doc, size(47), 1);
+  await recovered.close();
+  const returned = await open(duplicate);
+  assert.deepEqual(returned.draft.restore(doc), size(47), "The fallback was made against 37, not 47");
+  assert.match(returned.warning()?.pending ?? "", /"value": 41/);
+});
+
+test("returning to the previous value still supersedes an inherited fallback", async t => {
+  const { open, local } = fixture(t);
+  const first = await open();
+  first.draft.save(doc, size(37), 1);
+  local.full();
+  first.draft.save(doc, size(41), 1);
+  const duplicate = storage();
+  Object.assign(duplicate.values, first.session.values);
+  local.allow();
+  first.draft.save(doc, size(37), 1);
+  await first.close();
+  const returned = await open(duplicate);
+  assert.deepEqual(returned.draft.restore(doc), size(37), "Equal bytes can still be a newer write");
+  assert.match(returned.warning()?.pending ?? "", /"value": 41/);
+});
+
+test("an inherited fallback cannot reapply an edit after another tab's save and Undo", async t => {
+  const { open, local, journals } = fixture(t);
+  local.full();
+  const first = await open();
+  first.draft.save(doc, size(41), 1);
+  const afterSave = storage(), afterUndo = storage();
+  Object.assign(afterSave.values, first.session.values);
+  Object.assign(afterUndo.values, first.session.values);
+  local.allow();
+  first.draft.save(doc, size(47), 1);
+  first.draft.save(size(47), size(47), 2);
+  assert.deepEqual(journals(), []);
+  await first.close();
+  const path = ["variants", "a", "edits", "title", "style", "fontSize"];
+  const saved = await open(afterSave);
+  assert.deepEqual(saved.draft.restore(size(47), 1, undefined, { revision: 2, hand: [{ path, revision: 2 }] }), size(47));
+  assert.match(saved.warning()?.pending ?? "", /"value": 41/);
+  await saved.close();
+  const undone = await open(afterUndo);
+  assert.deepEqual(undone.draft.restore(doc, 1, undefined, { revision: 3, hand: [{ path, revision: 3 }] }), doc);
+  assert.match(undone.warning()?.pending ?? "", /"value": 41/);
+  await undone.close();
+  assert.deepEqual((await open()).draft.restore(doc), doc);
+});
+
 test("two abandoned edits to the same field stay reviewable when session writes fail", async t => {
   const { open, local, journals } = fixture(t);
   const first = await open();

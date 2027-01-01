@@ -13,6 +13,18 @@ const fields = ({ variants, active, captures, groups, suggested }: EditorDoc) =>
 });
 const unavailable = "This tab can’t back up edits. Keep it open until Studio saves them.";
 
+// Keep the journal format readable by older tabs. On disk this identifies a
+// particular write. In a session fallback it identifies the write it replaces.
+function stamped(items: Pending[], write: string) {
+  return JSON.stringify([...items.slice(0, -1), { ...items.at(-1), localWrite: write }]);
+}
+function takeStamp(items: Pending[]) {
+  const last = items.at(-1) as (Pending & { localWrite?: string }) | undefined;
+  const write = last?.localWrite;
+  if (last) delete last.localWrite;
+  return typeof write === "string" ? write : undefined;
+}
+
 function pendingEdit(base: EditorDoc, current: EditorDoc, revision?: number, sent?: EditorDoc, saveId?: string): Pending {
   const before = fields(base), now = fields(current);
   return {
@@ -68,6 +80,7 @@ export function ownerDraft(
   const key = "studio:pending:" + JSON.stringify([ownerId, projectId, designId]);
   let previous: Pending[] = [];
   let last: string | null = null;
+  let localWrite: string | undefined;
   let blocked = false;
   let failed = false;
   let protectedCopy = true;
@@ -107,8 +120,12 @@ export function ownerDraft(
     if (!failed && next === last && !journal?.others.length) return;
     try {
       if (journal) {
-        if (next) localStorage.setItem(journal.key, next);
+        // Only stamp Studio's own edits. Keep imported review-only values
+        // byte-for-byte, and never rely on them as a supersession receipt.
+        const write = next && saved.at(-1)?.before ? crypto.randomUUID() : undefined;
+        if (next) localStorage.setItem(journal.key, write ? stamped(saved, write) : next);
         else localStorage.removeItem(journal.key);
+        localWrite = write;
         mirror(next);
         for (const other of journal.others) localStorage.removeItem(other);
         journal.others = [];
@@ -120,7 +137,8 @@ export function ownerDraft(
       else report();
     } catch {
       if (journal) {
-        try { writeSession(next, false); } catch { /* Show the values below. */ }
+        try { writeSession(next && localWrite ? stamped(saved, localWrite) : next, false); }
+        catch { /* Show the values below. */ }
       }
       failed = true;
       protectedCopy = !next;
@@ -136,6 +154,7 @@ export function ownerDraft(
       if (projectRemoved(ownerId, projectId)) return doc;
       const copies = new Map<string, Pending[]>();
       let session: string | null = null;
+      let replaces: string | undefined;
       try {
         // Only a session-only fallback can supersede a durable entry. A
         // duplicate tab or a tab returning after Back may have a stale mirror.
@@ -144,7 +163,11 @@ export function ownerDraft(
           try { session = sessionStorage.getItem(key); } catch { /* Use the durable entries. */ }
         }
         if (session) {
-          try { copies.set(session, readPending(session)); }
+          try {
+            const items = readPending(session);
+            replaces = takeStamp(items);
+            copies.set(session, items);
+          }
           catch {
             if (!journal) throw new Error();
             damaged.push(session);
@@ -165,7 +188,23 @@ export function ownerDraft(
                 damaged.push(value);
                 continue;
               }
-              if (!(session && journal.fallback && name === journal.key)) copies.set(value, items);
+              const write = takeStamp(items);
+              if (!writable.length) localWrite = write;
+              if (session && journal.fallback && name === journal.key) {
+                // A duplicated tab can inherit a fallback and load only after
+                // the original tab has saved a different, newer durable edit.
+                const inherited = copies.get(session)!;
+                if (same(items, inherited)) {
+                  copies.delete(session);
+                  session = null;
+                } else if (!replaces || replaces !== write) {
+                  copies.set(session, inherited.map(entry => ({ ...entry, unmatched: true })));
+                } else {
+                  writable.push(name);
+                  continue;
+                }
+              }
+              copies.set(value, items);
               if (value === session) session = null;
             }
             writable.push(name);
@@ -226,10 +265,10 @@ export function ownerDraft(
         } else if (journal && session) {
           // A previous durable write failed. Retry even if no new edit has
           // arrived so closing the tab can be safe again.
-          persist(raw, saved);
+          persist(JSON.stringify(saved), saved);
         } else {
-          last = raw;
-          if (journal) mirror(raw);
+          last = JSON.stringify(saved);
+          if (journal) mirror(last);
           else if (typeof window !== "undefined") {
             protectedCopy = false;
             failedBackup(saved);

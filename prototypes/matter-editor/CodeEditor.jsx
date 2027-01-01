@@ -1426,6 +1426,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     onLostPointerCapture: () => hold(false),
     onKeyDown: (e) => [" ", "Enter"].includes(e.key) && hold(true),
     onKeyUp: () => hold(false),
+    onBlur: () => hold(false),
     onContextMenu: (e) => e.preventDefault(),
   };
   const modes = (

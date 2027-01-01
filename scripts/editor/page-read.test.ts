@@ -4,10 +4,31 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { testStore } from "../cloud/test-store";
 import { cloudStore } from "../../lib/editor/cloud/store";
+import { savedPageFor } from "../../lib/editor/cloud/pages";
 import { hostedSession, type Catalog } from "../../lib/editor/cloud/session";
 import { componentsIn, passedOn } from "../../lib/editor/source/exports";
 import { newDoc, NO_LOOK } from "../../lib/editor/document";
 import { PIECE, unpack } from "../../lib/editor/workshop";
+import { extractRoutesFromPaths } from "../../lib/repo/analyze-repo";
+
+for (const root of ["", "web", "apps/shop"]) test("a partial route list never puts unrelated edits on a capture in " + (root || "the root app"), () => {
+  const prefix = root && root + "/";
+  const detail = { route: "/orders/[id]" };
+  const fixed = { route: "/orders/new" };
+  const summary = (count: number) => extractRoutesFromPaths([
+    ...Array.from({ length: count }, (_, i) => prefix + "app/a" + i + "/page.tsx"),
+    prefix + "app/orders/[id]/page.tsx", prefix + "app/orders/new/page.mdx",
+    "other/app/orders/42/page.tsx",
+  ], root, "nextjs-app").map(it => it.path);
+  const complete = summary(0);
+  assert.equal(savedPageFor([detail], "/orders/42", complete), detail);
+  assert.equal(savedPageFor([detail], fixed.route, complete), undefined);
+  const limited = summary(99);
+  assert(limited.includes(detail.route) && !limited.includes(fixed.route));
+  assert.equal(savedPageFor([detail], fixed.route, limited), undefined);
+  assert.equal(savedPageFor([detail, fixed], fixed.route, limited), fixed);
+  assert.equal(savedPageFor([detail, fixed], fixed.route + "/", limited), fixed);
+});
 
 test("inline declarations and aliases count as exports, examples in strings or comments do not", () => {
   assert.deepEqual(componentsIn("'use client'; export default function New() { return <h1>New</h1> }"), ["default"]);

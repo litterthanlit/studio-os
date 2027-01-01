@@ -100,7 +100,7 @@ export function ownerDraft(
   }
   function report() {
     warn(previous.length || damaged.length ? {
-      message: useSaved ? "You opened the saved version. You can copy the unsaved values here." :
+      message: choice === "saved" ? "You opened the saved version. You can copy the unsaved values here." :
         "Some edits couldn’t be restored. You can copy their unsaved values here.",
       pending: copyable(previous),
     } : undefined);
@@ -227,7 +227,7 @@ export function ownerDraft(
     return { session, copies };
   }
   let collected: ReturnType<typeof readBackups>;
-  let useSaved = false;
+  let choice: "restore" | "saved" | undefined;
   return {
     atRisk: () => !protectedCopy && !projectRemoved(ownerId, projectId),
     async reserve(signal) {
@@ -249,7 +249,7 @@ export function ownerDraft(
           (item.revision ?? 1) === revision && diff(current, patch(current, item.steps)).length)) return;
       } catch { return; } // restore reports an unreadable backup.
       protectedCopy = false;
-      useSaved = !await choose();
+      choice = await choose() ? "restore" : "saved";
     },
     restore(doc, sourceRevision = 1, pending, current) {
       if (projectRemoved(ownerId, projectId)) return doc;
@@ -279,7 +279,8 @@ export function ownerDraft(
           // a save still in flight can't undo the owner's return to baseline.
           // An explicit choice of the saved version applies to every
           // abandoned tab, including any independently backed-up edits.
-          const review = useSaved || (temporary?.includes(entry) && current && current.revision > (entry.revision ?? 1));
+          const inherited = temporary?.includes(entry);
+          const review = choice === "saved" || (inherited && current && current.revision > (entry.revision ?? 1));
           const history = current?.hand ?? (current ? [{ path: [], revision: current.revision }] : []);
           const next = replay(local, doc, entry, history, review);
           if (next) {
@@ -289,7 +290,9 @@ export function ownerDraft(
             if (next.waiting?.length) {
               outstanding = patch(outstanding, next.waiting);
               saveId = ++sends === 1 ? entry.saveId : undefined;
-              if (review) protectionOnly = entry.saveId;
+              // Undo can leave no visible edits to offer for recovery. In
+              // that case the copied tab never confirmed this save either.
+              if (review || (inherited && choice !== "restore")) protectionOnly = entry.saveId;
             }
           }
           else previous.push({ ...entry, unmatched: true });

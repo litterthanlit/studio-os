@@ -125,6 +125,21 @@ async function startHeldSave() {
   };
 }
 
+/** Reload after the first write commits but before this tab gets its reply. */
+async function reloadDuringSave(next: "move" | "undo", remoteRevision = 3) {
+  const release = await startHeldSave();
+  if (next === "move") await move(16);
+  else await dispatch({ type: "UNDO" });
+  await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+  await act(async () => root.render(null));
+  equal(loadUnifiedCanvas(slug).items[0]?.x, next === "move" ? 16 : 0, "The newer draft reached this browser");
+  equal(server.writes.length, 1, "The original request is still in flight");
+  server.hold = null;
+  // Use the entire sent payload, including the component timestamps.
+  await publish({ ...remote(10, remoteRevision), state: server.writes[0].state });
+  return release;
+}
+
 async function duringSave(secondEdit: () => Promise<void>, expected: number, hold = 100) {
   const acknowledge = await startHeldSave();
   await secondEdit();
@@ -596,6 +611,32 @@ const cases: Record<string, () => Promise<void>> = {
     await advance(debounce);
     const uploaded = server.writes.some(write => write.state.items.some(item => item.x === 41));
     equal({ displayed, uploaded }, { displayed: false, uploaded: false }, "The original edit is private");
+  },
+  async "reload keeps the edit made after a save whose acknowledgement never arrived"() {
+    const release = await reloadDuringSave("move");
+    equal(current.state.items[0]?.x, 16, "The editor recovered the newer edit");
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 16, "The cache kept the newer edit");
+    await advance(debounce);
+    saved(10, 16);
+    equal(server.writes.map(write => write.expectedRevision), [2, 3], "Each edit replaces only its actual base");
+    await release();
+    await advance(debounce);
+    saved(10, 16);
+  },
+  async "reload keeps an undo even if the request it undid committed without an acknowledgement"() {
+    const release = await reloadDuringSave("undo");
+    equal(current.state.items[0]?.x, 0, "The editor recovered Undo");
+    await advance(debounce);
+    await release();
+    saved(10, 0);
+    equal(server.writes.map(write => write.expectedRevision), [2, 3], "The undo follows the lost acknowledgement");
+  },
+  async "the same content at a later revision does not prove which save committed"() {
+    const release = await reloadDuringSave("move", 4);
+    await advance(debounce);
+    await release();
+    equal(current.state.items[0]?.x, 10, "A later revision wins");
+    equal(server.writes.length, 1, "No unverified draft can replace it");
   },
   async "an early edit on a legacy unbound cache is private to the verified project"() {
     saveCanvasSyncMetadata(slug, { source: "remote", revision: 2, savedAt: 100 });

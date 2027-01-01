@@ -284,13 +284,16 @@ async function statusViews() {
     "node:crypto": "export default {}",
     "convex/react": "export const useQuery = () => window.user, useConvex = () => null;",
     "@/convex/_generated/api": 'export const api = { users: { current: "current" } };',
-    "@/hooks/use-studio-projects": "export const useStudioProjects = () => ({ projects: [window.project] });",
+    "@/hooks/use-studio-projects": "export const useStudioProjects = () => ({ projects: [window.project, ...window.others] });",
     "@/lib/canvas/canvas-context": "export const useCanvas = () => ({ state: {}, isHydrated: true });",
     "@/lib/repo/resync-project": `
       export const resyncActions = () => { throw Error("No canvas writes in this test"); };
-      export async function resyncProject(project, { github }) {
+      export async function resyncProject(project, { github, signal }) {
         window.identity = [project.ownerId, project.convexProjectId, project.localId, project.createdAt];
         window.runs.push([project.id, project.linkedRepo.installationId ?? null, github?.connected, github?.configured]);
+        if (window.holdSync) return new Promise((resolve, reject) => {
+          window.pending.push({ signal, finish: result => result === "error" ? reject(Error("No access")) : resolve(result) });
+        });
         if (window.denied) throw Object.assign(Error("No access"), { action: "adjust_access" });
         return "applied";
       }
@@ -305,6 +308,7 @@ async function statusViews() {
       const main = document.querySelector("main");
       const root = createRoot(main);
       window.requests = []; window.runs = []; window.popups = [];
+      window.pending = []; window.others = [];
       window.fetch = (url, options = {}) => new Promise(resolve => window.requests.push({
         path: url.split("/").pop(), signal: options.signal,
         reply: (body, status = 200) => resolve(Response.json(body, { status, headers: { "Retry-After": "65" } })),
@@ -448,6 +452,95 @@ test("Settings and canvas GitHub status", async suite => {
     await sync.click();
     await page.waitForFunction("window.runs.length > 0");
     assert.deepEqual(await page.evaluate("window.identity"), ["one", "cloud-tea", "local", "2025-03-01"]);
+  });
+
+  const replacements = [
+    { field: "convexProjectId", before: {}, after: { convexProjectId: "another" } },
+    { field: "localId", before: { convexProjectId: null }, after: { convexProjectId: null, localId: "another" } },
+    { field: "createdAt", before: { convexProjectId: null, localId: null },
+      after: { convexProjectId: null, localId: null, createdAt: "2025-03-02" } },
+  ];
+  for (const { field, before, after } of replacements) for (const failed of [true, false]) {
+    await suite.test("Settings replacement " + field + " never inherits " + (failed ? "an error" : "a success"), async t => {
+      const { page, request, sync, alert } = await open("settings");
+      t.after(() => page.close());
+      const show = (fields: object) => page.evaluate('window.show("one", "tea", true, ' + JSON.stringify(fields) + ')');
+      await show(before);
+      await request(0, "status", account);
+      await page.getByText("@garden").waitFor();
+      await page.evaluate("window.denied = " + failed);
+      await sync.click();
+      await (failed ? alert : page.getByText(/synced just now/).first()).waitFor();
+      await show(before);
+      const row = page.getByRole("listitem");
+      assert.match(await row.innerText(), failed ? /try again/i : /synced just now/);
+      await show(after);
+      assert.match(await row.innerText(), /not synced yet/);
+      assert.equal(await alert.count(), 0);
+      assert(await sync.isEnabled());
+    });
+  }
+
+  for (const late of ["applied", "error", "aborted"]) await suite.test("late " + late + " cannot block or change a replacement", async t => {
+    const { page, request, sync, alert } = await open("settings");
+    t.after(() => page.close());
+    await request(0, "status", account);
+    await page.getByText("@garden").waitFor();
+    await page.evaluate("window.holdSync = true");
+    await sync.click();
+    await page.waitForFunction("window.pending.length === 1");
+    await page.evaluate('window.show("one", "tea", true, { convexProjectId: "replacement" })');
+    assert.match(await page.getByRole("listitem").innerText(), /not synced yet/);
+    assert(await sync.isEnabled());
+    await sync.click();
+    await page.waitForFunction("window.pending.length === 2");
+    assert(await page.evaluate("window.pending[0].signal.aborted"));
+    await page.evaluate('window.pending[1].finish("' + (late === "applied" ? "error" : "applied") + '")');
+    await (late === "applied" ? alert : page.getByText(/synced just now/).first()).waitFor();
+    const before = await page.getByRole("listitem").innerText();
+    await page.evaluate('window.pending[0].finish("' + late + '")');
+    await page.clock.runFor(100);
+    assert.equal(await page.getByRole("listitem").innerText(), before);
+  });
+
+  await suite.test("a new account can re-sync while a previous account is still waiting", async t => {
+    const { page, request, sync, alert } = await open("settings");
+    t.after(() => page.close());
+    await request(0, "status", account);
+    await page.getByText("@garden").waitFor();
+    await page.evaluate("window.holdSync = true");
+    await sync.click();
+    await page.waitForFunction("window.pending.length === 1");
+    await page.evaluate('window.show("two")');
+    await request(1, "status", disconnected);
+    await sync.click();
+    await page.waitForFunction("window.pending.length === 2");
+    assert(await page.evaluate("window.pending[0].signal.aborted"));
+    await page.evaluate('window.pending[0].finish("error")');
+    await page.clock.runFor(100);
+    assert.equal(await alert.count(), 0);
+    assert.match(await page.getByRole("listitem").innerText(), /Re-syncing/);
+    await page.evaluate('window.pending[1].finish("applied")');
+    await page.getByText(/synced just now/).first().waitFor();
+  });
+
+  await suite.test("unrelated projects still re-sync one at a time", async t => {
+    const { page, request, runs } = await open("settings");
+    t.after(() => page.close());
+    await page.evaluate(`window.holdSync = true;
+      window.others = [{...window.project, id: "coffee", name: "Coffee", convexProjectId: "other"}];
+      window.show();`);
+    await request(0, "status", account);
+    await page.getByText("@garden").waitFor();
+    await page.getByRole("button", { name: /^Re-sync Tea/ }).click();
+    await page.waitForFunction("window.pending.length === 1");
+    await page.getByRole("button", { name: /^Re-sync Coffee/ }).click();
+    await page.clock.runFor(100);
+    assert.deepEqual(await runs(), [["tea", 7, true, true]]);
+    await page.evaluate('window.pending[0].finish("applied")');
+    await page.waitForFunction("window.pending.length === 2");
+    assert.deepEqual(await runs(), [["tea", 7, true, true], ["coffee", 7, true, true]]);
+    await page.evaluate('window.pending[1].finish("applied")');
   });
 
   await suite.test("manual Refresh clears old access, stops on a stalled body and can recover", async t => {

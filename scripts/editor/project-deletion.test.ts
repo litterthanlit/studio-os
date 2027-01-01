@@ -251,6 +251,8 @@ async function bundle() {
         : key === "get" ? window.projects[0] ?? null : key === "list" ? window.projects : null;
       const noop = async () => {};
       const remove = async ({projectId}) => {
+        window.attempts.push(projectId);
+        if (window.delay) await new Promise(resolve => { window.finishDelete = resolve; });
         if (window.fail) throw new Error("CONVEX private diagnostic");
         window.removed.push(projectId);
         return { deleted: true };
@@ -301,10 +303,12 @@ async function bundle() {
       }
       const guest = location.search === "?guest";
       window.account = guest ? null : "owner";
+      window.attempts = [];
       window.removed = [];
       window.projects = location.search === "?missing" ? [] : [{_id:"cloud", slug:"studio", ownerId:"owner", name:"Tea", preview:{rects:[]}}];
       const root = createRoot(document.querySelector("#app"));
       window.unmount = () => root.unmount();
+      window.leaveHome = () => root.render(null);
       window.show = patch => {
         Object.assign(window, patch);
         root.render(location.pathname === "/home" ? <HomeClient /> : location.pathname === "/canvas"
@@ -393,6 +397,78 @@ test("Home deletes the confirmed project and only that project", async suite => 
     assert.doesNotMatch(await error.innerText(), /convex|private/i);
     assert.equal(await home.evaluate(() => localStorage.getItem("studio-os:canvas-v3:cloud")), "keep");
   });
+  for (const result of ["success", "failure", "cleanup failure"]) {
+    await suite.test(`closing a stalled deletion keeps the request separate from the next dialog (${result})`, async t => {
+      const { home, ask, confirm, dialog } = await open();
+      t.after(() => home.context().close());
+      await home.clock.install();
+      await home.evaluate(`window.show({delay:true,projects:[...window.projects,
+        {_id:'other', ownerId:'owner', name:'Cake', slug:'cake', preview:{rects:[]}}]})`);
+      const key = "studio-os:canvas-v3:cloud";
+      await home.evaluate(key => localStorage.setItem(key, "unsent"), key);
+      await ask();
+      await confirm();
+      await home.waitForFunction("!!window.finishDelete");
+      await home.clock.fastForward(16_000);
+      assert.match(await dialog.innerText(), /connection/i);
+      assert.match(await dialog.innerText(), /may still|won’t cancel/i);
+      assert.equal(await dialog.getByRole("button", { name: /Cancel|Delete Project/i }).count(), 0);
+      if (result === "failure") await home.keyboard.press("Escape");
+      else await dialog.getByRole("button", { name: "Back to projects" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      assert.match(await home.locator("body").innerText(), /Tea.*(delet|remov)|(delet|remov).*Tea/i);
+      assert.equal(await home.evaluate(key => localStorage.getItem(key), key), "unsent");
+      // Leaving Home and returning must not turn a queued deletion into an editable project.
+      await home.evaluate("window.leaveHome()");
+      await home.getByRole("heading", { name: "Projects" }).waitFor({ state: "hidden" });
+      await home.evaluate("window.show({})");
+      const cake = home.getByRole("button", { name: "Delete Cake" });
+      await cake.waitFor();
+      assert.equal(await home.getByRole("link", { name: "Open Tea" }).count(), 0);
+      assert.equal(await home.getByRole("button", { name: "Delete Tea" }).count(), 0);
+      await cake.click();
+      await dialog.waitFor();
+      if (result === "cleanup failure") await home.evaluate(key => {
+        const remove = Storage.prototype.removeItem;
+        Storage.prototype.removeItem = function(item) {
+          if (item === key) {
+            Storage.prototype.removeItem = remove;
+            throw new Error("private diagnostic");
+          }
+          remove.call(this, item);
+        };
+      }, key);
+      // A late subscription and acknowledgement concern Tea alone.
+      await home.evaluate(`window.show({delay:false,fail:${result === "failure"},
+        projects:window.projects.filter(p => p._id === 'other' || ${result === "failure"})});
+        window.finishDelete()`);
+      if (result === "success") await home.waitForFunction(key => localStorage.getItem(key) === null, key);
+      else await home.locator('[role="alert"]').waitFor({ state: "attached" });
+      assert.match(await dialog.innerText(), /Cake/);
+      assert.doesNotMatch(await dialog.innerText(), /Tea|failed|try again/i);
+      await home.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      if (result !== "success") {
+        const alert = home.getByRole("alert");
+        assert.match(await alert.innerText(), /Tea/);
+        assert.doesNotMatch(await alert.innerText(), /private|convex/i);
+        assert.equal(await home.evaluate(key => localStorage.getItem(key), key), "unsent");
+        if (result === "failure") {
+          await home.evaluate("window.show({account:'different',projects:[]})");
+          await alert.waitFor({ state: "hidden" });
+          assert.doesNotMatch(await home.locator("body").innerText(), /Tea/);
+        } else {
+          await alert.getByRole("button", { name: /clear browser copies/i }).click();
+          await dialog.getByRole("button", { name: "Try again" }).click();
+          await dialog.waitFor({ state: "hidden" });
+          assert.equal(await home.evaluate(key => localStorage.getItem(key), key), null);
+        }
+      } else {
+        assert.doesNotMatch(await home.locator("body").innerText(), /Tea/);
+      }
+      assert.deepEqual(await home.evaluate("window.attempts"), ["cloud"]);
+    });
+  }
   await suite.test("a sign-out during confirmation leaves the local copy intact", async t => {
     const { home, ask, confirm, dialog } = await open();
     t.after(() => home.context().close());

@@ -418,6 +418,39 @@ export function start(hosted = false, fontFallback = false) {
     return values;
   }
 
+  /** Check clipping only during a scan. Siblings share their ancestors' bounds. */
+  function clipping() {
+    type Span = [number, number];
+    type Bounds = { x: Span; y: Span };
+    const all: Span = [-Infinity, Infinity];
+    const open = { x: all, y: all };
+    const cache = new Map<Element, Bounds>();
+    const limit = ([low, high]: Span, start: number, size: number, overflow: string): Span => {
+      if (overflow === "visible") return [low, high];
+      const from = Math.max(low, start), to = Math.min(high, start + size);
+      // If the scroll area itself is reachable, its contents can move into view.
+      if (from < to && (overflow === "auto" || overflow === "scroll")) return all;
+      return [from, to];
+    };
+    function inside(parent: Element | null): Bounds {
+      if (!parent || parent === document.body) return open;
+      const known = cache.get(parent);
+      if (known) return known;
+      let bounds = inside(parent.parentElement);
+      const { overflowX, overflowY } = getComputedStyle(parent);
+      if (overflowX !== "visible" || overflowY !== "visible") {
+        const { x, y, w, h } = boxOf(parent);
+        bounds = { x: limit(bounds.x, x, w, overflowX), y: limit(bounds.y, y, h, overflowY) };
+      }
+      cache.set(parent, bounds);
+      return bounds;
+    }
+    return (e: Element, box: Box) => {
+      const { x, y } = inside(e.parentElement);
+      return Math.max(x[0], box.x) < Math.min(x[1], box.x + box.w) && Math.max(y[0], box.y) < Math.min(y[1], box.y + box.h);
+    };
+  }
+
   /** All in one go, so nobody sees it and no script of the app runs in between. */
   function scan(next: Shown[]) {
     const [was, still] = [shown, document.createElement("style")];
@@ -428,10 +461,12 @@ export function start(hosted = false, fontFallback = false) {
     // An element someone else's component draws, as a link does, is only known by where it is used.
     const all = [...document.querySelectorAll<HTMLElement>(`[${PART}],[${USE}]`)];
     const copies = new Map<string, number>();
+    const within = clipping();
     const marks = all.slice(0, MOST).flatMap((e): Mark[] => {
       const style = getComputedStyle(e);
       const text = [...e.childNodes].flatMap((n) => (n.nodeType === 3 ? [(n as Text).data] : [])).join(" ").trim().slice(0, 2000);
-      const it = { box: boxOf(e), visible: visible(e), css: Object.fromEntries(LOOKS.map((p) => [p, style.getPropertyValue(p).slice(0, 1000)])), text };
+      const box = boxOf(e);
+      const it = { box, visible: visible(e) && within(e, box), css: Object.fromEntries(LOOKS.map((p) => [p, style.getPropertyValue(p).slice(0, 1000)])), text };
       return [PART, USE, LENT].flatMap((name) => {
         const part = e.getAttribute(name);
         if (!part) return [];

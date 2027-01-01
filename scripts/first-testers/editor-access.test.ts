@@ -142,8 +142,12 @@ async function savedScreen(page: Page, options: {
   const owner = await serveOwner(page, bundle, post);
   await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, designId }));
   if (options.layout && options.layout !== "long") {
+    // The test button is visible before the frame reports its height.
+    // Click at its fitted position, then verify the app actually opened.
+    await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
     await owner.button("Use the app (I)").click();
     await page.frameLocator(".object iframe").getByRole("button", { name: "Open orders" }).click();
+    await owner.title.waitFor();
     await owner.button("Edit (E)").click();
   }
   await owner.title.waitFor();

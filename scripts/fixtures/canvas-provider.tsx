@@ -148,6 +148,15 @@ async function legacyBrowserOnly(key: string, value: unknown, pending = false) {
   session.token = null;
   await publish(undefined);
   equal(contains(current.state), true, "The original signed-out editor can migrate the older canvas");
+  await advance(1500);
+  await act(async () => root.render(null));
+  sessionStorage.clear();
+  session.token = "second";
+  server.signedIn = true;
+  await publish(null);
+  await advance(debounce);
+  equal(contains(server.writes), false, "A new account cannot inherit the migrated guest copy");
+  equal(contains(loadUnifiedCanvas(slug)), true, "The migrated work stays available locally");
 }
 
 async function unlistedCopyAtQuota(block: "marker" | "growth" | "all" | "recover", signedIn = false) {

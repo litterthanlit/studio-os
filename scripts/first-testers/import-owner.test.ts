@@ -110,12 +110,14 @@ async function modal(local = false) {
       import {flushSync} from "react-dom";
       import {NewProjectModalProvider, useNewProjectModal} from "./components/new-project-modal";
       import {decodeStoredCanvasState} from "./lib/canvas/canvas-state-codec";
+      import {removeProjectBackups} from "./lib/project-deletion";
       import {getProjects} from "./lib/project-store";
       const root = createRoot(document.querySelector("main"));
       window.writes = []; window.opened = []; window.analyzed = [];
       window.blankWrites = []; window.saved = 0;
       window.deleted = []; window.posts = 0;
       window.openChecks = 0; window.cards = getProjects;
+      window.removeProjectBackups = removeProjectBackups;
       window.pause = "";
       window.calls = name => window.writes.filter(write => write.name === name).length;
       window.addEventListener("projects-updated", () => window.saved++);
@@ -526,7 +528,7 @@ test("Open from an already connected repo stays with the project the person pick
     }
   }
 
-  for (const leave of ["Back to repos", "Exit", "switch", "timeout"]) await suite.test("late check after " + leave, async t => {
+  for (const leave of ["Back to repos", "Exit", "switch", "timeout", "deletion", "replacement"]) await suite.test("late check after " + leave, async t => {
     const { page, button, row } = await connected();
     t.after(() => page.close());
     await page.evaluate('window.check = "wait"');
@@ -534,6 +536,11 @@ test("Open from an already connected repo stays with the project the person pick
     assert.deepEqual(await page.evaluate("window.opened"), []);
     assert(await row.isDisabled());
     if (leave === "switch") await page.evaluate('window.show("B")');
+    else if (leave === "deletion") await page.evaluate('window.removeProjectBackups("A", "project-a")');
+    else if (leave === "replacement") await page.evaluate(`
+      window.projects = [{ ...window.projects[0], _id: "project-b" }];
+      window.show("A");
+    `);
     else if (leave === "timeout") {
       await page.clock.fastForward(16_000);
       assert.match(await page.getByRole("alert").innerText(), /check your connection and try again/i);
@@ -543,6 +550,9 @@ test("Open from an already connected repo stays with the project the person pick
     await page.evaluate("window.completeOpen()");
     await page.clock.runFor(250);
     assert.deepEqual(await page.evaluate("window.opened"), []);
+    if (leave === "deletion" || leave === "replacement") {
+      assert.match(await page.getByRole("alert").innerText(), /no longer available.*exit/i);
+    }
     if (leave === "timeout") {
       await page.evaluate('window.check = "current"');
       await row.click();

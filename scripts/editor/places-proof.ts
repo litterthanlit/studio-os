@@ -1,10 +1,10 @@
 /** Where a shared component is used, and how one use is changed without the others. From code alone. */
 import assert from "node:assert/strict";
-import { newDoc, NO_LOOK, type EditorDoc, type Look } from "../../lib/editor/document";
+import { afterWrite, newDoc, NO_LOOK, type EditorDoc, type Look } from "../../lib/editor/document";
 import { applyEdits } from "../../lib/cloud/edits";
 import { takesLook } from "../../lib/editor/source/accept";
 import { placesIn, readable, type Sources } from "../../lib/editor/source/places";
-import { readFile } from "../../lib/editor/source/read";
+import { designPart, readFile } from "../../lib/editor/source/read";
 import { pageFor, pageRoute, savedRoute } from "../../lib/editor/cloud/pages";
 import { rootOf } from "../../lib/editor/source/root";
 import { changeFor, hashOf } from "../../lib/editor/source/write";
@@ -316,6 +316,21 @@ const padded = { "A.jsx#A.div.1": { style: { padding: { top: 8, right: 8, bottom
 assert.deepEqual(Object.keys(kept(sheets, ["A.jsx", "a.module.css"], padded, NO_LOOK).after), ["A.jsx"], "The other file keeps its look");
 const alone = { "a.module.css": sheets["a.module.css"], "A.jsx": sheets["A.jsx"] };
 assert.deepEqual(Object.keys(kept(alone, ["A.jsx", "a.module.css"], padded, NO_LOOK).after), ["a.module.css"]);
+
+// A CSS Module can supply all the classes in a Tailwind app. With nowhere
+// to add a token, a successful text change must not consume any state edits.
+const buy = { ...alone, "A.jsx": alone["A.jsx"].replaceAll("div", "button").replace(">A<", ">Buy<") };
+const buyPart = readFile(buy["A.jsx"], "A.jsx").parts[0];
+const states = { hover: { opacity: 0.6 }, active: { background: "#DCEACD" }, focus: { opacity: 0.9 } };
+const edits = { [buyPart.id]: { text: "Order", style: { states } } };
+const order = kept(buy, Object.keys(buy), edits);
+assert.equal(order.after["A.jsx"], buy["A.jsx"].replace("Buy", "Order"));
+assert.deepEqual(order.change.unresolved.map(u => u.field).sort(), ["background-color on active", "opacity on focus", "opacity on hover"]);
+const reviewed = docOf(buy, Object.keys(buy), edits);
+assert.deepEqual(afterWrite(reviewed, reviewed, order.change.unresolved.map(u => ({ part: u.part, property: u.field })))
+  .variants[0].edits[buyPart.id], { style: { states } });
+assert.equal(designPart(buyPart, true).made, true, "Warn before changing the state");
+assert(!designPart(buyPart, false).made, "A plain CSS Module still has its own editable rule");
 
 // The pricing cards use the background shorthand for a single color.
 // Check the actual applied code, including the order of overlapping JSX properties.

@@ -33,11 +33,30 @@ function pendingEdit(base: EditorDoc, current: EditorDoc, revision?: number, sen
   };
 }
 
+const journalPrefix = (ownerId: string, projectId: string, designId: string) =>
+  "studio:unsaved:" + JSON.stringify([ownerId, projectId, designId]) + ":";
+
+/** Match only journal names for designs the server just authorized. The
+ * canvas must never read the edits or treat a storage key as permission. */
+export function browserDrafts(ownerId: string | undefined, projectId: string, designs: { designId: string }[]) {
+  const found = new Map<string, string>();
+  if (!ownerId || !projectId || !designs.length) return found;
+  const known = new Map(designs.map(({ designId }) => [journalPrefix(ownerId, projectId, designId), designId]));
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith("studio:unsaved:")) continue;
+      const designId = known.get(key.slice(0, key.lastIndexOf(":") + 1));
+      if (designId) found.set(key, designId);
+    }
+  } catch { /* The editor warns before leaving without a durable backup. */ }
+  return found;
+}
+
 /** Reserve an independent journal until the tab closes. A new tab may
  * recover an abandoned journal, but must never read a live tab's edits.
  * Keep the session copy for browsers without Web Locks or durable storage. */
 async function reserveJournal(ownerId: string, projectId: string, designId: string, signal: AbortSignal) {
-  const prefix = "studio:unsaved:" + JSON.stringify([ownerId, projectId, designId]) + ":";
+  const prefix = journalPrefix(ownerId, projectId, designId);
   try {
     if (!navigator.locks) return;
     const keys = Object.keys(localStorage).filter(key => key.startsWith(prefix));

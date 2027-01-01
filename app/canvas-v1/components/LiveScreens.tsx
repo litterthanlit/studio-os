@@ -15,6 +15,7 @@ import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
 import { liveRoute, screenLaunch, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
+import { browserDrafts } from "@/lib/editor/cloud/draft";
 import { editorPath } from "@/lib/editor/cloud/link";
 import { captureRoutes, editable, savedPageFor, savedRoute } from "@/lib/editor/cloud/pages";
 import type { Recent as SavedDesign } from "@/lib/editor/cloud/session";
@@ -53,7 +54,7 @@ type Bridge = {
   pictureAttempt: number;
   pictureFailed: (designId: string, updatedAt: number) => void;
   /** Pages with work saved in the editor, by path. */
-  saved: { route: string; edited: boolean; designId: string; updatedAt: number }[];
+  saved: { route: string; edited: boolean; local: boolean; designId: string; updatedAt: number }[];
   /** A saved page, as it was built and with its edits. Never runs a build. */
   page: (designId: string, signal: AbortSignal) => Promise<{ text: string; doc: unknown }>;
 };
@@ -61,7 +62,7 @@ const Context = createContext<Bridge | undefined>(undefined);
 const Setup = createContext<string | undefined>(undefined);
 
 export function LiveScreens({ projectId, editorEnabled, overlay, children }: { projectId: string; editorEnabled?: boolean; overlay?: boolean; children: ReactNode }) {
-  const { signedIn, projects } = useStudioProjects();
+  const { signedIn, projects, ownerId } = useStudioProjects();
   const project = projects.find((p) => p.id === projectId || p.convexProjectId === projectId);
   const token = useAuthToken();
   const id = signedIn && token && project?.cloudEligible && project.source === "convex"
@@ -74,7 +75,7 @@ export function LiveScreens({ projectId, editorEnabled, overlay, children }: { p
   const opens = editorEnabled && (!snapshot || !("framework" in snapshot) || editable(snapshot.framework));
   // Resolving eligibility must not remount the canvas underneath a local edit.
   return (
-    <BridgeProvider routes={routes} key={projectId} id={id ?? ""} canvas={opens ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}
+    <BridgeProvider routes={routes} key={projectId} id={id ?? ""} ownerId={ownerId} canvas={opens ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}
       version={project?.linkedRepo?.lastSyncedRef}>
       <Setup.Provider value={setup}>
         {overlay && editorEnabled && <ScreenEditor projectId={opens ? id : undefined} routes={routes} />}
@@ -84,7 +85,7 @@ export function LiveScreens({ projectId, editorEnabled, overlay, children }: { p
   );
 }
 
-function BridgeProvider({ id, canvas, name, token, version, routes, children }: { routes?: string[]; id: string; canvas?: string; name: string; token: string; version?: string; children: ReactNode }) {
+function BridgeProvider({ id, ownerId, canvas, name, token, version, routes, children }: { routes?: string[]; id: string; ownerId?: string; canvas?: string; name: string; token: string; version?: string; children: ReactNode }) {
   const { state, dispatch, flushLocalDraft, savedCanvasLoaded } = useCanvas();
   const [launch, setLaunch] = useState<Launch | undefined>(() => {
     if (typeof window === "undefined") return;
@@ -96,12 +97,12 @@ function BridgeProvider({ id, canvas, name, token, version, routes, children }: 
   const [layoutBusy, setLayoutBusy] = useState(false);
   const [layoutError, setLayoutError] = useState("");
   const [recent, setRecent] = useState<Recent[]>([]);
-  const { saved, failed, returning } = useSavedPages(canvas ? id : "", token);
+  const { saved, failed, returning } = useSavedPages(canvas ? id : "", token, ownerId);
   const [unavailable, setUnavailable] = useState<Record<string, number>>({});
   const [pictureAttempt, tryPictures] = useState(0);
   const pictureFailed = useCallback((designId: string, updatedAt: number) =>
     setUnavailable(previous => ({ ...previous, [designId]: updatedAt })), []);
-  const missed = saved.some(it => it.edited && unavailable[it.designId] === it.updatedAt);
+  const missed = saved.some(it => !it.local && it.edited && unavailable[it.designId] === it.updatedAt);
   function retryPictures() {
     if (failed) dispatchEvent(new Event("studio:refresh-pages"));
     if (missed) {
@@ -375,15 +376,17 @@ export function RedesignScreen({ route, legacyCapture }: { route?: string; legac
 }
 
 /** The picture is of the published app, so work saved in the editor has to be told apart from it. */
-function useSavedPages(id: string, token: string) {
-  const [latest, setLatest] = useState<{ id: string; saved: Bridge["saved"]; failed?: boolean; returning?: Bridge["returning"] }>();
-  const pending = useRef<{ id: string; items: Set<string> } | undefined>(undefined);
+function useSavedPages(id: string, token: string, ownerId?: string) {
+  const scope = JSON.stringify([ownerId, id]);
+  const [latest, setLatest] = useState<{ scope: string; saved: Bridge["saved"]; failed?: boolean; returning?: Bridge["returning"] }>();
+  const pending = useRef<{ scope: string; items: Set<string> } | undefined>(undefined);
   useEffect(() => {
     // Renewing access starts a new request for the same project. Only a
     // different project or a successful lookup retires its pending screens.
-    if (pending.current?.id !== id) pending.current = { id, items: new Set() };
+    if (pending.current?.scope !== scope) pending.current = { scope, items: new Set() };
     if (!id || !token) return;
     let active: AbortController | undefined;
+    let drafts = new Map<string, string>();
     const { items } = pending.current;
     function look(event?: Event) {
       if (event instanceof CustomEvent && Array.isArray(event.detail)) {
@@ -391,7 +394,7 @@ function useSavedPages(id: string, token: string) {
       }
       if (items.size) {
         const returning = { items: [...items] };
-        setLatest(old => ({ id, saved: old?.id === id ? old.saved : [], returning }));
+        setLatest(old => ({ scope, saved: old?.scope === scope ? old.saved : [], returning }));
       }
       // A cold read may finish after a quick trip through Edit. Never
       // let it put back the old picture, badge, or link to a stale design.
@@ -400,12 +403,17 @@ function useSavedPages(id: string, token: string) {
       const { signal } = active;
       void ownerRequest({ action: "recent", projectId: id }, token, signal).then(({ recent }: { recent: SavedDesign[] }) => {
         if (signal.aborted) return;
+        drafts = browserDrafts(ownerId, id, recent);
+        const local = new Set(drafts.values());
         const saved = recent.flatMap(it => {
           const route = savedRoute(it);
-          return route ? [{ route, edited: it.activeEdited ?? !!it.edited, designId: it.designId, updatedAt: it.updatedAt }] : [];
+          return route ? [{ route, edited: it.activeEdited ?? !!it.edited, local: local.has(it.designId), designId: it.designId, updatedAt: it.updatedAt }] : [];
         });
+        // A second version at the same address must not hide a local
+        // edit. Keep the server's newest-first order within each group.
+        if (local.size) saved.sort((a, b) => Number(b.local) - Number(a.local));
         items.clear();
-        setLatest({ id, saved });
+        setLatest({ scope, saved });
       }).catch(error => {
         if (signal.aborted) return;
         // Going offline doesn't mean Undo all. Keep the last confirmed
@@ -413,23 +421,30 @@ function useSavedPages(id: string, token: string) {
         const transient = error instanceof OwnerRequestError &&
           (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500);
         const returning = { items: [...items], failed: true };
-        setLatest(old => ({ id, saved: transient && old?.id === id ? old.saved : [], failed: true, returning }));
+        if (!transient) drafts.clear();
+        setLatest(old => ({ scope, saved: transient && old?.scope === scope ? old.saved : [], failed: true, returning }));
       });
     }
     look();
     const again = (event: PageTransitionEvent) => { if (event.persisted) look(); };
     const visible = () => { if (document.visibilityState === "visible") look(); };
+    // Another tab can finish a save. Avoid a lookup for every keystroke.
+    const savedElsewhere = (event: StorageEvent) => {
+      if (event.newValue === null && (event.key === null ? drafts.size : drafts.has(event.key))) look();
+    };
     addEventListener("studio:refresh-pages", look);
+    addEventListener("storage", savedElsewhere);
     addEventListener("pageshow", again);
     document.addEventListener("visibilitychange", visible);
     return () => {
       active?.abort();
       removeEventListener("pageshow", again);
+      removeEventListener("storage", savedElsewhere);
       removeEventListener("studio:refresh-pages", look);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [id, token]);
-  return latest?.id === id ? latest : { saved: [], failed: false, returning: undefined };
+  }, [id, token, ownerId, scope]);
+  return latest?.scope === scope ? latest : { saved: [], failed: false, returning: undefined };
 }
 const useSavedScreen = (item: CanvasItem) => {
   const live = useContext(Context);
@@ -437,6 +452,7 @@ const useSavedScreen = (item: CanvasItem) => {
   const returning = live?.returning;
   if (returning?.items.includes(item.id)) return { waiting: returning.failed ? "Picture unavailable" : "Checking saved edits…" };
   const saved = live && route ? savedPageFor(live.saved, route, live.routes) : undefined;
+  if (saved?.local) return { local: true, waiting: "Edits in this browser. Check other tabs or reopen this page." };
   return { edited: saved?.edited ? saved : undefined };
 };
 
@@ -462,19 +478,20 @@ export function ScreenEdits({ item }: { item: CanvasItem }) {
 export function EditScreen({ item, className, ref }: { item: CanvasItem; className?: string; ref?: Ref<HTMLAnchorElement> }) {
   const live = useContext(Context);
   const route = screenRoute(item);
-  const { edited, waiting } = useSavedScreen(item);
+  const { edited, waiting, local } = useSavedScreen(item);
   if (!live?.editPath || !route) return null;
   // Saved work opens by its own id, so the editor needn't read the repository to find it. Only the repository can tell
   // whether /orders/new has a page of its own or is drawn by a saved /orders/[id], so the editor looks for that one.
-  const designId = waiting ? undefined : live.saved.find((it) => it.route === route)?.designId;
+  const designId = waiting && !local ? undefined : live.saved.find((it) => it.route === route)?.designId;
+  const label = local ? "Check edits" : edited ? "Continue editing" : "Edit";
   // Load the editor as a document so its frame-src policy is in effect.
-  return <a ref={ref} data-screen-editor href={live.editPath(route, item.id, designId)} data-testid="edit-selected-screen" aria-label={(edited ? "Continue editing " : "Edit ") + route}
+  return <a ref={ref} data-screen-editor href={live.editPath(route, item.id, designId)} data-testid="edit-selected-screen" aria-label={label + " " + route}
     onClick={event => {
       if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
       live.leave();
     }}
     className={cn("editor-ink-button inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap px-3 text-[13px] [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:px-5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent", className)}>
-    <Pencil size={14} aria-hidden /> {edited ? "Continue editing" : "Edit"}
+    <Pencil size={14} aria-hidden /> {label}
   </a>;
 }
 

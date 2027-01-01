@@ -9,7 +9,7 @@ import { api } from "../../convex/_generated/api";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { deletionHeader, installLifetime, maxArchiveBytes } from "../../lib/editor/cloud/install";
 import { cloudStore, installStore } from "../../lib/editor/cloud/store";
-import { answerFetch, testStore } from "../cloud/test-store";
+import { answerFetch, stopClock, testStore } from "../cloud/test-store";
 import { fixture } from "./benchmark-fixtures";
 import { testBuild, type BuildTimes } from "./test-build";
 
@@ -18,7 +18,7 @@ const receipt = { runtime: "c".repeat(64), sha256: "d".repeat(64), bytes: 42 };
 const site = "https://studio.invalid";
 
 test("private installs serialize publication, reject stale writes, expire and follow project deletion", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  t.after(stopClock(t.mock.timers, ["setTimeout", "Date"]));
   const { db, auth, project, projectId, ownerId, otherId, installId } = await testStore("0".repeat(40));
   const pin = await cloudStore(auth as never, project).link();
   const store = () => installStore(auth as never, project, ownerId, pin);
@@ -146,7 +146,7 @@ test("two simultaneous Vite opens build once each, then reuse until the raw lock
   process.env.SITE_URL = site;
   await buildEditorRunner(process.cwd());
   // Hold Convex's expiry timers. The two real npm installs and builds still run concurrently.
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(stopClock(t.mock.timers));
   answerFetch(t, async () => new Response(null, { status: 204 }));
   const { files, file } = fixture("vite");
   const commit = "a".repeat(40), repo = "test/vite";

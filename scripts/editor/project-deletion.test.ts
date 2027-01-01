@@ -18,7 +18,7 @@ import { createProjectFromAnalysis } from "../../lib/repo/create-project-from-an
 import { resyncProject } from "../../lib/repo/resync-project";
 import { setupErrorFrom } from "../../lib/repo/setup-requests";
 import { createEmptyCanvas } from "../../lib/canvas/unified-canvas-state";
-import { answerFetch, testStore } from "../cloud/test-store";
+import { answerFetch, stopClock, testStore } from "../cloud/test-store";
 import { launchBrowser } from "./browser";
 
 function guestStorage(t: TestContext) {
@@ -371,7 +371,7 @@ test("the 61st file survives a failed cleanup batch and is retried in the backgr
 });
 
 test("only the owner can delete a project, its editor pages, frames and exclusive files", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(stopClock(t.mock.timers));
   const { db, auth, projectId, ownerId, otherId, installId } = await testStore("0".repeat(40));
   const { sibling, shared, exclusive, capture } = await db.run(async ctx => {
     const sibling = await ctx.db.insert("projects", { ownerId, slug: "sibling", name: "Sibling", status: "active",

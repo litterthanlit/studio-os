@@ -1,4 +1,4 @@
-import type { TestContext } from "node:test";
+import type { mock, TestContext } from "node:test";
 import { cloudTarget } from "../../lib/cloud/approval-target";
 import { convexTest } from "convex-test";
 import schema from "../../convex/schema";
@@ -31,6 +31,17 @@ export function testDatabase() {
     "/convex/projects.ts": () => import("../../convex/projects"),
     "/convex/cloudSessions.ts": () => import("../../convex/cloudSessions"),
   });
+}
+
+/** Stops the clock until the returned function runs. The test database declares these globals itself, so the clock's own
+ * reset puts that declaration back and leaves the stopped timer in it. Every later wait in the process would then hang. */
+export function stopClock(timers: typeof mock.timers, apis: ("setTimeout" | "Date")[] = ["setTimeout"]) {
+  const running = Object.fromEntries(apis.map(api => [api, globalThis[api]]));
+  timers.enable({ apis, now: Date.now() });
+  return () => {
+    timers.reset();
+    Object.assign(globalThis, running);
+  };
 }
 
 /** Answers `fetch` for one test. The test database wraps this global itself, so it can't be mocked as a method. */

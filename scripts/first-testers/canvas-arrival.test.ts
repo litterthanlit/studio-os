@@ -47,16 +47,22 @@ async function arrive(query: string, remembered?: string) {
     return route.fulfill({ contentType: "text/html", body: pathname === "/canvas" ? `<style>${files.get("css")}</style><main></main>` : "" });
   });
   await page.addInitScript(id => {
+    let met = false;
+    // A single picture of the canvas in between is a flash, so this looks after every change, before the browser can paint.
+    new MutationObserver(() => {
+      if (document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest("main main, dialog")) met = true;
+      else if (met) (window as never as { flashes?: number }).flashes = 1;
+    }).observe(document, { childList: true, subtree: true, attributes: true });
     if (id) localStorage.setItem("studio-os:projects", JSON.stringify([{ id: "shop", name: "Flora", createdAt: "2027-01-01", convexProjectId: id }]));
   }, remembered);
   await page.goto(origin + "/canvas?" + new URLSearchParams({ project: "shop", ...(query && { edit: query }) }));
   await page.addScriptTag({ content: files.get("js")! });
   return { page, cover: page.getByText("Opening Home…"), canvas: page.getByRole("button", { name: "On the canvas" }),
-    frame: page.locator('iframe[title="Screen editor"]'), connect: (known: object) => page.evaluate(it => (window as never as { connect(it: object): void }).connect(it), known) };
+    frame: page.locator('iframe[title="Screen editor"]'), flashes: () => page.evaluate(() => (window as never as { flashes?: number }).flashes ?? 0), connect: (known: object) => page.evaluate(it => (window as never as { connect(it: object): void }).connect(it), known) };
 }
 
 test("a project this browser remembers opens in the editor without waiting for the canvas", async t => {
-  const { page, cover, canvas, frame, connect } = await arrive(edit("a"), "a");
+  const { page, cover, canvas, frame, flashes, connect } = await arrive(edit("a"), "a");
   t.after(() => page.close());
   await cover.waitFor();
   assert.equal(await cover.count(), 1);
@@ -65,13 +71,14 @@ test("a project this browser remembers opens in the editor without waiting for t
   await connect({ projectId: "a", settled: true });
   assert(await cover.isVisible());
   assert.equal(await frame.count(), 1, "the editor that is on its way stays");
+  assert.equal(await flashes(), 0, "the canvas never shows in between");
   await page.getByRole("link", { name: "Back to canvas" }).click();
   await canvas.click();
   assert.equal(new URL(page.url()).searchParams.get("edit"), null);
 });
 
 test("a project this browser doesn’t know is covered until the canvas finds it", async t => {
-  const { page, cover, canvas, frame, connect } = await arrive(edit("a"));
+  const { page, cover, canvas, frame, flashes, connect } = await arrive(edit("a"));
   t.after(() => page.close());
   await cover.waitFor();
   assert.equal(await frame.count(), 0);
@@ -81,6 +88,7 @@ test("a project this browser doesn’t know is covered until the canvas finds it
   await connect({ projectId: "a", settled: true });
   assert.equal(await frame.getAttribute("src"), "/cloud/editor?" + edit("a"));
   assert.equal(await cover.count(), 1);
+  assert.equal(await flashes(), 0, "the canvas never shows in between");
   await page.getByRole("link", { name: "Back to canvas" }).click();
   await canvas.click();
 });

@@ -124,7 +124,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.goto(base + "/canvas?project=" + slug);
     await page.waitForFunction(() => sessionStorage.getItem("studio-os:preloader-shown"));
     assert.equal(covered, 1);
-    for (const path of ["/cloud/editor?" + new URLSearchParams({ projectId, route: "/", canvas: slug }), "/canvas?project=" + slug]) {
+    for (const path of ["/cloud/editor?" + new URLSearchParams({ projectId, canvas: slug }), "/canvas?project=" + slug]) {
       await page.goto(base + path);
       await page.waitForLoadState("networkidle");
     }
@@ -394,7 +394,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     control.reading = undefined;
     await pages.getByRole("button", { name: /Orders/ }).waitFor();
     // One that can't open says so on its card, and its parts are one press away.
-    assert.deepEqual(await pages.getByRole("listitem").evaluateAll(cards => cards.map(card => card.firstElementChild!.lastElementChild!.firstChild!.textContent)),
+    assert.deepEqual(await pages.getByRole("listitem").evaluateAll(cards => cards.map(card => card.querySelector("button > span:not([aria-hidden])")!.firstChild!.textContent)),
       ["Home", "Pricing", "Wholesale", "Orders detail", "Account"]);
     assert.doesNotMatch(await pages.innerText(), /\[/);
     const account = pages.getByRole("button", { name: /Account/ });

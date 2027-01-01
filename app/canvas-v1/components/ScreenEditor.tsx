@@ -170,10 +170,16 @@ export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; e
     returnToCanvas();
   }, [leave, returnToCanvas]);
 
-  useEffect(() => {
+  // A dialog shows nothing until it is open. After a paint, the canvas would flash by.
+  useLayoutEffect(() => {
     const modal = dialog.current;
     if (!query || !modal) return;
     modal.showModal();
+    return () => modal.close();
+  }, [query]);
+
+  useEffect(() => {
+    if (!query) return;
     const timeout = window.setTimeout(() => setSlow(true), 20000);
     function receive(event: MessageEvent) {
       const source = frame.current?.contentWindow;
@@ -197,7 +203,6 @@ export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; e
     return () => {
       clearTimeout(timeout);
       removeEventListener("message", receive);
-      modal.close();
     };
   }, [query, canvas, back]);
 

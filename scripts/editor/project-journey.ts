@@ -122,14 +122,13 @@ export async function projectJourney(page: Page, base: string, projectId: string
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.getByText("Looking for saved work…").waitFor({ state: "hidden" });
   await shot("picker-phone");
-  const search = page.getByRole("textbox", { name: /Find a component/ });
+  const search = page.getByRole("textbox", { name: "Find a page or component" });
   await search.fill("shop/tiles");
   assert.equal(await checkout.count(), 0);
   const product = page.getByRole("button", { name: /ProductCard.*tiles.tsx/ });
   await product.waitFor();
   await search.fill("productcard");
   await search.press("Enter");
-  await page.getByRole("button", { name: "Find", exact: true }).click({ trial: true });
   await product.waitFor();
   await product.press("Enter");
   await page.getByRole("button", { name: "Choose another page", exact: true }).click();
@@ -143,7 +142,6 @@ export async function projectJourney(page: Page, base: string, projectId: string
   assert(await search.evaluate(el => el === document.activeElement), "Filtering must not steal focus");
   await search.fill("checkout");
   await search.press("Enter");
-  await page.getByRole("button", { name: "Find", exact: true }).click({ trial: true });
   await checkout.focus();
   await page.keyboard.press("Enter");
   await consent.waitFor();

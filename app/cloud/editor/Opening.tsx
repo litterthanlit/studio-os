@@ -64,8 +64,9 @@ export const useAppName = (projectId: string) => useBrowser() ? appOf(projectId)
 /** The page as it was last seen, or the app's own wave. Never a drawing of a page that isn't theirs. */
 export function Picture({ image, identity, playing }: { image?: string; identity?: string; playing?: boolean }) {
   return <div className={styles.cover} aria-hidden>
+    {/* Each step draws this picture anew. Decoded later, it would be blank for a moment every time. */}
     {/* eslint-disable-next-line @next/next/no-img-element -- A capture from the project's own storage, already the right size. */}
-    {image ? <img src={image} alt="" decoding="async" draggable={false} />
+    {image ? <img src={image} alt="" decoding="sync" draggable={false} />
       : identity !== undefined && <div><ProjectWave identity={identity} playing={playing} /></div>}
   </div>;
 }

@@ -500,6 +500,22 @@ test("a visible shared style cannot verify words beyond that screen’s scan lim
   check();
 });
 
+test("the shared preview cannot claim nothing changed past the scan limit", async t => {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  const { button, check } = await savedScreen(page, {
+    edited: true, shared: true, draw: async () => {},
+    baseline: screen("Orders", false, "long"),
+  });
+  await page.getByRole("treeitem").last().click();
+  await button("Show before and after").click();
+  const panel = page.getByRole("region", { name: "What else changes?" });
+  await panel.locator(".else-place .else-says").waitFor({ timeout: 40_000 });
+  assert.match(await panel.innerText(), /Only the first 1,500 elements were compared/);
+  assert.doesNotMatch(await panel.innerText(), /stays as it is|changes too|Studio checked/i);
+  check();
+});
+
 test("four unchanged previews cannot speak for an unchecked fifth screen", async t => {
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
   t.after(() => page.close());

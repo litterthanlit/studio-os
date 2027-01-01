@@ -434,6 +434,72 @@ async function repeatedSizeConflict(browser: Browser, html: string) {
   await at.close();
 }
 
+/** The last copy can lose a style even when every copy inside the scan limit matches. */
+async function repeatedLimit(browser: Browser, html: string) {
+  const file = "app/plans/page.jsx";
+  const it = project({
+    [file]: screen("Plans", `{Array.from({ length: 1501 }, (_, i) =>
+      <button key={i} style={{ fontSize: 16, width: 64, height: 36, verticalAlign: "top" }}>{i + 1}</button>)}`),
+    "app/globals.css": app["app/globals.css"] + "button:last-child { font-size: 16px !important; }",
+  });
+  const at = await open(browser, html, it, file);
+  const { page, button } = at;
+  await at.pick("1");
+  await page.getByLabel("Type size value", { exact: true }).fill("20");
+  await page.keyboard.press("Enter");
+  const review = await at.review();
+  const sizes = async (frame: string) => {
+    const buttons = page.frameLocator(frame).locator("button");
+    await buttons.last().waitFor();
+    return buttons.evaluateAll(nodes => [nodes.length, getComputedStyle(nodes[0]).fontSize, getComputedStyle(nodes.at(-1)!).fontSize]);
+  };
+  assert.deepEqual(await sizes(".object iframe"), [1501, "20px", "20px"]);
+  assert.deepEqual(await sizes('.pair iframe[title="Built with the change"]'), [1501, "20px", "16px"]);
+  await review.locator(".else-review").scrollIntoViewIfNeeded();
+  await at.shot("repeated-limit");
+  const words = await review.innerText();
+  assert.match(words, /Not checked\s+Plans\s+Only the first 1,500 elements were compared\./);
+  assert.match(words, /Check your edit in the app/);
+  assert.doesNotMatch(words, /copies on this screen|Compared at|Built and compared with what you made/);
+  assert.equal(await button("Approve").count(), 1);
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
+/** At the limit the whole screen is checked. One more element on the fresh run makes it incomplete. */
+async function afterTruncated(browser: Browser, html: string) {
+  const file = "app/plans/page.jsx";
+  const it = project({ [file]: screen("Plans", `{Array.from({ length: 1498 }, (_, i) =>
+    <button key={i} style={{ fontSize: 16, width: 64, height: 36 }}>{i + 1}</button>)}`) });
+  const at = await open(browser, html, it, file);
+  const { page, button } = at;
+  await at.pick("1");
+  const parts = at.main.locator("[data-studio-part],[data-studio-use]");
+  assert.equal(await parts.count(), 1500);
+  await page.getByLabel("Type size value", { exact: true }).fill("20");
+  await page.keyboard.press("Enter");
+  const review = await at.review();
+  assert.match(await review.innerText(), /Built and compared with what you made/);
+  await button("Approve").click();
+  await page.route("**/open", async route => {
+    const reply = await route.fetch();
+    const fresh = await reply.json();
+    fresh.html = fresh.html.replace("</body>", '<span hidden data-studio-part="extra"></span></body>');
+    await route.fulfill({ response: reply, json: fresh });
+  }, { times: 1 });
+  await button("Write to my files").click();
+  const wrote = page.locator(".else-wrote");
+  await wrote.getByText(/Checked again|couldn’t compare|Look at |1,500 elements/).waitFor({ timeout: 40_000 });
+  assert.equal(await parts.count(), 1501);
+  await at.shot("after-truncated");
+  assert.match(await wrote.innerText(), /couldn’t compare|1,500 elements/);
+  assert.doesNotMatch(await wrote.innerText(), /looks like the version you approved|All \d+ places/);
+  await button("Undo this change").click();
+  await wrote.getByText(/Checked again from your files\. It looks as before\./).waitFor({ timeout: 40_000 });
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
 /** A truncated usage response must not make a local Write claim that zero places matched. */
 async function afterFailedRead(browser: Browser, html: string) {
   const it = project();
@@ -571,7 +637,7 @@ async function main() {
   try {
     const html = await editorPage({ entry: "code.jsx", title: "Reach", connect: "'self'" });
     const only = process.argv[2];
-    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, repeated, repeatedSize, repeatedSizeConflict, sharedWords, afterFailedRead, afterFailedDraw, afterHiddenWords })) {
+    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, repeated, repeatedSize, repeatedSizeConflict, repeatedLimit, afterTruncated, sharedWords, afterFailedRead, afterFailedDraw, afterHiddenWords })) {
       if (only && only !== name) continue;
       await run(browser, html);
       console.log("ok", name);

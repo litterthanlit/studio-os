@@ -26,6 +26,7 @@ import type * as editorDesigns from "../editorDesigns.js";
 import type * as editorInstalls from "../editorInstalls.js";
 import type * as embedSessions from "../embedSessions.js";
 import type * as evals from "../evals.js";
+import type * as feedback from "../feedback.js";
 import type * as generationRuns from "../generationRuns.js";
 import type * as githubRepos from "../githubRepos.js";
 import type * as http from "../http.js";
@@ -68,6 +69,7 @@ declare const fullApi: ApiFromModules<{
   editorInstalls: typeof editorInstalls;
   embedSessions: typeof embedSessions;
   evals: typeof evals;
+  feedback: typeof feedback;
   generationRuns: typeof generationRuns;
   githubRepos: typeof githubRepos;
   http: typeof http;

@@ -11,6 +11,7 @@ import { hostedEditorEnabled } from "../../lib/editor/cloud/enabled";
 import { editorRoute } from "../../lib/editor/http";
 import { openComponent } from "../../lib/editor/source/open";
 import { evidence, selectInArtboard } from "./browser";
+import { expectSize } from "./owner-browser";
 import { recoveryChecks, type SignIn } from "./project-recovery";
 
 const commit = "a".repeat(40);
@@ -247,6 +248,62 @@ export async function projectJourney(page: Page, base: string, projectId: string
   } finally { await other.close(); }
 
   mode = "normal";
+  // Sign-out in another tab tears down the canvas. An embedded editor can
+  // still hold the only copy when both forms of browser storage are full.
+  const design = new URL(saved);
+  design.searchParams.set("canvas", "tea-shop");
+  await page.goto(base + "/canvas?" + new URLSearchParams({ project: "tea-shop", edit: design.searchParams.toString() }));
+  const layer = page.locator('iframe[title="Screen editor"]');
+  const editor = layer.contentFrame();
+  const heading = editor.frameLocator(".object iframe").locator("h1");
+  await expectSize(heading, 30);
+  const original = await layer.elementHandle();
+  await editor.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+  await selectInArtboard(page, heading, 1, editor);
+  const field = editor.getByLabel("Type size value", { exact: true });
+  await field.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("studio:pending:") || key.startsWith("studio:unsaved:"))
+        throw new DOMException("Full", "QuotaExceededError");
+      set.call(this, key, value);
+    };
+  });
+  mode = "offline";
+  await field.fill("37");
+  await field.press("Enter");
+  await expectSize(heading, 37);
+  await editor.getByText(/This tab can’t back up edits/).first().waitFor();
+  await editor.getByRole("button", { name: "Retry saving" }).waitFor();
+  const settings = await page.context().newPage();
+  try {
+    await settings.goto(base + "/settings");
+    await settings.getByRole("button", { name: "Sign out", exact: true }).click();
+    await settings.getByRole("dialog", { name: /sign out/i })
+      .getByRole("button", { name: "Erase and sign out" }).click();
+    await settings.getByText("Not signed in", { exact: true }).waitFor();
+  } finally { await settings.close(); await page.bringToFront(); }
+  await page.getByText("This canvas is closed").waitFor({ state: "attached" });
+  assert(await original.evaluate(el => el.isConnected), "Signing out removed an unprotected edit");
+  const returnToDraft = editor.getByRole("link", { name: "Sign in", exact: true });
+  await returnToDraft.waitFor();
+  await editor.locator(".object iframe").waitFor({ state: "hidden" });
+  const popup = page.context().waitForEvent("page");
+  await returnToDraft.click();
+  const tab = await popup;
+  mode = "normal";
+  try {
+    const savedEdit = page.waitForResponse(r => r.url() === endpoint && r.ok() &&
+      r.request().postDataJSON().steps?.length > 0, { timeout: 45_000 });
+    await Promise.all([savedEdit, signBackIn(tab, "owner")]);
+  } finally { await tab.close(); await page.bringToFront(); }
+  assert(await original.evaluate(el => el.isConnected), "Recover in the same editor");
+  await heading.waitFor();
+  await expectSize(heading, 37);
+  await page.goto(saved);
+  await expectSize(title, 37);
+  console.log("ok  an unprotected edit stays private over a closed canvas and saves when its owner returns");
+
   for (const [name, run] of Object.entries(recoveryChecks(page, picker, saved, signBackIn, pendingKey))) {
     await run();
     console.log("ok  " + name);

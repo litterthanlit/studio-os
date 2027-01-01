@@ -269,7 +269,7 @@ describe("signing out with browser-only work", () => {
     assert.equal(await settings.evaluate("window.calls"), 0);
   });
 
-  for (const change of ["a different account", "a newer sign-out in another tab"]) {
+  for (const change of ["a different account", "a newer sign-out in another tab", "leaving Settings", "a new project before this tab sees the new login"]) {
     test("a late sign-out failure cannot erase the new sample after " + change, async t => {
       const { context, canvas, settings, button, confirm, saved } = await open();
       t.after(() => context.close());
@@ -279,11 +279,14 @@ describe("signing out with browser-only work", () => {
       if (change === "a different account") {
         await settings.evaluate('window.show("visitor")');
         await settings.getByText("visitor", { exact: true }).waitFor();
-      } else {
+      } else if (change === "a newer sign-out in another tab") {
         // The Settings tab may still be showing the earlier account.
         await canvas.evaluate("window.clearSession()");
+      } else if (change === "leaving Settings") {
+        await settings.evaluate("window.unmount()");
       }
-      await settings.evaluate("window.openSample()");
+      // The visitor can also open a direct canvas link without a project card.
+      if (change !== "leaving Settings") await settings.evaluate("window.openSample()");
       await canvas.goto(origin + "/canvas?visitor");
       const edit = canvas.getByRole("button", { name: "Edit sample" });
       await edit.click();

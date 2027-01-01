@@ -65,6 +65,17 @@ jobs:
         env:
           STUDIO_OS_DISABLE_SCREENSHOT: "true"
 
+  # On its own, so a blank in a draft doesn't stop the jobs that wait for verify.
+  legal-blanks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/legal-blanks.mjs
+
   app:
     needs: verify
     if: needs.verify.outputs.mode == 'full'

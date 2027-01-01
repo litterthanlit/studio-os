@@ -1,7 +1,7 @@
 /**
  * Facts on /privacy and /terms that only the owner can confirm.
  * Leave a fact as null until it is true. The page then shows its label as a highlighted blank,
- * and `npm run proof:legal` fails with the list of what is missing.
+ * and the `legal-blanks` check on GitHub fails with the list of what is missing.
  */
 export type LegalFact = { label: string; value: string | null };
 

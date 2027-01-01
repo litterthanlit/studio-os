@@ -1,6 +1,6 @@
 /**
- * /privacy, /terms and /project-data: open without signing in, link to each other, point at
- * sections that exist, and have no blanks left. The blanks live in lib/legal.ts.
+ * /privacy, /terms and /project-data: open without signing in, link to each other and point at
+ * sections that exist. scripts/legal-blanks.mjs checks that no blank is left.
  */
 import assert from "node:assert/strict";
 import { NextRequest } from "next/server";
@@ -9,7 +9,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import Privacy from "../app/privacy/page";
 import ProjectData from "../app/project-data/page";
 import Terms from "../app/terms/page";
-import { legalFacts, type LegalFact } from "../lib/legal";
 import { proxy } from "../proxy";
 
 const pages = Object.fromEntries(
@@ -31,8 +30,6 @@ async function main() {
     assert.doesNotMatch(html, /Pinterest|Are\.na/, `${path} names a service Studio no longer offers`);
   }
 
-  const blanks = Object.values<LegalFact>(legalFacts).filter((fact) => !fact.value?.trim());
-  assert.equal(blanks.length, 0, `Fill these in lib/legal.ts before publishing: ${blanks.map((fact) => fact.label).join("; ")}`);
   console.log("legal pages OK");
 }
 

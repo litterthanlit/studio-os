@@ -117,7 +117,7 @@ async function proof() {
         const { action, route } = body as { action: string; route?: string };
         if (action === "catalog") {
           const catalog = await hostedSession({
-            store, origin, role: "owner", head: denied, build: denied,
+            store, origin, role: "owner", head: async link => link.baseSha, build: denied,
             source: async (_, omitted) => {
               if (how === "omitted") omitted?.push(file);
               return files;

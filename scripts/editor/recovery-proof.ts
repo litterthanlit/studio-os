@@ -38,16 +38,23 @@ const until = async (label: string, test: () => boolean | Promise<boolean>) => {
 
 async function journey(browser: Browser) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  const { db, auth, project, projectId } = await testStore(commit, "test/editor-recovery");
+  const { auth, project, projectId } = await testStore(commit, "test/editor-recovery");
   const store = cloudStore(auth as never, project);
-  const files = {
+  const files: Record<string, Buffer> = {
     "package.json": fixture("package.json"), "package-lock.json": fixture("package-lock.json"),
     "index.html": fixture("index.html"), [file]: Buffer.from(source),
     "config/secrets.json": Buffer.from("fixture-secret-bytes"),
     "public/renamed.json": Buffer.from(JSON.stringify({ type: "service_account", private_key: "fixture-secret-bytes" })),
   };
+  /** What each commit held before the next one was pushed. */
+  const past: Record<string, Record<string, Buffer>> = {};
+  const push = (commit: string, code: string) => {
+    past[tip] = { ...files };
+    tip = commit;
+    files[file] = Buffer.from(code);
+  };
   let tip = commit, builds = 0, keeps = 0, saves = 0;
-  let moveDuringBuild = false, lostKeep = false, lostSave = false, failedPage = false;
+  let during: (() => void) | undefined, lostKeep = false, lostSave = false, failedPage = false;
   let connection = "online", searchFailed = false;
   const failures = ["Install failed. Check the app’s npm lockfile.", "The sandbox timed out."];
   let hold: Promise<void> | undefined;
@@ -55,7 +62,7 @@ async function journey(browser: Browser) {
     store, origin, role: "owner", head: async () => tip,
     async source(link, omitted) {
       if (link.baseSha === next) omitted?.push("new/service-account.json");
-      return files;
+      return past[link.baseSha] ?? files;
     },
     async build(input) {
       assert(!input.files["config/secrets.json"] && !input.files["public/renamed.json"]);
@@ -63,7 +70,8 @@ async function journey(browser: Browser) {
       if (problem) throw new CloudError(problem, 503);
       builds++;
       const built = await testBuild(input, [], /fixture-token/, { framework: "vite", measure() {} });
-      if (moveDuringBuild) tip = next;
+      during?.();
+      during = undefined;
       return built;
     },
   };
@@ -343,18 +351,18 @@ async function journey(browser: Browser) {
     await expectSize(title, 39);
     assert.equal(await button("Copy for your coding agent").count(), 0, "A late Keep covered a later edit");
 
-    moveDuringBuild = true;
+    // Someone pushes to this page while Keep checks it. The draft is for the code it was opened from.
+    during = () => push(next, source.replace("Original copy", "New copy"));
     await button("Keep").click();
-    await button("Retry Keep").waitFor({ timeout: 100_000 });
-    await page.getByText(/GitHub has changed.*Re-sync/i).waitFor();
+    await button("Copy for your coding agent").waitFor({ timeout: 100_000 });
+    assert.match((await store.draft(design))!.change.diff, /fontSize.*39[\s\S]*Original copy/);
+    await button("Keep editing").click();
+    await edit(38);
+    await edit(39);
+    await saved();
+    await button("Keep").click();
+    await page.getByText(/newer code.*edits are saved.*Open it again/i).waitFor({ timeout: 20_000 });
     await expectSize(title, 39);
-    moveDuringBuild = false;
-    files[file] = Buffer.from(source.replace("Original copy", "New copy"));
-    await db.run(async ctx => {
-      const { linkedRepo } = (await ctx.db.get(projectId))!;
-      await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: next } });
-    });
-    await button("Retry Keep").click();
     const steps = await page.evaluate(() => history.length);
     const beforeConsent = builds;
     await button("Open it again").click();
@@ -377,7 +385,7 @@ async function journey(browser: Browser) {
     await button("Keep").click();
     await button("Copy for your coding agent").waitFor({ timeout: 100_000 });
     assert.match((await store.draft(design))!.change.diff, /fontSize.*39/);
-    console.log("PASS late Keep cannot cover newer edits, branch movement and reopen on fresh code");
+    console.log("PASS late Keep cannot cover newer edits, a push during Keep and reopen on fresh code");
 
     // Drop just the first frame handshake after navigation. Retry uses the
     // already-authorized page, never a new sandbox or weaker frame permissions.
@@ -413,12 +421,7 @@ async function journey(browser: Browser) {
     await hostedSession(services, { action: "sync", projectId, designId: design, revision: (await record()).revision,
       steps: [{ path: ["captures", capture.id], value: capture }] });
     const previous = await record();
-    tip = "c".repeat(40);
-    files[file] = Buffer.from(source.replace("<p>Original copy</p>", "<aside>Updated</aside>"));
-    await db.run(async ctx => {
-      const { linkedRepo } = (await ctx.db.get(projectId))!;
-      await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: tip } });
-    });
+    push("c".repeat(40), source.replace("<p>Original copy</p>", "<aside>Updated</aside>"));
     await button("Studio OS · Project menu").click();
     await button("Open the code again").click();
     await consent.waitFor();

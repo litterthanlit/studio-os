@@ -65,14 +65,16 @@ function BuildWait({ page, canvas }: { page: boolean; canvas: boolean }) {
   </p>;
 }
 
-function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, params, pictures, pressed, returnToPage }: Props & Destination & {
-  selected: Candidate; catalog: Catalog; back(refresh: boolean): void; pressed: boolean;
+function Confirm({ chosen, listed, back, post, ownerId, projectId, onBuilt, params, pictures, pressed, returnToPage }: Props & Destination & {
+  chosen: Candidate; listed: Catalog; back(refresh: boolean): void; pressed: boolean;
 }) {
+  const [{ catalog, selected }, show] = useState({ catalog: listed, selected: chosen });
   const { file, name, pin, props, route } = selected;
   const [given] = useState(() => file === params.get("file") && (!params.get("name") || name === params.get("name"))
     ? suggested(params.get("props")) : {});
   const [busy, setBusy] = useState(false);
   const [error, report] = useState("");
+  const [notice, tell] = useState("");
   const changed = error === changedSelection;
   const building = useRef(false);
   const form = useRef<HTMLFormElement>(null);
@@ -82,9 +84,15 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
     building.current = true;
     setBusy(true);
     report("");
+    tell("");
     try {
       const result = await post({ action: "build", projectId, pin, entry: { file, name },
-        props: readValues(form.current, props, given), ...(params.has("fresh") ? { fresh: true } : {}) }) as Built;
+        props: readValues(form.current, props, given), ...(params.has("fresh") ? { fresh: true } : {}) }) as Built | { moved: Catalog };
+      if ("moved" in result) {
+        show({ catalog: result.moved, selected: result.moved.candidates[0] });
+        tell("This project has newer code. Check what runs, then open it.");
+        return setBusy(false);
+      }
       agree(ownerId, projectId, catalog);
       onBuilt({ ...result, omitted: catalog.omitted }, returnToPage(route));
     } catch (e) { report(ownerReason(e, "build")); setBusy(false); }
@@ -98,7 +106,7 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
   useEffect(() => queueMicrotask(() => start()), []);
 
   return <div className={styles.box + " " + styles.confirm}>
-    <button className={styles.back} onClick={() => back(changed)} disabled={busy}><ChevronLeft size={16} aria-hidden />Components</button>
+    <button className={styles.back} onClick={() => back(changed || catalog !== listed)} disabled={busy}><ChevronLeft size={16} aria-hidden />Components</button>
     <div className={route ? styles.pageIntro : undefined}>
       {route && <Picture route={route} pictures={pictures} className={busy ? styles.working : undefined} />}
       <div>
@@ -122,6 +130,7 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
         <p>Studio turns off network access before adding the app files and running {catalog.prepare.length ? "the app’s own scripts and Vite" : "Vite"}.</p>
       </details>
       {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
       {busy && <BuildWait page={!!route} canvas={!!params.get("canvas")} />}
       {changed ? <StudioButton type="button" className={styles.run} onClick={() => back(true)}>Refresh components</StudioButton> :
       <StudioButton type="submit" className={styles.run} disabled={busy}>
@@ -310,7 +319,7 @@ export function Picker(props: Props) {
 
   // Without the list of saved work, opening the page could hide edits already made to it. They can load it again below.
   if (route && !error && !recent.error) return <Opening route={route} pictures={pictures}>Finding this page in your code…</Opening>;
-  if (selected && catalog) return <Confirm {...props} returnToPage={returnToPage} selected={selected} catalog={catalog} pressed={pressed} back={refresh => {
+  if (selected && catalog) return <Confirm {...props} returnToPage={returnToPage} chosen={selected} listed={catalog} pressed={pressed} back={refresh => {
     returnTo.current = selected.pin;
     choose(undefined);
     if (refresh) submit(words);

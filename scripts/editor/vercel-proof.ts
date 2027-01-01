@@ -98,10 +98,10 @@ async function prove({ checkout, example, framework, mark }: Case): Promise<Reco
   let stage = "open";
   let head = { files, commit };
   try {
-    const { db, auth, project, projectId } = await testStore(commit, repo, root);
+    const { auth, project, projectId } = await testStore(commit, repo, root);
     const store = cloudStore(auth as never, project);
     const services: WorkshopServices = {
-      role: "owner", origin: "https://studio.invalid", store, source: async () => head.files, head: async () => head.commit,
+      role: "owner", origin: "https://studio.invalid", store, source: async link => link.baseSha === commit ? files : head.files, head: async () => head.commit,
       async build(input) {
         const built = rehearse ? await testBuild(input, folders, forbidden, { framework, measure() {} })
           : await buildHostedComponent(input, watched(stage, record.machines));
@@ -145,10 +145,6 @@ async function prove({ checkout, example, framework, mark }: Case): Promise<Reco
     if (newer) {
       stage = "reopen";
       head = newer;
-      await db.run(async ctx => {
-        const { linkedRepo } = (await ctx.db.get(projectId))!;
-        await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: newer.commit } });
-      });
       const request = { action: "page", designId, again: true };
       const { consent } = await send<{ consent: { commit: string; confirmation: string } }>(request);
       assert.equal(consent.commit, newer.commit);

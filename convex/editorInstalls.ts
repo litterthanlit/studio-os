@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, mutation, type MutationCtx } from "./_generated/server";
 import { authorizeCloud, cloudLink } from "./cloudSessions";
-import { sameLink, type CloudLink } from "../lib/cloud/store";
+import { sameApp, type CloudLink } from "../lib/cloud/store";
 import { deletionHeader, driveName, installLifetime, maxArchiveBytes } from "../lib/editor/cloud/install";
 
 const access = { projectId: v.id("projects"), serviceSecret: v.string(), pin: cloudLink, drive: v.string() };
@@ -16,7 +16,7 @@ async function authorized(ctx: MutationCtx, args: {
   projectId: Id<"projects">; serviceSecret: string; pin: CloudLink; drive: string;
 }) {
   const { ownerId, pinned } = await authorizeCloud(ctx, args);
-  if (!sameLink(pinned, args.pin) || !driveName.test(args.drive)) throw new ConvexError({ code: "LINK_CHANGED" });
+  if (!sameApp(pinned, args.pin) || !driveName.test(args.drive)) throw new ConvexError({ code: "LINK_CHANGED" });
   const row = await ctx.db.query("editorInstalls").withIndex("by_project", q => q.eq("projectId", args.projectId)).unique();
   return { row, ownerId };
 }

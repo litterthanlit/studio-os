@@ -441,6 +441,17 @@
 .else-wrote .b {
   flex: none;
 }
+.mobile .else-wrote {
+  width: calc(100% - 32px);
+  padding-left: 14px;
+}
+.mobile .else-wrote p {
+  flex: 1;
+}
+/* On a phone it waits under the page, and the controls take its place. */
+.mobile .newer-code {
+  bottom: max(env(safe-area-inset-bottom), 16px);
+}
 /* The layers list. Sizes come from docs/editor-look.md. */
 .layers-panel {
   position: absolute;

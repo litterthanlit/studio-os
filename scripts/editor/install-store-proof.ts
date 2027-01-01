@@ -70,10 +70,10 @@ test("private installs serialize publication, reject stale writes, expire and fo
     await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: baseSha } });
   });
   await resync("f".repeat(40));
-  await assert.rejects(store().reserve(first), /LINK_CHANGED/);
   const now = await cloudStore(auth as never, project).link();
-  assert.deepEqual(await installStore(auth as never, project, ownerId, now).reserve(first), saved,
-    "A reauthorized source-only change can reuse the same install");
+  for (const link of [pin, now]) assert.deepEqual(await installStore(auth as never, project, ownerId, link).reserve(first), saved,
+    "A change to the code alone reuses the same install");
+  await assert.rejects(installStore(auth as never, project, ownerId, { ...pin, rootPath: "other" }).reserve(first), /LINK_CHANGED/);
   await resync(pin.baseSha);
 
   const secondId = await db.run(async ctx => {

@@ -151,6 +151,8 @@ type CanvasContextValue = {
   initialReconcileDone?: boolean;
   /** The saved canvas is on screen, so an empty one really is empty. */
   savedCanvasLoaded?: boolean;
+  /** This account has no project for the saved link. Do not mount editing tools. */
+  projectUnavailable?: boolean;
   /** Set while the builder waits for a saved canvas they cannot see yet, or when reading it failed. */
   savedCanvasWait?: SavedCanvasWait | null;
 };
@@ -1760,6 +1762,8 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     // revision from an unbound legacy copy or a newer write by another tab.
     const earlyEdit = !hasInitialReconciledRef.current && hasPreReconcileUserEditRef.current &&
       !initialLocalMetaRef.current?.cloudId && (!!opened.current || blank);
+    // Visiting an unavailable link must not create a replacement canvas.
+    if (blank && !earlyEdit) return false;
     if (earlyEdit) cloudIdRef.current = opened.current?.projectId;
     const sent = convexSaveInFlightRef.current;
     const revision = earlyEdit ? 0 : sent?.revision ?? appliedRemoteRevisionRef.current ?? initialLocalMetaRef.current?.revision ?? 0;
@@ -2523,6 +2527,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   const noCloudCopy =
     !isConvexCanvasSyncConfigured() || signedOut || (projectLookedUp && !convexProjectId);
   const savedCanvasLoaded = isHydrated && (initialReconcileDone || noCloudCopy);
+  const projectUnavailable = blank && !!ownerId;
   const savedCanvasFailed = remoteError !== null;
   // Someone who asked again hears how it goes, even with this browser's copy on the canvas.
   const waitsForSavedCanvas =
@@ -2544,9 +2549,10 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       isHydrated,
       initialReconcileDone,
       savedCanvasLoaded,
+      projectUnavailable,
       savedCanvasWait,
     }),
-    [agentPresence, canvasState, dispatchGuarded, flushLocalDraft, initialReconcileDone, isHydrated, queueEmbedPick, reducerState, savedCanvasLoaded, savedCanvasWait],
+    [agentPresence, canvasState, dispatchGuarded, flushLocalDraft, initialReconcileDone, isHydrated, projectUnavailable, queueEmbedPick, reducerState, savedCanvasLoaded, savedCanvasWait],
   );
 
   const cloudRemoved = removed?.slug === projectId && (!ownerId || ownerId === removed.ownerId) &&

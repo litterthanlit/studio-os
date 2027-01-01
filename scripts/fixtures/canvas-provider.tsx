@@ -448,6 +448,48 @@ async function blockedBindingDuringLoad(legacy: boolean) {
   }
 }
 
+async function offlineDraftWithBlockedMarker(priorDraft: boolean, denySession: boolean) {
+  const original = { ...remote(), state: loadUnifiedCanvas(slug) };
+  if (priorDraft) saveUnifiedCanvas(slug, canvas(7), { touchSyncMeta: false });
+  saveCanvasSyncMetadata(slug, {
+    revision: 2, source: priorDraft ? "local" : "remote", savedAt: 100,
+    contentHash: hashCanvasPersistState(loadUnifiedCanvas(slug)), cloudId: "project",
+  });
+  await publish(undefined);
+  const setItem = Storage.prototype.setItem;
+  const syncKey = `studio-os:canvas-v3-sync:${slug}`;
+  Storage.prototype.setItem = function (key, value) {
+    if ((denySession || this === localStorage) && key === syncKey) {
+      throw new DOMException("Full", "QuotaExceededError");
+    }
+    setItem.call(this, key, value);
+  };
+  try {
+    equal(await closeTab(), true, "No new work to lose");
+    await move(12);
+    await advance(550);
+    equal(server.writes.length, 0, "The project is still offline");
+    if (!denySession) {
+      equal(loadCanvasSyncMetadata(slug)?.source, "local", "A same-tab reload keeps its fallback");
+      equal(loadUnifiedCanvas(slug).items[0]?.x, 12, "The same tab can still recover its edit");
+    }
+    equal(await closeTab(), false, "A session-only marker cannot protect a fresh tab");
+    equal(!!findButton("Retry"), true, "Explain that this edit still needs saving");
+    await click("Dismiss");
+    await act(async () => equal(current.flushLocalDraft?.(), false, "Home asks before losing the draft"));
+  } finally {
+    Storage.prototype.setItem = setItem;
+  }
+  await click("Retry");
+  equal(await closeTab(), true, "A confirmed shared marker makes it safe to leave");
+  await act(async () => root.render(null));
+  sessionStorage.clear();
+  await publish(original);
+  equal(current.state.items[0]?.x, 12, "A fresh tab recovers the edit without sessionStorage");
+  await advance(debounce);
+  saved(12);
+}
+
 // Another tab has removed the copies, but its storage event can arrive
 // after this tab's pagehide or a save acknowledgement.
 function otherTabSignsOut() {
@@ -1235,6 +1277,32 @@ const cases: Record<string, () => Promise<void>> = {
     await move(12);
     await act(async () => { window.dispatchEvent(new Event("pagehide")); });
     equal(loadCanvasSyncMetadata(slug)?.source, "local", "Marked on pagehide");
+  },
+  "a session-only offline draft marker cannot make a bound edit safe to close": () => offlineDraftWithBlockedMarker(false, false),
+  "a previous shared draft marker cannot certify a different offline edit": () => offlineDraftWithBlockedMarker(true, false),
+  "a body without a new marker in either storage area is unsaved": () => offlineDraftWithBlockedMarker(false, true),
+  async "an acknowledgement stored only in this tab cannot certify the later edit for a fresh visit"() {
+    const release = await startHeldSave();
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && key === `studio-os:canvas-v3-sync:${slug}`) {
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+      setItem.call(this, key, value);
+    };
+    try {
+      await move(16);
+      await release();
+      equal(loadCanvasSyncMetadata(slug)?.revision, 3, "The same tab can still reload its edit");
+      equal(!!findButton("Retry"), true, "Warn that the later edit is missing a shared marker");
+      server.failure = "offline";
+      equal(await closeTab(), false, "The older acknowledgement does not cover the new edit");
+    } finally {
+      Storage.prototype.setItem = setItem;
+    }
+    server.failure = "";
+    await click("Retry");
+    equal(await closeTab(), true, "Safe after a confirmed save");
   },
   async "an early edit does not stop the cache following a recreated cloud canvas"() {
     saveCanvasSyncMetadata(slug, {

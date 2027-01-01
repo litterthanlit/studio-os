@@ -6,29 +6,48 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { normalizeRepoKey } from "@/lib/repo/repo-types";
 import type { StudioProjectListItem } from "@/lib/studio-projects";
-import { mapRemoteRepoMatches, matchProjectsByRepoKey } from "./ExistingRepoView";
+import { checkExistingProject } from "./checkSavedProject";
+import { mapRemoteRepoMatches, matchProjectsByRepoKey, projectKey, type ExistingProjectOpen } from "./ExistingRepoView";
 import type { RepoPickTarget } from "./RepoPicker";
 
 const LOOKUP_WAIT_MS = 15_000;
 
 /** Check for duplicates by index only while the project list is still loading. */
 export function useRepoLookup({
-  convex, ownerId, projects, loading, onResult,
+  convex, ownerId, projects, loading, onResult, onOpen,
 }: {
   convex: ConvexReactClient;
   ownerId?: Id<"users">;
   projects: StudioProjectListItem[];
   loading: boolean;
   onResult: (pick: RepoPickTarget, matches: StudioProjectListItem[]) => void;
+  onOpen: (slug: string) => void;
 }) {
   const pending = React.useRef<AbortController | null>(null);
   const [lookup, setLookup] = React.useState<{ target: RepoPickTarget; failed: boolean } | null>(null);
+  const [opening, setOpening] = React.useState<ExistingProjectOpen | null>(null);
+  const activeProjects = React.useRef<StudioProjectListItem[] | undefined>(undefined);
+  React.useLayoutEffect(() => { activeProjects.current = loading ? undefined : projects; }, [loading, projects]);
   React.useLayoutEffect(() => () => pending.current?.abort(), [ownerId]);
 
   function cancel() {
     pending.current?.abort();
     pending.current = null;
     setLookup(null);
+    setOpening(null);
+  }
+
+  async function open(project: StudioProjectListItem) {
+    if (pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
+    const key = projectKey(project);
+    setOpening({ key });
+    const result = await checkExistingProject(convex, project, ownerId, request.signal, () => activeProjects.current);
+    if (request.signal.aborted) return;
+    pending.current = null;
+    if (result.ok) onOpen(project.id);
+    else setOpening({ key, error: result });
   }
 
   async function pick(target: RepoPickTarget) {
@@ -72,5 +91,5 @@ export function useRepoLookup({
     onResult(target, mapRemoteRepoMatches(remote));
   }
 
-  return { pick, cancel, active: !!lookup, retry: lookup?.failed ? () => void pick(lookup.target) : null };
+  return { pick, open, opening, cancel, active: !!lookup, retry: lookup?.failed ? () => void pick(lookup.target) : null };
 }

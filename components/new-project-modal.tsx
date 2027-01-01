@@ -186,6 +186,10 @@ function ProjectForm({
       setExistingMatches(matches);
       setView("existing");
     },
+    onOpen: (slug) => {
+      close();
+      router.push(`/canvas?project=${encodeURIComponent(slug)}`);
+    },
   });
   const view: View = lookup.active ? "lookup" : rawView === "pick" && hintMatches.length > 0 ? "existing" : rawView;
   const displayedMatches = rawView === "existing" ? existingMatches : hintMatches;
@@ -462,10 +466,8 @@ function ProjectForm({
               focusClassName={FOCUS}
               matches={displayedMatches}
               canImportNew={Boolean(repeated)}
-              onOpenProject={(projectId) => {
-                close();
-                router.push(`/canvas?project=${encodeURIComponent(projectId)}`);
-              }}
+              opening={lookup.opening}
+              onOpenProject={lookup.open}
               onImportNew={() => {
                 if (repeated) startSetup(repeated, { allowDuplicateRepo: true });
               }}

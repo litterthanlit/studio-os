@@ -305,7 +305,7 @@ export function getProjectById(projectId: string): StoredProject | null {
 
 type LocalIdentity = Pick<StoredProject, "createdAt" | "localId">;
 
-function sameLocalProject(project: StoredProject, original: LocalIdentity) {
+export function sameLocalProject(project: StoredProject, original: LocalIdentity) {
   return !project.convexProjectId && project.localId === original.localId && project.createdAt === original.createdAt;
 }
 

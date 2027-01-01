@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import dynamic from "next/dynamic";
 import { useAuthToken } from "@convex-dev/auth/react";
-import { ScreenEditor } from "./ScreenEditor";
+import { ScreenEditor, useScreenEditorOpen } from "./ScreenEditor";
 import { ProjectWave } from "@/components/new-project/ProjectWave";
 import { Play, GripVertical, PanelsTopLeft, Pencil, Redo2, Undo2 } from "lucide-react";
 import { OwnerRequestError, ownerRequest } from "@/app/cloud/editor/request";
@@ -15,7 +15,7 @@ import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
 import { liveRoute, screenLaunch, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
-import { browserDrafts } from "@/lib/editor/cloud/draft";
+import { browserDrafts, isBrowserDraft } from "@/lib/editor/cloud/draft";
 import { editorPath } from "@/lib/editor/cloud/link";
 import { captureRoutes, editable, savedPageFor, savedRoute } from "@/lib/editor/cloud/pages";
 import type { Recent as SavedDesign } from "@/lib/editor/cloud/session";
@@ -378,6 +378,8 @@ export function RedesignScreen({ route, legacyCapture }: { route?: string; legac
 /** The picture is of the published app, so work saved in the editor has to be told apart from it. */
 function useSavedPages(id: string, token: string, ownerId?: string) {
   const scope = JSON.stringify([ownerId, id]);
+  const editing = useScreenEditorOpen();
+  const showingCanvas = useEffectEvent(() => !editing && document.visibilityState === "visible");
   const [latest, setLatest] = useState<{ scope: string; saved: Bridge["saved"]; failed?: boolean; returning?: Bridge["returning"] }>();
   const pending = useRef<{ scope: string; items: Set<string> } | undefined>(undefined);
   useEffect(() => {
@@ -386,7 +388,7 @@ function useSavedPages(id: string, token: string, ownerId?: string) {
     if (pending.current?.scope !== scope) pending.current = { scope, items: new Set() };
     if (!id || !token) return;
     let active: AbortController | undefined;
-    let drafts = new Map<string, string>();
+    let drafts = new Set<string>();
     const { items } = pending.current;
     function look(event?: Event) {
       if (event instanceof CustomEvent && Array.isArray(event.detail)) {
@@ -404,14 +406,13 @@ function useSavedPages(id: string, token: string, ownerId?: string) {
       void ownerRequest({ action: "recent", projectId: id }, token, signal).then(({ recent }: { recent: SavedDesign[] }) => {
         if (signal.aborted) return;
         drafts = browserDrafts(ownerId, id, recent);
-        const local = new Set(drafts.values());
         const saved = recent.flatMap(it => {
           const route = savedRoute(it);
-          return route ? [{ route, edited: it.activeEdited ?? !!it.edited, local: local.has(it.designId), designId: it.designId, updatedAt: it.updatedAt }] : [];
+          return route ? [{ route, edited: it.activeEdited ?? !!it.edited, local: drafts.has(it.designId), designId: it.designId, updatedAt: it.updatedAt }] : [];
         });
         // A second version at the same address must not hide a local
         // edit. Keep the server's newest-first order within each group.
-        if (local.size) saved.sort((a, b) => Number(b.local) - Number(a.local));
+        if (drafts.size) saved.sort((a, b) => Number(b.local) - Number(a.local));
         items.clear();
         setLatest({ scope, saved });
       }).catch(error => {
@@ -428,9 +429,14 @@ function useSavedPages(id: string, token: string, ownerId?: string) {
     look();
     const again = (event: PageTransitionEvent) => { if (event.persisted) look(); };
     const visible = () => { if (document.visibilityState === "visible") look(); };
-    // Another tab can finish a save. Avoid a lookup for every keystroke.
+    // Two windows can stay visible side by side. Check on the first edit
+    // and after saving, never for every keystroke or our own open editor.
+    let update: number | undefined;
     const savedElsewhere = (event: StorageEvent) => {
-      if (event.newValue === null && (event.key === null ? drafts.size : drafts.has(event.key))) look();
+      if (!ownerId || !showingCanvas() || (event.oldValue !== null && event.newValue !== null)) return;
+      if (event.key === null ? !drafts.size : !isBrowserDraft(event.key, ownerId, id)) return;
+      clearTimeout(update);
+      update = window.setTimeout(() => { if (showingCanvas()) look(); }, 120);
     };
     addEventListener("studio:refresh-pages", look);
     addEventListener("storage", savedElsewhere);
@@ -438,6 +444,7 @@ function useSavedPages(id: string, token: string, ownerId?: string) {
     document.addEventListener("visibilitychange", visible);
     return () => {
       active?.abort();
+      clearTimeout(update);
       removeEventListener("pageshow", again);
       removeEventListener("storage", savedElsewhere);
       removeEventListener("studio:refresh-pages", look);

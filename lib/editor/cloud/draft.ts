@@ -36,17 +36,22 @@ function pendingEdit(base: EditorDoc, current: EditorDoc, revision?: number, sen
 const journalPrefix = (ownerId: string, projectId: string, designId: string) =>
   "studio:unsaved:" + JSON.stringify([ownerId, projectId, designId]) + ":";
 
+/** A session pointer ends at the colon. Only a durable copy has a tab ID. */
+export function isBrowserDraft(key: string, ownerId: string, projectId: string) {
+  return !key.endsWith(":") && key.startsWith("studio:unsaved:" + JSON.stringify([ownerId, projectId]).slice(0, -1) + ",");
+}
+
 /** Match only journal names for designs the server just authorized. The
  * canvas must never read the edits or treat a storage key as permission. */
 export function browserDrafts(ownerId: string | undefined, projectId: string, designs: { designId: string }[]) {
-  const found = new Map<string, string>();
+  const found = new Set<string>();
   if (!ownerId || !projectId || !designs.length) return found;
   const known = new Map(designs.map(({ designId }) => [journalPrefix(ownerId, projectId, designId), designId]));
   try {
     for (const key of Object.keys(localStorage)) {
-      if (!key.startsWith("studio:unsaved:")) continue;
+      if (!key.startsWith("studio:unsaved:") || key.endsWith(":")) continue;
       const designId = known.get(key.slice(0, key.lastIndexOf(":") + 1));
-      if (designId) found.set(key, designId);
+      if (designId) found.add(designId);
     }
   } catch { /* The editor warns before leaving without a durable backup. */ }
   return found;

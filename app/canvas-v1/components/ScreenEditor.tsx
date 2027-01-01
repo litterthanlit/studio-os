@@ -20,9 +20,14 @@ function canClose(frame: HTMLIFrameElement | null) {
 
 const Layer = createContext<{
   connect: (project: { id?: string } | undefined) => void;
+  editing: boolean;
   returned?: Visit[];
   finish: (target: string | undefined, switched: boolean) => void;
 } | null>(null);
+
+export function useScreenEditorOpen() {
+  return !!useContext(Layer)?.editing;
+}
 
 /** Keep the canvas mounted and its shortcuts out of reach. The editor needs
  * a separate document for its stricter frame-src policy. Only its query goes
@@ -188,7 +193,7 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
     setSlow(false);
   }, []);
 
-  return <Layer.Provider value={{ connect, returned: query ? undefined : returned, finish }}>
+  return <Layer.Provider value={{ connect, editing: !!query, returned: query ? undefined : returned, finish }}>
     <div className="contents" onClickCapture={open}>{children}</div>
     {query && <dialog ref={dialog} aria-label="Screen editor" onCancel={event => {
       event.preventDefault();

@@ -111,6 +111,14 @@ async function signInOverLocalCopy(withCard: boolean) {
   const uploaded = server.writes.some(write => write.state.items.length > 0);
   equal({ displayed, uploaded }, { displayed: false, uploaded: false }, "The previous canvas stays private");
   equal(loadUnifiedCanvas(slug).items[0]?.x, 0, "The original browser copy survives");
+  const online = server.doc;
+  await act(async () => root.render(null));
+  sessionStorage.clear();
+  await publish(undefined);
+  equal(document.querySelector("[data-canvas-probe]")?.textContent === "0", false, "A fresh visit still keeps the copy private");
+  await publish(online);
+  await advance(debounce);
+  equal(loadUnifiedCanvas(slug).items[0]?.x, 0, "Opening the online copy never replaces the local one");
 }
 
 function saved(...positions: (number | null)[]) {
@@ -1960,6 +1968,7 @@ const cases: Record<string, () => Promise<void>> = {
   },
   async "the starter canvas explains itself until dismissed, even in a full or blocked browser"() {
     server.signedIn = false;
+    session.token = null;
     const { setItem } = Storage.prototype;
     const storage = Object.getOwnPropertyDescriptor(window, "localStorage")!;
     const breakages = {
@@ -1985,6 +1994,7 @@ const cases: Record<string, () => Promise<void>> = {
         if (name !== "none") continue;
         await openEditor(STARTER_CANVAS_PROJECT_ID, undefined);
         equal(covers(), [], "The next visit remembers");
+        equal(!!document.querySelector("[data-canvas-item-id=starter-desktop-proof]"), true, "The example reopens signed out");
         await act(async () => root.render(null));
       } finally {
         Storage.prototype.setItem = setItem;

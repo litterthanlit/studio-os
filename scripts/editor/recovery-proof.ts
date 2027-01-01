@@ -231,6 +231,25 @@ async function journey(browser: Browser) {
     assert.equal(new URL(page.url()).searchParams.get("designId"), design);
     assert.equal(await page.getByRole("alert").count(), 1, "Sign-in replaces the offline failure");
     await expectSize(title, 35);
+    // Account checks keep the Workshop alive under a hidden ancestor.
+    // Keyboard events on the visible sign-in prompt belong to that prompt.
+    const pending = await backup();
+    const shortcuts = await page.evaluate(() => {
+      const shell = document.querySelector<HTMLElement>("[data-component-editor]")!;
+      const outside = document.createElement("button");
+      document.body.append(outside);
+      shell.hidden = true;
+      outside.focus();
+      const allowed = ["z", "d", "g"].map(key => outside.dispatchEvent(new KeyboardEvent(
+        "keydown", { key, ctrlKey: true, cancelable: true, bubbles: true },
+      )));
+      shell.hidden = false;
+      outside.remove();
+      return allowed;
+    });
+    assert.deepEqual(shortcuts, [true, true, true], "A hidden editor cannot intercept Undo, Duplicate or Group");
+    assert.equal(await backup(), pending, "Keyboard events outside the private editor must not overwrite the backup");
+    await expectSize(title, 35);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator(".mobiletools").waitFor();
     const [notice, tools] = [(await page.getByRole("alert").boundingBox())!, (await page.locator(".mobiletools").boundingBox())!];

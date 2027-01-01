@@ -1454,7 +1454,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   ));
   const original = (
     <B className={"key hold" + (orig ? " on" : "")} aria-pressed={orig} label="Hold for the original (O)" i={mobile ? SquareSplitHorizontal : undefined} {...originalProps}>
-      {!mobile && "Original"}
+      {!mobile && "Hold for the original"}
     </B>
   );
 

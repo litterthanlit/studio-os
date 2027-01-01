@@ -307,15 +307,13 @@ async function repeated(browser: Browser, html: string) {
   const original = button("Hold for the original (O)");
   assert.match(await original.innerText(), /hold.*original/i, "The button itself must explain that comparison lasts while held");
   const prior = at.main.getByText("Two teas", { exact: true });
-  const expectSize = (px: number) => prior.evaluate((element, size) => new Promise<void>((resolve, reject) => {
+  const expectSize = (px: number) => prior.evaluate(async (element, size) => {
     const end = performance.now() + 5000;
-    function check() {
-      if (getComputedStyle(element).fontSize === size + "px") resolve();
-      else if (performance.now() > end) reject(Error("The example text did not reach " + size + " px"));
-      else requestAnimationFrame(check);
+    while (getComputedStyle(element).fontSize !== size + "px") {
+      if (performance.now() > end) throw Error("The example text did not reach " + size + " px");
+      await new Promise(resolve => requestAnimationFrame(resolve));
     }
-    check();
-  }), px);
+  }, px);
   await expectSize(20);
   await original.focus();
   await page.keyboard.down("Space");

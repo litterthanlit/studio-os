@@ -160,6 +160,40 @@ async function legacyBrowserOnly(key: string, value: unknown, pending = false) {
   equal(contains(loadUnifiedCanvas(slug)), true, "The migrated work stays available locally");
 }
 
+async function migratedAtQuota(edit: boolean) {
+  localStorage.clear();
+  localStorage.setItem(`studio-os:canvas-session:${slug}`, JSON.stringify({ componentPrompt: "Local words" }));
+  server.signedIn = false;
+  session.token = null;
+  const setItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key, value) {
+    if (this === localStorage && key === `studio-os:canvas-v3-sync:${slug}`) {
+      throw new DOMException("Full", "QuotaExceededError");
+    }
+    setItem.call(this, key, value);
+  };
+  try {
+    await publish(undefined);
+    equal(current.state.prompt.value, "Local words", "The browser can read the original");
+    if (edit) await dispatch({ type: "ADD_ITEM", item: createCodeItem({ id: "local", x: 51, y: 0 }) });
+    await advance(1500);
+    equal(await closeTab(), !edit, "An edit without a confirmed marker keeps the exit warning");
+    await act(async () => root.render(null));
+  } finally {
+    Storage.prototype.setItem = setItem;
+  }
+  sessionStorage.clear();
+  const copy = loadUnifiedCanvas(slug);
+  equal(copy.prompt.value, "Local words", "A rejected marker cannot erase the original work");
+  if (edit) equal(copy.items[0]?.x, 51, "Keep the copy that already fit with its embedded guest flag");
+  server.signedIn = true;
+  session.token = "second";
+  await publish(null);
+  await advance(debounce);
+  equal(JSON.stringify(server.writes).includes("Local words"), false, "Online project cannot seed from the fallback");
+  equal(loadUnifiedCanvas(slug).prompt.value, "Local words", "The old prompt remains local");
+}
+
 async function unlistedCopyAtQuota(block: "marker" | "growth" | "all" | "recover", signedIn = false) {
   const setItem = Storage.prototype.setItem;
   const original = hashCanvasPersistState(loadUnifiedCanvas(slug));
@@ -1320,6 +1354,8 @@ const cases: Record<string, () => Promise<void>> = {
   "an online project cannot inherit an unlisted project prompt": () =>
     legacyBrowserOnly("project-state", { canvas: { componentPrompt: "Previous visitor" } }),
   "a rejected shared guest marker cannot expose an unlisted canvas on a fresh visit": () => unlistedCopyAtQuota("marker"),
+  "a rejected guest marker cannot erase the only copy of a migrated prompt": () => migratedAtQuota(false),
+  "a rejected guest marker keeps both the migrated prompt and the new local edit": () => migratedAtQuota(true),
   "a full browser protects an unlisted canvas even after more space becomes available": () => unlistedCopyAtQuota("growth"),
   "a fresh visit keeps an unlisted canvas private when all writes are denied": () => unlistedCopyAtQuota("all"),
   "an unlisted canvas stays private if writes resume before the first tab closes": () => unlistedCopyAtQuota("recover"),

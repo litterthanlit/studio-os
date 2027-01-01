@@ -1,4 +1,12 @@
+"use client";
+
+import { useSearchParams } from "next/navigation";
+import { CanvasTheme, Opening } from "@/app/cloud/editor/Opening";
+import { opensPage } from "@/app/cloud/editor/visit";
+
 export default function CanvasLoading() {
+  const edit = useSearchParams().get("edit");
+  if (edit && opensPage(new URLSearchParams(edit))) return <CanvasTheme><Opening query={edit} /></CanvasTheme>;
   return (
     <div
       className="canvas-loading-shell flex h-dvh w-full flex-col overflow-hidden"

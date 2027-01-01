@@ -88,8 +88,7 @@ async function modal(local = false) {
   const fixtures: Record<string, string> = {
     "node:crypto": "export default {}",
     "next/navigation": "export const useRouter = () => ({ push: path => window.opened.push(path) });",
-    "next/dynamic": "export default () => () => null;",
-    "@/app/canvas-v1/components/AgentConnectPanel": "export const AgentConnectPanel = () => null;",
+    "@convex-dev/auth/react": 'export const useAuthToken = () => "token";',
     "@/components/navigation/logo-mark": "export const LogoMark = () => null;",
     "@/lib/repo/analyze-repo": "export const capExtractedCssVars = x => x, analyzeRepoFiles = () => { throw Error('folder') };",
     "@/convex/_generated/api": `export const api = new Proxy({}, {get: (_, table) =>
@@ -104,8 +103,9 @@ async function modal(local = false) {
       export const useMutation = name => args => window.db.mutation(name, args);
     `,
   };
-  return (await build({
-    stdin: { contents: `
+  const { outputFiles } = await build({
+    // Styles need a place to go, even when nothing is written.
+    outdir: "build/test", stdin: { contents: `
       import {createRoot} from "react-dom/client";
       import {flushSync} from "react-dom";
       import {NewProjectModalProvider, useNewProjectModal} from "./components/new-project-modal";
@@ -118,7 +118,7 @@ async function modal(local = false) {
       window.deleted = []; window.posts = 0;
       window.openChecks = 0; window.cards = getProjects;
       window.removeProjectBackups = removeProjectBackups;
-      window.pause = "";
+      window.pause = ""; window.asked = [];
       window.calls = name => window.writes.filter(write => write.name === name).length;
       window.addEventListener("projects-updated", () => window.saved++);
       window.db = {
@@ -212,6 +212,14 @@ async function modal(local = false) {
           }
           return new Promise(resolve => {window.completeCapture = () => resolve(Response.json({pages:[]}))});
         }
+        if (url === "/api/cloud/editor") {
+          const request = JSON.parse(opts.body);
+          window.asked.push(request);
+          if (request.action === "allow") return Response.json({});
+          if (window.opens === "silence") await new Promise(resolve => window.release = resolve);
+          const [status, answer] = window.opens;
+          return Response.json(answer, { status });
+        }
         throw Error("Unexpected transport");
       };
       function Open() {
@@ -220,7 +228,7 @@ async function modal(local = false) {
       }
       window.show = id => {
         window.user = id && {_id:id};
-        flushSync(() => root.render(<NewProjectModalProvider><Open/></NewProjectModalProvider>));
+        flushSync(() => root.render(<NewProjectModalProvider editorEnabled={!!window.opens}><Open/></NewProjectModalProvider>));
       };
       window.unmount = () => root.unmount();
       window.show("A");
@@ -230,7 +238,8 @@ async function modal(local = false) {
       builder.onResolve({ filter: /.*/ }, ({ path }) => Object.hasOwn(fixtures, path) ? { path, namespace: "fixture" } : undefined);
       builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({ contents: fixtures[path] }));
     } }],
-  })).outputFiles[0].text;
+  });
+  return outputFiles.find(file => file.path.endsWith(".js"))!.text;
 }
 
 let browser: Awaited<ReturnType<typeof launchBrowser>> | undefined;
@@ -289,13 +298,8 @@ test("Canvas picture status follows the retained local or cloud save", async sui
     });
     assert.equal(pictures, full ? 0 : 1);
     assert.deepEqual(await page.evaluate("window.writes"), []);
-    await button("Details").click();
-    const pages = page.getByRole("list", { name: "Your pages" });
-    assert.equal(await pages.locator("img").count(), pictures);
-    if (full) {
-      assert.match(await pages.innerText(), /skipped/i);
-      assert.match(await page.locator("body").innerText(), /browser.*space.*picture.*free up space/i);
-    } else assert.match(await pages.innerText(), /captured/i);
+    assert.equal(await page.getByRole("dialog").locator("img").count(), pictures);
+    if (full) assert.match(await page.locator("body").innerText(), /browser.*space.*picture.*free up space/i);
     await button("Open the canvas").click();
     assert.equal(await page.evaluate("window.opened.length"), 1);
   });
@@ -428,14 +432,7 @@ test("Picture failures preserve completed uploads and explain missing pages befo
     assert(await button("Open the canvas").isVisible());
     const text = await page.locator("body").innerText();
     if (!saved.length) assert.match(text, /couldn’t get page pictures/i);
-    else {
-      assert.match(text, /saved 1 of 2 page pictures.*details/i);
-      await button("Details").click();
-      const pages = page.getByRole("list", { name: "Your pages" }).getByRole("listitem");
-      assert.equal(await pages.locator("img").count(), 1);
-      assert.match(await pages.filter({ has: page.locator("img") }).innerText(), new RegExp(saved[0] + "\\s*captured"));
-      assert.equal(await pages.filter({ hasText: /skipped/i }).count(), 1);
-    }
+    else assert.match(text, /saved 1 of 2 page pictures/i);
     if (stalled) {
       await page.evaluate("window.release()");
       await page.clock.runFor(250);
@@ -445,6 +442,120 @@ test("Picture failures preserve completed uploads and explain missing pages befo
     }
     await button("Open the canvas").click();
     assert.equal(await page.evaluate("window.opened.length"), 1);
+  });
+});
+
+const runs = {
+  key: "k".repeat(64), allowed: "no", repo: fullName, root: "", commit: "a".repeat(40), prepare: [],
+  install: "npm ci --ignore-scripts", workspaces: [], sharedFiles: [], omitted: [], next: true,
+};
+const screen = (route: string, more = {}) => ({ id: route, file: `app${route}/page.tsx`, name: "default", route, props: [], ...more });
+const part = { id: "card", file: "components/Card.tsx", name: "Card", props: [] };
+const fromServer = { problem: "Its content comes from your server." };
+const listed = (candidates: object[], requestedPage: string | null = "/") => [200, { ...runs, candidates, requestedPage, more: false }];
+const editor = (more: Record<string, string>) =>
+  "/canvas?" + new URLSearchParams({ project: "private-shop", edit: new URLSearchParams({ projectId: "project-a", ...more }).toString() });
+const at = (route: string) => editor({ route, canvas: "private-shop", screen: route });
+const line = /runs a private copy of your code\. Your GitHub stays as it is\./;
+
+test("An import ends on what the editor can open, and runs nothing before a press", async suite => {
+  async function imported(opens: unknown, pause = "") {
+    const { page, button } = await open("saving");
+    await page.evaluate(given => { Object.assign(window, given); }, { opens, pause });
+    await page.evaluate('window.show("A")');
+    await button("Continue").click();
+    return { page, button, card: page.getByRole("dialog"), opened: () => page.evaluate<string[]>("window.opened"),
+      asked: () => page.evaluate<{ action: string }[]>("window.asked") };
+  }
+
+  for (const [what, opens, says, press, leads, yes] of [
+    ["the home page", listed([screen("/"), part]), line, "Open my app", at("/"), true],
+    ["the first page that needs no server", listed([screen("/", fromServer), screen("/menu"), part]),
+      /Home gets its content from your server, so it opens at Menu\. .*private copy/, "Open my app", at("/menu"), true],
+    ["the page a home page sends people to", listed([screen("/", { problem: "It only sends people on to another page." }), screen("/menu")]),
+      /Home sends visitors to another page, so it opens at Menu\./, "Open my app", at("/menu"), true],
+    ["an app with no home page", listed([screen("/menu")], null), /^It opens at Menu\. /m, "Open my app", at("/menu"), true],
+    ["the parts, when every page needs the server", listed([screen("/", fromServer), part]),
+      /get their content from your server.*You can open the parts they are made of\./, "Choose a part", editor({ canvas: "private-shop" }), false],
+    ["an app the editor already may run", [200, { ...listed([screen("/")])[1] as object, allowed: "yes" }], undefined, "Open my app", at("/"), false],
+    ["an app nobody could check", [503, { error: "GitHub is unavailable" }], undefined, "Open my app", at("/"), false],
+  ] as const) await suite.test(what, async t => {
+    const { page, button, card, opened, asked } = await imported(opens);
+    t.after(() => page.close());
+    await button(press).waitFor();
+    await card.getByRole("heading", { name: "Private Shop", exact: true }).waitFor();
+    const text = await card.innerText();
+    if (says) assert.match(text, says);
+    assert.equal(line.test(text), yes, "the line stands beside a button that says yes, and nowhere else");
+    assert.equal(await card.getByText("What runs", { exact: true }).count(), yes ? 1 : 0);
+    assert.deepEqual(await asked(), [{ action: "catalog", route: "/", projectId: "project-a" }]);
+    assert.deepEqual(await opened(), []);
+    await button(press).click();
+    await page.waitForFunction("window.opened.length === 1");
+    assert.deepEqual(await opened(), [leads]);
+    assert.deepEqual((await asked()).slice(1), yes ? [{ action: "allow", projectId: "project-a", runs: runs.key }] : []);
+  });
+
+  for (const [status, error, why] of [
+    [422, "This app gets its packages with pnpm.", /gets its packages with pnpm/],
+    [413, "Too many app files", /./],
+  ] as const) await suite.test("the exact reason, when the app itself can’t open · " + status, async t => {
+    const { page, button, card, opened, asked } = await imported([status, { error }]);
+    t.after(() => page.close());
+    await card.getByRole("heading", { name: "Studio can’t open Private Shop yet" }).waitFor();
+    assert.match(await card.getByRole("status").innerText(), why);
+    assert.equal(await button("Open my app").count(), 0);
+    await button("Open the canvas").click();
+    await page.waitForFunction("window.opened.length === 1");
+    assert.match((await opened())[0], /^\/canvas\?project=private-shop(?!.*edit)/);
+    assert.equal((await asked()).length, 1);
+  });
+
+  await suite.test("the canvas stays one press away, and that press is no yes", async t => {
+    const { page, button, opened, asked } = await imported(listed([screen("/")]));
+    t.after(() => page.close());
+    await button("Open the canvas instead").click();
+    await page.waitForFunction("window.opened.length === 1");
+    assert.doesNotMatch((await opened())[0], /edit=/);
+    assert.deepEqual((await asked()).map(it => it.action), ["catalog"]);
+  });
+
+  await suite.test("a check that never answers stops holding the button back", async t => {
+    const { page, button, card, opened } = await imported("silence");
+    t.after(() => page.close());
+    await page.waitForFunction("!!window.release");
+    await page.clock.fastForward(65_000);
+    await button("Open my app").waitFor();
+    assert.doesNotMatch(await card.innerText(), line);
+    await page.evaluate("window.release()");
+    await page.clock.runFor(250);
+    assert.deepEqual(await opened(), []);
+  });
+
+  for (const leave of ["Exit", "Cancel"]) await suite.test(leave + " during the check opens nothing", async t => {
+    const { page, button, opened } = await imported("silence");
+    t.after(() => page.close());
+    await page.waitForFunction("!!window.release && !!window.savedPictures");
+    await button(leave).click();
+    await page.evaluate("window.release()");
+    await page.clock.runFor(250);
+    assert.deepEqual(await opened(), []);
+    assert.equal(await button("Open my app").count(), 0);
+  });
+
+  await suite.test("the cover keeps the picture, and goes away when the project is gone", async t => {
+    const { page, button, card, opened } = await imported(listed([screen("/")]));
+    t.after(() => page.close());
+    const picture = await card.locator("img").getAttribute("src");
+    await page.evaluate('window.check = "wait"');
+    await button("Open my app").click();
+    await page.getByText("Opening Home…").waitFor();
+    assert.equal(await card.locator("img").getAttribute("src"), picture);
+    assert.equal(await button("Exit").count(), 0, "nothing under the cover takes focus");
+    await page.evaluate('window.removeProjectBackups("A", "project-a"); window.completeOpen()');
+    assert.match(await page.getByRole("alert").innerText(), /project is no longer available.*exit/i);
+    assert.equal(await page.getByText("Opening Home…").count(), 0);
+    assert.deepEqual(await opened(), []);
   });
 });
 

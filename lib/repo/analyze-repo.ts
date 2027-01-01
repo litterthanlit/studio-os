@@ -14,6 +14,7 @@ import {
 } from "../canvas/design-variables";
 import { defaultDesignTokens, neutralColors } from "../agent/default-design-tokens";
 import type { DesignSystemTokens } from "../canvas/generate-system";
+import { appName } from "../editor/cloud/pages";
 import { chroma, deltaE, hexToRgb, rgbToOklab } from "../intent/measure/color";
 import type { LegacyTasteProfile } from "../design-memory/types";
 import type { TasteProfile } from "../../types/taste-profile";
@@ -1787,20 +1788,8 @@ function buildDtcgTokens(
 }
 
 function formatRepoTitle(fullName: string, pkgName: unknown, normRoot: string): string {
-  const rawCandidate =
-    typeof pkgName === "string" && pkgName.trim()
-      ? pkgName.trim().replace(/^@[^/]+\//, "")
-      : normRoot
-        ? normRoot.split("/").pop() ?? fullName
-        : fullName.split("/").pop() ?? fullName;
-
-  const safe = stripSecretsFromText(rawCandidate).trim();
-  if (!safe) return "Untitled Project";
-  return safe
-    .split(/[-_]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
+  const path = (typeof pkgName === "string" && pkgName.trim()) || normRoot || fullName;
+  return appName(stripSecretsFromText(path).trim()) || "Untitled Project";
 }
 
 const TAILWIND_V4_ONLY_PACKAGES = new Set([

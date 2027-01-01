@@ -41,7 +41,6 @@ import { POST as agentRepoIndexPOST } from "../app/api/agent/repo-index/route";
 import { GET as githubCallbackGET } from "../app/api/auth/github/callback/route";
 import { GITHUB_OAUTH_STATE_COOKIE } from "../app/api/auth/github/install/route";
 import { GET as githubReposGET } from "../app/api/integrations/github/repos/route";
-import { AnalysisPreview } from "../components/new-project/AnalysisPreview";
 import { FakeConvex, installConvexAuthStub, seedOwner } from "./lib/fake-convex";
 import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
 import { buildAgentRepoIndexPayload } from "../lib/agent/agent-repo-context";
@@ -635,10 +634,6 @@ async function main() {
     assert.deepEqual(analysis.found, { colors: {}, fonts: [], radius: null });
     assert.ok(isDefaultDesignTokens(analysis.designTokens), "values to draw with are the neutral defaults");
     assert.doesNotMatch(JSON.stringify(analysis), STUDIO_COLORS);
-    const markup = renderToStaticMarkup(createElement(AnalysisPreview, { analysis }));
-    assert.match(markup, /No color variables found\./);
-    assert.match(markup, /No fonts found\./);
-    assert.doesNotMatch(markup, /background-color/);
     assert.equal(applyAnalysis(initialSetupState(), analysis).steps.tokens.count, "None found");
 
     const project = await repoProject("empty-repo");
@@ -4147,8 +4142,8 @@ async function main() {
       const setupHookSrc = readRepoFile("components/new-project/useRepoSetup.ts");
       assert.ok(setupHookSrc.includes("applyWarnings("), "useRepoSetup threads analysis warnings into SetupState");
       assert.ok(
-        progressSrc.includes("AnalysisWarningsBanner") && progressSrc.includes("state.warnings"),
-        "RepoSetupProgress renders non-blocking warnings banner from SetupState",
+        progressSrc.includes("state.warnings"),
+        "RepoSetupProgress shows the warnings from SetupState beside the button",
       );
     } finally {
       clearGithubTreeCache();

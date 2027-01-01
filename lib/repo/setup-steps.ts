@@ -233,15 +233,6 @@ export function setupProgress(state: SetupState): number {
   return finished / SETUP_STEP_IDS.length;
 }
 
-/** Rough seconds left: reading takes about 10 s, capture waits at most `captureWaitMs`. */
-export function estimateSecondsLeft(state: SetupState, msInActiveStep: number, captureWaitMs: number): number | null {
-  const elapsed = Math.floor(msInActiveStep / 1000);
-  const captureLeft = Math.ceil(captureWaitMs / 1000);
-  if (state.steps.read.status === "active") return Math.max(2, 10 - elapsed) + (state.previewUrl === null ? captureLeft : 0);
-  if (state.steps.capture.status === "active") return Math.max(2, captureLeft - elapsed);
-  return null;
-}
-
 /** Light and dark swatches of the colors the repo sets, by role and then the rest. */
 export function foundSwatches(analysis: Pick<RepoAnalysisResult, "found" | "extractedCssVars">, max = 6): { light: string[]; dark: string[] } {
   const { light, dark } = analysis.extractedCssVars;

@@ -2,9 +2,12 @@
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useCanvas } from "@/lib/canvas/canvas-context";
+import { cn } from "@/lib/utils";
 import { screenRoute } from "@/lib/cloud/canvas";
-import { matchesCanvas, returnScreen, visitIn, type Visit } from "@/app/cloud/editor/visit";
+import { CanvasTheme, endWait, Opening, shareWait, startWait } from "@/app/cloud/editor/Opening";
+import { matchesCanvas, opensPage, returnScreen, visitIn, type Visit } from "@/app/cloud/editor/visit";
 import { SendFeedback } from "@/components/modals/send-feedback";
+import { getProjectById } from "@/lib/project-store";
 
 const editor = "/cloud/editor";
 const selector = "a[data-screen-editor]";
@@ -18,8 +21,10 @@ function canClose(frame: HTMLIFrameElement | null) {
     window.confirm("Your latest edits aren’t saved. Stay and retry when you’re connected, or leave and lose these edits. Leave anyway?");
 }
 
+/** What the canvas knows of its project so far. `settled` once it won't learn more. */
+type Connected = { id?: string; settled?: boolean };
 const Layer = createContext<{
-  connect: (project: { id?: string } | undefined) => void;
+  connect: (project: Connected | undefined) => void;
   editing: boolean;
   returned?: Visit[];
   finish: (target: string | undefined, switched: boolean) => void;
@@ -34,10 +39,14 @@ export function useScreenEditorOpen() {
  * in history, never a caller-supplied frame address or an execution grant.
  * The dialog lives outside the canvas session so closing that session can't
  * discard the only copy of an offline edit. */
-export function ScreenEditorHost({ canvas, children }: { canvas: string; children: ReactNode }) {
-  const [connected, connect] = useState<{ id?: string }>();
+export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; edit?: string; children: ReactNode }) {
+  const [connected, connect] = useState<Connected>();
   const projectId = connected?.id;
   const [query, setQuery] = useState("");
+  /** An address that leads into the editor covers the canvas from the first paint, until that can open. */
+  const [arriving, arrive] = useState(() => edit && opensPage(new URLSearchParams(edit)) ? edit : "");
+  /** The editor draws its own way in from here on. */
+  const [ready, setReady] = useState(false);
   const [slow, setSlow] = useState(false);
   const [lockedOut, setLockedOut] = useState<"waiting" | "retry">();
   const [returned, setReturned] = useState<Visit[]>();
@@ -47,10 +56,15 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
   const frame = useRef<HTMLIFrameElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLAnchorElement | null>(null);
-  const direct = useRef<string | undefined>(undefined);
   const current = useRef("");
   const owned = useRef(false);
   const held = useRef(false);
+  const met = useRef(false);
+
+  const attach = useCallback((node: HTMLIFrameElement | null) => {
+    frame.current = node;
+    if (node) shareWait(node);
+  }, []);
 
   function lockDraft() {
     const doc = frame.current?.contentDocument;
@@ -59,7 +73,8 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
   }
 
   useLayoutEffect(() => {
-    if (connected || !query) return;
+    if (connected) met.current = true;
+    if (connected || !met.current || !query) return;
     const doc = frame.current?.contentDocument;
     if (doc && !backedUp(doc)) {
       // Only a Studio editor that has locked the owner's work may stay visible.
@@ -91,14 +106,17 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
     earlierPages.current = [];
     current.current = "";
     setQuery("");
+    arrive("");
+    setReady(false);
+    endWait();
   }, []);
 
   useEffect(() => {
     function restore() {
       const next = new URLSearchParams(location.search).get("edit");
-      if (next && next === current.current) return;
-      direct.current = undefined;
-      if (next && matchesCanvas(next, canvas, projectId)) {
+      if (next && next === current.current && !(projectId && !matchesCanvas(next, canvas, projectId))) return;
+      // This browser may remember the project. The editor checks who is asking by itself, so it needn't wait for the canvas.
+      if (next && matchesCanvas(next, canvas, projectId ?? getProjectById(canvas)?.convexProjectId)) {
         current.current = next;
         owned.current = !!history.state?.studioScreen;
         setQuery(next);
@@ -121,6 +139,9 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
     return () => removeEventListener("popstate", onHistoryChange);
   }, [canvas, projectId, leave, returnToCanvas]);
 
+  // The project is known by now. Either the editor is on its way, or this address doesn't belong to this canvas.
+  useEffect(() => { if (connected?.settled) arrive(""); }, [connected]);
+
   function open(event: MouseEvent) {
     if (event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const link = (event.target as Element).closest<HTMLAnchorElement>(selector);
@@ -131,10 +152,7 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
     if (!matchesCanvas(search, canvas, projectId)) return;
     opener.current = link;
     const addr = new URL(location.href);
-    const params = new URLSearchParams(search);
-    if (!params.has("designId") && params.has("route")) {
-      direct.current = JSON.stringify([params.get("projectId"), params.get("route")]);
-    }
+    startWait(link.dataset.picture);
     addr.searchParams.set("edit", search);
     history.pushState({ studioScreen: true }, "", addr);
     owned.current = true;
@@ -156,7 +174,6 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
     const modal = dialog.current;
     if (!query || !modal) return;
     modal.showModal();
-    frame.current?.focus();
     const timeout = window.setTimeout(() => setSlow(true), 20000);
     function receive(event: MessageEvent) {
       const source = frame.current?.contentWindow;
@@ -167,6 +184,7 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
       if (child.pathname !== editor || !matchesCanvas(child.search, canvas, new URLSearchParams(query).get("projectId") ?? undefined)) return;
       clearTimeout(timeout);
       setSlow(false);
+      setReady(true);
       const last = visitIn(new URLSearchParams(current.current));
       const next = visitIn(new URLSearchParams(child.search));
       if ((last.item || last.screen) && (last.item !== next.item || last.screen !== next.screen)) earlierPages.current.push(last);
@@ -183,6 +201,8 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
     };
   }, [query, canvas, back]);
 
+  useEffect(() => { if (ready) frame.current?.focus(); }, [ready]);
+
   const finish = useCallback((target: string | undefined, switched: boolean) => {
     const previous = !switched && opener.current?.isConnected ? opener.current : null;
     const button = previous ?? Array.from(document.querySelectorAll<HTMLAnchorElement>(selector))
@@ -194,18 +214,21 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
   }, []);
 
   return <Layer.Provider value={{ connect, editing: !!query, returned: query ? undefined : returned, finish }}>
-    <div className="contents" onClickCapture={open}>{children}</div>
+    <div className="contents" onClickCapture={open} inert={!!arriving && !query}>{children}</div>
+    {arriving && !query && <CanvasTheme>
+      <div className="fixed inset-0 z-50"><Opening query={arriving} onBack={event => { event.preventDefault(); back(); }} /></div>
+    </CanvasTheme>}
     {query && <dialog ref={dialog} aria-label="Screen editor" onCancel={event => {
       event.preventDefault();
       back();
     }} className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none border-0 p-0">
-      <iframe ref={node => {
-        frame.current = node;
-        if (node && direct.current) {
-          node.dataset.openPage = direct.current;
-          direct.current = undefined;
-        }
-      }} title="Screen editor" hidden={!!lockedOut} className={lockedOut ? "hidden" : "block h-full w-full border-0"} src={editor + "?" + query} />
+      <iframe ref={attach} title="Screen editor" hidden={!!lockedOut}
+        className={lockedOut ? "hidden" : cn("block h-full w-full border-0", !ready && "invisible")} src={editor + "?" + query}
+        // Without a word from the editor, whatever loaded in its place explains itself.
+        onLoad={() => setReady(true)} />
+      {!ready && !lockedOut && <CanvasTheme>
+        <Opening query={query} onBack={event => { event.preventDefault(); back(); }} />
+      </CanvasTheme>}
       {lockedOut ? <div role="alert" className="p-6">
         <p>{lockedOut === "retry" ? "Studio still can’t show this draft." : "Studio couldn’t check access to your unsaved edits."} Keep this tab open.</p>
         <div className="mt-3 flex flex-wrap items-center gap-x-5">
@@ -213,7 +236,7 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
           <button type="button" className="shell-focus min-h-11 underline" onClick={back}>Back to canvas</button>
           <SendFeedback screen="editor" />
         </div>
-      </div> : slow && <div role="alert" className="absolute inset-x-0 top-0 bg-white p-3 text-center text-black">
+      </div> : ready && slow && <div role="alert" className="absolute inset-x-0 top-0 bg-white p-3 text-center text-black">
         The editor is taking longer than usual. <button className="underline" onClick={back}>Back to canvas</button>
       </div>}
     </dialog>}
@@ -222,13 +245,13 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
 
 /** Attach only while this account's canvas is live. It can disconnect without
  * taking the editor with it, even while the project lookup is suspended. */
-export function ScreenEditor({ projectId, routes }: { projectId?: string; routes?: string[] }) {
+export function ScreenEditor({ projectId, settled = !!projectId, routes }: Omit<Connected, "id"> & { projectId?: string; routes?: string[] }) {
   const { state, dispatch, savedCanvasLoaded } = useCanvas();
   const { connect, returned, finish } = useContext(Layer)!;
   useLayoutEffect(() => {
-    connect({ id: projectId });
+    connect({ id: projectId, settled });
     return () => connect(undefined);
-  }, [projectId, connect]);
+  }, [projectId, settled, connect]);
   const targets = useMemo(() => {
     if (!returned) return;
     const screens = state.items.map(item => ({ id: item.id, path: screenRoute(item) }));

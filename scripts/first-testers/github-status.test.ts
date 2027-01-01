@@ -374,8 +374,8 @@ async function statusViews() {
       window.fetch = (url, options = {}) => new Promise(resolve => window.requests.push({
         path: url.split("?")[0].split("/").pop(), signal: options.signal,
         report: url === "/api/feedback" ? JSON.parse(options.body) : undefined,
-        reply: (body, status = 200) => resolve(Response.json(body, {
-          status, headers: { "Retry-After": "65", "x-studio-error-id": "${trace}" },
+        reply: (body, status = 200, reference = "${trace}") => resolve(Response.json(body, {
+          status, headers: { "Retry-After": "65", ...(reference ? { "x-studio-error-id": reference } : {}) },
         })),
         holdBody() {
           resolve({ ok: true, status: 200, json: () => new Promise(finish => { this.finish = finish; }) });
@@ -423,10 +423,11 @@ async function connectionFixture(suite: TestContext) {
     const sync = page.getByRole("button", { name: /^Re-sync / });
     const refresh = button("Refresh GitHub connection status");
     const alert = page.getByRole("alert");
-    const request = async (index: number, path = "status", body?: object, status = 200) => {
+    const request = async (index: number, path = "status", body?: object, status = 200, reference = trace) => {
       await page.waitForFunction("window.requests.length > " + index);
       assert.equal(await page.evaluate("window.requests[" + index + "].path"), path);
-      if (body) await page.evaluate("window.requests[" + index + "].reply(" + JSON.stringify(body) + "," + status + ")");
+      if (body) await page.evaluate("window.requests[" + index + "].reply(" + JSON.stringify(body) + "," + status + "," +
+        JSON.stringify(reference) + ")");
     };
     const runs = () => page.evaluate("window.runs");
     const completePopup = async (index: number) => {
@@ -676,6 +677,82 @@ test("GitHub Settings feedback names the screen and contains only the error cate
       screen: "settings", error: "unavailable", reason: "failed", trace,
     });
     await button("Done").click();
+  });
+});
+
+test("GitHub Settings uses the latest connection error and reference", async suite => {
+  const { open, account } = await connectionFixture(suite);
+  const installTrace = "err_22222222-1234-4123-9123-222222222222";
+  async function reconnect(t: TestContext) {
+    const view = await open("settings");
+    const { page, alert, request, button } = view;
+    t.after(() => page.close());
+    await request(0, "status", { error: privateText }, 403);
+    assert.match(await alert.innerText(), /reconnect your personal GitHub account/i);
+    await button("Connect GitHub").click();
+    await request(1, "install");
+    return view;
+  }
+
+  await suite.test("a rate limit replaces the previous access alert and clears after Refresh", async t => {
+    const { page, alert, request, button, refresh } = await reconnect(t);
+    await request(1, "install", { error: privateText }, 429, installTrace);
+    await button("Connect GitHub").waitFor();
+    assert.match(await alert.innerText(), /try again in 2 minutes/i);
+    assert.doesNotMatch(await page.locator("main").innerText(), /PRIVATE|reconnect your personal/i);
+    await refresh.click();
+    await request(2, "status", account);
+    await page.getByText("@garden").waitFor();
+    assert.equal(await alert.count(), 0);
+    assert.equal(await button("Send feedback").count(), 0);
+  });
+
+  await suite.test("an expired session replaces the old access alert with a sign-in link", async t => {
+    const { alert, request, button } = await reconnect(t);
+    await request(1, "install", { error: privateText }, 401, installTrace);
+    await button("Connect GitHub").waitFor();
+    assert.match(await alert.innerText(), /sign in/i);
+    assert.doesNotMatch(await alert.innerText(), /PRIVATE|reconnect your personal/i);
+    assert.equal(await alert.getByRole("link", { name: "Sign in" }).getAttribute("href"), "/auth/login?next=/settings");
+  });
+
+  const failures = [
+    { name: "a request limit with a reference", reference: installTrace, expected: { error: "limit", trace: installTrace } },
+    { name: "a request limit without a reference", reference: "", expected: { error: "limit" } },
+    { name: "a timeout followed by a late response", timeout: true, reference: installTrace, expected: { error: "problem" } },
+  ];
+  for (const failure of failures) await suite.test("feedback reflects " + failure.name, async t => {
+    const { page, request, button } = await reconnect(t);
+    if (failure.timeout) await page.clock.fastForward(21_000);
+    await request(1, "install", { error: privateText }, 429, failure.reference);
+    await button("Connect GitHub").waitFor();
+    await button("Send feedback").click();
+    const dialog = page.getByRole("dialog");
+    assert.doesNotMatch(await dialog.innerText(), /PRIVATE|garden|shop\/tea/);
+    await button("Send report").click();
+    await request(2, "feedback", { id: trace.slice(4) });
+    assert.deepEqual(await page.evaluate("window.requests.at(-1).report"), {
+      screen: "settings", reason: "failed", ...failure.expected,
+    });
+    await button("Done").click();
+  });
+
+  await suite.test("a fresh status check supersedes an earlier connection error", async t => {
+    const { page, request, button, alert, refresh } = await open("settings");
+    t.after(() => page.close());
+    await request(0, "status", disconnected);
+    await button("Connect GitHub").click();
+    await request(1, "install", { error: privateText }, 429, installTrace);
+    assert.match(await alert.innerText(), /try again in 2 minutes/i);
+    await refresh.click();
+    await request(2, "status", { error: privateText }, 401);
+    await alert.getByRole("link", { name: "Sign in" }).waitFor();
+    assert.doesNotMatch(await alert.innerText(), /PRIVATE|request limit/i);
+    await refresh.click();
+    await request(3, "status", account);
+    await page.getByText("@garden").waitFor();
+    assert.equal(await alert.count(), 0);
+    assert.equal(await button("Send feedback").count(), 0);
   });
 });
 

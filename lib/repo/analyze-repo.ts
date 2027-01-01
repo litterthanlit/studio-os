@@ -40,6 +40,7 @@ import {
 import {
   normalizeRepoKey,
   normalizeRootPath,
+  REPO_ROUTE_SUMMARY_LIMIT,
   type LinkedRepoInfo,
   type RepoAnalysisResult,
   type RepoComponentSummary,
@@ -1270,7 +1271,7 @@ export function extractRoutesFromPaths(
   paths: string[],
   normRoot: string,
   framework: RepoFramework = "unknown",
-  limit = 100,
+  limit = REPO_ROUTE_SUMMARY_LIMIT,
 ): RepoRouteSummary[] {
   const byRoute = new Map<string, RepoRouteSummary>();
   const next = framework === "nextjs-app" || framework === "nextjs-pages";

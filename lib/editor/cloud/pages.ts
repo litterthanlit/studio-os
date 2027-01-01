@@ -1,3 +1,5 @@
+import { REPO_ROUTE_SUMMARY_LIMIT } from "../../repo/repo-types";
+
 type Page = { route?: string };
 
 /** The kinds of app the component editor can run, as the repository analysis names them. */
@@ -21,9 +23,11 @@ function closer(a: string, b: string) {
   return 0;
 }
 
+const cleanPath = (path: string) => path.length > 1 ? path.replace(/\/+$/, "") : path;
+
 /** The page that draws a path, as /orders/42 is drawn by /orders/[id]. A page written for exactly that path wins. */
 export function pageFor<P extends Page>(pages: P[], path: string): P | undefined {
-  const clean = path.length > 1 ? path.replace(/\/+$/, "") : path;
+  const clean = cleanPath(path);
   return pages.find(page => page.route === clean) ??
     pages.filter(page => page.route && pattern(page.route).test(clean)).sort((a, b) => closer(a.route!, b.route!))[0];
 }
@@ -73,7 +77,9 @@ export function pageName(file: string) {
  * project's route list confirms there isn't a more specific page. */
 export function savedPageFor<T extends { route: string }>(saved: T[], path: string, routes?: string[]) {
   const match = pageFor(saved, path);
-  if (!match || match.route === path) return match;
+  if (!match || match.route === cleanPath(path)) return match;
+  // The saved summary may end before a closer page. The picker can check the full list.
+  if (routes?.length === REPO_ROUTE_SUMMARY_LIMIT) return;
   const actual = routes && pageFor(routes.map(route => ({ route })), path);
   return actual?.route === match.route ? match : undefined;
 }

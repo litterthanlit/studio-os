@@ -241,6 +241,10 @@ export async function screensJourney(page: Page, base: string, projectId: string
       server.onMessage(message => { setTimeout(() => socket.send(message), late); });
     });
     await editor.getByRole("link", { name: "Back to canvas" }).click();
+    // The canvas behind the dialog stays mounted. Seeing its next picture
+    // alone cannot tell us whether the asynchronous Back has finished.
+    await page.waitForURL(url => url.pathname === "/canvas" && !url.searchParams.has("edit"));
+    await page.getByRole("dialog", { name: "Screen editor" }).waitFor({ state: "detached" });
     await screen("/wholesale").waitFor();
     // Re-open the cold canvas separately. A normal Back now preserves the loaded project.
     await page.goto(canvas);

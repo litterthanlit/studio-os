@@ -194,6 +194,11 @@ async function hosted(browser: Browser) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator(".quiet.widths").waitFor({ state: "detached" });
   const phone = await status();
+  // The wide frame stays the same size, but each close-up should fit the phone.
+  const fits = await row.locator(".else-crop").evaluateAll(crops => crops.length === 2 && crops.every(crop => {
+    const bounds = crop.getBoundingClientRect();
+    return bounds.left >= 0 && bounds.right <= innerWidth;
+  }));
   if (evidence) await page.screenshot({ path: join(evidence, "hosted-review-phone.png") });
   await button("View code").click();
   const phoneCode = await wraps();
@@ -207,6 +212,7 @@ async function hosted(browser: Browser) {
   assert.equal(await page.locator("body").getAttribute("data-patch"), diff);
   assert.deepEqual({ desktop, phone, desktopCode, phoneCode }, { desktop: true, phone: true, desktopCode: true, phoneCode: true },
     "Show where Keep saved the draft and its preview width, and fit long code lines without sideways scrolling");
+  assert(fits, "Both shared button previews must fit the screen, even for a desktop layout reviewed on the phone");
   await assert.rejects(send({ action: "draw", designId, change: "not-kept", places: [{ file: "src/Help.jsx", name: "default" }] }), /Keep this version again/);
   assert.deepEqual(errors, []);
   await page.close();

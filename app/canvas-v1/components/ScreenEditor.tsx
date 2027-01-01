@@ -130,7 +130,7 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
     setQuery(search);
   }
 
-  function back() {
+  const back = useCallback(() => {
     if (owned.current) return history.back();
     // A pasted address has no preceding canvas entry.
     if (!leave()) return;
@@ -140,7 +140,7 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
     setReturned(current.current);
     current.current = "";
     setQuery("");
-  }
+  }, [leave]);
 
   useEffect(() => {
     const modal = dialog.current;
@@ -168,7 +168,7 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
       removeEventListener("message", receive);
       modal.close();
     };
-  }, [query, canvas]);
+  }, [query, canvas, back]);
 
   const finish = useCallback((target: string | undefined, switched: boolean) => {
     const previous = !switched && opener.current?.isConnected ? opener.current : null;

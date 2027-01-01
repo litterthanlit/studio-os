@@ -597,6 +597,7 @@ function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: 
   const [guestVisit, setGuestVisit] = useState(false);
   const markGuest = useCallback(() => setGuestVisit(true), []);
   const [closed, setClosed] = useState(false);
+  const [returning, setReturning] = useState<{ marker: ReturnType<typeof signOutMarker> }>();
   const revoked = useRef(false);
   const changed = Boolean((ownerId && opened.ownerId && ownerId !== opened.ownerId) ||
     (cloudId && opened.cloudId && cloudId !== opened.cloudId));
@@ -627,18 +628,28 @@ function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: 
   }, [changed, sessionEnded]);
 
   // An editor holding the only copy of an edit can outlive a sign-out.
-  // Back after recovery starts a fresh visit, never revives a revoked cache.
+  // Its owner check can finish before the project subscription catches up.
+  // Hold the return request only until this lookup or another sign-out.
   useLayoutEffect(() => {
-    if (!closed || !authToken || !ownerId || ownerId !== opened.ownerId || !cloudId || cloudId !== opened.cloudId) return;
+    if (!closed || !opened.ownerId || !opened.cloudId) return;
     const resume = (event: Event) => {
-      const request = (event as CustomEvent).detail;
-      if (request?.canvas === projectId && request.projectId === cloudId) reopen();
+      const request = (event as CustomEvent<{ canvas?: string; projectId: string }>).detail;
+      if (request?.canvas === projectId && request.projectId === opened.cloudId) setReturning({ marker: signOutMarker() });
     };
     window.addEventListener("studio:resume-canvas", resume);
     return () => window.removeEventListener("studio:resume-canvas", resume);
-  }, [closed, authToken, ownerId, cloudId, opened, projectId, reopen]);
+  }, [closed, opened, projectId]);
+  useLayoutEffect(() => {
+    if (!returning) return;
+    if (changed || signOutMarker() !== returning.marker || (lookup.isResolved && !cloudId)) {
+      setReturning(undefined);
+    } else if (authToken && ownerId === opened.ownerId && cloudId === opened.cloudId) {
+      // Start a fresh visit. The revoked session must never resume its writes.
+      reopen();
+    }
+  }, [returning, changed, lookup.isResolved, authToken, ownerId, cloudId, opened, reopen]);
 
-  if (closed || changed) return <ClosedCanvas />;
+  if (closed || changed) return returning && !changed ? <CheckingCanvasAccount /> : <ClosedCanvas />;
 
   // Let the anonymous editor flush its last local edit on unmount, but
   // never bind its state to a newly authenticated project with this slug.

@@ -47,9 +47,11 @@
 - In the list of connected repositories, Open checks the project and its owner again. A late reply cannot override a newer list or a deletion in another tab. Cloud deletion can now finish in the background. The person can leave the question, use another project and return for any necessary browser cleanup.
 - A focused Words field follows newer saved text. Escape in All properties cancels only the local value and keeps the other tab’s changes and Undo steps. The question about newer code shows that revision’s excluded files before running it.
 - If an abandoned import cannot delete its first picture, the project name is released immediately and file cleanup retries later. Signing out explains the loss of browser copies, lets the owner cancel and stops sleeping sample tabs from restoring cleared work.
+- Home hides the previous account’s search and pending deletion. An explicit sign-out in another tab covers the live editor and blocks writes until the owner returns. A late sign-out cannot erase a new account’s sample.
+- The editor chooses the requested page before looking up prior designs or permission. Keep now leaves invisible words unchecked, even on a shared screen. A saved preview made before visibility was recorded needs a new build to verify word changes.
 
 ## Next
-1. Recheck all comparisons in Keep, keyboard access to Delete and sign-out when storage is disabled. Rebuild and compare the embedded editor. Push the fixes to #279 and monitor all six jobs.
+1. Recheck canvas account changes, Review at different widths and signed-in recovery. Rebuild and compare the embedded editor. Push the fixes to #279 and monitor all six jobs.
 2. Repeat independent desktop and phone trials with the fixes, the six real projects and signed-in timing. Capture the updated pictures.
 3. Full CI on the final SHA. Keep this PR a draft.
 
@@ -121,6 +123,9 @@
 - Astra reviewed the seven stages on d0c0bf2a. Both original deletion issues and the lost Undo confirmation were clear. Follow-up findings covered the first file of an expired import, Open, focused text and size edits, sign-out, newer code consent and a fifth screen in Keep.
 - The storage outage test failed before fbd55b14. All three file cleanup cases passed after it. Convex code generation on a local anonymous backend left the bindings unchanged. The 36-case Home and deletion suite passed, including leaving Home during a 16-second wait, late success, late failure and browser cleanup retry.
 - The 13 connected-repo cases passed after 2a2df9bd. Four simultaneous-editor tests failed on the old code and passed after a4a33b91 and 04838cc0. The seven editor code proof groups passed. The nine hosted recovery checks now test a changed warning across two new revisions. A closing comparison also reproduced a null message source. Both frame checks passed with 9341bf4d.
+- [9236a008 CI](https://github.com/litterthanlit/studio-os/actions/runs/53072530547) passed the embedded bundle check (2,094,463 bytes, 610,903 compressed). Two Chromium launch timeouts stopped the first attempt at 137/139 proofs. Retried verification on the same commit. The local production build passed. Its signed-in test timed out on a repeat login.
+- Astra rechecked the previous findings at 9236a008 and identified account changes, hidden words, the displayed comparison width and an unrelated page opening under a dynamic route. Three explicit sign-out cases failed before b8bb9110. All 17 owner checks passed after it, including a sign-out during token refresh. Twenty sign-in and sign-out checks passed after c7ac3d6e. Three data page and feedback checks passed after ecc6a22e.
+- Nine picker failures reproduced before ef4dc5fe. Fourteen picker cases and four page reads then passed. The current and shared hidden-word failures reproduced separately. Twelve distinct browser checks passed after 51813b25 and 2cef0b28, including checks that visible changes still compare.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

@@ -288,11 +288,18 @@ async function statusViews() {
     "@/lib/canvas/canvas-context": "export const useCanvas = () => ({ state: {}, isHydrated: true });",
     "@/lib/repo/resync-project": `
       export const resyncActions = () => { throw Error("No canvas writes in this test"); };
-      export async function resyncProject(project, { github, signal }) {
+      export async function resyncProject(project, { github, signal, onSaving, onWarnings }) {
         window.identity = [project.ownerId, project.convexProjectId, project.localId, project.createdAt];
         window.runs.push([project.id, project.linkedRepo.installationId ?? null, github?.connected, github?.configured]);
         if (window.holdSync) return new Promise((resolve, reject) => {
-          window.pending.push({ signal, finish: result => result === "error" ? reject(Error("No access")) : resolve(result) });
+          window.pending.push({
+            signal,
+            saving(warning) {
+              if (warning) onWarnings([warning], { treeTruncated: false });
+              onSaving?.();
+            },
+            finish: result => result === "error" ? reject(Error("No access")) : resolve(result),
+          });
         });
         if (window.denied) throw Object.assign(Error("No access"), { action: "adjust_access" });
         return "applied";
@@ -305,12 +312,13 @@ async function statusViews() {
       import { flushSync } from "react-dom";
       import { GitHubConnectionSection } from "./app/(dashboard)/settings/GitHubConnectionSection";
       import { RepoSyncChip } from "./app/canvas-v1/components/RepoSyncChip";
+      import { PlayAccess } from "./app/cloud/PlayAccess";
       const main = document.querySelector("main");
       const root = createRoot(main);
       window.requests = []; window.runs = []; window.popups = [];
       window.pending = []; window.others = [];
       window.fetch = (url, options = {}) => new Promise(resolve => window.requests.push({
-        path: url.split("/").pop(), signal: options.signal,
+        path: url.split("?")[0].split("/").pop(), signal: options.signal,
         reply: (body, status = 200) => resolve(Response.json(body, { status, headers: { "Retry-After": "65" } })),
         holdBody() {
           resolve({ ok: true, status: 200, json: () => new Promise(finish => { this.finish = finish; }) });
@@ -324,7 +332,9 @@ async function statusViews() {
           source: "github", fullName: "shop/tea", defaultBranch: "main", installationId: installed ? 7 : undefined,
         } };
         flushSync(() => root.render(location.pathname === "/settings" ?
-          <GitHubConnectionSection /> : <RepoSyncChip project={window.project} />));
+          <GitHubConnectionSection /> : location.pathname === "/play" ?
+          <PlayAccess key={window.project.convexProjectId} slug={id} projectId={window.project.convexProjectId}
+            name="Tea" repo={window.project.linkedRepo} /> : <RepoSyncChip project={window.project} />));
         return main.textContent;
       };
       window.show();
@@ -344,7 +354,7 @@ async function connectionFixture(suite: TestContext) {
   const account = { ...connected, installations: [
     { installationId: 7, accountLogin: "garden", accountType: "User", repositorySelection: "selected" },
   ] };
-  async function open(view: "settings" | "canvas") {
+  async function open(view: "settings" | "canvas" | "play") {
     const page = await browser.newPage();
     page.setDefaultTimeout(5_000);
     await page.clock.install();
@@ -653,5 +663,96 @@ test("Re-sync after a project replacement", async suite => {
     await page.waitForFunction("window.pending.length === 2");
     assert.deepEqual(await runs(), [["tea", 7, true, true], ["coffee", 7, true, true]]);
     await page.evaluate('window.pending[1].finish("applied")');
+  });
+});
+
+const personal = { repos: [
+  { fullName: "shop/tea", accountLogin: "shop", defaultBranch: "main", installationId: 7, id: 21 },
+] };
+
+test("Re-sync pending saves and warnings", async suite => {
+  const { open, account } = await connectionFixture(suite);
+  for (const view of ["settings", "canvas", "play"] as const) for (const outcome of ["applied", "error"]) {
+    await suite.test(view + " keeps one pending save and shows its late " + outcome, async t => {
+      const { page, request, sync, alert, button, runs } = await open(view);
+      t.after(() => page.close());
+      await page.evaluate("window.holdSync = true");
+      if (view === "play") {
+        await request(0, "repos", personal);
+        await button("Re-sync & open Play").click();
+        await request(1, "repos", personal);
+      } else {
+        if (view === "canvas") await sync.click();
+        await request(0, "status", account);
+        if (view === "settings") await sync.click();
+      }
+      await page.waitForFunction("window.pending.length === 1");
+      const check = button("Check save");
+      await page.clock.fastForward(31_000);
+      assert.equal(await check.count(), 0, "Capturing pages is not a pending save");
+      await page.evaluate("window.pending[0].saving()");
+      await page.clock.fastForward(28_000);
+      assert.equal(await check.count(), 0, "Give the save time to finish");
+      await page.clock.fastForward(3_000);
+      const text = await page.locator("body").innerText();
+      assert.match(text, /hasn’t confirmed the save/i);
+      assert.doesNotMatch(text, /synced just now|Re-syncing…|failed/i);
+      await check.click();
+      assert.match(await page.locator("body").innerText(), /still waiting for the save/i);
+      await check.click();
+      assert.deepEqual(await runs(), [["tea", 7, true, true]]);
+      assert.equal(await page.evaluate("window.requests.length"), view === "play" ? 2 : 1);
+      assert.equal(await page.evaluate("window.pending[0].signal.aborted"), false);
+      await page.evaluate('window.pending[0].finish("' + outcome + '")');
+      if (view === "play") await page.getByText(outcome === "error" ? /try again/i : /Check access in Settings/i).waitFor();
+      else if (outcome === "error") assert.match(await alert.innerText(), /try again/i);
+      else await page.getByText(/synced just now/i).first().waitFor();
+      assert.equal(await check.count(), 0);
+      assert.doesNotMatch(await page.locator("body").innerText(), /waiting for the save|hasn’t confirmed/i);
+    });
+  }
+
+  await suite.test("the next project can capture pages while another save waits", async t => {
+    const { page, request, runs } = await open("settings");
+    t.after(() => page.close());
+    await page.evaluate(`window.holdSync = true;
+      window.others = [{...window.project, id: "coffee", name: "Coffee", convexProjectId: "other"}];
+      window.show();`);
+    await request(0, "status", account);
+    await page.getByText("@garden").waitFor();
+    await page.getByRole("button", { name: /^Re-sync Tea/ }).click();
+    await page.waitForFunction("window.pending.length === 1");
+    await page.getByRole("button", { name: /^Re-sync Coffee/ }).click();
+    await page.clock.runFor(100);
+    assert.deepEqual(await runs(), [["tea", 7, true, true]]);
+    await page.evaluate("window.pending[0].saving()");
+    await page.clock.runFor(100);
+    assert.deepEqual(await runs(), [["tea", 7, true, true], ["coffee", 7, true, true]]);
+    await page.evaluate('window.pending[1].finish("applied")');
+    await page.clock.fastForward(31_000);
+    const rows = page.getByRole("listitem");
+    assert.match(await rows.nth(1).innerText(), /synced just now/);
+    assert.match(await rows.first().innerText(), /hasn’t confirmed the save/i);
+    await page.evaluate('window.pending[0].finish("error")');
+    await rows.first().getByRole("alert").waitFor();
+    assert.match(await rows.nth(1).innerText(), /synced just now/);
+  });
+
+  await suite.test("Settings explains a missing picture even when the project synced", async t => {
+    const { page, request, sync } = await open("settings");
+    t.after(() => page.close());
+    await page.evaluate("window.holdSync = true");
+    await request(0, "status", account);
+    await sync.click();
+    await page.waitForFunction("window.pending.length === 1");
+    const warning = "The project synced, but Studio couldn’t refresh the page picture.";
+    await page.evaluate('window.pending[0].saving(' + JSON.stringify(warning) + '); window.pending[0].finish("applied")');
+    await page.getByText(/synced just now/i).first().waitFor();
+    const row = page.getByRole("listitem");
+    assert((await row.innerText()).includes(warning));
+    await page.clock.fastForward(31_000);
+    assert.doesNotMatch(await row.innerText(), /hasn’t confirmed the save/i);
+    await page.evaluate('window.show("one", "tea", true, { convexProjectId: "replacement" })');
+    assert(!(await row.innerText()).includes(warning));
   });
 });

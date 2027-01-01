@@ -322,7 +322,7 @@ async function statusViews() {
           window.pending.push({
             signal,
             saving(warning) {
-              if (warning) onWarnings([warning], { treeTruncated: false });
+              if (warning) onWarnings(Array.isArray(warning) ? warning : [warning], { treeTruncated: Array.isArray(warning) });
               onSaving?.();
             },
             finish: result => result === "error" ? reject(Error("No access")) : resolve(result),
@@ -813,6 +813,25 @@ test("Re-sync pending saves and warnings", async suite => {
     assert.doesNotMatch(await row.innerText(), /hasn’t confirmed the save/i);
     await page.evaluate('window.show("one", "tea", true, { convexProjectId: "replacement" })');
     assert(!(await row.innerText()).includes(warning));
+  });
+});
+
+test("Combined Re-sync warnings stay visible", async suite => {
+  const { open, account } = await connectionFixture(suite);
+  for (const view of ["settings", "canvas"] as const) await suite.test(view, async t => {
+    const { page, request, sync } = await open(view);
+    t.after(() => page.close());
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate("window.holdSync = true");
+    if (view === "canvas") await sync.click();
+    await request(0, "status", account);
+    if (view === "settings") await sync.click();
+    await page.waitForFunction("window.pending.length === 1");
+    const warnings = ["Studio saved 1 of 2 page pictures.", "/orders needs sign-in.", "Some pages may be missing."];
+    await page.evaluate('window.pending[0].saving(' + JSON.stringify(warnings) + '); window.pending[0].finish("applied")');
+    await page.getByText(/Studio saved 1 of 2/).first().waitFor();
+    const text = await page.locator("main").innerText();
+    for (const warning of warnings) assert(text.includes(warning), view + " omitted " + warning);
   });
 });
 

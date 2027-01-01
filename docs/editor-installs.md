@@ -20,7 +20,11 @@ It falls back in three steps:
 
 Vite apps and apps with a `predev` step always use `npm ci`, because their own tools can look for anything.
 
-On a stand-in app with 692 lockfile entries, two processor cores and an empty cache, a build with the simulated machine went from 24.4 to 6.0 seconds (two runs each, 31 December 2026). The page was the same byte for byte. A real Vercel Sandbox has not been measured. Run `npx tsx --conditions=import --test scripts/editor/quick-install-proof.ts` to check the fallbacks.
+On a stand-in app with 692 lockfile entries, two processor cores and an empty cache, a build with the simulated machine went from 24.4 to 6.0 seconds (two runs each, 31 December 2026). The page was the same byte for byte.
+
+On real Vercel Sandboxes with two processor cores, the same app took 10.1, 11.1 and 10.7 seconds with this installer, and 21.9, 22.3 and 23.5 seconds with npm (1 January 2027, three runs each, taken in turn). All six pages were identical and every machine stopped. The app’s own packages went from about 15 to 4.6 seconds, and processor time from about 31 to 12 seconds. These times cover the machine from start to finished page. They leave out the repository download, sign-in and saving. A large real project has not been timed.
+
+Run `npx tsx --conditions=import --test scripts/editor/quick-install-proof.ts` to check the fallbacks.
 
 `npm run test:editor:vercel:installs` times both ways on real machines, three times each. It only runs from a Preview build with the owner’s authorization. Add `-- --rehearse` to use local stand-ins.
 

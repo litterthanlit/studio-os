@@ -8,12 +8,15 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { deleteProject, expireUnfinishedImport, purgeDeletedProjectBatch } from "../../convex/projects";
 import {
   deleteProject as deleteBrowserProject,
+  getProjectById,
   LOCAL_PROJECT_SAVE_ERROR,
   localProjectRemovalCheck,
   saveProject,
 } from "../../lib/project-store";
 import { analyzeRepoFiles } from "../../lib/repo/analyze-repo";
 import { createProjectFromAnalysis } from "../../lib/repo/create-project-from-analysis";
+import { resyncProject } from "../../lib/repo/resync-project";
+import { createEmptyCanvas } from "../../lib/canvas/unified-canvas-state";
 import { testStore } from "../cloud/test-store";
 import { launchBrowser } from "./browser";
 
@@ -50,6 +53,58 @@ test("local tabs retain their project across edits but recognize replacement wit
   assert(saveProject(project));
   assert.equal(removed(), true, "Two new projects can also share the same creation time");
 });
+
+test("Re-sync cannot join a different project with the same name", async t => {
+  const linkedRepo = { source: "github" as const, fullName: "owner/tea", githubRepoId: 7, installationId: 11 };
+  const failure = Promise.withResolvers<Response>();
+  const request = t.mock.method(globalThis, "fetch", () => failure.promise);
+  const sync = (convexProjectId: string) => resyncProject({ id: "tea", convexProjectId, linkedRepo }, { convex: null });
+  const first = sync("old"), second = sync("new");
+  failure.resolve(Response.json({}, { status: 502 }));
+  const results = await Promise.allSettled([first, second]);
+  assert.notEqual(first, second, "The new project needs its own request");
+  assert.equal(request.mock.callCount(), 2);
+  assert.deepEqual(results.map(r => r.status), ["rejected", "rejected"]);
+});
+
+for (const timing of ["before the read", "during the read", "during an online save"]) {
+  test("Re-sync cannot update a replacement project " + timing, async t => {
+    const { entries } = guestStorage(t);
+    const analysis = analyzeRepoFiles({
+      source: "github", fullName: "owner/tea", ref: "b".repeat(40),
+      githubRepoId: 7, installationId: 11, rootPath: "", defaultBranch: "main",
+      files: [{ path: "app/page.tsx", content: "export default function Cup(){ return <h1>Tea</h1>; }" }],
+    });
+    const cloud = timing === "during an online save";
+    const card = { id: "tea", name: "Tea", brief: "Mine", color: "#222222", createdAt: "2026-03-01T00:00:00.000Z",
+      linkedRepo: { ...analysis.linkedRepo, lastSyncedRef: "a".repeat(40) } };
+    assert(saveProject(cloud ? { ...card, convexProjectId: "old" } : card));
+    const original = getProjectById(card.id)!;
+    let expected: Map<string, string> | undefined;
+    function replace() {
+      assert(deleteBrowserProject(card.id));
+      assert(saveProject(cloud ? { ...card, convexProjectId: "new" } : card));
+      entries.set("studio-os:canvas-v3:tea", "The replacement canvas");
+      expected = new Map(entries);
+    }
+    if (timing === "before the read") replace();
+    let calls = 0, merges = 0;
+    t.mock.method(globalThis, "fetch", async () => {
+      ++calls;
+      if (timing === "during the read") replace();
+      return Response.json({ analysis, appRoots: [], previewUrl: null });
+    });
+    const run = resyncProject(original, {
+      convex: cloud ? { mutation: async () => { replace(); } } as never : null,
+      applyCanvas: () => { ++merges; return createEmptyCanvas(); },
+    });
+    if (cloud) assert.equal(await run, "applied");
+    else await assert.rejects(run, /project.*changed|open.*project/i);
+    assert.equal(calls, timing === "before the read" ? 0 : 1);
+    assert.equal(merges, cloud ? 1 : 0);
+    assert.deepEqual(entries, expected, "The replacement keeps its own link, screen list and edits");
+  });
+}
 
 for (const replace of [false, true]) {
   test(`local import rollback deletes only its original project (replacement: ${replace})`, async t => {

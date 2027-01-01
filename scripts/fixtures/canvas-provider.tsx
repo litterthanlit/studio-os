@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { AppRouterContext, type AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { HomeClient } from "../../app/(dashboard)/home/home-client";
 import { ScreenEditor, ScreenEditorHost } from "../../app/canvas-v1/components/ScreenEditor";
+import { UnifiedCanvasPage } from "../../app/canvas-v1/canvas-client";
 import { UnifiedCanvasView } from "../../app/canvas-v1/components/UnifiedCanvasView";
 import { NewProjectModalProvider } from "../../components/new-project-modal";
 import { useReferenceExtractor } from "../../app/canvas-v1/hooks/useReferenceExtractor";
@@ -1493,6 +1494,23 @@ const cases: Record<string, () => Promise<void>> = {
     await publish(undefined);
     equal(!!document.querySelector("[data-canvas-probe]"), false, "A missing lookup cannot open private data");
     equal(loadUnifiedCanvas(slug).prompt.value, "Previous visitor", "Previous content is preserved");
+  },
+  async "an unavailable project link offers a way back instead of an editable blank page"() {
+    localStorage.clear();
+    projectCard("first");
+    server.projectId = "";
+    await act(async () => root.render(
+      <AppRouterContext value={{} as AppRouterInstance}>
+        <UnifiedCanvasPage projectId={slug} />
+      </AppRouterContext>,
+    ));
+    await advance(1500);
+    equal(document.querySelector('main[role="alert"] a[href="/home"]')?.textContent,
+      "View my projects", "Offer the current account’s projects");
+    equal(document.body.innerText.includes("This project isn’t available"), true, "Explain the missing project");
+    equal(!!findButton("Add images"), false, "Never invite edits to a missing online project");
+    await act(async () => root.render(null));
+    equal(localStorage.getItem(`studio-os:canvas-v3:${slug}`), null, "A stale link cannot create a new empty cache");
   },
   async "a token alone cannot expose a cached canvas, and its owner can return to an offline edit"() {
     await editWithoutCloud();

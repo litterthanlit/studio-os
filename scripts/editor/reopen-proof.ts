@@ -212,6 +212,107 @@ test("legacy Next.js designs without a saved route still identify the page and e
   assert.equal(savedRoute({ file: "app/(shop)/orders/page.tsx", name: "default" }), "/orders");
 });
 
+async function viteHome(folder: string, appFile = "src/App.tsx") {
+  const { auth, project, projectId } = await testStore(first, source.repo);
+  const store = cloudStore(auth as never, project);
+  const app = { file: appFile, name: "default" };
+  const body = { file: "src/" + folder + "/index.tsx", name: "default" };
+  const archive = {
+    ...files,
+    "index.html": Buffer.from('<div id="root"></div><script type="module" src="/src/main.tsx"></script>'),
+    "src/main.tsx": Buffer.from('import { createRoot } from "react-dom/client";\nimport App from "./App";\ncreateRoot(document.getElementById("root")!).render(<App />);'),
+    [body.file]: Buffer.from("export default function Home() { return <article>Body</article> }"),
+    [app.file]: Buffer.from('import Home from "./' + folder + '";\nexport default function App() { return <><header>Title</header><Home /></> }'),
+  };
+  const drawn = (entry: typeof app) => ({
+    doc: newDoc({ ...source, entry, files: { [entry.file]: "0".repeat(64) } }, { title: { ...title, file: entry.file } }),
+    html: entry.file === app.file ? "<header>Title</header><article>Body</article>" : "<article>Body</article>",
+  });
+  let reads = 0;
+  const services: WorkshopServices = {
+    store, origin: "https://studio.invalid", role: "owner", head: async link => link.baseSha,
+    source: async () => { reads++; return archive; }, build: async ({ wanted }) => drawn(wanted),
+  };
+  const send = (args: object) => hostedSession(services, hostedRequest.parse({ projectId, ...args }));
+  const catalog = (words = "") => send({ action: "catalog", route: "/", words }) as Promise<Catalog>;
+  const open = async (entry: typeof app, list: Catalog) => {
+    const selected = list.candidates.find(it => it.file === entry.file && it.name === entry.name);
+    assert(selected);
+    return (await send({ action: "build", entry, pin: selected.pin }) as { designId: string }).designId;
+  };
+  const edit = (designId: string) => send({ action: "sync", designId, revision: 1, steps: [
+    { path: ["variants", "a", "edits", "title", "style", "fontSize"], value: 45 },
+  ] });
+  const recent = async () => {
+    const before = reads;
+    const result = await send({ action: "recent" }) as { recent: Awaited<ReturnType<typeof store.recent>> };
+    assert.equal(reads, before, "The canvas only needs saved metadata");
+    return result.recent;
+  };
+  const previous = async (entry: typeof app) => (await store.create({ ...drawn(entry), route: "/" }, await store.link())).designId;
+  return { app, body, store, send, catalog, open, edit, recent, previous };
+}
+
+for (const folder of ["routes", "pages"]) {
+  test("Vite Home keeps the whole app after opening its " + folder + "/index body separately", async () => {
+    const { app, body, store, catalog, open, edit, recent, send } = await viteHome(folder);
+    const list = await catalog();
+    const id = await open(app, list);
+    await edit(id);
+    const filtered = await catalog(body.file);
+    const part = await open(body, filtered);
+    const visible = async () => (await recent()).filter(it => savedRoute(it) === "/")
+      .map(it => [it.designId, it.activeEdited ?? it.edited]);
+    const after = await visible();
+    await send({ action: "page", designId: part, again: true });
+    assert.deepEqual([after, await visible()], [[[id, true]], [[id, true]]]);
+    assert.equal(list.candidates.find(it => it.pin === list.requestedPage)?.file, app.file);
+    assert.deepEqual(list.candidates.filter(it => it.route === "/").map(it => it.file), [app.file]);
+    assert.deepEqual(filtered.candidates.map(it => [it.file, it.route]), [[body.file, undefined]]);
+    assert.equal(filtered.requestedPage, null);
+    assert.equal((await store.read(id))!.revision, 2);
+    assert.equal((await store.read(part))!.revision, 2);
+  });
+
+  test("Vite Home restores existing header edits when an old " + folder + "/index was opened later", async () => {
+    const { app, body, previous, edit, recent, store, catalog, open, send } = await viteHome(folder);
+    const header = await previous(app);
+    await edit(header);
+    const part = await previous(body);
+    assert.equal(await open(body, await catalog(body.file)), part, "Keep the old component design accessible");
+    const saved = await recent();
+    assert.deepEqual(saved.map(it => it.designId), [part, header]);
+    assert.equal(saved.find(it => savedRoute(it) === "/")?.designId, header);
+    const doc = (await store.read(header))!.doc as unknown as EditorDoc;
+    assert.equal(doc.variants[0].edits.title.style.fontSize, 45);
+    const fresh = await previous(app);
+    assert.equal((await recent()).find(it => savedRoute(it) === "/")?.designId, fresh,
+      "A fresh design of the same component still takes precedence");
+    await edit(part);
+    await send({ action: "page", designId: part, again: true });
+    const updated = (await store.read(part))!.doc as unknown as EditorDoc;
+    assert.equal(updated.variants[0].edits.title.style.fontSize, 45);
+    assert.equal((await recent()).find(it => savedRoute(it) === "/")?.designId, fresh,
+      "Reopening an old body as a component must retain its edits without taking over Home");
+  });
+}
+
+test("Vite Home does not infer a page from a separately opened pages/index component", async () => {
+  const { body, open, catalog, store, recent, send } = await viteHome("pages");
+  const part = await open(body, await catalog(body.file));
+  const [created] = await store.recent();
+  await send({ action: "page", designId: part, again: true });
+  const [reopened] = await recent();
+  assert.deepEqual([created.route, reopened.route], ["", ""]);
+  assert.equal(savedRoute(reopened), undefined);
+});
+
+test("Vite Home still uses the available index when the mounted component cannot be opened", async () => {
+  const { body, catalog } = await viteHome("routes", "src/App.ts");
+  const list = await catalog();
+  assert.equal(list.candidates.find(it => it.pin === list.requestedPage)?.file, body.file);
+});
+
 for (const scope of ["script", "workspace", "revision"]) test("reopen requires consent before a changed " + scope, async () => {
   const root = "apps/shop";
   const { db, auth, project, projectId } = await testStore(first, source.repo, root);

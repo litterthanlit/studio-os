@@ -1560,7 +1560,8 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       pendingConvexEditSeqRef.current = localEditSeqRef.current;
       if (resolved.syncedHash != null) {
         const nextHash = hashCanvasPersistState(stripCanvasForPersistence(resolved.nextState));
-        const syncedCache = canUpdateCache(resolved.meta.revision) && syncLocalCanvasCache(
+        const stored = loadCanvasSyncMetadata(projectId);
+        const syncedCache = canUpdateCache(resolved.meta.revision, stored) && syncLocalCanvasCache(
           projectId,
           resolved.nextState,
           {
@@ -1569,7 +1570,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
             savedAt: Math.max(Date.now(), resolved.meta.savedAt + 1),
             source: "local",
           },
-          { expectedHash: nextHash, clearOnFailure: false },
+          { expectedHash: nextHash, clearOnFailure: stored?.cloudId !== convexProjectId },
         );
         if (syncedCache) {
           knownDraft.current = loadCanvasSyncMetadata(projectId);
@@ -1668,13 +1669,13 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     // A session-only marker cannot protect a shared body in another tab.
     // On the first private write require a matching localStorage binding.
     // Existing bindings can still use the same-tab fallback for revisions.
-    const newBinding = draft && (cloudId || guest) && (cloudId !== stored?.cloudId || guest !== !!stored?.guest);
+    const newBinding = (cloudId || guest) && (cloudId !== stored?.cloudId || guest !== !!stored?.guest);
     // Keep an older body intact if this one doesn't fit. Only clear a
     // newly written body if its ownership cannot be recorded alongside it.
     const saved = canWrite && saveUnifiedCanvas(projectId, state, {
       touchSyncMeta: draft && !newBinding, draftBase: { revision, cloudId, pendingHash, guest },
     }) && (!newBinding || syncLocalCanvasCache(projectId, state, {
-      revision, cloudId, pendingHash, guest, source: "local",
+      revision, cloudId, pendingHash, guest, source: draft ? "local" : "remote",
       savedAt: Math.max(Date.now(), (stored?.savedAt ?? 0) + 1),
     }, { clearOnFailure: true }));
     if (saved && draft) knownDraft.current = loadCanvasSyncMetadata(projectId);

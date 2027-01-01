@@ -436,6 +436,7 @@ async function blockedBindingDuringLoad(legacy: boolean) {
   };
   try {
     await publish(legacy ? original : remote(55));
+    if (legacy) equal(loadUnifiedCanvas(slug).items[0]?.x === 16, false, "The first read cannot leave a private copy unbound");
     if (!legacy) await dispatch({ type: "SET_VIEWPORT", pan: { x: 52, y: 0 }, zoom: 0.6 });
     await advance(550);
     equal(current.state.items[0]?.x, legacy ? 16 : 55, "The verified editor keeps its canvas");

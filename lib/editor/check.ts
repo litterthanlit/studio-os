@@ -133,10 +133,10 @@ export async function checkPlace({ before, after, shown = [], parts = [], here, 
     const changes = real(differences(was.marks, now.marks));
     const seen = !parts.length || was.marks.some((m) => parts.includes(m.part) && m.box.w && m.box.h);
     const limit = was.more || now.more ? "Only the first 1,500 elements were compared." : "";
-    // A different screen can share the card without sharing its heading.
-    // If it does contain that heading, its words must be visible there too.
+    // A different screen can share the card without its heading. A truncated
+    // scan can't tell whether the missing heading is farther down the page.
     const missing = shown.flatMap(({ part, text }) => {
-      if (text === undefined || (!here && !was.marks.some((m) => m.part === part))) return [];
+      if (text === undefined || (!here && !limit && !was.marks.some((m) => m.part === part))) return [];
       if (visible(was.marks, part) && visible(now.marks, part)) return [];
       return [text ? `“${text.length > 80 ? text.slice(0, 80) + "…" : text}”` : "deleted words"];
     });

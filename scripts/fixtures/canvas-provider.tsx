@@ -1138,18 +1138,46 @@ const cases: Record<string, () => Promise<void>> = {
     await advance(debounce);
     equal(server.writes.some(write => write.state.items.length > 0), false, "The visitor cannot inherit the import");
   },
-  async "a browser-only card remains editable through a stalled project lookup"() {
+  async "a browser-only card remains editable when its lookup stalls after a confirmed miss"() {
     projectCard();
+    server.projectId = "";
+    await publish(undefined);
     server.waitingForProject = true;
     await publish(undefined);
     equal(document.querySelector("[data-canvas-probe]")?.textContent, "0", "Local work opens immediately");
     await move(41);
     await act(async () => root.render(null));
     server.waitingForProject = false;
-    server.projectId = "";
     await publish(undefined);
     equal(document.querySelector("[data-canvas-probe]")?.textContent, "41", "The browser kept the edit");
     equal(server.writes.length, 0, "Local work did not upload");
+  },
+  async "a signed-in lookup never imports the contents of a browser-only card with the same name"() {
+    projectCard();
+    server.waitingForProject = true;
+    await publish(undefined);
+    const displayed = document.querySelector("[data-canvas-probe]")?.textContent === "0";
+    server.waitingForProject = false;
+    await publish(null);
+    await advance(debounce);
+    const uploaded = server.writes.some(write => write.state.items.length > 0);
+    equal({ displayed, uploaded }, { displayed: false, uploaded: false }, "The browser-only canvas stayed private");
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 0, "The browser-only canvas remains available locally");
+  },
+  async "a new edit on a blank canvas is protected while the project lookup is pending"() {
+    localStorage.clear();
+    server.waitingForProject = true;
+    await publish(undefined);
+    equal(!!document.querySelector("[data-canvas-probe]"), true, "A new canvas can still accept input");
+    await dispatch({ type: "ADD_ITEM", item: createCodeItem({ id: "item", x: 41, y: 0 }) });
+    await advance(550);
+    equal(await closeTab(), false, "Warn before closing the only copy");
+    equal(loadUnifiedCanvas(slug).items.length, 0, "No private edit cached without a project");
+    server.waitingForProject = false;
+    await publish(undefined);
+    equal(await closeTab(), true, "A verified project can keep a draft");
+    equal(loadCanvasSyncMetadata(slug)?.cloudId, "project", "The draft belongs to this project");
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 41, "The new edit survived the lookup");
   },
   async "an early edit on a legacy unbound cache is private to the verified project"() {
     saveCanvasSyncMetadata(slug, { source: "remote", revision: 2, savedAt: 100 });

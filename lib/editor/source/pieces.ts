@@ -18,7 +18,7 @@ export const nameIn = (folder: string) => ({ facadeModuleId, moduleIds }: { faca
 const LAZY = /Promise\.resolve\(\)\.then\((\(\)\s*=>\s*|function\s*\(\)\s*\{\s*return\s+)((?:[\w$]+\()?require\((["'`])\.\/([\w-]+\.js)\3\))/g;
 
 /** What the page starts with, and the rest in the order the app could come to want it. */
-export function cut(chunks: Chunk[], wanted: string[] = []): { entry: string; first: Piece[]; later: Piece[] } {
+export function cut(chunks: Chunk[]): { entry: string; first: Piece[]; later: Piece[] } {
   const names = new Set(chunks.map((it) => it.fileName));
   const lazy = new Map<string, Set<string>>();
   const pieces = new Map(chunks.map(({ fileName: name, code, imports, dynamicImports }): [string, Piece] => {
@@ -42,7 +42,7 @@ export function cut(chunks: Chunk[], wanted: string[] = []): { entry: string; fi
     order.push(name);
   };
   const entry = chunks.find((it) => it.isEntry)!.fileName;
-  for (const name of [entry, ...wanted]) add(name);
+  add(entry);
   const start = order.length;
   for (let i = 0; i < order.length; i += 1) lazy.get(order[i])!.forEach(add);
   const list = order.map((name) => pieces.get(name)!);

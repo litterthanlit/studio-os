@@ -75,7 +75,7 @@ export type WorkshopServices = {
   source(link: CloudLink, omitted?: string[]): Promise<Files>;
   head(link: CloudLink): Promise<string>;
   installs?(link: CloudLink): InstallStore;
-  build(input: { files: Files; rootPath: string; repo: string; commit: string; wanted: Drawing; large?: boolean; first?: string[]; signal?: AbortSignal; installs?: InstallStore }): Promise<Built>;
+  build(input: { files: Files; rootPath: string; repo: string; commit: string; wanted: Drawing; large?: boolean; signal?: AbortSignal; installs?: InstallStore }): Promise<Built>;
   signal?: AbortSignal;
 };
 
@@ -261,13 +261,19 @@ function madeOf(files: Files, reads: string[], steps: string[]) {
   return Object.fromEntries([...made].sort().map(path => [path, stampOf(files[path])]));
 }
 
-type How = Pick<Plan, "omitted" | "generators"> & { keep?: KeepAttempt; /** Files the page has to start with. */ first?: string[]; /** One file, for a page nobody can send the rest to. */ alone?: boolean };
-async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, { omitted, generators, keep, first, alone }: How): Promise<HostedBuilt> {
+type How = Pick<Plan, "omitted" | "generators"> & {
+  keep?: KeepAttempt;
+  /** The path it answers, when it is opened as a page. */
+  route?: string;
+  /** One file, for a page nobody can send the rest to. */
+  alone?: boolean;
+};
+async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, { omitted, generators, keep, route, alone }: How): Promise<HostedBuilt> {
   const { store, signal } = services;
   signal?.throwIfAborted();
   await store.start(link, keep);
   const built = await services.build({ files, wanted, repo: link.repoKey, commit: link.baseSha, rootPath: link.rootPath,
-    signal, installs: services.installs?.(link), large: !alone, first })
+    signal, installs: services.installs?.(link), large: !alone })
     .catch(error => {
       // Only name paths from the owner's scoped snapshot. A compiler or a
       // sandbox can put arbitrary text in its errors, including source bytes.
@@ -281,13 +287,16 @@ async function build(services: WorkshopServices, link: CloudLink, files: Files, 
       source.entry.file !== wanted.file || source.entry.name !== wanted.name || source.drawn?.example !== undefined ||
       drawnKey(source.drawn?.props) !== drawnKey(wanted.props) || !built.html)
     throw new DesignError("The build didn’t match the component you chose.", 409);
+  // The app's own code can't say which page it is.
+  if (route === undefined) delete source.route;
+  else source.route = route;
   return { doc, html: built.html, ...(built.later ? { later: built.later } : {}),
     ...(built.reads ? { made: madeOf(files, built.reads, generators.map(step => pathIn(link.rootPath, step))) } : {}) };
 }
 
 const drawing = ({ source }: EditorDoc): Drawing => ({ ...entry.parse(source.entry), ...(source.drawn?.props ? { props: source.drawn.props } : {}) });
 
-/** Files with a part someone changed or grouped. A page built again starts with them, so Studio can tell whether those parts are still there. */
+/** Files with a part someone changed or grouped. */
 const touched = ({ variants, captures, groups, suggested }: EditorDoc) => [...new Set([
   ...[...variants, ...captures].flatMap(it => Object.keys(it.edits)), ...Object.values({ ...groups, ...suggested }).flatMap(it => it.parts),
 ].map(fileOf))];
@@ -339,7 +348,10 @@ async function reopen(services: WorkshopServices, designId: string, link: CloudL
   for (let attempt = 0; attempt < 3; attempt++) {
     const record = await services.store.read(designId);
     if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
-    const { doc, left } = refreshed(record, built.doc);
+    // An edit can be on code the new page starts without. What the build says about it tells whether its part is still there.
+    const files = touched(component.parse(record.doc));
+    const unseen = built.later?.filter(it => files.some(file => Object.hasOwn(it.files, file))) ?? [];
+    const { doc, left } = refreshed(record, unseen.reduce<EditorDoc>(knowing, built.doc));
     // A changed checkout or an edit during the build invalidates the choice.
     // The atomic reopen below also checks this exact revision and pin.
     if (left) {
@@ -439,7 +451,7 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   const attempt = crypto.randomUUID();
   try {
     const { html, later } = await build(services, link, after, drawing(doc),
-      { ...plan, first: touched(doc), keep: { designId, revision, attempt, previous: draft?.page } });
+      { ...plan, keep: { designId, revision, attempt, previous: draft?.page } });
     // A concurrent edit or relink while Vite ran invalidates the save atomically.
     const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html, later }, true, attempt);
     return { kept, page, text, next, omitted };
@@ -484,8 +496,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       if (source.commit === link.baseSha || (await store.draft(designId) && !await moved(services, designId, source, files))) return { designId };
     }
     const wanted = { ...input.entry, ...(Object.keys(input.props).length ? { props: input.props } : {}) };
-    const first = saved && touched(component.parse(saved.doc));
-    const built = { ...await build(services, link, files, wanted, { ...plan, first }), route: routeToSave(selected, selected.route) };
+    const built = await build(services, link, files, wanted, { ...plan, route: routeToSave(selected, selected.route) });
     // Reuse the exact bytes just committed instead of fetching them again.
     if (!before) {
       const { designId, initial } = await store.create(built, link, !input.fresh);
@@ -513,7 +524,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       }
       const wanted = drawing(saved);
       const route = routeToSave(wanted, pagesIn(plan).routeOf(wanted));
-      const built = { ...await build(services, link, files, wanted, { ...plan, first: touched(saved) }), route };
+      const built = await build(services, link, files, wanted, { ...plan, route });
       const { conflict, initial } = await reopen(services, input.designId, link, built,
         "without" in input ? input.without : undefined);
       return conflict ? { conflict, omitted } : { ...initial, omitted };

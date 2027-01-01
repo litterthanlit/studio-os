@@ -58,7 +58,7 @@ import { Segmented } from "./Segmented";
 import { changed, isUse, nodeOf, pick, scopesOf } from "./parts.mjs";
 import { useGlide, useSelectionGlide, useStable } from "./smooth.mjs";
 import { checkPlaces, PlacesReview, recheck, useReach, WhatElse } from "./WhatElse.jsx";
-import { isPage, pageName } from "../../lib/editor/cloud/pages";
+import { drawnName, isPage } from "../../lib/editor/cloud/pages";
 
 /** Each corner of the frame, and which way is inward from it. */
 const CORNERS = [
@@ -381,7 +381,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
   const snug = !mobile && W < 820;
   const railWidth = snug ? 272 : rail.width;
   // A whole page opens as wide as a laptop, where its desktop layout starts. A part of one needs less room.
-  const whole = isPage(doc.source.entry.file);
+  const whole = !!doc.source.route || isPage(doc.source.entry.file);
   const desktop = whole ? 1440 : 816;
   const pageWidth = device ?? (W < 820 ? 390 : desktop);
   const edit = mode === "edit";
@@ -396,8 +396,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
   const variant = activeOf(doc);
   const fixing = modal === "words";
   const stale = fixing && (rejected.variant !== variant || rejected.part !== spot?.part);
-  const entry = doc.source.entry.name;
-  const title = entry !== "default" ? entry : pageName(doc.source.entry.file) ?? doc.source.entry.file.split("/").pop().replace(/\.\w+$/, "");
+  const title = drawnName(doc.source);
   const styles = React.useMemo(() => new WeakMap(), []);
   const shown = React.useMemo(() => (orig ? NONE : shownIn(doc, styles)), [doc, orig, styles]);
   const hasdraft = !!kept && kept.doc === current.current;

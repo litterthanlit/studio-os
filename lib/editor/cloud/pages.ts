@@ -71,10 +71,11 @@ export const COMPONENT_ONLY = "";
 export const savedRoute = ({ file, name, route }: { file: string; name: string; route?: string }) =>
   route === COMPONENT_ONLY ? undefined : route ?? (name === "default" ? pageRoute(file) : undefined);
 
-/** What people call that page. */
-export function pageName(file: string) {
-  const route = pageRoute(file);
-  return route && pageTitle(route);
+/** What people call what a design draws: the page, or the component by its own name. */
+export function drawnName({ entry, route }: { entry: { file: string; name: string }; route?: string }) {
+  const path = savedRoute({ ...entry, route });
+  if (path !== undefined) return pageTitle(path);
+  return entry.name === "default" ? entry.file.split("/").pop()!.replace(/\.\w+$/, "") : entry.name;
 }
 
 /** The routes that can confirm which page a capture represents. */

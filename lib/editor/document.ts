@@ -46,6 +46,8 @@ export type Source = {
   /** The app's folder in the repo. Paths below are relative to it. */
   root: string;
   entry: { file: string; name: string };
+  /** The path it answers, when Studio opened it as a page. */
+  route?: string;
   /** What each file with a part in it was when it was opened, as sha256. */
   files: Record<string, string>;
   look: Look;
@@ -201,7 +203,7 @@ function lookFrom(raw: unknown): Look {
 /** A document from storage or another process, or nothing when it isn't one. Edits the editor can't use are dropped. */
 export function parseDoc(raw: unknown): EditorDoc | undefined {
   if (!plain(raw) || raw.version !== 1 || !plain(raw.source) || !plain(raw.parts) || !Array.isArray(raw.variants)) return;
-  const { repo, commit, root, entry, files } = raw.source;
+  const { repo, commit, root, entry, route, files } = raw.source;
   const maybe = (it: unknown) => it === null || typeof it === "string";
   const words = (it: unknown) => plain(it) && Object.values(it).every((v) => typeof v === "string");
   if (!maybe(repo) || !maybe(commit) || typeof root !== "string" || !words(entry) || !words(files) || typeof (entry as Plain).file !== "string" || typeof (entry as Plain).name !== "string") return;
@@ -231,7 +233,7 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
   if (!variants.length || new Set(variants.map((v) => v.id)).size !== variants.length) return;
   return {
     version: 1,
-    source: { repo: repo as string | null, commit: commit as string | null, root, entry: entry as Source["entry"], files: files as Source["files"], look, ...(Object.keys(drawn).length ? { drawn } : {}) },
+    source: { repo: repo as string | null, commit: commit as string | null, root, entry: entry as Source["entry"], ...(typeof route === "string" ? { route } : {}), files: files as Source["files"], look, ...(Object.keys(drawn).length ? { drawn } : {}) },
     parts,
     variants,
     active: variants.some((v) => v.id === raw.active) ? (raw.active as string) : variants[0].id,

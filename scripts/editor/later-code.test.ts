@@ -46,7 +46,7 @@ async function project(extra: LaterCode[] = []) {
   const agent = cloudStore(db as never, { ...project, actingUserId: ownerId });
   const code: Record<string, Record<string, Buffer>> = {};
   const main = { tip: first };
-  const started: string[][] = [];
+  const built: string[] = [];
   function push(commit: string, changes: Files) {
     const next = { ...code[main.tip] };
     for (const [path, text] of Object.entries(changes)) {
@@ -60,20 +60,20 @@ async function project(extra: LaterCode[] = []) {
   const services: WorkshopServices = {
     store: owner, origin: "https://studio.invalid", role: "owner", head: async () => main.tip,
     source: async link => ({ ...code[link.baseSha] }),
-    build: async ({ files, repo, commit, rootPath, wanted, first = [], large }) => {
+    build: async ({ files, repo, commit, rootPath, wanted, large }) => {
       assert(large);
-      started.push(first);
+      built.push(commit);
       const facts = (file: string) => {
         const text = Buffer.from(files[file]).toString();
         return { text, files: { [file]: hashOf(text) }, classes: {},
           parts: Object.fromEntries(readFile(text, file).parts.map(part => [part.id, designPart(part, false)])) };
       };
       const screens = ["src/App.jsx", "src/Settings.jsx", "src/Help.jsx"].filter(file => file in files);
-      const now = screens.filter(file => file === wanted.file || first.includes(file)).map(facts);
+      const start = facts(wanted.file);
       const doc = newDoc({ repo, commit, root: rootPath, entry: { file: wanted.file, name: wanted.name },
-        files: Object.assign({}, ...now.map(it => it.files)), look: NO_LOOK }, Object.assign({}, ...now.map(it => it.parts)));
-      return { doc, html: now.map(it => it.text).join("\n"), reads: [...screens, "src/prices.js", written],
-        later: [...screens.filter(file => !(file in doc.source.files)).map(file => {
+        files: start.files, look: NO_LOOK }, start.parts);
+      return { doc, html: start.text, reads: [...screens, "src/prices.js", written],
+        later: [...screens.filter(file => file !== wanted.file).map(file => {
           const { text: script, ...rest } = facts(file);
           return { name: file.slice(4, -1), script, ...rest };
         }), ...extra] };
@@ -103,7 +103,7 @@ async function project(extra: LaterCode[] = []) {
     files: (await ctx.db.system.query("_storage").collect()).length,
     pieces: (await ctx.db.query("editorCode").collect()).map(row => Object.keys(JSON.parse(row.pieces ?? "{}"))),
   }));
-  return { db, auth, projectId, owner, agent, started, push, send, open, docOf, resize, keep, again, ask, stored };
+  return { db, auth, projectId, owner, agent, built, push, send, open, docOf, resize, keep, again, ask, stored };
 }
 const read = async ({ text }: { text: string }) => JSON.parse(await unpack([text])) as LaterCode;
 const packedSize = (bytes: number): string => randomBytes(bytes * 3 / 4).toString("base64");
@@ -142,7 +142,7 @@ test("what doesn't fit in one reply is asked for again, and what never fits is s
 });
 
 test("a part that arrived later is edited, kept and carried to newer code like any other", async () => {
-  const { open, resize, docOf, send, keep, push, again, started } = await project();
+  const { open, resize, docOf, send, keep, push, again } = await project();
   const designId = await open();
   await resize(designId, title, 44);
   const doc = await docOf(designId);
@@ -159,7 +159,7 @@ test("a part that arrived later is edited, kept and carried to newer code like a
   push(second, { "src/App.jsx": screen("App", 20, "<p>New</p>") });
   const { doc: newer } = await again(designId);
   assert.deepEqual(newer!.variants[0].edits, { [title]: { style: { fontSize: 45 } } });
-  assert.deepEqual(started, [[], ["src/Settings.jsx"], ["src/Settings.jsx"]], "A page with an edit starts with the code it is in");
+  assert.deepEqual(Object.keys(newer!.source.files), ["src/App.jsx", "src/Settings.jsx"]);
   assert.equal(newer!.source.commit, second);
 });
 
@@ -184,7 +184,9 @@ test("a kept change stores only the code it changed, and a page that goes takes 
 
   await resize(designId, title, 50);
   const { page } = await keep(designId);
-  assert.deepEqual(await stored(), { files: 1, pieces: [["Settings.js", "Help.js"]] }, "Its own page starts with the change, and shares the rest");
+  assert.deepEqual(await stored(), { files: 2, pieces: [["Settings.js", "Help.js"], ["Settings.js"]] });
+  assert.equal(await script("Settings.js", page), screen("Settings", 50));
+  assert.equal(await script("Settings.js"), screen("Settings", 30));
   assert.equal(await script("Help.js", page), screen("Help", 41));
   await assert.rejects(ask(designId, ["Help.js"], "agent", page), /DESIGN_MISSING/);
 
@@ -195,7 +197,7 @@ test("a kept change stores only the code it changed, and a page that goes takes 
     await ctx.db.patch(row._id, { pieces: row.pieces!.replace(/("Help.js":\[")./, "$1!") });
   });
   const { page: next } = await keep(designId);
-  assert.deepEqual((await stored()).pieces, [["Settings.js", "Help.js"], ["Help.js"]], "A piece that differs is kept beside the change");
+  assert.deepEqual((await stored()).pieces, [["Settings.js", "Help.js"], ["Settings.js", "Help.js"]], "A piece that differs is kept beside the change");
   assert.equal(await script("Help.js", next), screen("Help", 41));
 
   push(third, { "src/Settings.jsx": undefined });
@@ -209,7 +211,7 @@ test("a kept change stores only the code it changed, and a page that goes takes 
 });
 
 test("a push to anything the page is made of is noticed, and nothing else", async () => {
-  const { open, push, send, resize, keep, owner, started } = await project();
+  const { open, push, send, resize, keep, owner, built } = await project();
   const designId = await open();
   const newer = async () => (await send<{ newer: boolean }>({ action: "newer", designId })).newer;
   push(second, { "README.md": "A better app" });
@@ -226,9 +228,9 @@ test("a push to anything the page is made of is noticed, and nothing else", asyn
     push(third, { ...app, ...changes });
     assert.equal(await newer(), true, Object.keys(changes)[0]);
   }
-  const builds = started.length;
+  const builds = built.length;
   await open();
-  assert.equal(started.length, builds + 1, "Choosing the page again draws the newest code");
+  assert.equal(built.length, builds + 1, "Choosing the page again draws the newest code");
   assert.equal(await newer(), false);
 });
 
@@ -258,7 +260,7 @@ test("deleting the project deletes its code", async () => {
   const designId = await open();
   await resize(designId, title, 44);
   await keep(designId);
-  assert.equal((await stored()).files, 1);
+  assert.equal((await stored()).files, 2);
   await auth.mutation(api.projects.deleteProject, { projectId });
   assert.deepEqual(await stored(), { files: 0, pieces: [] });
 });

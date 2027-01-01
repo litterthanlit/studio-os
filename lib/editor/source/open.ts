@@ -39,8 +39,6 @@ export type Opening = {
   packages?: string[];
   /** Installed paths of the app's packages that aren't there, relative to the app. The page doesn't seem to need them. */
   left?: string[];
-  /** Files of its code the page has to start with, such as the ones someone edited a part of. */
-  first?: string[];
 };
 export type Opened = { doc: EditorDoc; html: string };
 /** A piece the page starts without, with what the editor learns from it: the parts it draws and the files they are in. */
@@ -121,7 +119,7 @@ async function build(opening: Opening, runtime: string | undefined, large: boole
   throw first;
 }
 
-async function draw({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "", next, packages, left = [], first: wanted = [] }: Opening, runtime: string | undefined, large: boolean, tried: Tried): Promise<OpenedParts> {
+async function draw({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "", next, packages, left = [] }: Opening, runtime: string | undefined, large: boolean, tried: Tried): Promise<OpenedParts> {
   const folder = realpathSync(at);
   if (ownFile(folder, join(folder, file)) !== file || !/\.[jt]sx$/.test(file) || !existsSync(join(folder, file))) throw new Error(`${file} isn't a component in this app.`);
   const entry = name ?? exportOf(readFileSync(join(folder, file), "utf8"), file);
@@ -246,8 +244,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   const drawnBy = new Map(chunks.map(({ fileName, code, moduleIds }) => [fileName,
     moduleIds.flatMap((id) => byFile.get(relative(folder, id.split("?")[0])) ?? []).filter((p) => code.includes(p.id))]));
   const drawn = (pieces: Piece[]) => pieces.flatMap((it) => drawnBy.get(it.name)!);
-  const early = new Set(wanted.map((it) => join(folder, it)));
-  const all = inPieces ? cut(chunks, chunks.flatMap((it) => (it.moduleIds.some((id) => early.has(id.split("?")[0])) ? [it.fileName] : []))) : { entry: "", first: chunks.map(({ fileName: name, code }) => ({ name, code, needs: [] })), later: [] };
+  const all = inPieces ? cut(chunks) : { entry: "", first: chunks.map(({ fileName: name, code }) => ({ name, code, needs: [] })), later: [] };
   const everything = [...all.first, ...all.later];
   const whole = !large || (everything.reduce((size, it) => size + it.code.length, 0) <= WHOLE.code && drawn(everything).length <= WHOLE.parts);
   const pieces = whole ? everything : all.first;

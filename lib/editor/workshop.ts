@@ -6,8 +6,6 @@ import type { Kept, Lost } from "./source/change";
 export type Wanted = Drawn & { file: string; name?: string };
 export type Built = {
   doc: BuiltDoc; html: string;
-  /** The path it answers, for a page whose file name doesn't say. */
-  route?: string;
   /** The code of a big app that its page starts without, nearest first. */
   later?: LaterCode[];
   /** Every file of the repo the page is made of. */

@@ -121,8 +121,8 @@ async function packed({ html, later = [], made }: HostedBuilt) {
   const holds = Object.fromEntries(later.flatMap(it => missing.has(it.name) ? [] : Object.keys(it.files).map(file => [file, it.name])));
   return { page: crypto.randomUUID(), packed: text, about: await packedPage(JSON.stringify({ made, holds } satisfies About)), ...code };
 }
-const described = ({ doc, route }: Built, state: Omit<DesignState, "doc">) =>
-  ({ drawn: drawnKey(doc.source.drawn?.props), state: JSON.stringify({ doc, ...state }), ...(route !== undefined ? { route } : {}) });
+const described = ({ doc }: Built, state: Omit<DesignState, "doc">) =>
+  ({ drawn: drawnKey(doc.source.drawn?.props), state: JSON.stringify({ doc, ...state }), ...(doc.source.route !== undefined ? { route: doc.source.route } : {}) });
 
 /** A web instance holds no page cache. Each piece and the corresponding design
  * survive restarts, while the initial document and base page are saved atomically. */

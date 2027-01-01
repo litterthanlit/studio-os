@@ -72,6 +72,8 @@ test("the page opens with what it needs first, and the rest can be edited as soo
   await app.getByRole("heading", { name: "Ask about your order" }).waitFor();
   assert.equal(new Set(asked).size, asked.length, "Each piece is asked for once");
   assert.equal(asked.length, 2, "Nobody opened the orders yet");
+  await page.locator("header").getByText("Home", { exact: true }).waitFor();
+  assert.equal(await app.locator("html").evaluate(() => innerWidth), 1440, "An app's own page is as wide as a laptop");
   await shot("later-page");
 
   await page.getByRole("treeitem", { name: "Settings", exact: true, expanded: false }).click();

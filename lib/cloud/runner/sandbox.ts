@@ -175,7 +175,7 @@ function sourceFiles(input: RenderInput, prefix: string, styles: string[], edito
  */
 type Editing = { pool: PrivatePool; edit: EditRun };
 type ComponentRequest = {
-  component: { file: string; name?: string; props?: Record<string, unknown>; first?: string[]; large?: boolean };
+  component: { file: string; name?: string; props?: Record<string, unknown>; large?: boolean };
   installs?: InstallStore;
   /** Lets npm install every package, for a page that turned out to need more than its code shows. */
   npm?: boolean;

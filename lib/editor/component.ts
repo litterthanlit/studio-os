@@ -1,6 +1,6 @@
 import { activeOf, applyOps, linesOf, parseDoc, type EditorDoc } from "./document";
 import type { DocumentKind, Refusal } from "./kind";
-import { pageName } from "./cloud/pages";
+import { drawnName } from "./cloud/pages";
 import type { Step } from "./patch";
 
 /** patch() deliberately ignores edits inside deleted list items. Never
@@ -18,7 +18,7 @@ export function hasEditTargets(doc: EditorDoc, steps: Step[]) {
 
 /** One real component from a repo, as something a person and their agent edit together. */
 export const component: DocumentKind<EditorDoc> = {
-  title: ({ source: { entry } }) => (entry.name === "default" ? pageName(entry.file) ?? entry.file.split("/").pop()!.replace(/\.\w+$/, "") : entry.name),
+  title: ({ source }) => drawnName(source),
   parse(value) {
     const doc = parseDoc(value);
     if (!doc) throw new Error("This isn’t a component the editor can open.");

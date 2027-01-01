@@ -23,8 +23,6 @@ export type EditorBuildInput = {
   wanted: Wanted;
   /** Lets a big app's page start with only some of its code, as long as whoever shows it can send the rest. */
   large?: boolean;
-  /** Files of the app whose code such a page has to start with. */
-  first?: string[];
   installs?: InstallStore;
   signal?: AbortSignal;
 };
@@ -146,7 +144,7 @@ export async function buildHostedComponent(
 ): Promise<Built> {
   if (process.env.STUDIO_CLOUD_RUNNER !== "vercel")
     throw new CloudError("Private preview is not configured for this environment.", 503);
-  const { wanted, repo, commit, signal, large, first } = input;
+  const { wanted, repo, commit, signal, large } = input;
   const rootPath = input.rootPath === "." ? "" : input.rootPath;
   const prefix = rootPath ? rootPath + "/" : "";
   const { file } = wanted;
@@ -161,7 +159,7 @@ export async function buildHostedComponent(
   const name = wanted.name ?? (names.includes("default") ? "default" : names.length === 1 ? names[0] : undefined);
   if (!name || !names.includes(name)) throw new CloudError("Choose which component to open in this file.", 422);
   const props = Object.keys(wanted.props ?? {}).length ? wanted.props : undefined;
-  const component = { file, name, ...(props ? { props } : {}), ...(large ? { large } : {}), ...(first?.length ? { first } : {}) };
+  const component = { file, name, ...(props ? { props } : {}), ...(large ? { large } : {}) };
   let built: Built | undefined;
   let short = false;
   const run = (npm: boolean) => runIsolated({ files: input.files, rootPath, signal, route: "/", theme: "light", reducedMotion: true },

@@ -63,12 +63,12 @@ ${Array.from({ length: 820 }, (_, i) => `      <li>Order ${i + 1}</li>`).join("\
 export function laterApp() {
   const folder = mkdtempSync(join(tmpdir(), "studio-later-"));
   symlinkSync(resolve("node_modules"), join(folder, "node_modules"), "dir");
-  const build: WorkshopServices["build"] = async ({ files, repo, commit, rootPath, wanted, first, large }) => {
+  const build: WorkshopServices["build"] = async ({ files, repo, commit, rootPath, wanted, large }) => {
     for (const [path, bytes] of Object.entries(files)) {
       mkdirSync(dirname(join(folder, path)), { recursive: true });
       writeFileSync(join(folder, path), bytes);
     }
-    const { doc, page, reads, later = [] } = await openParts({ folder, repo, commit, root: rootPath, ...wanted, first }, undefined, large);
+    const { doc, page, reads, later = [] } = await openParts({ folder, repo, commit, root: rootPath, ...wanted }, undefined, large);
     const sealed = later.map(({ parts, ...it }) => ({ ...it, script: laterScript(it)!,
       parts: Object.fromEntries(Object.keys(it.files).flatMap(file => readFile(Buffer.from(files[file]).toString(), file).parts)
         .filter(part => parts.includes(part.id)).map(part => [part.id, designPart(part, false)])) }));

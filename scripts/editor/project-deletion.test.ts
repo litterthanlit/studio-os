@@ -431,6 +431,19 @@ test("a replacement account cannot see the previous project in the deletion dial
   }
 });
 
+test("Home explains when deletion takes effect and how long a sample lasts", async suite => {
+  const open = await homeFixture(suite);
+  const { home, ask, dialog } = await open();
+  suite.after(() => home.context().close());
+  await ask();
+  const warning = await dialog.innerText();
+  assert.doesNotMatch(warning, /immediately/);
+  assert.match(warning, /once Studio (receives|confirms)/i);
+  await home.goto(origin + "/home?guest");
+  await home.getByRole("button", { name: "Open starter canvas", exact: true }).waitFor();
+  assert.match(await home.locator("body").innerText(), /signing out (clears|erases)/i);
+});
+
 test("Home deletes the confirmed project and only that project", async suite => {
   const open = await homeFixture(suite);
   await suite.test("keyboard focus stays in the named Delete dialog and returns to the card on Cancel", async t => {

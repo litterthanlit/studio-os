@@ -177,6 +177,15 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       return call(tool === "app_load_design" ? "page" : "keep", args);
     }, { reviewOnly: true, around: call });
 
+    // Removing an iframe with browser Back does not fire beforeunload.
+    // Check both exits synchronously, including any edit still under the pointer.
+    const check = (event: Event) => {
+      host.flushDraft();
+      if (draft.atRisk()) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", check, { signal: controller.signal });
+    document.addEventListener("studio:check-close", check, { signal: controller.signal });
+
     void draft.reserve(controller.signal).then(() => closed ? undefined : host.load()).then(opened => {
       if (closed || !opened) return;
       initial.current = undefined;

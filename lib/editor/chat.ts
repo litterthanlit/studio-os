@@ -37,6 +37,8 @@ export type ChatHost<Doc> = EditorHost<Doc> & {
   current(): Doc | undefined;
   /** Remember typed values locally. Pointer gestures stay in memory until release. */
   preview(doc?: Doc): void;
+  /** Include an in-progress gesture when checking whether it is safe to leave. */
+  flushDraft(): void;
   retry(): Promise<void>;
   onStatus(listen: (status: ChatStatus) => void): () => void;
   /** Saves this and gives the revision it is saved in. Throws when it can't be saved now. */
@@ -349,6 +351,7 @@ export function chatHost<Doc>(
       return { doc: mine, revision, dark: dark?.() ?? false };
     },
     current: () => mine,
+    flushDraft: leavePage,
     preview(doc) {
       live = doc;
       // Enter and blur can both be skipped when a tab closes. No network

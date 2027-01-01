@@ -59,13 +59,14 @@ async function reserveJournal(ownerId: string, projectId: string, designId: stri
  * The authorized page and its part table always come from the server. */
 export function ownerDraft(
   ownerId: string, projectId: string, designId: string, warn: (warning?: DraftWarning) => void,
-): ChatDraft<EditorDoc> & { reserve(signal: AbortSignal): Promise<void> } {
+): ChatDraft<EditorDoc> & { reserve(signal: AbortSignal): Promise<void>; atRisk(): boolean } {
   let journal: Awaited<ReturnType<typeof reserveJournal>>;
   const key = "studio:pending:" + JSON.stringify([ownerId, projectId, designId]);
   let previous: Pending[] = [];
   let last: string | null = null;
   let blocked = false;
   let failed = false;
+  let protectedCopy = true;
   function report() {
     warn(previous.length ? {
       message: "Some edits couldn’t be restored. You can copy their unsaved values here.",
@@ -76,6 +77,7 @@ export function ownerDraft(
     warn({ message: unavailable, unavailable: true, ...(values.length && { pending: JSON.stringify(values, null, 2) }) });
   }
   return {
+    atRisk: () => !protectedCopy && !projectRemoved(ownerId, projectId),
     async reserve(signal) {
       journal = await reserveJournal(ownerId, projectId, designId, signal);
     },
@@ -166,9 +168,15 @@ export function ownerDraft(
       return next?.doc ?? server;
     },
     save(base, current, revision, sent, saveId) {
-      if (blocked || projectRemoved(ownerId, projectId)) return;
+      if (projectRemoved(ownerId, projectId)) return;
       const entry = pendingEdit(base, current, revision, sent, saveId);
       const saved = entry.steps.length || entry.after?.length ? [...previous, entry] : previous;
+      // A failure reading a previous journal blocks writes, but it does not
+      // mean there is a new unsaved change until the person edits.
+      if (blocked) {
+        protectedCopy = !saved.length;
+        return;
+      }
       const next = saved.length ? JSON.stringify(saved) : null;
       if (!failed && next === last && !journal?.others.length) return;
       try {
@@ -191,10 +199,12 @@ export function ownerDraft(
         }
         last = next;
         failed = false;
+        protectedCopy = !next || !!journal;
         if (next && !journal && typeof window !== "undefined") failedBackup(saved);
         else report();
       } catch {
         failed = true;
+        protectedCopy = !next;
         failedBackup(saved);
       }
     },

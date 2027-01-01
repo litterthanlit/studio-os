@@ -8,6 +8,12 @@ import { matchesCanvas, returnScreen, visitIn } from "@/app/cloud/editor/visit";
 const editor = "/cloud/editor";
 const selector = "a[data-screen-editor]";
 
+function canClose(frame: HTMLIFrameElement | null) {
+  const editor = frame?.contentDocument;
+  return !editor || editor.dispatchEvent(new Event("studio:check-close", { cancelable: true })) ||
+    window.confirm("Your latest edits aren’t saved. Stay and retry when you’re connected, or leave and lose these edits. Leave anyway?");
+}
+
 /** Keep the canvas mounted and its shortcuts out of reach. The editor needs
  * a separate document for its stricter frame-src policy. Only its query goes
  * in history, never a caller-supplied frame address or an execution grant. */
@@ -40,9 +46,21 @@ export function ScreenEditor({ canvas, projectId, routes, children }: {
         setQuery("");
       }
     }
+    function onHistoryChange() {
+      const address = new URL(location.href);
+      if (current.current && address.searchParams.get("edit") !== current.current && !canClose(frame.current)) {
+        // Back has already moved the address. Restore the editor entry
+        // without replacing the live frame that holds the only copy.
+        address.searchParams.set("edit", current.current);
+        history.pushState({ studioScreen: true }, "", address);
+        owned.current = true;
+        return;
+      }
+      restore();
+    }
     restore();
-    addEventListener("popstate", restore);
-    return () => removeEventListener("popstate", restore);
+    addEventListener("popstate", onHistoryChange);
+    return () => removeEventListener("popstate", onHistoryChange);
   }, [canvas, projectId]);
 
   function open(event: MouseEvent) {
@@ -69,6 +87,7 @@ export function ScreenEditor({ canvas, projectId, routes, children }: {
   function back() {
     if (owned.current) return history.back();
     // A pasted address has no preceding canvas entry.
+    if (!canClose(frame.current)) return;
     const addr = new URL(location.href);
     addr.searchParams.delete("edit");
     history.replaceState(null, "", addr);

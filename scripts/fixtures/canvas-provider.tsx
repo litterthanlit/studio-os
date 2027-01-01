@@ -165,6 +165,7 @@ async function competingDraft(storageFull = false) {
   if (storageFull) {
     equal(/before (leaving|closing)/i.test(document.body.innerText), true, "Warn that the draft needs saving now");
     equal(await closeTab(), false, "Ask before closing the only copy");
+    equal(!!findButton("I saved it"), false, "No file has been requested yet");
     await click("Dismiss");
     equal(!!findButton("Download draft"), false, "The reminder can be dismissed");
     equal(await closeTab(), false, "Dismissing a reminder never discards the only copy");
@@ -193,12 +194,25 @@ async function competingDraft(storageFull = false) {
       return makeUrl(body);
     };
     await click("Download draft");
+    equal(copies.length, 1, "One draft");
+    if (storageFull) {
+      // The stubbed link click writes nothing, just like cancelling Save As.
+      equal(await closeTab(), false, "A download request is not confirmation of a saved copy");
+      await click("Dismiss");
+      let canNavigate: boolean | undefined;
+      await act(async () => { canNavigate = current.flushLocalDraft?.(); });
+      equal(canNavigate, false, "Leaving for Home must still ask first");
+      await click("Download draft");
+      equal(copies.length, 2, "The owner can retry after cancelling");
+      equal(await closeTab(), false, "The retry also needs confirmation");
+      await click("I saved it");
+      equal(current.flushLocalDraft?.(), true, "Saved file permits navigating Home");
+    }
   } finally {
     HTMLAnchorElement.prototype.click = clickLink;
     URL.createObjectURL = makeUrl;
   }
   equal(name.endsWith(".json"), true, "Local draft file");
-  equal(copies.length, 1, "One draft");
   equal(JSON.parse(await copies[0].text()).items[0].x, 16, "The local file contains the disputed edit");
   equal(server.writes.length, 1, "Downloading never sends the disputed change");
   equal(await closeTab(), true, "A downloaded copy no longer blocks leaving");
@@ -224,6 +238,46 @@ function otherTabSaves(revision: number) {
   saveUnifiedCanvas(slug, canvas(80), { touchSyncMeta: false });
   saveCanvasSyncMetadata(slug, { revision, source: "remote", savedAt: 100 });
   server.doc = remote(80, revision);
+}
+
+/** Another tab closed at x=16 before learning what happened to its x=10 save. */
+function otherTabDraft(sent?: ReturnType<typeof canvas>) {
+  const state = canvas(16);
+  saveUnifiedCanvas(slug, state, { touchSyncMeta: false });
+  saveCanvasSyncMetadata(slug, {
+    cloudId: "project", revision: 2, source: "local", savedAt: now,
+    contentHash: hashCanvasPersistState(state),
+    ...(sent ? { pendingHash: hashCanvasPersistState(sent) } : {}),
+  });
+  return loadCanvasSyncMetadata(slug);
+}
+
+async function guestBecomesVisitor(doc: RemoteCanvasDocument | null, reloadFirst = false) {
+  localStorage.clear();
+  await publish(null);
+  await act(async () => root.render(null));
+  server.projectId = "";
+  server.signedIn = false;
+  session.token = null;
+  await publish(undefined);
+  await dispatch({ type: "ADD_ITEM", item: createCodeItem({ id: "guest", x: 51, y: 0 }) });
+  if (reloadFirst) await act(async () => root.render(null));
+  else await advance(550);
+  server.signedIn = true;
+  server.ownerId = "visitor";
+  session.token = "second";
+  server.projectId = "visitor-project";
+  await publish(doc);
+  await advance(debounce);
+  const uploaded = () => server.writes.some(write =>
+    write.projectId === "visitor-project" && write.state.items.some(item => item.id === "guest"));
+  equal(uploaded(), false, "Signing in never authorizes uploading guest work");
+  equal(document.querySelector("[data-canvas-probe]")?.textContent === "51", false, "The visitor cannot see the guest item");
+  await act(async () => root.render(null));
+  await publish(doc);
+  await advance(debounce);
+  equal(uploaded(), false, "Reopening never authorizes uploading guest work");
+  equal(loadUnifiedCanvas(slug).items.some(item => item.id === "guest"), true, "The local guest edit remains recoverable");
 }
 
 // Another tab has removed the copies, but its storage event can arrive
@@ -702,6 +756,49 @@ const cases: Record<string, () => Promise<void>> = {
     equal(current.state.items[0]?.x, 10, "A later revision wins");
     equal(server.writes.length, 1, "No unverified draft can replace it");
   },
+  async "a clean tab receiving another tab's in-flight save preserves its later draft for reload"() {
+    await publish(remote());
+    const sent = canvas(10);
+    const metadata = otherTabDraft(sent);
+    const committed = { ...remote(10, 3), state: sent };
+    await publish(committed);
+    equal(current.state.items[0]?.x, 10, "The clean editor follows the subscription");
+    await advance(debounce);
+    await act(async () => root.render(null));
+    equal(server.writes.length, 0, "A clean tab never sends another tab's edit");
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 16, "The newer shared draft survived");
+    equal(loadCanvasSyncMetadata(slug), metadata, "The evidence for the missing acknowledgement survived");
+    await publish(committed);
+    await advance(debounce);
+    saved(16);
+    equal(server.writes[0].expectedRevision, 3, "The returning owner saves against the confirmed revision");
+  },
+  async "a clean tab cannot replace another tab's same-revision draft just by panning or closing"() {
+    const prior = remote();
+    await publish(prior);
+    const metadata = otherTabDraft();
+    await dispatch({ type: "SET_VIEWPORT", pan: { x: 52, y: 0 }, zoom: 0.6 });
+    await advance(550);
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 16, "Panning preserved another tab's edit");
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    await act(async () => root.render(null));
+    equal(loadCanvasSyncMetadata(slug), metadata, "Pagehide and unmount preserved the draft binding");
+    await publish(prior);
+    await advance(debounce);
+    saved(16);
+  },
+  async "a competing subscription in a clean tab preserves the other tab's recoverable draft"() {
+    await publish(remote());
+    otherTabDraft(canvas(10));
+    const competitor = remote(22, 3);
+    await publish(competitor);
+    await act(async () => root.render(null));
+    await publish(competitor);
+    await advance(debounce);
+    equal(current.state.items[0]?.x, 22, "The remote edit wins");
+    equal(server.writes.length, 0, "The disputed draft cannot replace the competing edit");
+    equal(!!findButton("Download draft"), true, "The owner can still recover the disputed edit");
+  },
   "a competing revision stays online and the owner can recover the disputed draft after reload": () => competingDraft(),
   "a full browser keeps the disputed draft available until the owner can download it": () => competingDraft(true),
   async "an early edit on a legacy unbound cache is private to the verified project"() {
@@ -735,6 +832,9 @@ const cases: Record<string, () => Promise<void>> = {
     await publish(undefined);
     equal(document.querySelector("[data-canvas-probe]")?.textContent, "51", "The guest can recover the edit");
   },
+  "signing in cannot seed a visitor's new online project from a guest edit": () => guestBecomesVisitor(null),
+  "signing in cannot merge a guest edit into the visitor's existing project": () => guestBecomesVisitor(remote(22)),
+  "a later sign-in cannot seed the visitor's project from a closed guest tab": () => guestBecomesVisitor(null, true),
   async "a verified visitor's early edit survives expiry on a reused slug"() {
     await publish(remote(40));
     await act(async () => root.render(null));

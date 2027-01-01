@@ -10,7 +10,7 @@ import { SendFeedback } from "@/components/send-feedback";
 import { readWithin } from "@/lib/repo/setup-requests";
 import { BlockedInstallationNotes } from "@/components/github/BlockedInstallationNotes";
 import { useGithubStatus } from "@/components/github/useGithubStatus";
-import { GITHUB_WAIT_MS, useGithubConnect } from "@/components/github/useGithubConnect";
+import { GITHUB_WAIT_MS, githubFailure, useGithubConnect } from "@/components/github/useGithubConnect";
 import { resyncKey, syncedLabel, useRepoResync } from "@/components/github/useRepoResync";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 
@@ -64,14 +64,15 @@ export function GitHubConnectionSection() {
 function GitHubAccount() {
   const { status: visibleStatus, installations = [], error: statusError, refresh, dismiss } = useGithubStatus("settings");
   const [disconnecting, setDisconnecting] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
+  const [disconnectError, setDisconnectError] = React.useState<{ message: string; code?: number } | null>(null);
   const [justConnected, setJustConnected] = React.useState(false);
-  const loading = !visibleStatus && !statusError && !error;
+  const error = statusError ?? disconnectError;
+  const loading = !visibleStatus && !error;
   const disconnect = React.useRef<AbortController | null>(null);
   React.useEffect(() => () => disconnect.current?.abort(), []);
 
   function fetchStatus() {
-    setError(null);
+    setDisconnectError(null);
     return refresh();
   }
 
@@ -108,13 +109,25 @@ function GitHubAccount() {
   const { statusFor, resync, checkSave, now, ready } = useRepoResync(visibleStatus, linkedProjects);
   const resyncReady = ready && !!visibleStatus && !disconnecting && !error;
 
+  function disconnectFailed(res?: Response) {
+    // A lost write reply can also surface as a gateway error. Check the
+    // account again before offering another change.
+    dismiss();
+    setDisconnectError({
+      code: res?.status,
+      message: res?.status === 401 || res?.status === 429
+        ? githubFailure("check your GitHub connection", res)
+        : "Studio couldn’t confirm that GitHub disconnected. Refresh to check, then try again.",
+    });
+  }
+
   async function handleDisconnect() {
     if (disconnect.current) return;
     const caller = new AbortController();
     disconnect.current = caller;
     clearIssue("settings");
     setDisconnecting(true);
-    setError(null);
+    setDisconnectError(null);
     setJustConnected(false);
     try {
       const res = await readWithin(caller.signal, GITHUB_WAIT_MS, signal =>
@@ -122,16 +135,12 @@ function GitHubAccount() {
       if (caller.signal.aborted) return;
       if (!res.ok) {
         rememberResponse("settings", res);
-        setError("Studio couldn’t disconnect GitHub. Try again or refresh to check your connection.");
+        disconnectFailed(res);
         return;
       }
       await fetchStatus();
     } catch {
-      if (caller.signal.aborted) return;
-      // The server might already have disconnected. Drop the old account
-      // list and let the person check before making another change.
-      dismiss();
-      setError("Studio couldn’t confirm that GitHub disconnected. Refresh to check, then try again.");
+      if (!caller.signal.aborted) disconnectFailed();
     } finally {
       disconnect.current = null;
       if (!caller.signal.aborted) setDisconnecting(false);
@@ -302,10 +311,10 @@ function GitHubAccount() {
         </p>
       ) : null}
 
-      {statusError || error || connectError ? (
+      {error || connectError ? (
         <p role="alert" className="text-[12px] text-error">
-          {statusError?.message ?? error ?? connectError}
-          {statusError?.code === 401 && <> <a href="/auth/login?next=/settings" className="shell-focus underline">Sign in</a></>}
+          {error?.message ?? connectError}
+          {error?.code === 401 && <> <a href="/auth/login?next=/settings" className="shell-focus underline">Sign in</a></>}
         </p>
       ) : null}
 
@@ -350,7 +359,7 @@ function GitHubAccount() {
           <RefreshCw size={12.5} strokeWidth={1.6} className={loading ? "animate-spin motion-reduce:animate-none" : ""} />
           <span>Refresh</span>
         </button>
-        {(statusError || error || connectError) && <SendFeedback screen="settings" />}
+        {(error || connectError) && <SendFeedback screen="settings" />}
       </div>
     </div>
   );

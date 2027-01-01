@@ -254,6 +254,30 @@ test("import at 390 px", async suite => {
     }), "the search hint must fit beside the account name");
   });
 
+  await suite.test("a visible check follows the selected repository on a phone", async t => {
+    const { page, request } = await open();
+    t.after(() => page.close());
+    await page.locator("main").evaluate(el => { el.style.padding = "40px"; });
+    await request(0, "status", connected);
+    await request(1, "repos", { repos: [listing.repos[0], { ...listing.repos[0], id: 2, fullName: "flora/order-page" }] });
+    const list = page.getByRole("listitem").getByRole("button");
+    const selected = page.getByRole("button", { pressed: true });
+    await list.nth(1).waitFor();
+    async function expectSelected(index: number) {
+      assert.equal(await selected.count(), 1);
+      assert.equal(await list.nth(index).getAttribute("aria-pressed"), "true");
+      assert.equal(await list.locator("svg.lucide-check:visible").count(), 1, "Use a visible cue in addition to the background");
+      assert(await selected.locator("svg.lucide-check").isVisible());
+      assert(await page.evaluate("document.documentElement.scrollWidth <= 390"));
+      assert.deepEqual(await page.evaluate("window.picks"), []);
+    }
+    await expectSelected(0);
+    await list.nth(1).click();
+    await expectSelected(1);
+    await page.keyboard.press("ArrowUp");
+    await expectSelected(0);
+  });
+
   await suite.test("keyboard account selection, escape, phone width and one local search", async t => {
     const { page, query, request } = await open();
     t.after(() => page.close());

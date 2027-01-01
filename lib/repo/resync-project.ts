@@ -17,7 +17,7 @@ import {
   type ReferenceItem,
   type UnifiedCanvasState,
 } from "@/lib/canvas/unified-canvas-state";
-import { getProjectById, trySaveLocalProject, upsertProjectState } from "@/lib/project-store";
+import { getProjectById, sameLocalProject, trySaveLocalProject, upsertProjectState, type StoredProject } from "@/lib/project-store";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { captureBasePath, splitCaptureCandidates } from "@/lib/repo/capture-paths";
 import { saveRepoBootstrap } from "@/lib/repo/create-project-from-analysis";
@@ -389,7 +389,13 @@ export function resyncActions(current: UnifiedCanvasState, next: UnifiedCanvasSt
   return actions.length > 0 ? [{ type: "PUSH_HISTORY", description: "Re-sync from repo" }, ...actions] : [];
 }
 
-export type ResyncProjectRef = { id: string; convexProjectId?: string; linkedRepo?: LinkedRepoInfo };
+export type ResyncProjectRef = {
+  id: string;
+  convexProjectId?: string;
+  localId?: string;
+  createdAt?: string;
+  linkedRepo?: LinkedRepoInfo;
+};
 export type ResyncOptions = {
   /** Convex when it is configured (as in onboarding); null when it is off (local only). */
   convex: ConvexReactClient | null;
@@ -418,12 +424,17 @@ const running = new Map<string, Promise<ResyncOutcome>>();
  * starts afresh. Errors carry onboarding's copy (`setupErrorFrom` maps them for display).
  */
 export function resyncProject(project: ResyncProjectRef, opts: ResyncOptions): Promise<ResyncOutcome> {
-  const existing = running.get(project.id);
+  const original = getProjectById(project.id);
+  const identity = project.convexProjectId
+    ? ["online", project.convexProjectId]
+    : ["local", project.id, project.createdAt ? project.localId : original?.localId, project.createdAt ?? original?.createdAt];
+  const key = JSON.stringify(identity);
+  const existing = running.get(key);
   if (existing) return existing;
-  const run = runResync(project, opts);
-  running.set(project.id, run);
+  const run = runResync(project, opts, original);
+  running.set(key, run);
   const drop = () => {
-    if (running.get(project.id) === run) running.delete(project.id);
+    if (running.get(key) === run) running.delete(key);
   };
   opts.signal?.addEventListener("abort", drop, { once: true });
   void run.then(drop, drop).finally(() => opts.signal?.removeEventListener("abort", drop));
@@ -616,13 +627,24 @@ async function analyzeResyncTargetWithRecovery(
   }
 }
 
-async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promise<ResyncOutcome> {
+async function runResync(project: ResyncProjectRef, opts: ResyncOptions, original: StoredProject | null): Promise<ResyncOutcome> {
   const repo = project.linkedRepo;
   if (!repo || repo.source !== "github") throw new ProjectSetupError("This project is not linked to a GitHub repo.");
   const signal = opts.signal ?? new AbortController().signal;
   const convex = opts.convex;
   const convexProjectId = convex && project.convexProjectId ? (project.convexProjectId as Id<"projects">) : null;
+  // The card may already have changed while GitHub access was being
+  // checked, or another tab may replace it while the read is in flight.
+  const requireOriginalCard = () => {
+    if (project.convexProjectId) return;
+    const current = getProjectById(project.id);
+    const selected = project.createdAt ? { createdAt: project.createdAt, localId: project.localId } : original;
+    if (!current || !selected || !sameLocalProject(current, selected)) {
+      throw new ProjectSetupError("This project changed. Open the current project and try again.");
+    }
+  };
   try {
+    requireOriginalCard();
     const initial = await analyzeResyncTargetWithRecovery(repo, {
       signal,
       github: opts.github,
@@ -692,6 +714,8 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
       return next;
     };
     // From here on nothing is aborted: the canvas, then the repo snapshot, then the link.
+    requireOriginalCard();
+    if (project.convexProjectId && !convex) throw new ProjectSetupError("Sign in again before updating this project.");
     const saved = opts.applyCanvas
       ? opts.applyCanvas(merge)
       : convex && convexProjectId
@@ -704,12 +728,13 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
       });
     }
     if (!project.convexProjectId) {
+      requireOriginalCard();
       const repoIndex = { components: analysis.components, routes: analysis.routes };
       if (!upsertProjectState(project.id, { repoIndex })) {
         throw new ProjectSetupError("The canvas updated, but Pages and Components didn’t save. Free up browser storage, then re-sync.");
       }
     }
-    if (!recordSync(project.id, repo, analysis, target) && !project.convexProjectId) {
+    if (!recordSync(project, original, repo, analysis, target) && !project.convexProjectId) {
       throw new ProjectSetupError("The canvas updated, but the repo link didn’t save. Free up browser storage, then re-sync.");
     }
     return "applied";
@@ -731,7 +756,8 @@ function saveLocalCanvas(projectId: string, merge: (canvas: UnifiedCanvasState) 
 
 /** The link records the new ref and when it synced. False when this browser could not store it. */
 function recordSync(
-  projectId: string,
+  project: ResyncProjectRef,
+  original: StoredProject | null,
   repo: LinkedRepoInfo,
   analysis: RepoAnalysisResult,
   target: AnalyzeTarget,
@@ -742,8 +768,14 @@ function recordSync(
   } else if (target.kind === "installed") {
     linkedRepo.installationId = target.repo.installationId;
   }
-  const local = getProjectById(projectId);
-  const saved = !local || trySaveLocalProject({ ...local, linkedRepo, linkedRepoKey: linkedRepo.repoKey ?? local.linkedRepoKey });
+  const local = getProjectById(project.id);
+  // A cloud save can finish after the browser switched accounts. Never
+  // relink the new card. Older callers only carried the original repo link.
+  const same = local && original && (local.convexProjectId
+    ? local.convexProjectId === project.convexProjectId && local.convexProjectId === original.convexProjectId
+    : !original.convexProjectId && sameLocalProject(local, original) &&
+      (!project.convexProjectId || (!project.createdAt && original.linkedRepo?.fullName === repo.fullName)));
+  const saved = !!same && trySaveLocalProject({ ...local, linkedRepo, linkedRepoKey: linkedRepo.repoKey ?? local.linkedRepoKey });
   window.dispatchEvent(new Event("projects-updated"));
   return saved;
 }

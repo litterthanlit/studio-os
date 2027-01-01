@@ -365,7 +365,7 @@ export function MiniRail({
     const match = projects.find((p) => p.id === projectId || p.convexProjectId === projectId);
     const linkedRepo = match?.linkedRepo;
     if (!match || linkedRepo?.source !== "github") return null;
-    return { id: match.id, convexProjectId: match.convexProjectId, linkedRepo };
+    return { ...match, linkedRepo };
   }, [hideAgentConnect, projectId, projects]);
 
   React.useEffect(() => {

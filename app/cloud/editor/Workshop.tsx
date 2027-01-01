@@ -121,9 +121,27 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
     return worth;
   };
   const [asking, ask] = useState<SharedConsent & { omitted?: string[]; answer(agreed: boolean): void }>();
+  const [recovery, showRecovery] = useState<{ answer(restore: boolean): void }>();
+  const question = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { if (recovery) question.current?.focus(); }, [recovery]);
   useEffect(() => {
     let closed = false;
+    let openedByOwner = onOpened;
     const controller = new AbortController();
+    const chooseRecovery = () => new Promise<boolean>(resolve => {
+      // The authorized page has arrived. Keep it private if another tab
+      // signs out or changes accounts while the question is open.
+      openedByOwner?.();
+      openedByOwner = undefined;
+      const answer = (restore: boolean) => {
+        controller.signal.removeEventListener("abort", stop);
+        showRecovery(undefined);
+        resolve(restore);
+      };
+      const stop = () => answer(false);
+      controller.signal.addEventListener("abort", stop);
+      showRecovery({ answer });
+    });
     // Kept for this tab, so a second choice about lost edits doesn't ask about the same files again.
     let shared = agreedPlan;
     const agree = (consent: SharedConsent, omitted?: string[]) => new Promise<boolean>(resolve => {
@@ -165,7 +183,7 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       }
     };
     const draft = ownerDraft(ownerId, projectId, designId, issue => { if (!closed) warn(issue); });
-    const host = chatCodeHost(chatHost<EditorDoc>({
+    const host: ChatCodeHost = chatCodeHost(chatHost<EditorDoc>({
       document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: tidied, hasEditTargets },
       draft,
       dark: () => (document.querySelector<HTMLElement>("[data-canvas-theme]")?.dataset.canvasTheme ?? document.documentElement.dataset.theme) === "dark",
@@ -174,9 +192,14 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
         ask: async () => false,
         tell() {},
       },
-    }), (tool, args) => {
-      if (tool === "app_load_design" && initial.current && !Object.keys(args).length) return Promise.resolve(initial.current);
-      return call(tool === "app_load_design" ? "page" : "keep", args);
+    }), async (tool, args) => {
+      const first = tool === "app_load_design" && !host.current() && !Object.keys(args).length;
+      const reply = first && initial.current ? initial.current : await call(tool === "app_load_design" ? "page" : "keep", args);
+      if (!closed && first && "doc" in reply && "revision" in reply && typeof reply.revision === "number") {
+        await draft.confirmRecovery(reply.doc as EditorDoc, reply.revision, chooseRecovery);
+        controller.signal.throwIfAborted();
+      }
+      return reply;
     }, { reviewOnly: true, around: call });
 
     // Removing an iframe with browser Back does not fire beforeunload.
@@ -191,7 +214,7 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
     void draft.reserve(controller.signal).then(() => closed ? undefined : host.load()).then(opened => {
       if (closed || !opened) return;
       initial.current = undefined;
-      onOpened?.();
+      openedByOwner?.();
       setView({ host, opened: { ...opened, conflict } });
     }).catch(err => {
       host.close();
@@ -210,6 +233,13 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
     <button onClick={() => { setError(""); retry(n => n + 1); }}>Retry opening</button>
     <a href={pathFrom(visit)}>Choose a component</a>
     <ProjectNav visit={visit} />
+  </Status>;
+  if (recovery) return <Status>
+    <h1 ref={question} tabIndex={-1}>Restore edits from this tab?</h1>
+    <p>Studio found unsaved edits. If you copied another tab, you may have undone them there.</p>
+    <p>Use the saved version to review the unsaved values without applying them.</p>
+    <button onClick={() => recovery.answer(false)}>Use saved version</button>{" "}
+    <button onClick={() => recovery.answer(true)}>Restore edits</button>
   </Status>;
   if (!view) return <Status>Opening your saved design…<ProjectNav visit={visit} /></Status>;
   return <div className={styles.editor}>

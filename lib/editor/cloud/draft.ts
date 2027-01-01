@@ -75,7 +75,11 @@ async function reserveJournal(ownerId: string, projectId: string, designId: stri
  * The authorized page and its part table always come from the server. */
 export function ownerDraft(
   ownerId: string, projectId: string, designId: string, warn: (warning?: DraftWarning) => void,
-): ChatDraft<EditorDoc> & { reserve(signal: AbortSignal): Promise<void>; atRisk(): boolean } {
+): ChatDraft<EditorDoc> & {
+  reserve(signal: AbortSignal): Promise<void>;
+  confirmRecovery(doc: EditorDoc, revision: number, choose: () => Promise<boolean>): Promise<void>;
+  atRisk(): boolean;
+} {
   let journal: Awaited<ReturnType<typeof reserveJournal>>;
   let browserTab = false;
   // An inherited save ID can identify the request to protect against. It
@@ -96,7 +100,8 @@ export function ownerDraft(
   }
   function report() {
     warn(previous.length || damaged.length ? {
-      message: "Some edits couldn’t be restored. You can copy their unsaved values here.",
+      message: useSaved ? "You opened the saved version. You can copy the unsaved values here." :
+        "Some edits couldn’t be restored. You can copy their unsaved values here.",
       pending: copyable(previous),
     } : undefined);
   }
@@ -150,6 +155,79 @@ export function ownerDraft(
       failedBackup(saved);
     }
   }
+  function readBackups() {
+    const copies = new Map<string, Pending[]>();
+    let session: string | null = null;
+    let replaces: string | undefined;
+    try {
+      // Only a session-only fallback can supersede a durable entry. A
+      // duplicate tab or a tab returning after Back may have a stale mirror.
+      if (!journal) session = sessionStorage.getItem(key);
+      else if (journal.useSession) {
+        try { session = sessionStorage.getItem(key); } catch { /* Use the durable entries. */ }
+      }
+      if (session) {
+        try {
+          const items = readPending(session);
+          replaces = takeStamp(items);
+          copies.set(session, items);
+        }
+        catch {
+          if (!journal) throw new Error();
+          damaged.push(session);
+          damagedSession = true;
+          session = null;
+        }
+      }
+      if (journal) {
+        const writable: string[] = [];
+        for (const name of [journal.key, ...journal.others]) {
+          const value = localStorage.getItem(name);
+          if (value) {
+            let items: Pending[];
+            try { items = readPending(value); }
+            catch {
+              // Keep damaged bytes in place without disabling recovery
+              // of a different tab's edits or blocking new backups.
+              damaged.push(value);
+              continue;
+            }
+            const write = takeStamp(items);
+            if (!writable.length) localWrite = write;
+            if (session) {
+              // A duplicated tab can inherit a fallback and load only after
+              // the original tab has saved a different, newer durable edit.
+              const inherited = copies.get(session)!;
+              if (same(items, inherited)) {
+                copies.delete(session);
+                session = null;
+              } else if (journal.fallback && name === journal.key) {
+                if (replaces && replaces === write) {
+                  writable.push(name);
+                  continue;
+                }
+                copies.set(session, inherited.map(entry => ({ ...entry, unmatched: true })));
+              }
+            }
+            copies.set(value, items);
+          }
+          writable.push(name);
+        }
+        journal.key = writable.shift() ?? journal.fresh;
+        journal.others = writable;
+      }
+    } catch {
+      // A storage error can leave several old journals unread. Closing
+      // this tab must not treat an empty screen as their acknowledgement.
+      blocked = true;
+      if (session) damaged.push(session);
+      failedBackup();
+      return;
+    }
+    return { session, copies };
+  }
+  let collected: ReturnType<typeof readBackups>;
+  let useSaved = false;
   return {
     atRisk: () => !protectedCopy && !projectRemoved(ownerId, projectId),
     async reserve(signal) {
@@ -157,76 +235,28 @@ export function ownerDraft(
       browserTab = true;
       journal = await reserveJournal(ownerId, projectId, designId, signal);
     },
+    async confirmRecovery(doc, revision, choose) {
+      // Duplicating a tab copies its temporary edits, even a preview the
+      // original later cancels without changing the saved revision. Ask
+      // only where neither the server nor a durable copy settles the choice.
+      if (projectRemoved(ownerId, projectId) || (journal && !journal.useSession)) return;
+      collected = readBackups();
+      if (!collected?.session) return;
+      const entries = collected.copies.get(collected.session);
+      try {
+        const current = fields(doc);
+        if (!entries?.some(item => !item.unmatched && item.commit === doc.source.commit &&
+          (item.revision ?? 1) === revision && diff(current, patch(current, item.steps)).length)) return;
+      } catch { return; } // restore reports an unreadable backup.
+      protectedCopy = false;
+      useSaved = !await choose();
+    },
     restore(doc, sourceRevision = 1, pending, current) {
       if (projectRemoved(ownerId, projectId)) return doc;
-      const copies = new Map<string, Pending[]>();
-      let session: string | null = null;
-      let replaces: string | undefined;
-      try {
-        // Only a session-only fallback can supersede a durable entry. A
-        // duplicate tab or a tab returning after Back may have a stale mirror.
-        if (!journal) session = sessionStorage.getItem(key);
-        else if (journal.useSession) {
-          try { session = sessionStorage.getItem(key); } catch { /* Use the durable entries. */ }
-        }
-        if (session) {
-          try {
-            const items = readPending(session);
-            replaces = takeStamp(items);
-            copies.set(session, items);
-          }
-          catch {
-            if (!journal) throw new Error();
-            damaged.push(session);
-            damagedSession = true;
-            session = null;
-          }
-        }
-        if (journal) {
-          const writable: string[] = [];
-          for (const name of [journal.key, ...journal.others]) {
-            const value = localStorage.getItem(name);
-            if (value) {
-              let items: Pending[];
-              try { items = readPending(value); }
-              catch {
-                // Keep damaged bytes in place without disabling recovery
-                // of a different tab's edits or blocking new backups.
-                damaged.push(value);
-                continue;
-              }
-              const write = takeStamp(items);
-              if (!writable.length) localWrite = write;
-              if (session) {
-                // A duplicated tab can inherit a fallback and load only after
-                // the original tab has saved a different, newer durable edit.
-                const inherited = copies.get(session)!;
-                if (same(items, inherited)) {
-                  copies.delete(session);
-                  session = null;
-                } else if (journal.fallback && name === journal.key) {
-                  if (replaces && replaces === write) {
-                    writable.push(name);
-                    continue;
-                  }
-                  copies.set(session, inherited.map(entry => ({ ...entry, unmatched: true })));
-                }
-              }
-              copies.set(value, items);
-            }
-            writable.push(name);
-          }
-          journal.key = writable.shift() ?? journal.fresh;
-          journal.others = writable;
-        }
-      } catch {
-        // A storage error can leave several old journals unread. Closing
-        // this tab must not treat an empty screen as their acknowledgement.
-        blocked = true;
-        if (session) damaged.push(session);
-        failedBackup();
-        return doc;
-      }
+      const backup = collected ?? (!blocked ? readBackups() : undefined);
+      collected = undefined;
+      if (!backup) return doc;
+      const { session, copies } = backup;
       const raw = copies.keys().next().value;
       if (!raw) {
         if (journal) mirror(null);
@@ -247,7 +277,7 @@ export function ownerDraft(
           // A duplicate may have a temporary copy from before a later Undo.
           // Don't apply uncertain changes. Keep the actual field history so
           // a save still in flight can't undo the owner's return to baseline.
-          const review = temporary?.includes(entry) && current && current.revision > (entry.revision ?? 1);
+          const review = temporary?.includes(entry) && current && (useSaved || current.revision > (entry.revision ?? 1));
           const history = current?.hand ?? (current ? [{ path: [], revision: current.revision }] : []);
           const next = replay(local, doc, entry, history, review);
           if (next) {

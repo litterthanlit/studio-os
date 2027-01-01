@@ -317,6 +317,28 @@ assert.deepEqual(Object.keys(kept(sheets, ["A.jsx", "a.module.css"], padded, NO_
 const alone = { "a.module.css": sheets["a.module.css"], "A.jsx": sheets["A.jsx"] };
 assert.deepEqual(Object.keys(kept(alone, ["A.jsx", "a.module.css"], padded, NO_LOOK).after), ["a.module.css"]);
 
+// The pricing cards use the background shorthand for a single color.
+// Check the actual applied code, including the order of overlapping JSX properties.
+const fill = { "A.jsx#A.div.1": { style: { background: "#DCEACD" } } };
+const paint = (style: string) => `export default function A() { return <div style={{ ${style} }}>Plan</div>; }\n`;
+const painted = (style: string) => kept({ "A.jsx": paint(style) }, ["A.jsx"], fill, NO_LOOK);
+const originalFill = 'background: "#fffdf8"';
+const newFill = 'background: "#DCEACD"';
+const image = 'background: "linear-gradient(white, black)"';
+const oldColor = 'backgroundColor: "#aaa"';
+const color = 'backgroundColor: "#DCEACD"';
+const hiddenColor = painted(oldColor + ", " + image);
+assert.equal(hiddenColor.change.edits.length, 0, "Never append a second backgroundColor key behind a shorthand");
+assert.equal(hiddenColor.change.unresolved[0].field, "background-color");
+for (const [before, after] of [
+  [originalFill + ", padding: 36", newFill + ", padding: 36"],
+  ['background: "rgb(0 0 0 / 80%)"', newFill],
+  [image, image + ", " + color],
+  [image + ", " + oldColor, image + ", " + color],
+  [oldColor + ", " + originalFill, oldColor + ", " + newFill],
+  ['background: "var(--hero)"', 'background: "var(--hero)", ' + color],
+]) assert.equal(painted(before).after["A.jsx"], paint(after), before);
+
 // The page that draws a path is the one the router would choose, in any order.
 const routes = ["/[...all]", "/[slug]/edit", "/posts/[id]", "/posts/new", "/docs/[[...rest]]", "/docs/[page]", "/shop/[...all]", "/shop/[kind]/[id]"].map((route) => ({ route }));
 for (const [path, route] of Object.entries({ "/posts/edit": "/posts/[id]", "/posts/new": "/posts/new", "/about/edit": "/[slug]/edit", "/docs": "/docs/[[...rest]]", "/docs/a": "/docs/[page]", "/docs/a/b": "/docs/[[...rest]]", "/shop/tea/1": "/shop/[kind]/[id]", "/shop/tea": "/shop/[...all]", "/x/y/z": "/[...all]" }))

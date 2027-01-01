@@ -362,6 +362,45 @@ async function guestDuringSignIn(identityWasKnown: boolean) {
   equal(loadUnifiedCanvas(slug).items[0]?.x, 51, "The old tab flushed the guest edit before closing");
 }
 
+async function blockedDraftBinding(guest: boolean) {
+  localStorage.clear();
+  if (guest) {
+    server.signedIn = false;
+    session.token = null;
+    server.projectId = "";
+  }
+  await publish(undefined);
+  const setItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key, value) {
+    // The canvas fits but its project binding does not. A fallback in this
+    // tab's sessionStorage cannot tell a fresh tab who owns the body.
+    if (this === localStorage && key === `studio-os:canvas-v3-sync:${slug}`) {
+      throw new DOMException("Full", "QuotaExceededError");
+    }
+    setItem.call(this, key, value);
+  };
+  let allowed: boolean;
+  try {
+    await dispatch({ type: "ADD_ITEM", item: createCodeItem({ id: "private", x: 51, y: 0 }) });
+    await advance(550);
+    allowed = await closeTab();
+    await act(async () => root.render(null));
+  } finally {
+    Storage.prototype.setItem = setItem;
+  }
+  sessionStorage.clear();
+  server.signedIn = true;
+  session.token = "second";
+  server.ownerId = "visitor";
+  server.projectId = "visitor-project";
+  await publish(null);
+  await advance(debounce);
+  equal(server.writes.some(write => write.state.items.some(item => item.id === "private")), false,
+    "A different account must never receive the unbound draft");
+  equal(current.state.items.some(item => item.id === "private"), false, "The private draft is hidden");
+  equal(allowed, false, "Warn the original editor before losing an edit that cannot be stored safely");
+}
+
 // Another tab has removed the copies, but its storage event can arrive
 // after this tab's pagehide or a save acknowledgement.
 function otherTabSignsOut() {
@@ -944,6 +983,8 @@ const cases: Record<string, () => Promise<void>> = {
   "a later sign-in cannot seed the visitor's project from a closed guest tab": () => guestBecomesVisitor(null, true),
   "a sign-in token arriving before the account hides the guest edit": () => guestDuringSignIn(false),
   "a visitor's account refresh cannot reopen the previous guest's draft": () => guestDuringSignIn(true),
+  "a rejected guest marker cannot expose a draft to a later account": () => blockedDraftBinding(true),
+  "a rejected project binding cannot expose an early edit to a later account": () => blockedDraftBinding(false),
   async "an unrelated guest draft cannot close a verified visitor's canvas during temporary expiry"() {
     localStorage.clear();
     server.signedIn = false;

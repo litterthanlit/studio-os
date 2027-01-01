@@ -1,4 +1,4 @@
-import { savedPageFor } from "../lib/editor/cloud/pages";
+import { captureRoutes, savedPageFor } from "../lib/editor/cloud/pages";
 import { ownerDraft } from "../lib/editor/cloud/draft";
 import { newDoc, NO_LOOK } from "../lib/editor/document";
 import { takeEdit, matchesCanvas, visitTo, returnScreen } from "../app/cloud/editor/visit";
@@ -135,6 +135,25 @@ test("Back never guesses a different capture from a capped route summary", () =>
   assert.equal(returnScreen(origin, screens, routes), "static");
   assert.equal(returnScreen(visitTo(origin, "/orders/new"), screens, routes), "static");
   assert.equal(returnScreen(visitTo(origin, detail), [{ id: "detail", path: "/orders/42" }], [detail]), "detail");
+});
+
+test("a truncated repository tree cannot match a capture to a dynamic page, even below the route limit", () => {
+  const detail = { route: "/orders/[id]" };
+  const fixed = { route: "/orders/new" };
+  const screens = [{ id: "static", path: fixed.route }];
+  const change = { projectId: "shop", screen: detail.route };
+  const routes = [{ path: detail.route }];
+  const partial = captureRoutes({ routes, summary: { treeTruncated: true } });
+  assert.ok(partial, "The repository has finished loading");
+  assert.equal(savedPageFor([detail], fixed.route, partial), undefined);
+  assert.equal(returnScreen(change, screens, partial), undefined);
+  assert.equal(savedPageFor([fixed], fixed.route, partial), fixed);
+  assert.equal(returnScreen({ ...change, screen: fixed.route }, screens, partial), "static");
+  const complete = captureRoutes({ routes, summary: {} });
+  assert.ok(complete);
+  assert.equal(savedPageFor([detail], "/orders/42", complete), detail);
+  assert.equal(returnScreen(change, [{ id: "detail", path: "/orders/42" }], complete), "detail");
+  assert.equal(captureRoutes(undefined), undefined, "Wait for route discovery");
 });
 
 test("a save to a removed version keeps the unsaved value visible after reload", () => {

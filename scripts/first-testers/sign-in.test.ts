@@ -1,7 +1,10 @@
 /** The actual account screens with a deliberately stalled or unavailable provider. */
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
+import tailwind from "@tailwindcss/postcss";
 import { build } from "esbuild";
+import postcss from "postcss";
 import { launchBrowser } from "../editor/browser";
 
 async function login() {
@@ -41,8 +44,8 @@ test("a tester can recover from a sign-in problem without provider jargon", asyn
   const code = await login();
   const browser = await launchBrowser();
   try {
-    async function open(reason = "", stall = false, available = true) {
-      const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+    async function open(reason = "", stall = false, available = true, reducedMotion: "reduce" | "no-preference" = "reduce") {
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion });
       page.setDefaultTimeout(7_000);
       await page.clock.install();
       await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: '<div id="app"></div>' }));
@@ -91,6 +94,29 @@ test("a tester can recover from a sign-in problem without provider jargon", asyn
       await page.getByRole("alert").waitFor();
       assert.deepEqual(await page.evaluate("window.calls"), [["password", "signIn"]]);
       assert.match(await page.getByRole("alert").innerText(), /don’t match/);
+    });
+    await suite.test("Sign in stays under the pointer as the Create account error appears", async t => {
+      const { page, button } = await open("Account already@example.test already exists", false, true, "no-preference");
+      t.after(() => page.close());
+      const css = await postcss([tailwind({ optimize: false })]).process(
+        '@import "tailwindcss" source(none); @source "./auth/login/page.tsx"; @source "../components/send-feedback.tsx";',
+        { from: resolve("app/globals.css") });
+      await page.addStyleTag({ content: css.css });
+      await button("Use a password instead").click();
+      await page.getByLabel("Password", { exact: true }).fill("sample-password");
+      await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
+      await button("Create account").click();
+      await page.clock.runFor(64);
+      await page.getByText("Wrong password. This email already has an account.").waitFor();
+      await page.evaluate('window.reason = "InvalidSecret"');
+      // Press and release at the same spot. Locator clicks wait out moving buttons.
+      const { x, y, width, height } = (await button("Sign in").boundingBox())!;
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await page.mouse.down();
+      await page.clock.runFor(120);
+      await page.mouse.up();
+      assert.deepEqual(await page.evaluate("window.calls"), [["password", "signUp"], ["password", "signIn"]]);
+      await page.getByRole("alert").getByText("That email and password don’t match.").waitFor();
     });
     await suite.test("a late email link error cannot replace a password attempt", async t => {
       const { page, button } = await open("", true);

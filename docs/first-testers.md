@@ -56,7 +56,7 @@
 - Settings and the data page distinguish canvas drafts erased on sign-out from pending screen edits that can be recovered in the same account and browser.
 
 ## Next
-1. Recheck the fixes on #279. Protect pending canvas work from a clean second tab, a cancelled download when storage is full and a same-name online project opened after a guest edit.
+1. Recheck pending work when both tabs keep editing. Check browser Back and closing with both the network and browser storage unavailable. Monitor [4db3f63b CI](https://github.com/litterthanlit/studio-os/actions/runs/53079320032).
 2. Repeat independent desktop and phone trials with the fixes, the six real projects and signed-in timing. Capture the updated pictures.
 3. Full CI on the final SHA. Keep this PR a draft.
 
@@ -142,6 +142,7 @@
 - The 390 px dial test failed before d3cfc673. The passing test covers spoken guidance, a vertical swipe without editing, taps, horizontal drag, mouse and keyboard.
 - At 17a2fe4f Astra identified an unconfirmed save followed by another edit and a reload. Both the later 16 px position and Undo disappeared in a709f362. Both passed after 5d87162c. A competing third revision then reproduced a loss in f7cf1327. At 75cb129e all 83 canvas checks, 27 sync checks and 27 deletion checks passed. The offline test verifies the owner before disconnecting. A separate cold-start test prevents access to an unverified online canvas.
 - Two sign-out copy checks failed at dc6e3ac6. All 29 account, data and feedback checks then passed. Astra confirmed the revised wording and the same-owner refresh fix. The next review found the three canvas follow-ups above. At 644a639b two generated editor builds matched at 2,095,264 bytes raw and 611,113 compressed.
+- At 4db3f63b local type checking, changed-file lint and the production build passed. GitHub verify passed. At 83227d49 seven cases failed. A clean tab overwrote another tab’s work on change or pan, signing in could upload guest content to a same-name project and cancelling a download lost the only copy when storage was full. After f00a5d47 the canvas checks passed 89/89 and sync passed 27/27. Astra verified those fixes and identified the remaining case where the second tab starts editing too.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

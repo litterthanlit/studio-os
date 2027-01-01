@@ -194,20 +194,29 @@ function fromSummaryRects(rects: ProjectPreviewRect[] | undefined): PreviewCanva
  * Displays a project's full-bleed cover image above its minimap/swatch fallback.
  * If loading fails, it clears cleanly so the underlying fallback remains visible.
  */
-function ProjectCoverImage({ src, name }: { src: string; name: string }) {
+function ProjectCover({ src, name, repo }: { src: string | null; name: string; repo?: string }) {
   const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
-  if (!src || src === failedSrc) return null;
+  const image = src && src !== failedSrc;
   return (
-    <div className="absolute inset-0">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={src}
-        alt={name}
-        loading="lazy"
-        onError={() => setFailedSrc(src)}
-        className="h-full w-full bg-shell-page object-cover object-top"
-      />
-    </div>
+    <>
+      {image && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={src}
+          alt={name}
+          loading="lazy"
+          onError={() => setFailedSrc(src)}
+          className="pointer-events-none absolute inset-0 h-full w-full bg-shell-page object-cover object-top"
+        />
+      )}
+      {repo && (
+        <span className="pointer-events-none absolute bottom-2 left-2 inline-flex max-w-[calc(100%-16px)] items-center gap-1 rounded-[6px] bg-shell-surface px-2 py-1 text-[12px] text-shell-secondary">
+          <GitBranch size={11} strokeWidth={1.6} className="shrink-0 text-accent-text" />
+          <span className="truncate">{repo}</span>
+          {image && <span className="shrink-0">· Cover excludes drafts</span>}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -961,7 +970,6 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
                           </div>
                         </div>
                       )}
-                      {coverImage ? <ProjectCoverImage src={coverImage} name={project.name} /> : null}
                       {needsLegacyBackfill && project.convexProjectId ? (
                         <LegacyPreviewBackfill
                           projectId={project.convexProjectId}
@@ -970,12 +978,7 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
                       ) : null}
                     </Link>
 
-                    {project.linkedRepo?.fullName ? (
-                      <span className="pointer-events-none absolute bottom-2 left-2 inline-flex max-w-[calc(100%-16px)] items-center gap-1 rounded-[6px] bg-shell-surface px-2 py-1 text-[12px] text-shell-secondary">
-                        <GitBranch size={11} strokeWidth={1.6} className="shrink-0 text-accent-text" />
-                        <span className="truncate">{project.linkedRepo.fullName}</span>
-                      </span>
-                    ) : null}
+                    <ProjectCover src={coverImage} name={project.name} repo={project.linkedRepo?.fullName} />
 
                     <button
                       type="button"

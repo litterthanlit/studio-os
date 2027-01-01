@@ -4,6 +4,7 @@ import { useQuery } from "convex/react";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { useProjectDeletions } from "./use-project-deletions";
 import {
   getProjects,
   subscribeToProjects,
@@ -18,6 +19,8 @@ export function useStudioProjects(enabled = true): {
   projects: StudioProjectListItem[];
   signedIn: boolean;
   loading: boolean;
+  ownerId?: string;
+  deletions: ReturnType<typeof useProjectDeletions>;
 } {
   const configured = enabled && isConvexConfigured();
   const currentUser = useQuery(api.users.current, configured ? {} : "skip");
@@ -35,6 +38,7 @@ export function useStudioProjects(enabled = true): {
   }, [enabled]);
 
   const signedIn = Boolean(currentUser);
+  const deletions = useProjectDeletions(currentUser?._id);
   const loading =
     configured &&
     (currentUser === undefined || (Boolean(currentUser) && remote === undefined));
@@ -43,8 +47,11 @@ export function useStudioProjects(enabled = true): {
     // establishes ownership, and a matching slug must never relink a draft.
     if (!enabled || loading) return [];
     const visible = configured && !signedIn ? local.filter((p) => !p.convexProjectId) : local;
-    return mergeStudioProjects(visible, remote, signedIn);
-  }, [configured, enabled, loading, local, remote, signedIn]);
+    // A project waiting for deletion must not reopen for more edits.
+    const active = remote?.filter(project => !deletions.some(request =>
+      request.project.convexProjectId === project._id && request.stage !== "failed"));
+    return mergeStudioProjects(visible, active, signedIn);
+  }, [configured, deletions, enabled, loading, local, remote, signedIn]);
 
-  return { projects, signedIn, loading };
+  return { projects, signedIn, loading, ownerId: currentUser?._id, deletions };
 }

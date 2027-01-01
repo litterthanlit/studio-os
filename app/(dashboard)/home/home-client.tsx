@@ -16,10 +16,9 @@ import { useNewProjectModal } from "@/components/new-project-modal";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 import {
   describeProjectAge,
-  type StudioProjectListItem,
 } from "@/lib/studio-projects";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
-import { removeProjectBackups } from "@/lib/project-deletion";
+import { dismissFailedDeletion, removeCloudProject, type DeletionTarget } from "@/hooks/use-project-deletions";
 import { editorPath, projectAnchor } from "@/lib/editor/cloud/link";
 import {
   PROJECT_REFERENCES_UPDATED_EVENT,
@@ -412,7 +411,7 @@ function SlowProjects() {
 function Projects({ cloudEnabled = false, editorEnabled = false, account }: HomeOptions & { account?: boolean | "checking" }) {
   const router = useRouter();
   const { openModal, setSyncError } = useNewProjectModal();
-  const { projects, signedIn, loading } = useStudioProjects();
+  const { projects, signedIn, loading, ownerId: currentOwner, deletions } = useStudioProjects();
   // The account query can report signed out briefly while restoring a saved login.
   const waiting = (loading && projects.length === 0) || (account !== undefined && account !== signedIn);
   const convexReady = isConvexConfigured();
@@ -421,10 +420,14 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
 
   const [searchQuery, setSearchQuery] = React.useState("");
   const [metaTick, setMetaTick] = React.useState(0);
-  const [projectPendingDelete, setProjectPendingDelete] =
-    React.useState<(StudioProjectListItem & { cloudRemoved?: true }) | null>(null);
-  const [deleting, setDeleting] = React.useState(false);
-  const [deleteError, setDeleteError] = React.useState<string | null>(null);
+  const [projectPendingDelete, setProjectPendingDelete] = React.useState<DeletionTarget | null>(null);
+  const [deleteProblem, setDeleteProblem] = React.useState<string | null>(null);
+  const stage = deletions.find(request => request.project.convexProjectId === projectPendingDelete?.convexProjectId)?.stage;
+  const deleting = stage === "waiting";
+  const cloudRemoved = stage === "cleanup";
+  const deleteError = deleteProblem ?? (cloudRemoved
+    ? "Studio couldn’t clear all browser copies. Close the project’s other tabs, allow site data and try again."
+    : stage === "failed" ? "Studio couldn’t confirm deletion. Check your connection and account, then try again." : null);
   const handledGithubParamRef = React.useRef(false);
 
   const handleBackfillPreview = React.useCallback(
@@ -566,54 +569,40 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
 
   async function handleConfirmDelete() {
     if (!projectPendingDelete || deleting) return;
-    setDeleting(true);
-    setDeleteError(null);
-    let removed = Boolean(projectPendingDelete.cloudRemoved);
-    try {
-      if (projectPendingDelete.convexProjectId && convexReady && signedIn) {
-        const { ownerId, convexProjectId, id } = projectPendingDelete;
-        const ownsProject = projects.some(p => p.ownerId === ownerId && p.convexProjectId === convexProjectId);
-        if (!ownerId || (!removed && !ownsProject)) {
-          setDeleteError("Sign in with the account that owns this project and try again.");
-          return;
-        }
-        // A confirmed removal drops the card from listMine. Any retry in
-        // this dialog now applies solely to that project's browser copies.
-        if (!removed) {
-          await deleteProjectMutation({ projectId: convexProjectId as Id<"projects"> });
-          removed = true;
-        }
-        let cleared = false;
-        try {
-          // Mark the ID before clearing the canvas so an old tab can't restore it.
-          removeProjectBackups(ownerId, convexProjectId);
-        } finally {
-          cleared = deleteProject(convexProjectId, { cloudSlug: id });
-        }
-        if (!cleared) throw new Error();
-      } else if (projectPendingDelete.convexProjectId) {
-        setDeleteError("Sign in with the account that owns this project and try again.");
+    setDeleteProblem(null);
+    const { ownerId, convexProjectId, id } = projectPendingDelete;
+    if (convexProjectId) {
+      const ownsProject = projects.some(p => p.ownerId === ownerId && p.convexProjectId === convexProjectId);
+      if (!ownerId || ownerId !== currentOwner || (!cloudRemoved && !ownsProject)) {
+        setDeleteProblem("Sign in with the account that owns this project and try again.");
         return;
-      } else if (loading || signedIn || !deleteProject(projectPendingDelete.id, { local: projectPendingDelete })) {
-        setDeleteError("Studio couldn’t remove the browser copy. It may have changed. Close this window and check your projects.");
+      }
+      const done = await removeCloudProject(projectPendingDelete, () =>
+        deleteProjectMutation({ projectId: convexProjectId as Id<"projects"> }));
+      if (done) setProjectPendingDelete(current => current?.convexProjectId === convexProjectId ? null : current);
+      return;
+    }
+    try {
+      if (loading || signedIn || !deleteProject(id, { local: projectPendingDelete })) {
+        setDeleteProblem("Studio couldn’t remove the browser copy. It may have changed. Close this window and check your projects.");
         return;
       }
       setProjectPendingDelete(null);
     } catch {
-      if (removed) setProjectPendingDelete({ ...projectPendingDelete, cloudRemoved: true });
-      setDeleteError(removed
-        ? "Studio couldn’t clear all browser copies. Close the project’s other tabs, allow site data and try again."
-        : "Studio couldn’t confirm deletion. Check your connection and account, then try again.");
-    } finally {
-      setDeleting(false);
+      setDeleteProblem("Studio couldn’t clear this browser copy. Allow site data and try again.");
     }
+  }
+
+  function closeDelete() {
+    setDeleteProblem(null);
+    setProjectPendingDelete(null);
   }
 
   const countLine = trimmedQuery
     ? `${filteredProjects.length} of ${projects.length} ${projects.length === 1 ? "project" : "projects"}.`
     : projects.length > 0
       ? `${projects.length} ${projects.length === 1 ? "project" : "projects"}. Pick one up where you left off.`
-      : "Nothing here yet.";
+      : deletions.length ? "" : "Nothing here yet.";
 
   return (
     <>
@@ -679,6 +668,28 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
           ) : null}
         </div>
 
+        {deletions.map(({ project, stage }) => {
+          const projectId = project.convexProjectId;
+          if (!projectId || projectId === projectPendingDelete?.convexProjectId) return null;
+          return (
+            <div key={projectId} role={stage === "waiting" ? "status" : "alert"}
+              className="mb-4 flex flex-wrap items-center gap-3 text-[14px] text-shell-text">
+              {stage === "waiting"
+                ? <p>Waiting for Studio to confirm deletion of “{project.name}”. Check your connection.</p>
+                : stage === "cleanup" ? <>
+                  <p>“{project.name}” was deleted. This browser still has a copy.</p>
+                  <button type="button" className="shell-focus min-h-11 underline" onClick={() => {
+                    setDeleteProblem(null);
+                    setProjectPendingDelete(project);
+                  }}>Clear browser copies</button>
+                </> : <>
+                  <p>Studio couldn’t confirm deletion of “{project.name}”. Check your connection and try again.</p>
+                  <button type="button" className="shell-focus min-h-11 underline"
+                    onClick={() => dismissFailedDeletion(projectId)}>Dismiss</button>
+                </>}
+            </div>
+          );
+        })}
         {/* ── Workspace Content ── */}
         {waiting ? (
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
@@ -949,7 +960,7 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
                     <button
                       type="button"
                       onClick={() => {
-                        setDeleteError(null);
+                        setDeleteProblem(null);
                         setProjectPendingDelete(project);
                       }}
                       aria-label={`Delete ${project.name}`}
@@ -1000,18 +1011,17 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
       <Dialog
         open={projectPendingDelete !== null}
         onOpenChange={(open) => {
-          if (!open && !deleting) {
-            setDeleteError(null);
-            setProjectPendingDelete(null);
-          }
+          if (!open) closeDelete();
         }}
       >
         <DialogContent data-surface="shell" className="max-w-[520px]">
           <DialogHeader>
-            <DialogTitle>{projectPendingDelete?.cloudRemoved ? "Clear browser copies?" : "Delete project?"}</DialogTitle>
+            <DialogTitle>{deleting ? "Waiting for Studio" : cloudRemoved ? "Clear browser copies?" : "Delete project?"}</DialogTitle>
             <DialogDescription>
-              {projectPendingDelete?.cloudRemoved
-                ? `Studio removed “${projectPendingDelete.name}” from your projects. Try again to clear its remaining data from this browser.`
+              {deleting
+                ? `Studio is waiting to confirm deletion of “${projectPendingDelete?.name}”. Check your connection. Closing this window won’t cancel the request.`
+                : cloudRemoved
+                ? `Studio removed “${projectPendingDelete?.name}” from your projects. Try again to clear its remaining data from this browser.`
                 : projectPendingDelete?.convexProjectId
                 ? `You and connected agents will lose access to “${projectPendingDelete.name}” immediately, including unsaved edits in other tabs. Studio deletes its canvas, designs, previews and files in the background. Your GitHub repository stays unchanged. You can’t undo this.`
                 : `This permanently deletes “${projectPendingDelete?.name ?? "this project"}” and its data from this browser. You can’t undo this.`}
@@ -1028,25 +1038,18 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
             <Button
               type="button"
               variant="secondary"
-              disabled={deleting}
               className="rounded-[4px] border border-border bg-transparent text-text-secondary hover:border-border-hover hover:text-text-primary"
-              onClick={() => {
-                setDeleteError(null);
-                setProjectPendingDelete(null);
-              }}
+              onClick={closeDelete}
             >
-              {projectPendingDelete?.cloudRemoved ? "Close" : "Cancel"}
+              {deleting ? "Back to projects" : cloudRemoved ? "Close" : "Cancel"}
             </Button>
-            <Button
+            {!deleting && <Button
               type="button"
               variant="danger"
-              disabled={deleting}
               onClick={() => void handleConfirmDelete()}
             >
-              {projectPendingDelete?.cloudRemoved
-                ? deleting ? "Clearing…" : "Try again"
-                : deleting ? "Deleting…" : "Delete Project"}
-            </Button>
+              {cloudRemoved ? "Try again" : "Delete Project"}
+            </Button>}
           </div>
         </DialogContent>
       </Dialog>

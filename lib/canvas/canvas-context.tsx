@@ -684,7 +684,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const convexSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const convexRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const convexSaveInFlightRef = useRef(false);
+  const convexSaveInFlightRef = useRef<{ revision: number; contentHash: string } | null>(null);
   const convexRetryPendingRef = useRef(false);
   const convexRetryCountRef = useRef(0);
   const convexRetryExhaustedRef = useRef(false);
@@ -877,7 +877,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     setInitialReconciledProjectId(null);
     appliedRemoteRevisionRef.current = null;
     convexRevisionRef.current = null;
-    convexSaveInFlightRef.current = false;
+    convexSaveInFlightRef.current = null;
     convexWriteBlockedRef.current = false;
     convexPermanentErrorRef.current = false;
     resetConvexRetryState();
@@ -1078,18 +1078,20 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       }
     };
     const session = syncSessionRef.current;
-    convexSaveInFlightRef.current = true;
+    // No applied revision means this browser could not read the document.
+    // Name the one being replaced and remember its exact outgoing content.
+    const expectedRevision = sentRevision ?? remoteDocRef.current?.revision ?? 0;
+    convexSaveInFlightRef.current = { revision: expectedRevision, contentHash: payload.contentHash };
 
     try {
       const result = await saveCanvasMutation({
         projectId: convexProjectId,
         state: encodeStoredCanvasState(payload.state),
-        // No applied revision means this browser could not read the document. Name the one being replaced.
-        expectedRevision: sentRevision ?? remoteDocRef.current?.revision ?? 0,
+        expectedRevision,
         schemaVersion: payload.schemaVersion,
       });
       if (syncSessionRef.current !== session || wasDeleted()) return;
-      convexSaveInFlightRef.current = false;
+      convexSaveInFlightRef.current = null;
 
       lastSavedHashRef.current = payload.contentHash;
       lastSyncedStateRef.current = state;
@@ -1275,7 +1277,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       }
     } catch (error) {
       if (syncSessionRef.current !== session || wasDeleted()) return;
-      convexSaveInFlightRef.current = false;
+      convexSaveInFlightRef.current = null;
       const message = extractCanvasSaveErrorMessage(error);
       const code = extractCanvasSaveErrorCode(error);
       if (isCanvasRevisionConflictError(error)) {
@@ -1366,7 +1368,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       }
     } finally {
       if (syncSessionRef.current === session && !wasDeleted()) {
-        convexSaveInFlightRef.current = false;
+        convexSaveInFlightRef.current = null;
         // Keep the original deadline of an edit made during the request.
         // If that timer already expired, drain the pending edit now.
         const pending = pendingConvexStateRef.current;
@@ -1571,12 +1573,17 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     const earlyEdit = !hasInitialReconciledRef.current && hasPreReconcileUserEditRef.current &&
       !initialLocalMetaRef.current?.cloudId && (!!opened.current || blank);
     if (earlyEdit) cloudIdRef.current = opened.current?.projectId;
-    const revision = earlyEdit ? 0 : appliedRemoteRevisionRef.current ?? initialLocalMetaRef.current?.revision ?? 0;
+    const sent = convexSaveInFlightRef.current;
+    const revision = earlyEdit ? 0 : sent?.revision ?? appliedRemoteRevisionRef.current ?? initialLocalMetaRef.current?.revision ?? 0;
     if (!canUpdateCache(revision)) return false;
     const cloudId = cloudIdRef.current;
-    const saved = saveUnifiedCanvas(projectId, state, { touchSyncMeta: dirty || earlyEdit, draftBase: { revision, cloudId } });
+    // Undo can return to the last acknowledged state while its opposite
+    // is still in flight. Preserve that intent across pagehide and reload.
+    const pendingHash = sent?.contentHash ?? (!hasInitialReconciledRef.current ? initialLocalMetaRef.current?.pendingHash : undefined);
+    const draft = dirty || earlyEdit || !!sent;
+    const saved = saveUnifiedCanvas(projectId, state, { touchSyncMeta: draft, draftBase: { revision, cloudId, pendingHash } });
     const syncedHash = lastSavedHashRef.current;
-    if (saved && !dirty && syncedHash !== null) {
+    if (saved && !draft && syncedHash !== null) {
       // An undo can bring back the cloud copy. Say so, or edits made before the cloud answers
       // on the next visit look like they were made on an unknown canvas.
       const stored = loadCanvasSyncMetadata(projectId);
@@ -1954,7 +1961,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     const decision = decideRemoteApply({
       remoteDoc: doc,
       appliedRevision: appliedRemoteRevisionRef.current,
-      saveInFlight: convexSaveInFlightRef.current,
+      saveInFlight: !!convexSaveInFlightRef.current,
       masterEditOpen: latestStateRef.current.masterEditSession != null,
       localState,
       base,

@@ -24,6 +24,8 @@ export type CanvasSyncMetadata = {
   contentHash?: string;
   /** Convex project that `revision` belongs to. A slug can be reused by another project. */
   cloudId?: string;
+  /** Content sent against `revision` before a newer local edit. Its reply may be lost on reload. */
+  pendingHash?: string;
 };
 
 export type SaveCanvasSyncMetadataOptions = {
@@ -46,6 +48,7 @@ function normalizeSyncMetadata(meta: CanvasSyncMetadata): CanvasSyncMetadata {
     normalized.contentHash = meta.contentHash;
   }
   if (meta.cloudId) normalized.cloudId = meta.cloudId;
+  if (meta.pendingHash) normalized.pendingHash = meta.pendingHash;
   return normalized;
 }
 
@@ -87,6 +90,8 @@ function parseCanvasSyncMetadata(raw: string | null): CanvasSyncMetadata | null 
     }
     const rawCloudId = parsed.cloudId ?? parsed.c;
     if (typeof rawCloudId === "string" && rawCloudId) meta.cloudId = rawCloudId;
+    const pendingHash = parsed.pendingHash ?? parsed.p;
+    if (typeof pendingHash === "string" && pendingHash) meta.pendingHash = pendingHash;
     return meta;
   } catch {
     return null;
@@ -100,6 +105,7 @@ function serializeUltraCompactSyncMetadata(meta: CanvasSyncMetadata): string {
     s: meta.source === "local" ? "l" : "r",
     ...(meta.contentHash ? { h: meta.contentHash } : {}),
     ...(meta.cloudId ? { c: meta.cloudId } : {}),
+    ...(meta.pendingHash ? { p: meta.pendingHash } : {}),
   });
 }
 
@@ -285,7 +291,7 @@ export function clearCanvasSyncMetadata(projectId: string): void {
 }
 
 /** The cloud save a local draft was made from. */
-export type CanvasDraftBase = Pick<CanvasSyncMetadata, "revision" | "cloudId">;
+export type CanvasDraftBase = Pick<CanvasSyncMetadata, "revision" | "cloudId" | "pendingHash">;
 
 export function touchLocalCanvasSyncMetadata(
   projectId: string,
@@ -303,6 +309,7 @@ export function touchLocalCanvasSyncMetadata(
       source: "local",
       ...(contentHash ? { contentHash } : {}),
       ...(cloudId ? { cloudId } : {}),
+      ...(base?.pendingHash && base.pendingHash !== contentHash ? { pendingHash: base.pendingHash } : {}),
     },
     { allowSessionFallback: true },
   );

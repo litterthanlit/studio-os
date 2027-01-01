@@ -3,8 +3,8 @@
  * row for the project (one document, one `revision` counter).
  *
  * localStorage (`studio-os:canvas-v3:*` + sync meta) is cache / offline
- * draft only. It must never replace a Convex document that has a different
- * (including newer) revision. See `decideSignedInCanvasSource`.
+ * draft only. It must never replace an unverified revision of a Convex
+ * document. See `decideSignedInCanvasSource`.
  */
 import type { UnifiedCanvasState } from "./unified-canvas-state";
 import { createEmptyCanvas } from "./unified-canvas-state";
@@ -118,9 +118,8 @@ export type SignedInCanvasDecision =
  * 1. No usable remote document → seed Convex from the local cache (first write).
  * 2. No local sync meta, or meta from another Convex project that had the same slug →
  *    adopt remote. Cache cannot prove it is the same revision.
- * 3. `remote.revision !== local.revision` → adopt remote. localStorage NEVER
- *    wins over a newer remote revision, and a higher local revision is treated
- *    as stale cache metadata, not authority.
+ * 3. A different revision wins unless it exactly confirms this project's
+ *    outstanding save and the newer local draft still matches its metadata.
  * 4. Stored body hash mismatch (`localMeta.contentHash !== localStateHash`) →
  *    adopt remote. Sync metadata does not match the cached canvas body.
  * 5. Same revision, `localMeta.source === "local"`, and either the cache proves it is a
@@ -156,6 +155,15 @@ export function decideSignedInCanvasSource({
     return "adopt-remote";
   }
   if (remoteDoc.revision !== localMeta.revision) {
+    // The tab closed between submitting a save and receiving its reply.
+    // Only that exact next revision can be the base of the later edit.
+    if (cloudId && localMeta.cloudId === cloudId && localMeta.source === "local" &&
+        localMeta.contentHash && localMeta.contentHash === localStateHash &&
+        localMeta.pendingHash && localMeta.pendingHash !== localStateHash &&
+        remoteDoc.revision === localMeta.revision + 1 &&
+        hashCanvasPersistState(remoteDoc.state) === localMeta.pendingHash) {
+      return "keep-local-push-unsynced";
+    }
     return "adopt-remote";
   }
   if (
@@ -224,9 +232,13 @@ export function reconcileCanvasSources({
   }
 
   if (decision === "keep-local-push-unsynced") {
+    const meta: CanvasSyncMetadata = {
+      ...localMeta, revision: remoteDoc!.revision, savedAt: localMeta?.savedAt ?? now, source: "local",
+    };
+    delete meta.pendingHash;
     return {
       state: localState,
-      meta: localMeta ?? { revision: remoteDoc!.revision, savedAt: now, source: "local" },
+      meta,
       appliedRevision: remoteDoc!.revision,
       shouldReplaceLocal: false,
       pushLocalToRemote: true,

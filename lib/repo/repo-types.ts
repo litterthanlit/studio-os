@@ -43,6 +43,8 @@ export type RepoFontSummary = {
   weights: string[];
 };
 
+export const REPO_ROUTE_SUMMARY_LIMIT = 100;
+
 export type RepoRouteSummary = {
   path: string;
   filePath: string;

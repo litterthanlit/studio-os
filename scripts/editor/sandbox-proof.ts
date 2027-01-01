@@ -71,7 +71,8 @@ async function proof() {
             assert(!content.includes("omitted-fixture-bytes"));
             assert.doesNotMatch(path, /secrets\.production|service-account-key|public\/data$/i);
             if (this.networkPolicy !== "deny-all") {
-              assert(path.endsWith("package.json") || path.endsWith("package-lock.json"));
+              if (path === "/vercel/sandbox/packages.mjs") continue;
+              assert(/\/(?:package|package-lock|packages)\.json$/.test(path));
               assert(!JSON.parse(content.toString()).scripts);
               continue;
             }
@@ -96,6 +97,8 @@ async function proof() {
             protectedInstall = true;
             return { wait: async () => ({ exitCode: 0 }) };
           }
+          // Studio's own installer gives up here, so npm does the whole job.
+          if (args.includes("/vercel/sandbox/packages.mjs")) return { wait: async () => ({ exitCode: 1 }) };
           if (args.includes("ci")) {
             assert(args.includes("--ignore-scripts"));
             installs++;

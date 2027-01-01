@@ -648,8 +648,39 @@ async function standaloneConflict(browser: Browser) {
   const server = await serveEditor(entry, () => html);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
+    // A server can stop answering after the editor document has loaded.
+    // Shorten the request deadline only. Never return an HTTP response.
+    await page.addInitScript(`{
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      if (!sessionStorage.getItem("tested")) {
+        sessionStorage.setItem("tested", "1");
+        AbortSignal.timeout = ms => {
+          AbortSignal.timeout = timeout;
+          return timeout(ms >= 20000 ? 500 : ms);
+        };
+      }
+    }`);
+    await page.route("**/open", () => {}, { times: 1 });
+    await page.goto(server.url);
+    const retry = page.getByRole("button", { name: "Retry opening" });
+    await retry.waitFor({ timeout: 5000 });
+    assert.match(await page.getByRole("alert").innerText(), /too long/);
+    await retry.click();
+    await page.frameLocator(".object iframe").getByText("Maya").waitFor();
+    console.log("PASS · the standalone editor can retry a stalled build");
+    // A click made as the page appears has to land on what was under it.
+    await page.addInitScript(`{
+      const tops = window.tops = new Set();
+      const look = () => { const it = document.querySelector(".object"); if (it) tops.add(it.style.top); requestAnimationFrame(look); };
+      look();
+    }`);
     await page.goto(server.url);
     await page.locator(".code-hit").waitFor();
+    await page.frameLocator(".object iframe").getByText("Maya").waitFor();
+    await page.waitForTimeout(500);
+    const tops = await page.evaluate<string[]>("[...tops]");
+    assert.equal(tops.length, 2, "The page takes its place once and never slides there: " + tops);
+    console.log("PASS · a page that just opened doesn’t slide into place");
     const { doc } = await openParts(entry, "void 0");
     const styled = applyOps(doc, { op: "style", part: heading, set: { fontSize: 35 } }).doc;
     const key = ["studio-editor", doc.source.repo, doc.source.root, file, "Team"].join(":");

@@ -4,6 +4,7 @@ import type { CloudSession, RenderInput } from "../types";
 import { readDrawing, type Drawing } from "./drawing";
 import { inlineParts } from "./inline";
 import { staticEntry } from "../runner/static";
+import { runsVite } from "../launch";
 
 // Suggest one source for this page. Follow static local imports only, never
 // run project code or return its text. A hint cannot grant read or play access.
@@ -15,7 +16,7 @@ export function suggestDrawing(files: RenderInput["files"],
         inlineParts(Buffer.from(files[entry]).toString(), entry).length) return entry;
     return;
   }
-  if (session.scrollY || !/(?:^|\n)node node_modules\/vite\/bin\/vite\.js /.test(session.plan?.command ?? "")) return;
+  if (session.scrollY || !runsVite(session.plan)) return;
   const prefix = session.rootPath ? session.rootPath + "/" : "";
   const html = files[prefix + "index.html"];
   if (!html || html.length > 128_000) return;

@@ -1,14 +1,14 @@
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
-import { SOURCE_CHANGED, type EditorHost, type EditorRemote, type EditorSelection } from "./host";
+import { HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED, type EditorHost, type EditorRemote, type EditorSelection, type HandHistory } from "./host";
 
 /**
  * Holds one design for an editor that runs inside a conversation. The screen
  * always changes first. Saving, retrying and picking up the agent's edits
  * happen here, one request at a time.
  */
-export type SyncReply = { revision: number; sourceRevision?: number; doc?: Json; note?: string };
+export type SyncReply = { revision: number; sourceRevision?: number; doc?: Json; note?: string; hand?: string[][]; confirmed?: string[][] };
 export type ChatLink = {
-  sync(args: { revision: number; steps?: Step[]; selection?: EditorSelection | null }): Promise<SyncReply>;
+  sync(args: { revision: number; steps?: Step[]; saveId?: string; selection?: EditorSelection | null; fence?: string[][] }): Promise<SyncReply>;
   /** What the agent should know the next time the person writes. */
   tell(text: string): void;
   ask(text: string): Promise<boolean>;
@@ -21,23 +21,32 @@ export type ChatDocument<Doc> = {
   fill(doc: Doc, mine?: Doc): Doc;
   changes(doc: Doc): string[];
   property(path: string[]): string[];
+  /** A removed version can't acknowledge edits to one of its elements. */
+  hasEditTargets?(doc: Doc, steps: Step[]): boolean;
 };
 export type ChatStatus = "saved" | "saving" | "offline" | "conflict";
 export type ChatDraft<Doc> = {
-  restore(doc: Doc, sourceRevision?: number): Doc;
-  save(base: Doc, current: Doc, revision?: number): void;
+  restore(doc: Doc, sourceRevision?: number, pending?: (sent: Doc, saveId?: string) => void,
+    current?: { revision: number; hand?: HandHistory }): Doc;
+  save(base: Doc, current: Doc, revision?: number, sent?: Doc, saveId?: string): void;
+  /** Resolve a late or lost save as on reload, including partial acknowledgments. */
+  reconcile?(server: Doc, current: Doc, pending: { base: Doc; revision: number; sent: Doc; saveId?: string; hand: HandHistory }): Doc;
 };
 export type ChatHost<Doc> = EditorHost<Doc> & {
   /** What is on screen. Cards outside the editor use it. */
   current(): Doc | undefined;
-  /** Remember a live value in memory only, in case the tab closes before release. */
+  /** A selection alone does not require saving before leaving the screen. */
+  hasUnsavedEdits(): boolean;
+  /** Remember typed values locally. Pointer gestures stay in memory until release. */
   preview(doc?: Doc): void;
+  /** Include an in-progress gesture when checking whether it is safe to leave. */
+  flushDraft(): void;
   retry(): Promise<void>;
   onStatus(listen: (status: ChatStatus) => void): () => void;
   /** Saves this and gives the revision it is saved in. Throws when it can't be saved now. */
   settle(doc: Doc): Promise<number>;
   /** Starts from what the server has now, for when it has read the code again. */
-  restart(doc: Doc, revision: number, sourceRevision?: number): void;
+  restart(doc: Doc, revision: number, sourceRevision?: number, hand?: HandHistory): void;
   /** Something the agent should know from now on, such as that the change was written. */
   mention(line: string): void;
   /** Someone is here, so look for changes often. */
@@ -75,6 +84,8 @@ export function chatHost<Doc>(
   let base = start && kind.strip(start.doc);
   let mine = start && kind.fill(start.doc);
   let live: Doc | undefined;
+  let unconfirmed: Doc | undefined;
+  let saveId: string | undefined;
   let deferredSave = false;
   let selection: EditorSelection | null = null;
   let selectionSent = true;
@@ -93,6 +104,7 @@ export function chatHost<Doc>(
   let resume: (() => void) | undefined;
   let deferredTell = false;
   let status: ChatStatus = "saved";
+  let conflict = SOURCE_CHANGED;
   let seen = new Set(base ? kind.changes(base) : []);
   const remotes = new Set<(update: EditorRemote<Doc>) => void>();
   const statuses = new Set<(status: ChatStatus) => void>();
@@ -102,12 +114,12 @@ export function chatHost<Doc>(
     for (const listen of statuses) listen(next);
   };
   const steps = () => (base && mine ? diff(base as Json, kind.strip(mine) as Json) : []);
-  const pending = () => !selectionSent || steps().length > 0;
+  const pending = () => !selectionSent || !!unconfirmed || steps().length > 0;
   function backup(leaving = false) {
     if (!draft || !base || !mine || closed) return;
     if (!leaving && pointers.size) { deferredSave = true; return; }
     deferredSave = false;
-    draft.save(base, kind.strip(leaving && live ? live : mine), revision);
+    draft.save(base, kind.strip(live ?? mine), revision, unconfirmed, saveId);
   }
   const leavePage = () => backup(true);
 
@@ -128,25 +140,42 @@ export function chatHost<Doc>(
   async function round() {
     const from = starts;
     const waiting = steps();
-    const change = syncBatch(waiting);
-    // Acknowledge only what went over the wire, leaving later batches pending.
-    const sent = change.length < waiting.length && base ? patch(base, change) : mine && kind.strip(mine);
+    // If Undo overtook a request whose reply was lost, find out which
+    // baseline actually landed before sending the next edit.
+    const batch = syncBatch(waiting);
+    // Compare the batch going over the wire, not the whole design. A
+    // pending second batch does not mean the first one was undone.
+    const candidate = batch.length < waiting.length && base ? patch(base, batch) : mine && kind.strip(mine);
+    const checking = unconfirmed && !same(unconfirmed, candidate);
+    const change = checking ? [] : batch;
+    let sent = checking ? base : candidate;
+    // A timed-out save may still be in flight. Before accepting a read as
+    // final, protect the affected fields against that older write.
+    const delayed = checking ? diff(base as Json, unconfirmed as Json) : [];
+    const fence = delayed.length <= MAX_SYNC_STEPS ? delayed.map(step => step.path)
+      : [...new Set(delayed.map(step => step.path[0]))].map(group => [group]);
+    if (change.length && draft) {
+      saveId ??= crypto.randomUUID();
+      unconfirmed = sent;
+      backup();
+    }
     const pick = selectionSent ? undefined : { selection };
-    if (change.length) setStatus(failures ? "offline" : "saving");
+    if (change.length || checking) setStatus(failures ? "offline" : "saving");
     selectionSent = true;
     let reply: SyncReply;
     try {
-      reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...pick });
+      reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...(saveId && { saveId }), ...(fence.length && { fence }), ...pick });
     } catch (error) {
       if (closed || from !== starts) return;
-      if (error instanceof Error && error.message === SOURCE_CHANGED) {
+      if (error instanceof Error && [SOURCE_CHANGED, HAND_CHANGED, TARGET_CHANGED].includes(error.message)) {
+        conflict = error.message;
         setStatus("conflict");
         return;
       }
       if (pick) selectionSent = false;
       failures = Math.min(failures + 1, 5);
       // One dropped request is normal. Say so only when work is waiting or it happens again.
-      if (change.length || failures > 1) setStatus("offline");
+      if (change.length || checking || failures > 1) setStatus("offline");
       return;
     }
     // A reply already in flight can contain agent edits. Applying one calls
@@ -161,10 +190,42 @@ export function chatHost<Doc>(
       setStatus("conflict");
       return;
     }
-    if (reply.doc === undefined || (sent && same(reply.doc, sent))) {
+    // Another tab can have set exactly what we sent. Even a successful
+    // reply with an identical document can't authorize an Undo queued
+    // before we saw that edit. A retry can prove which fields are ours.
+    const confirmed = saveId && reply.confirmed ? new Set(reply.confirmed.map(path => JSON.stringify(path))) : undefined;
+    const others = reply.hand?.filter(path => !confirmed?.has(JSON.stringify(path)));
+    const crossedHand = !!others?.length && (!!live || (!!mine && !!sent && !same(kind.strip(mine), sent)));
+    const recovery = (checking || crossedHand) && base && unconfirmed && reply.doc && reply.hand?.length ? {
+      base, revision, sent: unconfirmed, saveId,
+      hand: reply.hand.map(path => ({ path, revision: reply.revision,
+        saveId: confirmed?.has(JSON.stringify(path)) ? saveId : undefined })),
+    } : undefined;
+    if (reply.doc && (change.length || checking)) {
+      // patch() skips a missing list item. An unchanged document alone is
+      // not proof that the previous write landed on the intended version.
+      const applied = checking ? patch(reply.doc, delayed) : reply.doc;
+      if (kind.hasEditTargets && !kind.hasEditTargets(applied as Doc, checking ? delayed : change)) {
+        conflict = TARGET_CHANGED;
+        backup();
+        setStatus("conflict");
+        return;
+      }
+      if (recovery && !draft?.reconcile && recovery.hand.some(hand =>
+        (!saveId || hand.saveId !== saveId) && delayed.some(step => touches(hand.path, step.path)))) {
+        conflict = HAND_CHANGED;
+        backup();
+        setStatus("conflict");
+        return;
+      }
+      if (checking && same(reply.doc, applied)) sent = unconfirmed;
+    }
+    const reconcile = recovery && draft?.reconcile;
+    if (!reconcile) { unconfirmed = undefined; saveId = undefined; }
+    if (reply.doc === undefined || (!reconcile && !crossedHand && sent && same(reply.doc, sent))) {
       revision = reply.revision;
       base = sent;
-      if (change.length) backup();
+      if (change.length || checking) backup();
       if (!steps().length) setStatus("saved");
       if (change.length || pick) tell();
       return;
@@ -194,13 +255,26 @@ export function chatHost<Doc>(
           return now;
         }
         const hand = diff(sent as Json, screen).flatMap((step) => reach(sent as Json, step)).map(kind.property);
-        const incoming = diff(sent as Json, theirs as Json).filter((step) =>
+        const remote = diff(sent as Json, theirs as Json);
+        // Without a journal, leave a conflicting gesture on screen instead
+        // of silently promoting it to a write against the newer revision.
+        if (!reconcile && hand.length && others?.length && diff(screen, theirs as Json).some(({ path }) =>
+          hand.some(local => touches(local, path)) && others.some(other => touches(other, path)))) {
+          held = undefined;
+          mine = now;
+          backup();
+          conflict = HAND_CHANGED;
+          setStatus("conflict");
+          return now;
+        }
+        const incoming = remote.filter((step) =>
           !reach(sent as Json, step).map(kind.property).some((path) => hand.some((mine) => touches(mine, path))));
-        const next = patch(screen, incoming) as Doc;
+        const next = reconcile && recovery ? reconcile(theirs, screen as Doc, recovery) : patch(screen, incoming) as Doc;
         revision = reply.revision;
         base = theirs;
         mine = kind.fill(next, now);
         held = undefined;
+        if (reconcile) { unconfirmed = undefined; saveId = undefined; backup(); }
         seen = new Set(kind.changes(theirs).filter((line) => !crossed.has(line)));
         setStatus(steps().length ? "saving" : "saved");
         tell();
@@ -232,7 +306,11 @@ export function chatHost<Doc>(
     }, 500);
   }
 
-  const onVisible = () => { if (document.visibilityState === "visible") { awake = asked = Date.now(); plan(0); } };
+  const onVisible = () => {
+    if (document.visibilityState === "visible") { awake = asked = Date.now(); plan(0); }
+    // On mobile this can be the last event the tab ever receives.
+    else leavePage();
+  };
   const wake = () => { const away = Date.now() - awake; awake = Date.now(); if (away > 600_000) plan(0); };
   // Nothing is sent or received while a finger or button is down.
   const press = (event: PointerEvent) => { pointers.add(event.pointerId); wake(); clearTimeout(timer); };
@@ -274,14 +352,21 @@ export function chatHost<Doc>(
       return { doc: mine, revision, dark: dark?.() ?? false };
     },
     current: () => mine,
-    preview(doc) { live = doc; },
+    hasUnsavedEdits: () => !!unconfirmed || !!steps().length || (!!live && !same(base, kind.strip(live))),
+    flushDraft: leavePage,
+    preview(doc) {
+      live = doc;
+      // Enter and blur can both be skipped when a tab closes. No network
+      // request, and backup() defers writes while a pointer is down.
+      backup();
+    },
     retry: sync,
     commit(doc) {
       live = undefined;
       mine = doc;
       backup();
       if (status === "conflict") return;
-      if (!steps().length) {
+      if (!unconfirmed && !steps().length) {
         if (!running && !failures) setStatus("saved");
         return;
       }
@@ -317,13 +402,13 @@ export function chatHost<Doc>(
       // A save that is already on its way may not have this in it.
       for (let i = 0; i < 4 && (i === 0 || pending() || held); i++) {
         await sync();
-        if (status === "conflict") throw new Error(SOURCE_CHANGED);
+        if (status === "conflict") throw new Error(conflict);
         if (failures) break;
       }
       if (pending() || held || failures) throw new Error("This isn’t saved yet. Try again in a moment.");
       return revision;
     },
-    restart(doc, at, sourceRevision) {
+    restart(doc, at, sourceRevision, hand) {
       if (closed) return;
       // Only a freshly authorized load may restore tab data. A later reopen
       // keeps any edits that arrived while its build was running.
@@ -333,20 +418,24 @@ export function chatHost<Doc>(
         throw new Error(SOURCE_CHANGED);
       }
       starts++;
+      unconfirmed = undefined;
+      saveId = undefined;
       revision = at;
       base = kind.strip(doc);
-      const next = local ? (local.length ? patch(doc, local) : doc) : draft?.restore(doc, sourceRevision) ?? doc;
+      const next = local ? (local.length ? patch(doc, local) : doc)
+        : draft?.restore(doc, sourceRevision, (sent, id) => { unconfirmed = sent; saveId = id; }, { revision: at, hand }) ?? doc;
       mine = kind.fill(next, mine);
       held = undefined;
       seen = new Set(kind.changes(base));
       failures = 0;
-      const dirty = steps().length > 0;
+      const dirty = !!unconfirmed || steps().length > 0;
       setStatus(dirty ? "saving" : "saved");
       tell();
       plan(dirty ? 0 : undefined);
     },
     mention(line) { mentioned = line; tell(); },
-    saved: () => status === "conflict" ? SOURCE_CHANGED : status === "offline" ? "Not saved yet. Studio keeps trying." : "Work is saved to your Studio project.",
+    saved: () => status === "conflict" ? conflict : status === "offline" ? "Not saved yet. Studio keeps trying." :
+      status === "saving" ? "Saving to your Studio project…" : "Work is saved to your Studio project.",
     wake,
     close() {
       leavePage();

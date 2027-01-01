@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { newDoc, type Part } from "../../editor/document";
-import { componentsIn } from "../../editor/source/exports";
+import { componentsIn, passedOn } from "../../editor/source/exports";
 import { issues } from "../../editor/source/issues";
 import { designPart, readFile as readParts } from "../../editor/source/read";
 import { writePage, type PageParts } from "../../editor/lock";
@@ -22,6 +22,7 @@ export type EditorBuildInput = {
   signal?: AbortSignal;
 };
 
+const leftOut = z.strictObject({ issue: z.literal("packages") });
 const properties = z.array(z.string().max(128)).max(256).optional();
 const result = z.object({
   page: z.object({ html: z.string(), body: z.string(), styles: z.array(z.string()), runtime: z.string(), scripts: z.array(z.string()).max(64), main: z.string().min(1) }),
@@ -132,17 +133,26 @@ export async function buildHostedComponent(
       || !/\.[jt]sx$/.test(file) || !Object.hasOwn(input.files, path) || wanted.example !== undefined)
     throw new CloudError("Choose an exported JSX or TSX component from this app.", 422);
 
-  const names = componentsIn(Buffer.from(input.files[path]).toString("utf8"));
+  const source = Buffer.from(input.files[path]).toString("utf8");
+  const names = componentsIn(source);
+  if (passedOn(source)) names.unshift("default");
   const name = wanted.name ?? (names.includes("default") ? "default" : names.length === 1 ? names[0] : undefined);
   if (!name || !names.includes(name)) throw new CloudError("Choose which component to open in this file.", 422);
   const props = Object.keys(wanted.props ?? {}).length ? wanted.props : undefined;
   const component = { file, name, ...(props ? { props } : {}) };
   let built: Built | undefined;
-  await runIsolated({ files: input.files, rootPath, signal, route: "/", theme: "light", reducedMotion: true },
+  let short = false;
+  const run = (npm: boolean) => runIsolated({ files: input.files, rootPath, signal, route: "/", theme: "light", reducedMotion: true },
     create, undefined, undefined, {
-      component, installs: input.installs,
-      accept(raw, files) { built = checked({ ...input, rootPath, files }, { file, name }, raw, props); },
+      component, installs: input.installs, npm,
+      accept(raw, files) {
+        short = !npm && leftOut.safeParse(raw).success;
+        if (!short) built = checked({ ...input, rootPath, files }, { file, name }, raw, props);
+      },
     });
+  await run(false);
+  // The VM is offline by the time a page asks for a package that was left out, so the whole install needs a fresh one.
+  if (short) await run(true);
   if (!built) throw new CloudError("The app did not return an editable component.", 422);
   return built;
 }

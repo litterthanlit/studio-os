@@ -34,39 +34,51 @@ const typed = (text, suffix) => {
   return digits && (!tail || tail.toLowerCase() === suffix) ? Math.round(+digits) : undefined;
 };
 /** The number next to a slider. It can always be typed, and it stays once the field is left. */
-export function Typed({ name, min, max, value, suffix, change, finish, cancel, mixed }) {
-  const [typing, setTyping] = state(null);
-  const start = ref("");
+export function Typed({ name, min, max, value, suffix, change, finish, cancel, mixed, otherSide, describedBy }) {
+  const [entry, setEntry] = state(null);
+  // Two unequal sides both display a dash. Track the pair so a change to
+  // either one invalidates text that hasn't made a valid preview yet.
+  const pair = otherSide !== undefined;
+  const shown = !mixed ? String(value) : pair ? value + "/" + otherSide : "";
+  // Keep the text (including partial numbers and units) while its preview
+  // is current. Another tab can replace that value without moving focus.
+  // Blur and the next arrow key must then use the new number.
+  if (entry && entry.preview !== shown) setEntry(null);
+  const start = entry?.start ?? shown;
+  const typing = entry?.text ?? null;
   const undo = ref(false);
   const type = (text) => {
-    setTyping(text);
-    if (mixed) return;
     // Until it is a number this control can show, such as the 4 of 40, the part looks as it did.
     const next = typed(text, suffix);
-    if (text !== start.current && next >= min && next <= max) change(next);
+    // Paired padding has a reversible preview. Include both sides in the
+    // draft before blur so a competing hand edit can be reviewed.
+    const preview = (!mixed || pair) && text !== start && next >= min && next <= max;
+    setEntry({ start, text, preview: preview ? String(next) : start });
+    if (mixed && !pair) return;
+    if (preview) change(next);
     else cancel();
   };
   const leave = () => {
-    const next = typing === null || typing === start.current ? undefined : typed(typing, suffix);
+    const next = typing === null || typing === start ? undefined : typed(typing, suffix);
     if (next !== undefined) change(clamp(next, min, max));
     finish();
-    setTyping(null);
+    setEntry(null);
   };
   return (
     <div className="value">
       <input
         aria-label={name + " value"}
+        aria-describedby={describedBy}
         inputMode="numeric"
         value={typing ?? (mixed ? "–" : value)}
         title={mixed ? "Mixed. Type a number to set them all." : undefined}
         onFocus={(e) => {
           // Mixed starts empty, so typing the first side's own number still sets them all.
-          start.current = mixed ? "" : String(value);
-          setTyping(start.current);
+          setEntry({ start: shown, text: mixed ? "" : shown, preview: shown });
           e.target.select();
         }}
         onBlur={() => {
-          if (undo.current) setTyping(null);
+          if (undo.current) setEntry(null);
           else leave();
           undo.current = false;
         }}
@@ -77,8 +89,7 @@ export function Typed({ name, min, max, value, suffix, change, finish, cancel, m
             e.preventDefault();
             const by = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 4 : 1);
             const next = clamp((typed(typing ?? "", suffix) ?? value) + by, min, max);
-            start.current = String(next);
-            setTyping(start.current);
+            setEntry(null);
             change(next);
             finish();
           }

@@ -13,7 +13,7 @@ import type { Sandbox } from "@vercel/sandbox";
 import { chromium } from "playwright";
 import { applyEdits, digest, exactEdits, parseCloudRequest } from "../../../lib/cloud/edits";
 import { capture } from "../../../lib/cloud/runner/capture.mjs";
-import { preparePlan } from "../../../lib/cloud/runner/plan";
+import { preparePlan } from "../../../lib/cloud/runner/preview";
 import { runIsolated, sanitizeFrame } from "../../../lib/cloud/runner/sandbox";
 import { prepareScene } from "../../../lib/cloud/runner/scene";
 import type { CloudOption, RenderInput } from "../../../lib/cloud/types";

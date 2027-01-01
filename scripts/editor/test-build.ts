@@ -9,7 +9,7 @@ import { dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import type { Sandbox } from "@vercel/sandbox";
 import { buildHostedComponent, type EditorBuildInput } from "../../lib/cloud/runner/editor";
-import { appEnvironment, builderInstall, driveParent, MissingInstallDrive } from "../../lib/cloud/runner/editor-install";
+import { appEnvironment, asBuilder, builderInstall, driveParent, MissingInstallDrive } from "../../lib/cloud/runner/editor-install";
 import { installArgs } from "../../lib/cloud/runner/plan";
 
 const home = "/vercel/sandbox";
@@ -22,12 +22,14 @@ export type BuildTimes = {
 };
 export async function testBuild(input: EditorBuildInput, folders: string[], forbidden: RegExp,
   options?: { framework: "vite" | "next"; measure(times: BuildTimes): void; drives?: string; cold?: boolean;
-    rootHelper?: boolean; mountReport?: "omitted" | "renamed"; stop?(signal: AbortSignal): Promise<void>;
+    rootHelper?: boolean; /** Studio's own installer gives up at once. */ npm?: boolean; /** Called for each machine. */ started?(machine: number): void; mountReport?: "omitted" | "renamed"; stop?(signal: AbortSignal): Promise<void>;
     cleanup?: (remove: () => Promise<void>) => void; inspect?(dir: string): void }) {
   const prefix = input.rootPath ? input.rootPath + "/" : "";
   // As on Vercel, the workspace itself does not exist until something makes it.
   const base = mkdtempSync(join(tmpdir(), "studio-next-"));
-  const temp = join(base, "sandbox");
+  // A page that needed a package Studio left out is built again in a machine of its own.
+  let machines = 0;
+  let temp = join(base, "sandbox");
   const local = (path: string) => {
     const location = relative(home, path);
     assert(!location.startsWith(".."));
@@ -35,6 +37,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
   };
   let stops = 0;
   const installs: string[] = [];
+  const fallback = new Set<string>();
   let finished = 0;
   const times: BuildTimes = { lockEntries: 0, appMs: 0, toolsMs: 0, viteMs: 0, installWallMs: 0,
     hit: false, saveMs: 0, restoreMs: 0, protectMs: 0, archiveBytes: 0 };
@@ -49,6 +52,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
       const appInstall = Object.hasOwn(input.files, "package-lock.json") ? project : project + "/" + input.rootPath;
       const expected = options?.framework === "vite" ? [appInstall] : [home + "/studio", appInstall];
       assert.deepEqual(installs, times.hit ? [] : expected);
+      assert.equal(fallback.size, 0, "A failed quick install must finish through npm before upload");
       assert.equal(finished, installs.length, "Every install must finish before isolation and upload");
       this.networkPolicy = networkPolicy;
     },
@@ -56,7 +60,11 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
       for (const { path, content } of files) {
         assert.doesNotMatch(path, forbidden);
         if (this.networkPolicy !== "deny-all") {
-          assert.match(path, /\/package(-lock)?\.json$/);
+          if (path === home + "/packages.mjs") {
+            writeFileSync(local(path), content);
+            continue;
+          }
+          assert.match(path, /\/(?:package|package-lock|packages|builder)\.json$/);
           assert.doesNotMatch(content.toString(), forbidden);
           assert.doesNotMatch(content.toString(), /"(scripts|postinstall)":/);
           if (path.startsWith(project + "/")) assert.doesNotMatch(content.toString(), /"hasInstallScript":/);
@@ -87,8 +95,9 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
       if (!statSync(local(cwd), { throwIfNoEntry: false })?.isDirectory())
         throw Error("chdir " + cwd + ": no such file or directory");
       const builder = cmd === "env" && !job.sudo;
-      if (builder) assert.deepEqual(args, builderInstall(cwd));
-      const run = cmd === "runuser" ? args.slice(9) : builder ? ["npm", ...installArgs] : [cmd, ...args];
+      const quick = args.at(-2) === home + "/packages.mjs";
+      if (builder) assert.deepEqual(args, quick ? asBuilder(cwd, ["node", ...args.slice(-2)]) : builderInstall(cwd));
+      const run = cmd === "runuser" ? args.slice(9) : builder ? args.slice(6) : [cmd, ...args];
       if (cmd === "runuser") assert.deepEqual(args.slice(0, 5), ["-u", "studioapp", "--", "env", "-i"]);
       if (cmd === "install") {
         assert(job.sudo && drive);
@@ -140,14 +149,28 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
           }
           options?.inspect?.(temp);
         } else times.archiveBytes = statSync(join(config.drive, "packages.tar.zst")).size;
-      } else if (run[0] === "npm") {
+      } else if (run[0] === "npm" || quick) {
         assert.notEqual(this.networkPolicy, "deny-all");
-        assert.deepEqual(run.slice(1), installArgs);
-        installs.push(cwd);
+        if (!quick) assert.deepEqual(run.slice(1), installArgs);
+        if (quick || !fallback.delete(cwd)) installs.push(cwd);
         const start = performance.now();
         firstInstall ||= start;
-        const env = options?.cold ? { ...process.env, npm_config_cache: local(cwd) + "-cache" } : process.env;
-        await execute("npm", installArgs, { cwd: local(cwd), env, timeout: 90_000 });
+        // The runner starts both installs from a clean environment. npm leaves packages out when this one says production.
+        const env = { ...process.env, NODE_ENV: "test" as const, ...(options?.cold && { npm_config_cache: local(cwd) + "-cache" }) };
+        if (quick) {
+          // Exercise the same process exit in forced-fallback tests as a real installer timeout.
+          const args = options?.npm ? ["-e", "process.exit(1)"] : run.slice(1).map(local);
+          try {
+            await execute(node, args, { cwd: local(cwd), env: { ...env, NODE_USE_ENV_PROXY: "1" }, timeout: 65_000 });
+          } catch (error) {
+            // execFile rejects on exit. The Sandbox SDK reports it through wait().
+            // A refused start or killed process still has to fail the build.
+            const { code, killed } = error as { code?: string | number; killed?: boolean };
+            if (killed || typeof code !== "number" || code <= 0) throw error;
+            fallback.add(cwd);
+            return { wait: async () => ({ exitCode: code }) };
+          }
+        } else await execute("npm", installArgs, { cwd: local(cwd), env, timeout: 90_000 });
         finished++;
         times[cwd === project ? "appMs" : "toolsMs"] = performance.now() - start;
         times.installWallMs = performance.now() - firstInstall;
@@ -181,6 +204,13 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
       assert.equal(config.persistent, false);
       assert.equal(config.timeout, 180_000);
       assert.deepEqual(config.ports, []);
+      if (machines) {
+        temp = join(base, "sandbox" + (machines + 1));
+        session.networkPolicy = { allow: ["registry.npmjs.org"] };
+        installs.length = sources.length = finished = firstInstall = 0;
+        fallback.clear();
+        guarded = locked = false;
+      }
       assert.deepEqual(config.networkPolicy, session.networkPolicy);
       const path = driveParent + "/data";
       const mount = config.mounts?.[path];
@@ -201,6 +231,8 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
         assert.equal(stops, 1, "The unrecognized VM must stop before retrying without storage");
         assert.equal(config.mounts, undefined);
       }
+      machines++;
+      options?.started?.(machines);
       return { persistent: false, mounts: report,
         currentSession() {
           assert(!mount || !options?.mountReport, "Never use a session with an unrecognized mount");
@@ -221,7 +253,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
     };
     if (options?.cleanup) options.cleanup(cleanup);
     else await cleanup();
-    assert.equal(stops, options?.mountReport ? 2 : 1);
+    assert.equal(stops, machines);
     options?.measure(times);
   }
 }

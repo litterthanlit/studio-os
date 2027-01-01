@@ -62,6 +62,8 @@ import type {
 } from "@/lib/canvas/unified-canvas-state";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
 import { getCanvasItemDisplayBounds } from "@/lib/canvas/multi-select-helpers";
+import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
+import { EditScreen } from "./LiveScreens";
 import { isEditableVectorFrame } from "@/lib/canvas/pen-path";
 import { STUDIO_INSPECTOR_ROOT_PROPS } from "../hooks/canvas-keyboard-scope";
 import type { PageNode } from "@/lib/canvas/compose";
@@ -437,6 +439,7 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
   const [annotation, setAnnotation] = React.useState(item.annotation || "");
   const [locked, setLocked] = React.useState(true);
   const aspectRatio = item.width / (item.height || 1);
+  const isScreen = isCapturedPageReference(item);
 
   const debouncedSave = useDebouncedCallback((...args: unknown[]) => {
     const text = args[0] as string;
@@ -446,7 +449,7 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
 
   return (
     <div className="px-3 pb-3">
-      <InspectorSection label="Reference">
+      <InspectorSection label={isScreen ? "Screen" : "Reference"}>
         {/* Image preview */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
@@ -455,6 +458,7 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
           className="w-full rounded-[2px] border border-[var(--border-subtle)] object-cover"
           style={{ maxHeight: 160 }}
         />
+        {isScreen && <EditScreen item={item} className="mt-2 w-full" />}
       </InspectorSection>
 
       <InspectorSection label="Annotation">
@@ -1017,6 +1021,7 @@ export function InspectorPanelV3({
     if (singleSelected) {
       const kindLabel = isEditableVectorFrame(singleSelected)
         ? "VECTOR"
+        : singleSelected.kind === "reference" && isCapturedPageReference(singleSelected) ? "SCREEN"
         : formatNodeType(singleSelected.kind).toUpperCase();
       const onRename =
         singleSelected.kind === "reference"

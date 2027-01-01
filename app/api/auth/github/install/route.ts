@@ -7,6 +7,7 @@ import {
   signGithubOAuthState,
 } from "@/lib/repo/github-app";
 import { installationBlock } from "@/lib/repo/installation-access";
+import { traceFailure } from "@/lib/feedback-server";
 import { guardRequest } from "@/lib/security/api-guard";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
 import { safeRedirectPath } from "@/lib/utils";
@@ -17,6 +18,10 @@ export const GITHUB_OAUTH_STATE_COOKIE = "github_oauth_state";
 const STATE_MAX_AGE_SECONDS = 600;
 
 export async function POST(req: NextRequest) {
+  return traceFailure(await githubInstall(req), "import");
+}
+
+async function githubInstall(req: NextRequest) {
   const guarded = await guardRequest(req, {
     requireAuth: true,
     rateLimit: {
@@ -25,7 +30,11 @@ export async function POST(req: NextRequest) {
       windowMs: 60 * 60 * 1000,
     },
   });
-  if (!guarded.ok) return guarded.response;
+  if (!guarded.ok) {
+    if (guarded.response.status !== 429) return guarded.response;
+    return NextResponse.json({ error: "You’ve reached the GitHub request limit. Wait a little, then try again." },
+      { status: 429, headers: guarded.response.headers });
+  }
 
   const authMode = getGithubAuthMode();
   if (authMode === "none") {

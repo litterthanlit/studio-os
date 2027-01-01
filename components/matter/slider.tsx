@@ -91,6 +91,8 @@ export type SliderProps = {
   name?: string;
   /** The id of the thumb, when you need your own. The label derives its id from it. */
   id?: string;
+  /** Additional guidance for the focused thumb, alongside any range labels. */
+  "aria-describedby"?: string;
   /** Extra classes for the wrapper, such as a width. */
   className?: string;
   /** The thumb, for focus or a form library. */
@@ -359,6 +361,7 @@ export function Slider({
   disabled = false,
   name,
   id: idProp,
+  "aria-describedby": describedBy,
   className = "",
   ref,
 }: SliderProps) {
@@ -496,7 +499,8 @@ export function Slider({
             id,
             "aria-labelledby": labelId,
             "aria-valuetext": formatValue ? text : undefined,
-            "aria-describedby": material === "matte" && (minLabel || maxLabel) ? `${id}-ends` : undefined,
+            "aria-describedby": [describedBy, material === "matte" && (minLabel || maxLabel) && `${id}-ends`]
+              .filter(Boolean).join(" ") || undefined,
           },
         ]}
       />

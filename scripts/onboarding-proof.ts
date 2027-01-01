@@ -42,7 +42,7 @@ import {
 } from "../lib/repo/repo-picker";
 import { INSTALLATION_BLOCKED_CODE, INSTALLATION_BLOCK_MESSAGE } from "../lib/repo/installation-access";
 import { captureBasePath, capturePageUrl } from "../lib/repo/capture-paths";
-import { analyzeTarget, resolveResyncErrorActions, setupErrorFrom, uploadCaptures } from "../lib/repo/setup-requests";
+import { analyzeTarget, editorOpens, resolveResyncErrorActions, setupErrorFrom, uploadCaptures } from "../lib/repo/setup-requests";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RepoSyncErrorPopover } from "../app/canvas-v1/components/RepoSyncChip";
@@ -57,6 +57,7 @@ import {
   capturablePaths,
   captureDeadlineMs,
   capturePages,
+  captureMode,
   claimCaptureSlot,
   isLoginWall,
   LOGIN_WALL_CONTENT_THRESHOLD,
@@ -683,6 +684,20 @@ async function proveCapturePages() {
     if (bypass === undefined) delete process.env.STUDIO_OS_DEV_AUTH_BYPASS;
     else process.env.STUDIO_OS_DEV_AUTH_BYPASS = bypass;
   }
+  // Copies are drawn only where the component editor can't open the real page.
+  const flags = ["STUDIO_EDITOR_ENABLED", "STUDIO_CLOUD_ENABLED", "STUDIO_CLOUD_RUNNER"] as const;
+  const before = flags.map((name) => process.env[name]);
+  for (const name of flags) delete process.env[name];
+  assert.equal(captureMode(undefined, true), "image+design", "editor off: copies as before");
+  process.env.STUDIO_EDITOR_ENABLED = process.env.STUDIO_CLOUD_ENABLED = "1";
+  process.env.STUDIO_CLOUD_RUNNER = "vercel";
+  assert.equal(captureMode("image+design", true), "image", "editor on: pictures only for a repo it can open");
+  assert.equal(captureMode("image+design", false), "image+design", "editor on: a public link still gets copies");
+  const github = { fullName: "a/b", installationId: 1 } as never, link = { fullName: "a/b" } as never;
+  assert.deepEqual((["nextjs-app", "nextjs-pages", "vite-react", "astro", "react", "unknown"] as const).map((framework) => editorOpens({ framework, linkedRepo: github })),
+    [true, true, true, false, false, false], "an app the editor can't run keeps its copies");
+  assert.equal(editorOpens({ framework: "nextjs-app", linkedRepo: link }), false);
+  flags.forEach((name, i) => { if (before[i] === undefined) delete process.env[name]; else process.env[name] = before[i]; });
   const routeSrc = readFileSync(path.join(ROOT, "app/api/projects/capture-pages/route.ts"), "utf8");
   assert.match(routeSrc, /export const runtime = "nodejs";/);
   assert.match(routeSrc, /export const maxDuration = 60;/);
@@ -1222,7 +1237,24 @@ async function proveFolderAnalysis() {
     assert.equal(requests.length, 1);
     assert.equal(requests[0].url, "/api/projects/analyze-repo");
     assert.equal(requests[0].init?.method, "POST");
-    assert.equal(requests[0].init?.signal, signal);
+    // The request is bounded by both the caller and the project read deadline.
+    assert.ok(requests[0].init?.signal instanceof AbortSignal);
+    assert.equal(requests[0].init.signal.aborted, false);
+    const closing = new AbortController();
+    const held = Promise.withResolvers<Response>();
+    let forwarded: AbortSignal | undefined;
+    globalThis.fetch = (_, init) => {
+      forwarded = init?.signal ?? undefined;
+      return held.promise;
+    };
+    const uploading = analyzeTarget(target, undefined, closing.signal, true);
+    assert.ok(forwarded instanceof AbortSignal);
+    assert.equal(forwarded.aborted, false);
+    closing.abort();
+    assert.equal(forwarded.aborted, true, "the upload stops immediately when the dialog closes");
+    assert.equal(forwarded.reason, closing.signal.reason, "the original cancellation reaches the upload");
+    await assert.rejects(uploading, { name: "AbortError" });
+    held.resolve(Response.json({ analysis: fixtureAnalysis }));
     assert.deepEqual(JSON.parse(String(requests[0].init?.body)), { mode: "folder", rootPath: target.rootPath, ...payload });
     assert.equal(cloud.analysis?.linkedRepo.fullName, fixtureAnalysis.linkedRepo.fullName);
 

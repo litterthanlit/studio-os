@@ -87,6 +87,8 @@ export default defineSchema({
   projects: defineTable({
     ownerId: v.id("users"),
     agentCreationId: v.optional(v.string()),
+    // Reserved for a new repository import until its first canvas save commits.
+    preparingImport: v.optional(v.boolean()),
     name: v.string(),
     slug: v.string(),
     brief: v.optional(v.string()),
@@ -189,6 +191,12 @@ export default defineSchema({
       // Which values it is drawn with, as a digest. The values are in the document.
       drawn: v.optional(v.string()),
       kept: v.optional(v.object({ revision: v.number(), page: v.string() })),
+      // Whether it holds any changes now. Unset on one saved before Studio noted it.
+      edited: v.optional(v.boolean()),
+      // The visible version can be clean while another version or capture is saved.
+      activeEdited: v.optional(v.boolean()),
+      // The path it answers, for a page whose file name doesn't say.
+      route: v.optional(v.string()),
     })),
   }).index("by_project_and_design", ["projectId", "designId"])
     .index("by_project_and_updated", ["projectId", "updatedAt"]),

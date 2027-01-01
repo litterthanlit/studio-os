@@ -14,9 +14,11 @@ import type { CloudFrame, CloudOption, EditRun, RenderInput } from "../types";
 import { sandboxStopMs, type PrivatePool } from "./lease";
 import { playbackTooLarge, prepareAdaptive, type AdaptiveRequest } from "./adaptive-plan";
 export type { AdaptiveBuild, AdaptiveRequest } from "./adaptive-plan";
-import { installArgs, port, previewRuntime, validPath } from "./plan";
+import { installArgs, port, validPath } from "./plan";
+import { previewRuntime } from "./preview";
 import { prepareEditor } from "./editor-plan";
-import { appEnvironment, builderFiles, builderInstall, driveParent, editorInstall, MissingInstallDrive, sandboxImage, type EditorInstall } from "./editor-install";
+import { choosePackages, packageList } from "./editor-packages";
+import { appEnvironment, asBuilder, builderFiles, builderInstall, driveParent, editorInstall, installer, MissingInstallDrive, sandboxImage, type EditorInstall } from "./editor-install";
 
 const home = "/vercel/sandbox";
 const project = home + "/project";
@@ -173,6 +175,8 @@ type Editing = { pool: PrivatePool; edit: EditRun };
 type ComponentRequest = {
   component: { file: string; name?: string; props?: Record<string, unknown> };
   installs?: InstallStore;
+  /** Lets npm install every package, for a page that turned out to need more than its code shows. */
+  npm?: boolean;
   accept: (result: unknown, files: RenderInput["files"]) => void;
 };
 export function runIsolated(input: RenderInput, create: Create, editing?: Editing, layout?: LayoutRequest): Promise<CloudFrame>;
@@ -189,7 +193,7 @@ export async function runIsolated(
   const { route } = runtime;
   const nextComponent = runtime.kind === "component" && runtime.framework === "next";
   if (request && (editing || layout || input.runtime || input.pressSelector ||
-      !(runtime.kind === "component" || runtime.kind === "static" || runtime.kind === "app" && runtime.args[0] === "node_modules/vite/bin/vite.js")))
+      !(runtime.kind === "component" || runtime.kind === "static" || runtime.kind === "app" && runtime.framework === "vite")))
     throw new CloudError("Open a fresh drawing or Vite screen to play its values.", 422);
   const adaptive = request && "paths" in request ? prepareAdaptive(input, request) : undefined;
   const timedCanvas = input.runtime ? seekableCanvas(input) : null;
@@ -208,7 +212,7 @@ export async function runIsolated(
   ] : runtime.kind === "scene" ? [
     ...sourceFiles({ ...input, files: Object.fromEntries(runtime.scene.paths.map(p => [p, input.files[p]])) }, prefix, []),
     upload(runtime.scene.entry.path, runtime.scene.entry.content),
-  ] : runtime.kind === "component" ? sourceFiles({ ...input, files: runtime.sources }, "", [], true)
+  ] : runtime.kind === "component" || runtime.sources ? sourceFiles({ ...input, files: runtime.sources! }, "", [], true)
     : sourceFiles(input, prefix, [...runtime.styles, ...runtime.modules]);
   const generators = runtime.kind === "app" || runtime.kind === "component" ? runtime.generators : [];
   const app = input.rootPath ? project + "/" + input.rootPath : project;
@@ -220,6 +224,8 @@ export async function runIsolated(
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
   let vm: VM | undefined;
   let packages: EditorInstall | undefined;
+  const chosen = editor && !editor.npm && runtime.kind === "component" ? choosePackages(runtime, editor.component.file) : undefined;
+  let left = chosen?.left ?? [];
   let componentAccepted = false;
   let mounted = false;
   const previous = editing?.edit.ticket && editing.pool.valid(editing.edit.ticket, editing.edit.scope);
@@ -234,7 +240,7 @@ export async function runIsolated(
   try {
     signal.throwIfAborted();
     const builder = nextComponent ? await builderFiles(tools) : [];
-    if (runtime.kind === "component") packages = await editorInstall(input.files, runtime, builder, editor?.installs);
+    if (runtime.kind === "component") packages = await editorInstall(input.files, runtime, builder, chosen?.list, editor?.installs);
     signal.throwIfAborted();
     if (previous && editing) {
       reason = "The warm preview expired. Retry to start a new one.";
@@ -361,7 +367,7 @@ export async function runIsolated(
       reason = "Install failed. Check the app’s npm lockfile and target platform.";
       if (runtime.kind === "static") {
         await run("mkdir", ["-p", app]);
-      } else if (runtime.kind === "component") {
+      } else if (runtime.kind !== "scene") {
         await session.writeFiles(Object.entries(runtime.metadata).map(([path, value]) => ({
           path: project + "/" + path, content: Buffer.from(JSON.stringify(value)),
         })), { signal });
@@ -387,11 +393,38 @@ export async function runIsolated(
         }
       }
       if (runtime.kind !== "static" && !restored) {
-        const install = () => asApp(["npm", ...installArgs], false, runtime.kind === "component" && runtime.workspaces.length ? project : app);
+        const from = runtime.kind !== "scene" && runtime.workspaces.length ? project : app;
+        const npm = () => asApp(["npm", ...installArgs], false, from);
+        const quick = home + "/packages.mjs", wanted = home + "/packages.json", ours = home + "/builder.json";
+        if (chosen) await session.writeFiles([
+          { path: quick, content: await installer(), mode: 0o644 },
+          { path: wanted, content: Buffer.from(JSON.stringify(chosen.list)), mode: 0o644 },
+          { path: ours, mode: 0o644, content: Buffer.from(JSON.stringify(
+            packageList(JSON.parse(builder.find(it => it.path.endsWith("package-lock.json"))!.content.toString()).packages))) },
+        ], { signal });
+        /** npm starts over in the same folder when Studio's own installer meets something it doesn't know. */
+        const orNpm = async (first: () => Promise<void>, npm: () => Promise<void>) => {
+          try {
+            await first();
+            return true;
+          } catch (error) {
+            signal.throwIfAborted();
+            if (!(error instanceof CommandFailure)) throw error;
+            await npm();
+            return false;
+          }
+        };
+        const install = async () => {
+          if (!chosen) return npm();
+          if (!await orNpm(() => asApp(["node", quick, wanted], false, from), npm)) left = [];
+        };
+        const builderNpm = () => run("env", builderInstall(tools), tools);
         if (nextComponent) {
           // Separate accounts, directories and lockfiles. Both jobs must finish
           // before we revoke registry access, upload any source or stop the VM.
-          const [builder, client] = await Promise.allSettled([run("env", builderInstall(tools), tools), install()]);
+          const [builder, client] = await Promise.allSettled([
+            chosen ? orNpm(() => run("env", asBuilder(tools, ["node", quick, ours]), tools), builderNpm) : builderNpm(), install(),
+          ]);
           if (client.status === "rejected") throw client.reason;
           reason = "Unable to install the offline component builder.";
           if (builder.status === "rejected") throw builder.reason;
@@ -435,6 +468,7 @@ export async function runIsolated(
           // Only the validated directories we actually uploaded may supply local fonts.
           ...(nextComponent && { packages: runtime.workspaces.filter(dir => dir !== input.rootPath)
             .map(dir => posix.relative(input.rootPath, dir)) }),
+          ...(left.length ? { left } : {}),
         };
         await session.writeFiles([
           { path: bundle, content: await readFile(join(process.cwd(), "build/editor-runner.mjs")), mode: 0o644 },
@@ -465,7 +499,8 @@ export async function runIsolated(
           { path: tools + "/still.ts", content: await readFile(join(page, "still.ts")) },
         ], { signal });
         if (runtime.kind !== "static")
-          await asApp(["node", home + "/adaptive-build.mjs", home + "/modules.json", project + "/.studio-page"]);
+          await asApp(["node", home + "/adaptive-build.mjs", home + "/modules.json", project + "/.studio-page",
+            ...(runtime.kind === "app" ? [runtime.tool] : [])]);
       } else {
         const args = runtime.kind === "static" ? ["static.mjs"] : runtime.args;
         await asApp(["node", ...args], true);

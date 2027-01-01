@@ -1,5 +1,6 @@
 "use client";
 
+import { importNotice, INCOMPLETE_PROJECT_NOTICE } from "@/lib/repo/setup-requests";
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { AlertTriangle, ChevronDown, ChevronRight, Plug } from "lucide-react";
@@ -72,14 +73,7 @@ function AnalysisWarningsBanner({
   warnings?: string[];
   treeTruncated?: boolean;
 }) {
-  const items =
-    warnings && warnings.length > 0
-      ? warnings
-      : treeTruncated
-        ? [
-            "GitHub truncated this repository's file tree because it exceeds GitHub's recursive tree limit. Some routes or components may be omitted.",
-          ]
-        : [];
+  const items = warnings?.length ? warnings : treeTruncated ? [INCOMPLETE_PROJECT_NOTICE] : [];
   if (items.length === 0) return null;
   return (
     <div
@@ -113,6 +107,7 @@ export function RepoSetupProgress({
   stepStartedAt,
   captureWaitMs,
   readyProjectId,
+  checkingOpen,
   onOpenCanvas,
   onChooseRoot,
   connectOpen,
@@ -136,6 +131,7 @@ export function RepoSetupProgress({
   stepStartedAt: number;
   captureWaitMs: number;
   readyProjectId: string | null;
+  checkingOpen?: boolean;
   onOpenCanvas: () => void;
   onChooseRoot: (root: string) => void;
   connectOpen: boolean;
@@ -157,7 +153,8 @@ export function RepoSetupProgress({
     : "Preparing your canvas…";
   const identity = [repoLabel, rootPath].filter(Boolean).join("/");
   // One line per step change, so screen readers hear progress without the ticking seconds.
-  const announcement = phase !== "progress" ? "" : readyProjectId ? "Your canvas is ready." : active;
+  const announcement = phase !== "progress" ? "" : checkingOpen ? "Checking your project…" : readyProjectId ? "Your canvas is ready." : active;
+  const limitation = readyProjectId && analysis ? importNotice(analysis, state.pages) : "";
   const signInRequired = error?.message === SIGN_IN_MESSAGE;
 
   if (phase === "choose") {
@@ -216,6 +213,7 @@ export function RepoSetupProgress({
         </div>
       )}
       <AnalysisWarningsBanner warnings={state.warnings} treeTruncated={state.treeTruncated} />
+      {limitation && <p role="status" className="text-[14px] leading-relaxed text-shell-text [overflow-wrap:anywhere]">{limitation}</p>}
       {error ? (
         <div className="flex flex-col items-start gap-3">
           <p role="alert" className="text-[13px] leading-relaxed text-shell-text">
@@ -247,7 +245,9 @@ export function RepoSetupProgress({
           ) : null}
         </div>
       ) : readyProjectId ? (
-        <button type="button" className={PRIMARY_BUTTON} onClick={onOpenCanvas}>Open the canvas</button>
+        <button type="button" className={PRIMARY_BUTTON} disabled={checkingOpen} onClick={onOpenCanvas}>
+          {checkingOpen ? "Checking…" : "Open the canvas"}
+        </button>
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-x-3 text-[13px] text-shell-secondary">

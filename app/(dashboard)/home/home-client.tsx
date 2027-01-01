@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMutation } from "convex/react";
+import { useConvexAuth, useMutation } from "convex/react";
 import { ChevronRight, Component, GitBranch, Trash2, X } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -11,13 +11,14 @@ import {
   IconPlus,
   IconSearch,
 } from "@/app/canvas-v1/components/EditorIcons";
+import { ProjectPlay } from "./ProjectPlay";
 import { useNewProjectModal } from "@/components/new-project-modal";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 import {
   describeProjectAge,
-  type StudioProjectListItem,
 } from "@/lib/studio-projects";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { dismissFailedDeletion, removeCloudProject, type DeletionTarget } from "@/hooks/use-project-deletions";
 import { editorPath, projectAnchor } from "@/lib/editor/cloud/link";
 import {
   PROJECT_REFERENCES_UPDATED_EVENT,
@@ -38,13 +39,7 @@ import {
   type ReferenceItem,
 } from "@/lib/canvas/unified-canvas-state";
 import type { ProjectPreviewRect } from "@/lib/canvas/canvas-preview-summary";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
 import { Button } from "@/components/ui/button";
 
@@ -80,7 +75,7 @@ function StarterCanvasPreview({ onOpen }: { onOpen: () => void }) {
     <button
       type="button"
       onClick={onOpen}
-      aria-label="Open the starter canvas: references, a taste profile and the site they produce"
+      aria-label="Open the starter canvas to try the sample project"
       className="group mt-10 block w-full rounded-[2px] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--canvas-workspace)]"
     >
       <div
@@ -199,20 +194,29 @@ function fromSummaryRects(rects: ProjectPreviewRect[] | undefined): PreviewCanva
  * Displays a project's full-bleed cover image above its minimap/swatch fallback.
  * If loading fails, it clears cleanly so the underlying fallback remains visible.
  */
-function ProjectCoverImage({ src, name }: { src: string; name: string }) {
+function ProjectCover({ src, name, repo }: { src: string | null; name: string; repo?: string }) {
   const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
-  if (!src || src === failedSrc) return null;
+  const image = src && src !== failedSrc;
   return (
-    <div className="absolute inset-0">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={src}
-        alt={name}
-        loading="lazy"
-        onError={() => setFailedSrc(src)}
-        className="h-full w-full bg-shell-page object-cover object-top"
-      />
-    </div>
+    <>
+      {image && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={src}
+          alt={name}
+          loading="lazy"
+          onError={() => setFailedSrc(src)}
+          className="pointer-events-none absolute inset-0 h-full w-full bg-shell-page object-cover object-top"
+        />
+      )}
+      {repo && (
+        <span className="pointer-events-none absolute bottom-2 left-2 inline-flex max-w-[calc(100%-16px)] items-center gap-1 rounded-[6px] bg-shell-surface px-2 py-1 text-[12px] text-shell-secondary">
+          <GitBranch size={11} strokeWidth={1.6} className="shrink-0 text-accent-text" />
+          <span className="truncate">{repo}</span>
+          {image && <span className="shrink-0">· Cover excludes drafts</span>}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -379,20 +383,76 @@ function focusReturningProject(link: HTMLAnchorElement | null) {
   }
 }
 
-export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cloudEnabled?: boolean; editorEnabled?: boolean }) {
+type HomeOptions = { cloudEnabled?: boolean; editorEnabled?: boolean };
+
+export function HomeClient(props: HomeOptions) {
+  return isConvexConfigured() ? <AccountHome {...props} /> : <Projects {...props} />;
+}
+
+function AccountHome(props: HomeOptions) {
+  const { isLoading, isAuthenticated } = useConvexAuth();
+  return <Projects {...props} account={isLoading ? "checking" : isAuthenticated} />;
+}
+
+function SlowProjects() {
+  const [delayed, setDelayed] = React.useState(false);
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => setDelayed(true), 15_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (!delayed) return null;
+  return (
+    <div role="status" className="col-span-full text-[14px] text-shell-text">
+      <p>Studio is still waiting for your projects. Check your connection or try again.</p>
+      <button type="button" className="shell-button-primary mt-3 min-h-11 px-4" onClick={() => window.location.reload()}>
+        Retry loading projects
+      </button>
+    </div>
+  );
+}
+
+function Projects({ cloudEnabled = false, editorEnabled = false, account }: HomeOptions & { account?: boolean | "checking" }) {
   const router = useRouter();
   const { openModal, setSyncError } = useNewProjectModal();
-  const { projects, signedIn, loading } = useStudioProjects();
+  const { projects, signedIn, loading, ownerId: currentOwner, deletions } = useStudioProjects();
+  // The account query can report signed out briefly while restoring a saved login.
+  const waiting = (loading && projects.length === 0) || (account !== undefined && account !== signedIn);
   const convexReady = isConvexConfigured();
   const deleteProjectMutation = useMutation(api.projects.deleteProject);
   const ensurePreviewMutation = useMutation(api.projects.ensureProjectPreview);
 
-  const [searchQuery, setSearchQuery] = React.useState("");
+  const [search, setSearch] = React.useState<{ owner?: string; text: string }>();
+  const searchQuery = !waiting && search?.owner === currentOwner ? search?.text ?? "" : "";
+  const setSearchQuery = (text: string) => setSearch({ owner: currentOwner, text });
   const [metaTick, setMetaTick] = React.useState(0);
-  const [projectPendingDelete, setProjectPendingDelete] =
-    React.useState<StudioProjectListItem | null>(null);
-  const [deleting, setDeleting] = React.useState(false);
-  const [deleteError, setDeleteError] = React.useState<string | null>(null);
+  const [projectPendingDelete, setProjectPendingDelete] = React.useState<DeletionTarget | null>(null);
+  const [deleteProblem, setDeleteProblem] = React.useState<string | null>(null);
+  const changedAccount = projectPendingDelete && (projectPendingDelete.ownerId !== currentOwner ||
+    (account !== undefined && account !== signedIn));
+  const stage = deletions.find(request => request.project.convexProjectId === projectPendingDelete?.convexProjectId)?.stage;
+  const deleting = stage === "waiting";
+  const cloudRemoved = stage === "cleanup";
+  const projectHeading = React.useRef<HTMLHeadingElement>(null);
+  const deleteDialog = React.useRef<HTMLDialogElement>(null);
+  const cancelDelete = React.useRef<HTMLButtonElement>(null);
+  const confirmDelete = React.useRef<HTMLButtonElement>(null);
+  React.useLayoutEffect(() => {
+    const dialog = deleteDialog.current;
+    if (!projectPendingDelete || !dialog) return;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      // The card that opened the dialog can disappear after confirmation.
+      if (document.activeElement === document.body) projectHeading.current?.focus({ preventScroll: true });
+    };
+  }, [projectPendingDelete]);
+  React.useLayoutEffect(() => {
+    if (deleting || changedAccount) cancelDelete.current?.focus();
+  }, [deleting, changedAccount]);
+  const deleteError = changedAccount ? "Sign in with the account that owns the project to check its status." :
+    deleteProblem ?? (cloudRemoved
+    ? "Studio couldn’t clear all browser copies. Close the project’s other tabs, allow site data and try again."
+    : stage === "failed" ? "Studio couldn’t confirm deletion. Check your connection and account, then try again." : null);
   const handledGithubParamRef = React.useRef(false);
 
   const handleBackfillPreview = React.useCallback(
@@ -533,40 +593,45 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
   }
 
   async function handleConfirmDelete() {
-    if (!projectPendingDelete || deleting) return;
-    setDeleting(true);
-    setDeleteError(null);
-    try {
-      if (projectPendingDelete.convexProjectId && convexReady && signedIn) {
-        try {
-          await deleteProjectMutation({
-            projectId: projectPendingDelete.convexProjectId as Id<"projects">,
-          });
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          if (!msg.includes("PROJECT_NOT_FOUND")) {
-            throw err;
-          }
-        }
+    if (!projectPendingDelete || deleting || changedAccount) return;
+    setDeleteProblem(null);
+    const { ownerId, convexProjectId, id } = projectPendingDelete;
+    if (projectPendingDelete.convexProjectId && convexReady && signedIn) {
+      const ownsProject = projects.some(p => p.ownerId === ownerId && p.convexProjectId === convexProjectId);
+      if (!ownerId || ownerId !== currentOwner || (!cloudRemoved && !ownsProject)) {
+        setDeleteProblem("Sign in with the account that owns this project and try again.");
+        return;
       }
-      deleteProject(projectPendingDelete.id);
-      if (projectPendingDelete.convexProjectId) {
-        deleteProject(projectPendingDelete.convexProjectId);
+      const done = await removeCloudProject(projectPendingDelete, () =>
+        deleteProjectMutation({ projectId: convexProjectId as Id<"projects"> }));
+      if (done) setProjectPendingDelete(current => current?.convexProjectId === convexProjectId ? null : current);
+      return;
+    }
+    if (convexProjectId) {
+      setDeleteProblem("Sign in with the account that owns this project and try again.");
+      return;
+    }
+    try {
+      if (loading || signedIn || !deleteProject(id, { local: projectPendingDelete })) {
+        setDeleteProblem("Studio couldn’t remove the browser copy. It may have changed. Close this window and check your projects.");
+        return;
       }
       setProjectPendingDelete(null);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "";
-      setDeleteError(msg || "Couldn’t delete the project. Please try again.");
-    } finally {
-      setDeleting(false);
+    } catch {
+      setDeleteProblem("Studio couldn’t clear this browser copy. Allow site data and try again.");
     }
+  }
+
+  function closeDelete() {
+    setDeleteProblem(null);
+    setProjectPendingDelete(null);
   }
 
   const countLine = trimmedQuery
     ? `${filteredProjects.length} of ${projects.length} ${projects.length === 1 ? "project" : "projects"}.`
     : projects.length > 0
       ? `${projects.length} ${projects.length === 1 ? "project" : "projects"}. Pick one up where you left off.`
-      : "Nothing here yet.";
+      : deletions.length ? "" : "Nothing here yet.";
 
   return (
     <>
@@ -574,13 +639,13 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
         {/* ── Header ── */}
         <div className="mb-8 flex flex-col gap-4 sm:mb-10 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="text-[22px] font-medium leading-tight text-shell-text sm:text-[24px]">Projects</h1>
+            <h1 ref={projectHeading} tabIndex={-1} className="text-[22px] font-medium leading-tight text-shell-text sm:text-[24px]">Projects</h1>
             <p className="mt-1 text-[14px] text-shell-secondary" aria-live="polite">
-              {countLine}
+              {waiting ? "Loading projects…" : countLine}
             </p>
           </div>
 
-          {projects.length > 0 ? (
+          {!waiting && projects.length > 0 ? (
             <div className="flex flex-wrap items-center gap-2">
               <label className="shell-field flex h-11 min-w-0 flex-1 items-center gap-2 px-3 sm:h-10 sm:w-[220px] sm:flex-none">
                 <IconSearch size={14} strokeWidth={1.3} className="shrink-0 text-shell-secondary" />
@@ -632,9 +697,32 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
           ) : null}
         </div>
 
+        {!waiting && deletions.map(({ project, stage }) => {
+          const projectId = project.convexProjectId;
+          if (!projectId || projectId === projectPendingDelete?.convexProjectId) return null;
+          return (
+            <div key={projectId} role={stage === "waiting" ? "status" : "alert"}
+              className="mb-4 flex flex-wrap items-center gap-3 text-[14px] text-shell-text">
+              {stage === "waiting"
+                ? <p>Waiting for Studio to confirm deletion of “{project.name}”. Check your connection.</p>
+                : stage === "cleanup" ? <>
+                  <p>“{project.name}” was deleted. This browser still has a copy.</p>
+                  <button type="button" className="shell-focus min-h-11 underline" onClick={() => {
+                    setDeleteProblem(null);
+                    setProjectPendingDelete(project);
+                  }}>Clear browser copies</button>
+                </> : <>
+                  <p>Studio couldn’t confirm deletion of “{project.name}”. Check your connection and try again.</p>
+                  <button type="button" className="shell-focus min-h-11 underline"
+                    onClick={() => dismissFailedDeletion(projectId)}>Dismiss</button>
+                </>}
+            </div>
+          );
+        })}
         {/* ── Workspace Content ── */}
-        {loading && projects.length === 0 ? (
+        {waiting ? (
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            <SlowProjects />
             {[0, 1, 2].map((slot) => (
               <div key={slot} className="rounded-card bg-shell-surface p-2 shadow-shell-panel motion-safe:animate-pulse">
                 <div className="aspect-[2/1] w-full rounded-dialog bg-shell-page" />
@@ -644,18 +732,19 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                 </div>
               </div>
             ))}
-            <span className="sr-only">Loading projects…</span>
           </div>
         ) : projects.length === 0 ? (
           <div className="py-2 sm:py-6">
             <div className="max-w-[520px]">
               <h2 className="text-[22px] font-medium leading-tight text-shell-text sm:text-[24px]">
-                Begin with a repo or reference.
+                Bring in your React app.
               </h2>
               <p className="mt-2 max-w-[460px] text-[14px] leading-relaxed text-shell-secondary">
                 {convexReady && !signedIn
-                  ? "Sign in to sync projects across sessions, connect a repository, or explore the starter canvas."
-                  : "Import tokens from a repository, start collecting references, or explore the starter canvas."}
+                  ? "Sign in to connect your GitHub repository and save projects across devices."
+                  : editorEnabled
+                    ? "Choose your own Next.js or Vite app on GitHub. Select a screen on the canvas and press Edit. You decide when your app can run."
+                    : "Connect a GitHub repository to see your app’s pages on the canvas. Live editing is unavailable here."}
               </p>
               <button
                 type="button"
@@ -668,7 +757,7 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="text-[14px] font-medium text-shell-text">Start from a repo</span>
                   <span className="text-[13px] text-shell-secondary">
-                    Pick a GitHub repo and land on the canvas with its tokens.
+                    Choose a repository from your GitHub account.
                   </span>
                 </span>
                 <ChevronRight
@@ -678,7 +767,10 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                   aria-hidden="true"
                 />
               </button>
-              <div className="mt-3 flex flex-wrap items-center gap-2">
+              <p className="mt-6 text-[14px] text-shell-secondary">
+                Try the sample project without GitHub. Signing out clears it from this browser.
+              </p>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={openStarterCanvas}
@@ -695,6 +787,8 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                   </a>
                 ) : null}
               </div>
+              <a className="shell-focus inline-flex min-h-11 items-center rounded-panel text-[13px] text-shell-secondary underline underline-offset-4"
+                href="/project-data" target="_blank" rel="noopener noreferrer">What Studio reads, runs and stores</a>
             </div>
             <StarterCanvasPreview onOpen={openStarterCanvas} />
           </div>
@@ -876,7 +970,6 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                           </div>
                         </div>
                       )}
-                      {coverImage ? <ProjectCoverImage src={coverImage} name={project.name} /> : null}
                       {needsLegacyBackfill && project.convexProjectId ? (
                         <LegacyPreviewBackfill
                           projectId={project.convexProjectId}
@@ -885,17 +978,12 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                       ) : null}
                     </Link>
 
-                    {project.linkedRepo?.fullName ? (
-                      <span className="pointer-events-none absolute bottom-2 left-2 inline-flex max-w-[calc(100%-16px)] items-center gap-1 rounded-[6px] bg-shell-surface px-2 py-1 text-[12px] text-shell-secondary">
-                        <GitBranch size={11} strokeWidth={1.6} className="shrink-0 text-accent-text" />
-                        <span className="truncate">{project.linkedRepo.fullName}</span>
-                      </span>
-                    ) : null}
+                    <ProjectCover src={coverImage} name={project.name} repo={project.linkedRepo?.fullName} />
 
                     <button
                       type="button"
                       onClick={() => {
-                        setDeleteError(null);
+                        setDeleteProblem(null);
                         setProjectPendingDelete(project);
                       }}
                       aria-label={`Delete ${project.name}`}
@@ -905,10 +993,10 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                     </button>
                   </div>
 
-                  <div className="mt-1 flex items-center gap-1">
+                  <div className="mt-1 flex flex-wrap items-center gap-1">
                     <Link
                       href={targetHref}
-                      className="block min-w-0 flex-1 rounded-panel px-2 pb-2 pt-3 focus-visible:outline-none"
+                      className="block min-w-0 flex-1 basis-0 rounded-panel px-2 pb-2 pt-3 focus-visible:outline-none"
                     >
                       <div className="truncate text-[14px] font-medium leading-tight text-shell-text">
                         {project.name}
@@ -918,14 +1006,8 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
                       </div>
                     </Link>
                     {cloudEnabled && signedIn && project.source === "convex" && (project.cloudEligible || project.linkedRepo?.source === "github") && project.convexProjectId && (
-                      <Link
-                        href={`/cloud?projectId=${encodeURIComponent(project.convexProjectId)}`}
-                        prefetch={false}
-                        aria-label={project.cloudEligible ? `Open ${project.name} in the live editor` : `Set up Play for ${project.name}`}
-                        className="shell-focus inline-flex h-11 shrink-0 items-center gap-1 rounded-panel bg-shell-input px-3 text-[13px] font-medium text-shell-text sm:h-8"
-                      >
-                        {project.cloudEligible ? "Live editor" : "Set up Play"} <ChevronRight size={14} />
-                      </Link>
+                      <ProjectPlay projectId={project.convexProjectId} name={project.name}
+                        version={project.cloudEligible ? project.linkedRepo?.lastSyncedRef : undefined} />
                     )}
                   </div>
                   {editorEnabled && signedIn && project.source === "convex" && project.cloudEligible && project.convexProjectId && (
@@ -949,22 +1031,33 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
       </div>
 
       {/* ── Delete Confirmation Dialog ── */}
-      <Dialog
-        open={projectPendingDelete !== null}
-        onOpenChange={(open) => {
-          if (!open && !deleting) {
-            setDeleteError(null);
-            setProjectPendingDelete(null);
-          }
+      <dialog
+        ref={deleteDialog}
+        aria-labelledby="delete-title"
+        aria-describedby="delete-about"
+        className="m-auto max-h-[90dvh] w-[calc(100%-32px)] max-w-[520px] rounded-dialog bg-transparent p-0 backdrop:bg-black/40"
+        onCancel={event => { event.preventDefault(); closeDelete(); }}
+        onClick={event => { if (event.target === event.currentTarget) closeDelete(); }}
+        onKeyDown={event => {
+          if (event.key !== "Tab") return;
+          event.preventDefault();
+          const next = event.target === cancelDelete.current ? confirmDelete.current : null;
+          (next ?? cancelDelete.current)?.focus();
         }}
       >
-        <DialogContent data-surface="shell" className="max-w-[520px]">
+        <div data-surface="shell" className="surface-overlay rounded-dialog px-4 py-3 text-text-primary md:px-6 md:py-4">
           <DialogHeader>
-            <DialogTitle>Delete project?</DialogTitle>
-            <DialogDescription>
-              {projectPendingDelete
-                ? `This will permanently delete "${projectPendingDelete.name}" and its canvas, references, design memory, and connected agent tokens. This action cannot be undone.`
-                : "This will permanently delete the project and all of its data."}
+            <DialogTitle id="delete-title">{changedAccount ? "Your account changed" : deleting ? "Waiting for Studio" : cloudRemoved ? "Clear browser copies?" : "Delete project?"}</DialogTitle>
+            <DialogDescription id="delete-about" aria-live="polite">
+              {changedAccount
+                ? "This window can no longer manage the project. A deletion you already requested may still finish."
+                : deleting
+                ? `Studio is waiting to confirm deletion of “${projectPendingDelete?.name}”. Check your connection. Closing this window won’t cancel the request.`
+                : cloudRemoved
+                ? `Studio removed “${projectPendingDelete?.name}” from your projects. Try again to clear its remaining data from this browser.`
+                : projectPendingDelete?.convexProjectId
+                ? `Once Studio confirms deletion, you and connected agents lose access to “${projectPendingDelete.name}”, including unsaved edits in other tabs. Studio deletes its canvas, designs, previews and files in the background. Your GitHub repository stays unchanged. You can’t undo this.`
+                : `This permanently deletes “${projectPendingDelete?.name ?? "this project"}” and its data from this browser. You can’t undo this.`}
             </DialogDescription>
           </DialogHeader>
 
@@ -976,28 +1069,25 @@ export function HomeClient({ cloudEnabled = false, editorEnabled = false }: { cl
 
           <div className="mt-5 flex items-center justify-end gap-3">
             <Button
+              ref={cancelDelete}
               type="button"
               variant="secondary"
-              disabled={deleting}
               className="rounded-[4px] border border-border bg-transparent text-text-secondary hover:border-border-hover hover:text-text-primary"
-              onClick={() => {
-                setDeleteError(null);
-                setProjectPendingDelete(null);
-              }}
+              onClick={closeDelete}
             >
-              Cancel
+              {deleting || changedAccount ? "Back to projects" : cloudRemoved ? "Close" : "Cancel"}
             </Button>
-            <Button
+            {!deleting && !changedAccount && <Button
+              ref={confirmDelete}
               type="button"
               variant="danger"
-              disabled={deleting}
               onClick={() => void handleConfirmDelete()}
             >
-              {deleting ? "Deleting…" : "Delete Project"}
-            </Button>
+              {cloudRemoved ? "Try again" : "Delete Project"}
+            </Button>}
           </div>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </dialog>
     </>
   );
 }

@@ -13,7 +13,7 @@ import { hostedRequest, hostedSession, type WorkshopServices } from "../../lib/e
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { openComponent } from "../../lib/editor/source/open";
 import { testStore } from "../cloud/test-store";
-import { evidence, launchBrowser, openChat } from "./browser";
+import { evidence, launchBrowser, openChat, selectInArtboard } from "./browser";
 import { launch } from "./local";
 import { ownerPage } from "./owner-page";
 
@@ -109,7 +109,7 @@ async function hosted(browser: Browser) {
   const files: Record<string, string> = {
     ...Object.fromEntries(["package.json", "package-lock.json", "index.html"].map((it) => [it, readFileSync(join("scripts/cloud/runner/vite", it), "utf8")])),
     "src/Button.jsx": `export default function Button({ children }) { return <button style={{ borderRadius: 8, padding: 12 }}>{children}</button>; }\n`,
-    ...Object.fromEntries(screens.map((it) => [`src/${it}.jsx`, `import Button from "./Button";\nexport default function ${it}() { return <main><h1>${it}</h1><Button>${it} now</Button></main>; }\n`])),
+    ...Object.fromEntries(screens.map((it) => [`src/${it}.jsx`, `import Button from "./Button";\nconst title = { fontSize: 32 };\nexport default function ${it}() { return <main><h1 style={title}>${it}</h1><Button>${it} now</Button></main>; }\n`])),
     "src/main.jsx": `import { createRoot } from "react-dom/client";\n${screens.map((it) => `import ${it} from "./${it}";\n`).join("")}createRoot(document.getElementById("root")).render(<>${screens.map((it) => `<${it} />`).join("")}</>);\n`,
   };
   const source = Object.fromEntries(Object.entries(files).map(([file, text]) => [`${root}/${file}`, Buffer.from(text)]));
@@ -141,7 +141,9 @@ async function hosted(browser: Browser) {
   await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, words: "checkout" }));
   await page.addScriptTag({ content: js });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
-  await button("Run & share in Studio").click();
+  await button("Run and open").waitFor();
+  const consent = await page.locator("form").innerText();
+  await button("Run and open").click();
   const main = page.frameLocator(".object iframe").locator("button");
   await main.waitFor();
   const designId = new URL(page.url()).searchParams.get("designId")!;
@@ -149,8 +151,7 @@ async function hosted(browser: Browser) {
     await assert.rejects(send({ designId, ...body }, "agent"), /signed-in owner/);
   await assert.rejects(send({ action: "undo", designId }), /drafts only/);
   await page.waitForTimeout(500);
-  const box = (await main.boundingBox())!;
-  await page.mouse.click(box.x + 4, box.y + box.height / 2);
+  await selectInArtboard(page, main);
   const panel = page.getByRole("region", { name: "What else changes?" });
   await panel.getByText("Button is also in 5 other places.").waitFor();
   await page.waitForTimeout(500);
@@ -172,9 +173,69 @@ async function hosted(browser: Browser) {
   assert.equal(await row.getAttribute("data-state"), "changes");
   assert.match(await row.innerText(), /Built from the changed code/);
   assert.equal(await button("Approve").count() + await button("Write to my files").count(), 0, "Here it stays a draft");
-  assert.match((await owner.draft(designId))!.change.diff, /borderRadius: 16/);
+  const { diff } = (await owner.draft(designId))!.change;
+  assert.match(diff, /borderRadius: 16/);
   if (evidence) await page.screenshot({ path: join(evidence, "hosted-review.png") });
+  // Both the draft and the comparison width belong to this Keep, even after
+  // a resize. A long review shouldn't put that information below the fold.
+  const dialog = page.getByRole("dialog");
+  const width = await dialog.frameLocator(".pair iframe").first().locator("button").evaluate(() => innerWidth);
+  const status = () => dialog.evaluate((review, width) => {
+    const note = Array.from(review.querySelectorAll("p")).find(p => /draft saved in studio/i.test(p.innerText));
+    if (!note || !/repository unchanged/i.test(note.innerText) || !note.innerText.includes(width + " px")) return false;
+    const rect = note.getBoundingClientRect();
+    return rect.height > 0 && rect.top >= review.getBoundingClientRect().top &&
+      rect.bottom <= review.querySelector(".foot")!.getBoundingClientRect().top;
+  }, width);
+  const desktop = await status();
+  const code = page.getByRole("region", { name: "Code changes" });
+  const wraps = () => code.evaluate(pre => pre.scrollWidth <= pre.clientWidth);
+  await button("View code").click();
+  const desktopCode = await wraps();
+  await button("Summary").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator(".quiet.widths").waitFor({ state: "detached" });
+  const phone = await status();
+  // The wide frame stays the same size, but each close-up should fit the phone.
+  const fits = await row.locator(".else-crop").evaluateAll(crops => crops.length === 2 && crops.every(crop => {
+    const bounds = crop.getBoundingClientRect();
+    return bounds.left >= 0 && bounds.right <= innerWidth;
+  }));
+  if (evidence) await page.screenshot({ path: join(evidence, "hosted-review-phone.png") });
+  await button("View code").click();
+  const phoneCode = await wraps();
+  await code.scrollIntoViewIfNeeded();
+  if (evidence) await page.screenshot({ path: join(evidence, "hosted-code-phone.png") });
+  // The wrapping is visual only. Copy exactly the generated patch.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText(text: string) { document.body.dataset.patch = text; } } });
+  });
+  await button("Copy for your coding agent").click();
+  assert.equal(await page.locator("body").getAttribute("data-patch"), diff);
+  assert.deepEqual({ desktop, phone, desktopCode, phoneCode }, { desktop: true, phone: true, desktopCode: true, phoneCode: true },
+    "Show where Keep saved the draft and its preview width, and fit long code lines without sideways scrolling");
+  assert(fits, "Both shared button previews must fit the screen, even for a desktop layout reviewed on the phone");
   await assert.rejects(send({ action: "draw", designId, change: "not-kept", places: [{ file: "src/Help.jsx", name: "default" }] }), /Keep this version again/);
+  // Keep the first change, then try changing a style defined elsewhere.
+  await button("Keep editing").click();
+  const title = page.frameLocator(".object iframe").locator("h1");
+  await selectInArtboard(page, title);
+  const size = page.getByLabel("Type size value", { exact: true });
+  await size.waitFor();
+  const warning = page.locator(".inspector").getByText(/Keep may leave out/);
+  const before = await warning.isVisible();
+  if (evidence) await page.screenshot({ path: join(evidence, "runtime-styles-phone.png") });
+  await size.fill("24");
+  await size.press("Enter");
+  await button("Keep").click();
+  await dialog.locator(".code-left").waitFor();
+  const partial = (await owner.draft(designId))!.change;
+  assert.equal(partial.diff, diff, "A named style must not overwrite code or remove an earlier edit");
+  assert.equal(partial.unresolved[0].field, "font-size");
+  assert.match(await dialog.locator(".code-left").innerText(), /Checkout.*Type size/);
+  if (evidence) await page.screenshot({ path: join(evidence, "partial-review-phone.png") });
+  assert.deepEqual({ before, draft: /Keep.*draft in Studio.*repository stays unchanged/.test(consent) },
+    { before: true, draft: true }, "Explain Keep outside What runs and warn before editing a style the writer cannot replace");
   assert.deepEqual(errors, []);
   await page.close();
 }

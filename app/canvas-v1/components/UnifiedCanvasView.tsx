@@ -8,6 +8,8 @@
  * Handles pan/zoom gestures, item dragging, file drop, and clipboard paste.
  */
 
+import { screenRoute } from "@/lib/cloud/canvas";
+import { pageFor } from "@/lib/editor/cloud/pages";
 import { useReferenceXray } from "../hooks/useReferenceXray";
 import { LiveCanvasStart, LiveScreenRow } from "./LiveScreens";
 import * as React from "react";
@@ -129,9 +131,11 @@ function referenceDisplaySize(width: number, height: number): { width: number; h
 type UnifiedCanvasViewProps = {
   projectId: string;
   initialFocusItemId?: string | null;
+  initialFocusScreen?: string;
   initialFocusNodeId?: string | null;
   initialFocusDirectionId?: string | null;
   initialOpenClaude?: boolean;
+  claudeReady?: boolean;
   embedConfig?: CanvasEmbedConfig;
 };
 
@@ -236,9 +240,11 @@ function subscribeLayersDefaultQuery(onChange: () => void): () => void {
 export function UnifiedCanvasView({
   projectId,
   initialFocusItemId,
+  initialFocusScreen,
   initialFocusNodeId,
   initialFocusDirectionId,
   initialOpenClaude,
+  claudeReady = true,
   embedConfig,
 }: UnifiedCanvasViewProps) {
   const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, savedCanvasLoaded, savedCanvasWait, queueEmbedPick, flushLocalDraft } = useCanvas();
@@ -326,8 +332,12 @@ export function UnifiedCanvasView({
       ? compactContainerWidth >= EMBED_COMPACT_LEFT_THRESHOLD
       : layersWideByDefault;
   const layersAutoOpen = !isFullEditor && embedLayersAutoOpen;
+  // A captured page has its own Edit strip. Opening Position over the
+  // adjacent page makes that screen impossible to choose after Back.
+  const selectedScreen = selectedItemIds.length === 1 && items.some(item =>
+    item.id === selectedItemIds[0] && item.kind === "reference" && isCapturedPageReference(item));
   const inspectorAutoOpen = isFullEditor
-    ? inspectMode || (selectedItemIds.length > 0 && !selectedIdea)
+    ? inspectMode || (selectedItemIds.length > 0 && !selectedIdea && !selectedScreen)
     : compactBreakpoints && compactContainerWidth !== null
       ? compactContainerWidth >= EMBED_COMPACT_RIGHT_THRESHOLD
       : true;
@@ -358,8 +368,12 @@ export function UnifiedCanvasView({
 
   const [inspectorUserChoice, setInspectorUserChoice] = useRememberedChoice(isFullEditor ? "studio-os:show-inspector" : null);
   const [claudeOpen, setClaudeOpen] = React.useState<boolean>(() =>
-    Boolean(initialOpenClaude && !embedConfig),
+    Boolean(initialOpenClaude && claudeReady && !embedConfig),
   );
+  // On a phone the panel would cover the screens that were just imported.
+  React.useLayoutEffect(() => {
+    if (matchMedia("(max-width: 640px)").matches) setClaudeOpen(false);
+  }, []);
   React.useEffect(() => {
     if (!initialOpenClaude || embedConfig || typeof window === "undefined") return;
     const url = new URL(window.location.href);
@@ -1398,6 +1412,8 @@ export function UnifiedCanvasView({
 
   // ── Zoom-to-fit: center all artboards in viewport ──────────────────
 
+  const chosenRef = React.useRef(selectedItemIds);
+  React.useLayoutEffect(() => { chosenRef.current = selectedItemIds; }, [selectedItemIds]);
   const fitOverview = React.useCallback((screensOnly: boolean) => {
     const currentItems = itemsRef.current;
     const visibleItems = currentItems.filter((i) => i.kind !== "sketch" || i.visible !== false);
@@ -1406,7 +1422,10 @@ export function UnifiedCanvasView({
       ...screens,
       ...visibleItems.filter((i) => i.kind === "artboard" || i.kind === "frame" || i.kind === "text"),
     ];
-    const targets = primary.length > 0 ? primary : visibleItems;
+    const all = primary.length > 0 ? primary : visibleItems;
+    // A row of screens on a phone would be too small to see or press, so the first one fills it.
+    const chosen = screens.find((i) => chosenRef.current.includes(i.id)) ?? screens[0];
+    const targets = screensOnly && chosen && (containerRef.current?.clientWidth ?? 0) < 640 ? [chosen] : all;
     if (targets.length === 0) return;
 
     const PADDING = screensOnly && screens.length ? 44 : 136;
@@ -1508,13 +1527,17 @@ export function UnifiedCanvasView({
     if (!isFullEditor) return;
     const source = !isHydrated ? null : initialReconcileDone ? "server" : "cache";
     if (openedFromRef.current === source) return;
+    const was = openedFromRef.current;
     openedFromRef.current = source;
+    const phone = (containerRef.current?.clientWidth ?? 0) < 640 && !initialFocusItemId && !initialFocusScreen;
+    // A view left on a desktop shows next to nothing on a phone. The screen chosen there fills this one.
+    if (phone && source && was === null && itemsRef.current.length > 0) return fitOverview(true);
     if (!source || hasBegun || isTypingInEditableElement() || itemsRef.current.length === 0) return;
     const { pan, zoom } = viewportRef.current;
     if (pan.x !== 0 || pan.y !== 0 || zoom !== 1) return;
     writeCanvasPreference(`studio-os:comfort-zoom-v2:${projectId}`, "done");
     fitScreens();
-  }, [fitScreens, hasBegun, initialReconcileDone, isFullEditor, isHydrated, projectId]);
+  }, [fitOverview, fitScreens, hasBegun, initialFocusItemId, initialFocusScreen, initialReconcileDone, isFullEditor, isHydrated, projectId]);
 
   // Wire stable refs so keyboard shortcuts can call the real implementations
   React.useEffect(() => {
@@ -1624,8 +1647,12 @@ export function UnifiedCanvasView({
     }
   }, [embedConfig?.navigateSeq, initialFocusItemId, initialFocusNodeId]);
   React.useEffect(() => {
-    if (appliedInitialFocusRef.current || !initialFocusItemId) return;
-    const targetItem = items.find((item) => item.id === initialFocusItemId);
+    if (appliedInitialFocusRef.current || !(initialFocusItemId || initialFocusScreen)) return;
+    const targetItem = items.find((item) => {
+      if (initialFocusItemId) return item.id === initialFocusItemId;
+      const path = screenRoute(item);
+      return !!path && !!pageFor([{ route: initialFocusScreen }], path);
+    });
     if (!targetItem) return;
 
     appliedInitialFocusRef.current = true;
@@ -1643,7 +1670,7 @@ export function UnifiedCanvasView({
     } else {
       dispatch({ type: "SELECT_ITEM", itemId: targetItem.id });
     }
-  }, [embedConfig?.navigateSeq, initialFocusItemId, initialFocusNodeId, items, dispatch]);
+  }, [embedConfig?.navigateSeq, initialFocusItemId, initialFocusScreen, initialFocusNodeId, items, dispatch]);
 
   React.useEffect(() => {
     const itemId = pendingFocusZoomRef.current;
@@ -1707,6 +1734,12 @@ export function UnifiedCanvasView({
     },
     [commitViewport, containerRef, dispatch, triggerDiscreteZoom],
   );
+
+  React.useEffect(() => {
+    const focus = (event: Event) => focusCanvasItems([(event as CustomEvent<string>).detail]);
+    window.addEventListener("studio:focus-screen", focus);
+    return () => window.removeEventListener("studio:focus-screen", focus);
+  }, [focusCanvasItems]);
 
   const handleSketchOver = React.useCallback(
     (itemId: string, directionId?: string) => {
@@ -2716,7 +2749,7 @@ export function UnifiedCanvasView({
         inspectorVisible={showInspector && !claudeOpen}
         onToggleInspector={handleToggleInspector}
         claudeVisible={claudeOpen && !embedConfig}
-        onToggleClaude={embedConfig ? undefined : () => setClaudeOpen((v) => !v)}
+        onToggleClaude={embedConfig || !claudeReady ? undefined : () => setClaudeOpen((v) => !v)}
         hideClaude={Boolean(embedConfig)}
         hasArtboards={hasArtboards}
         activeBreakpoint={state.activeBreakpoint ?? "desktop"}

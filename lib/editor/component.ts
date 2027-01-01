@@ -1,5 +1,6 @@
 import { activeOf, applyOps, linesOf, parseDoc, type EditorDoc } from "./document";
 import type { DocumentKind, Refusal } from "./kind";
+import { pageName } from "./cloud/pages";
 import type { Step } from "./patch";
 
 /** patch() deliberately ignores edits inside deleted list items. Never
@@ -17,7 +18,7 @@ export function hasEditTargets(doc: EditorDoc, steps: Step[]) {
 
 /** One real component from a repo, as something a person and their agent edit together. */
 export const component: DocumentKind<EditorDoc> = {
-  title: ({ source: { entry } }) => (entry.name === "default" ? entry.file.split("/").pop()!.replace(/\.\w+$/, "") : entry.name),
+  title: ({ source: { entry } }) => (entry.name === "default" ? pageName(entry.file) ?? entry.file.split("/").pop()!.replace(/\.\w+$/, "") : entry.name),
   parse(value) {
     const doc = parseDoc(value);
     if (!doc) throw new Error("This isn’t a component the editor can open.");
@@ -45,7 +46,7 @@ export const component: DocumentKind<EditorDoc> = {
       selected: selection, variant: id, variants: variants.map((v) => ({ id: v.id, name: v.name })), changed: component.changes(doc),
       parts: Object.entries(parts).map(([part, p]) => ({
         id: part, name: p.name, tag: p.tag, at: `${p.file}:${p.line}`, inside: p.parent,
-        ...(p.words ? { words: true } : {}), ...(p.made ? { note: "Its classes are put together while the app runs, so a style here may not reach the code." } : {}),
+        ...(p.words ? { words: true } : {}), ...(p.made ? { note: "The app sets styles elsewhere, so a style change here may not reach the code." } : {}),
         ...(edits[part] ? { edited: edits[part] } : {}),
       })),
       groups: Object.values(doc.groups ?? {}), suggestedGroups: Object.values(doc.suggested ?? {}),

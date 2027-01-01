@@ -1,11 +1,13 @@
 "use client";
 
+import { SendFeedback } from "@/components/modals/send-feedback";
+
 /**
  * EditorTransportBar — quiet floating bottom dock for canvas tools and Direction (K).
  */
 
 import * as React from "react";
-import { Ellipsis } from "lucide-react";
+import { Ellipsis, MessageSquarePlus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   IconArtboardFrame,
@@ -187,6 +189,7 @@ export function EditorTransportBar({
         </button>
       )}
 
+      {showAllTools && <SendFeedback screen="canvas" compact icon={<DockIcon icon={MessageSquarePlus} />} />}
       <DockDivider />
 
       {/* Direction / Prompt Drawer toggle (K) */}

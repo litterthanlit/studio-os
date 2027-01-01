@@ -1,9 +1,12 @@
 import { useEffect, useRef } from "react";
 import type { SharedConsent } from "@/lib/editor/cloud/session";
+import { OmissionWarning } from "./Picker";
 import styles from "./workshop.module.css";
 
 /** Show the complete plan even when the new revision has no shared CSS. */
-export function SharedStyles({ files, folder, commit, repo, workspaces, install, prepare, next, answer }: SharedConsent & { answer(agreed: boolean): void }) {
+export function SharedStyles({ files, folder, commit, repo, workspaces, install, prepare, next, omitted, answer }: SharedConsent & {
+  omitted?: string[]; answer(agreed: boolean): void;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
@@ -14,7 +17,8 @@ export function SharedStyles({ files, folder, commit, repo, workspaces, install,
     onCancel={event => { event.preventDefault(); answer(false); }} onKeyDown={event => event.stopPropagation()}>
     <h2 id="shared-title">Review the newer code</h2>
     <p id="shared-about">{repo}{folder && " / " + folder} · {commit.slice(0, 8)}</p>
-    <p>Studio runs this revision in a sandbox. Agents with project access can see the component and its bundled code.</p>
+    <p>Studio runs a private copy of this revision. Agents connected to this project can see the screen, its code and your edits.</p>
+    <OmissionWarning paths={omitted} />
     {!!workspaces.length && <p>Included workspaces · {workspaces.join(", ")}</p>}
     {!!files.length && <>
       <p>Shared styles from outside the {folder} folder</p>

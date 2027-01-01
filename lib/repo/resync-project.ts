@@ -17,17 +17,20 @@ import {
   type ReferenceItem,
   type UnifiedCanvasState,
 } from "@/lib/canvas/unified-canvas-state";
-import { getProjectById, trySaveLocalProject, upsertProjectState } from "@/lib/project-store";
+import { getProjectById, sameLocalProject, trySaveLocalProject, upsertProjectState, type StoredProject } from "@/lib/project-store";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { captureBasePath, splitCaptureCandidates } from "@/lib/repo/capture-paths";
 import { saveRepoBootstrap } from "@/lib/repo/create-project-from-analysis";
 import { mergeIntoRemoteCanvas } from "@/lib/repo/remote-canvas";
 import { INSTALLATION_BLOCKED_CODE } from "@/lib/repo/installation-access";
-import { findInstalledRepo, repoInputError } from "@/lib/repo/repo-picker";
+import { ProjectSetupError, findInstalledRepo, repoInputError } from "@/lib/repo/repo-picker";
 import type { GithubRepoSummary } from "@/lib/repo/github-app";
 import { mergeRepoVariables } from "@/lib/repo/repo-variables";
 import type { LinkedRepoInfo, RepoAnalysisResult } from "@/lib/repo/repo-types";
-import { analyzeTarget, requestCapture, uploadCapturesAndArtboards, type AnalyzeTarget } from "@/lib/repo/setup-requests";
+import {
+  analyzeTarget, editorOpens, INCOMPLETE_PROJECT_NOTICE, readWithin, requestCapture, setupErrorFrom,
+  uploadCapturesAndArtboards, type AnalyzeTarget,
+} from "@/lib/repo/setup-requests";
 import {
   CAPTURE_ARTBOARD_ID_PREFIX,
   hashDesignTree,
@@ -389,7 +392,13 @@ export function resyncActions(current: UnifiedCanvasState, next: UnifiedCanvasSt
   return actions.length > 0 ? [{ type: "PUSH_HISTORY", description: "Re-sync from repo" }, ...actions] : [];
 }
 
-export type ResyncProjectRef = { id: string; convexProjectId?: string; linkedRepo?: LinkedRepoInfo };
+export type ResyncProjectRef = {
+  id: string;
+  convexProjectId?: string;
+  localId?: string;
+  createdAt?: string;
+  linkedRepo?: LinkedRepoInfo;
+};
 export type ResyncOptions = {
   /** Convex when it is configured (as in onboarding); null when it is off (local only). */
   convex: ConvexReactClient | null;
@@ -402,31 +411,57 @@ export type ResyncOptions = {
    * return the state it applied.
    */
   applyCanvas?: (merge: (canvas: UnifiedCanvasState) => UnifiedCanvasState) => UnifiedCanvasState;
+  /** Captures finished. A save is now in progress and cannot be cancelled. */
+  onSaving?: () => void;
   /** Called with non-fatal analysis and screen capture warnings when present. */
   onWarnings?: (warnings: string[], info: { treeTruncated: boolean }) => void;
 };
 /** "applied": the canvas and the link were saved. "aborted": nothing was saved. */
 export type ResyncOutcome = "applied" | "aborted";
 
-const running = new Map<string, Promise<ResyncOutcome>>();
+type ResyncPhase = {
+  saving: boolean;
+  warnings: string[];
+  treeTruncated: boolean;
+  observers: Set<Pick<ResyncOptions, "signal" | "onSaving" | "onWarnings">>;
+};
+const running = new Map<string, { run: Promise<ResyncOutcome>; phase: ResyncPhase }>();
+
+function observe(phase: ResyncPhase, { signal, onSaving, onWarnings }: ResyncOptions) {
+  if (signal?.aborted) return;
+  if (phase.warnings.length) onWarnings?.(phase.warnings, { treeTruncated: phase.treeTruncated });
+  if (phase.saving) onSaving?.();
+  else phase.observers.add({ signal, onSaving, onWarnings });
+}
 
 /**
  * Re-reads the linked repo (same repo, branch and app root as before), retakes the page captures,
  * merges them into the canvas with `mergeResync`, then saves the repo snapshot (with the merged
  * variables) through the same mutation as onboarding. A second call for a project already
- * re-syncing joins the running one; a run whose signal aborted is dropped at once, so a later call
- * starts afresh. Errors carry onboarding's copy (`setupErrorFrom` maps them for display).
+ * re-syncing joins the running one. An aborted read is dropped at once. Once the canvas can
+ * change, keep the same run and its actual outcome until the last write has settled.
  */
 export function resyncProject(project: ResyncProjectRef, opts: ResyncOptions): Promise<ResyncOutcome> {
-  const existing = running.get(project.id);
-  if (existing) return existing;
-  const run = runResync(project, opts);
-  running.set(project.id, run);
+  const original = getProjectById(project.id);
+  const identity = project.convexProjectId
+    ? ["online", project.convexProjectId]
+    : ["local", project.id, project.createdAt ? project.localId : original?.localId, project.createdAt ?? original?.createdAt];
+  const key = JSON.stringify(identity);
+  const existing = running.get(key);
+  if (existing) {
+    observe(existing.phase, opts);
+    return existing.run;
+  }
+  const phase: ResyncPhase = { saving: false, warnings: [], treeTruncated: false, observers: new Set() };
+  observe(phase, opts);
+  const run = runResync(project, opts, original, phase);
+  running.set(key, { run, phase });
   const drop = () => {
-    if (running.get(project.id) === run) running.delete(project.id);
+    if (running.get(key)?.run === run) running.delete(key);
   };
-  opts.signal?.addEventListener("abort", drop, { once: true });
-  void run.then(drop, drop).finally(() => opts.signal?.removeEventListener("abort", drop));
+  const dropRead = () => { if (!phase.saving) drop(); };
+  opts.signal?.addEventListener("abort", dropRead, { once: true });
+  void run.then(drop, drop).finally(() => opts.signal?.removeEventListener("abort", dropRead));
   return run;
 }
 
@@ -499,19 +534,24 @@ export async function resolveResyncTarget(
     };
   }
   if (opts.github?.connected !== false) {
+    // A public retry would clear the installed link. Only a complete lookup
+    // can tell us that a previously installed project is no longer listed.
+    const unavailable = () => new ProjectSetupError("Studio couldn’t check access to the project on GitHub. Check your connection and try again.");
     try {
       const doFetch = opts.fetchImpl ?? fetch;
-      const res = await doFetch("/api/integrations/github/repos", {
-        cache: "no-store",
-        signal: opts.signal,
+      const data = await readWithin(opts.signal, 20_000, async signal => {
+        const res = await doFetch("/api/integrations/github/repos", { cache: "no-store", signal });
+        if (!res.ok) return null;
+        return (await res.json()) as { repos?: unknown; warnings?: unknown };
       });
-      if (res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { repos?: unknown };
-        const repos = Array.isArray(data.repos)
-          ? (data.repos as Array<GithubRepoSummary & { installationId?: number }>)
-          : [];
+      if (Array.isArray(data?.repos)) {
+        const repos = data.repos as Array<GithubRepoSummary & { installationId: number }>;
+        const valid = (item: typeof repos[number]) =>
+          typeof item?.fullName === "string" && item.fullName.includes("/") &&
+          Number.isSafeInteger(item.installationId) && item.installationId > 0 &&
+          Number.isSafeInteger(item.id) && item.id > 0;
         const matched = findInstalledRepo(repos, repo.fullName);
-        if (matched && typeof matched.installationId === "number" && matched.installationId > 0) {
+        if (matched && valid(matched)) {
           return {
             kind: "installed",
             repo: {
@@ -522,10 +562,17 @@ export async function resolveResyncTarget(
             },
           };
         }
+        if (opts.ignoreStoredInstallationId && (!repos.every(valid) ||
+          (data.warnings !== undefined && (!Array.isArray(data.warnings) || data.warnings.length)))) {
+          throw unavailable();
+        }
+      } else if (opts.ignoreStoredInstallationId) {
+        throw unavailable();
       }
     } catch (error) {
-      if (opts.signal.aborted) throw error;
-      // Fall back to public access when the installation lookup is unavailable.
+      if (opts.signal.aborted || error instanceof ProjectSetupError) throw error;
+      if (opts.ignoreStoredInstallationId) throw unavailable();
+      // Initial public imports have no installed link to lose.
     }
   }
   return {
@@ -557,7 +604,7 @@ async function analyzeResyncTargetWithRecovery(
   }
 
   if (opts.github?.play && (initialTarget.kind !== "installed" || !initialTarget.repo.id))
-    throw new Error("Connect this repository to GitHub before opening Play.");
+    throw new ProjectSetupError("Connect this repository to GitHub before opening Play.");
   try {
     // Preserve the distinction between an unknown/unset root (`undefined`, allowing app-root
     // inference to recover a missing subfolder) and an explicitly selected repo root (`""`).
@@ -616,13 +663,29 @@ async function analyzeResyncTargetWithRecovery(
   }
 }
 
-async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promise<ResyncOutcome> {
+async function runResync(
+  project: ResyncProjectRef,
+  opts: ResyncOptions,
+  original: StoredProject | null,
+  phase: ResyncPhase,
+): Promise<ResyncOutcome> {
   const repo = project.linkedRepo;
-  if (!repo || repo.source !== "github") throw new Error("This project is not linked to a GitHub repo.");
+  if (!repo || repo.source !== "github") throw new ProjectSetupError("This project is not linked to a GitHub repo.");
   const signal = opts.signal ?? new AbortController().signal;
   const convex = opts.convex;
   const convexProjectId = convex && project.convexProjectId ? (project.convexProjectId as Id<"projects">) : null;
+  // The card may already have changed while GitHub access was being
+  // checked, or another tab may replace it while the read is in flight.
+  const requireOriginalCard = () => {
+    if (project.convexProjectId) return;
+    const current = getProjectById(project.id);
+    const selected = project.createdAt ? { createdAt: project.createdAt, localId: project.localId } : original;
+    if (!current || !selected || !sameLocalProject(current, selected)) {
+      throw new ProjectSetupError("This project changed. Open the current project and try again.");
+    }
+  };
   try {
+    requireOriginalCard();
     const initial = await analyzeResyncTargetWithRecovery(repo, {
       signal,
       github: opts.github,
@@ -638,18 +701,14 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
       result = await analyzeTarget(target, "", signal, Boolean(convex));
       if (signal.aborted) return "aborted";
     }
-    if (!result.analysis) throw new Error(repoInputError("unknown").message);
+    if (!result.analysis) throw new ProjectSetupError(repoInputError("unknown").message);
     const analysis = withResolvedLinkedRepo(result.analysis, target);
     if (opts.github?.play && ((analysis.linkedRepo.rootPath ?? "") !== (repo.rootPath ?? "")
       || analysis.linkedRepo.fullName.toLowerCase() !== repo.fullName.toLowerCase()
       || !/^[0-9a-f]{40}$/.test(analysis.linkedRepo.lastSyncedRef ?? ""))) {
-      throw new Error("Check this app and its branch in GitHub settings before opening Play.");
+      throw new ProjectSetupError("Check this app and its branch in GitHub settings before opening Play.");
     }
-    const resyncWarnings = result.warnings?.length
-      ? result.warnings
-      : result.treeTruncated
-        ? ["GitHub truncated this repository's file tree. Some routes or components may be omitted."]
-        : [];
+    const resyncWarnings = result.treeTruncated ? [INCOMPLETE_PROJECT_NOTICE] : result.warnings ?? [];
     let captured: CapturedPage[] = [];
     if (result.previewUrl && !opts.github?.play) {
       const { paths, fallbackPaths } = splitCaptureCandidates(analysis.routes);
@@ -657,6 +716,7 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
         (await requestCapture(result.previewUrl, paths.length ? paths : ["/"], signal, {
           fallbackPaths,
           discoverNavigation: true,
+          opens: editorOpens(analysis),
         })) ?? [];
       if (signal.aborted) return "aborted";
     }
@@ -668,14 +728,30 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
 
     // The repo can sync successfully while none of its screens could be refreshed.
     const warnings = [...resyncWarnings];
-    if (!result.previewUrl) {
-      warnings.push("No deployment found. Link a public site in the GitHub repo or paste a screenshot.");
-    } else if (captured.length && captured.every((page) => !page.ok && page.reason === "login_wall")) {
-      warnings.push("These pages require sign-in. Paste a screenshot of the signed-in view.");
-    } else if (!references.length && !artboards.length) {
-      warnings.push("No screens refreshed. Check that the deployed pages load publicly and try again.");
+    const missed = captured.filter(page => !page.ok);
+    const pictures = captured.length - missed.length;
+    if (pictures > references.length) {
+      warnings.push(`Studio saved ${references.length} of ${pictures} page pictures. Check your connection and try again.`);
     }
-    if (warnings.length) opts.onWarnings?.(warnings, { treeTruncated: Boolean(result.treeTruncated) });
+    if (!result.previewUrl) {
+      warnings.push("Studio couldn’t find a public website to refresh the pictures. Add your website on GitHub or paste a screenshot.");
+    } else if (missed.length) {
+      const failures = missed.slice(0, 3).map(page => page.path + (page.reason === "login_wall"
+        ? " needs sign-in" : page.reason === "timeout" ? " took too long to load" : " didn’t load"));
+      const action = missed.every(page => page.reason === "login_wall")
+        ? "Studio opens pages signed out. Paste a screenshot of the signed-in view."
+        : "Check that the pages work signed out and try again.";
+      warnings.push(`Studio couldn’t refresh ${missed.length === 1 ? "one picture" : missed.length + " pictures"}. ${failures.join(", ")}. ${action}`);
+    } else if (!pictures && !artboards.length) {
+      warnings.push("Studio couldn’t refresh the pictures. Check that the pages work without signing in and try again.");
+    }
+    phase.warnings = warnings;
+    phase.treeTruncated = Boolean(result.treeTruncated);
+    if (warnings.length) {
+      for (const observer of [...phase.observers]) {
+        if (!observer.signal?.aborted) observer.onWarnings?.(warnings, { treeTruncated: phase.treeTruncated });
+      }
+    }
 
     const merge = (canvas: UnifiedCanvasState) => {
       const next = mergeResync(canvas, {
@@ -690,30 +766,44 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
       }
       return next;
     };
+    if (signal.aborted) return "aborted";
+    requireOriginalCard();
+    if (project.convexProjectId && !convex) throw new ProjectSetupError("Sign in again before updating this project.");
     // From here on nothing is aborted: the canvas, then the repo snapshot, then the link.
+    phase.saving = true;
+    for (const observer of phase.observers) {
+      if (!observer.signal?.aborted) observer.onSaving?.();
+    }
+    phase.observers.clear();
     const saved = opts.applyCanvas
       ? opts.applyCanvas(merge)
       : convex && convexProjectId
         ? await mergeIntoRemoteCanvas(convex, convexProjectId, merge, { snapshot: true })
         : saveLocalCanvas(project.id, merge);
     if (convex && convexProjectId) {
-      await saveRepoBootstrap(convex, convexProjectId, analysis, saved.variables ?? analysis.variableStore, {
-        treeTruncated: result.treeTruncated,
-        warnings: resyncWarnings,
-      });
-    }
-    if (!project.convexProjectId) {
-      const repoIndex = { components: analysis.components, routes: analysis.routes };
-      if (!upsertProjectState(project.id, { repoIndex })) {
-        throw new Error("The canvas updated, but Pages and Components didn’t save. Free up browser storage, then re-sync.");
+      try {
+        await saveRepoBootstrap(convex, convexProjectId, analysis, saved.variables ?? analysis.variableStore, {
+          treeTruncated: result.treeTruncated,
+          warnings: resyncWarnings,
+        });
+      } catch (error) {
+        if (setupErrorFrom(error).action === null) throw error;
+        throw new ProjectSetupError("The canvas updated, but Studio couldn’t confirm the project was saved. Check your connection and try again.");
       }
     }
-    if (!recordSync(project.id, repo, analysis, target) && !project.convexProjectId) {
-      throw new Error("The canvas updated, but the repo link didn’t save. Free up browser storage, then re-sync.");
+    if (!project.convexProjectId) {
+      requireOriginalCard();
+      const repoIndex = { components: analysis.components, routes: analysis.routes };
+      if (!upsertProjectState(project.id, { repoIndex })) {
+        throw new ProjectSetupError("The canvas updated, but Pages and Components didn’t save. Free up browser storage, then re-sync.");
+      }
+    }
+    if (!recordSync(project, original, repo, analysis, target) && !project.convexProjectId) {
+      throw new ProjectSetupError("The canvas updated, but the repo link didn’t save. Free up browser storage, then re-sync.");
     }
     return "applied";
   } catch (error) {
-    if (signal.aborted) return "aborted";
+    if (signal.aborted && !phase.saving) return "aborted";
     throw error;
   }
 }
@@ -723,14 +813,15 @@ function saveLocalCanvas(projectId: string, merge: (canvas: UnifiedCanvasState) 
   const merged = { ...merge(loadSavedUnifiedCanvas(projectId) ?? createEmptyCanvas()), updatedAt: new Date().toISOString() };
   saveUnifiedCanvas(projectId, merged);
   if (loadSavedUnifiedCanvas(projectId)?.updatedAt !== merged.updatedAt) {
-    throw new Error("Browser storage is full, so the re-synced canvas was not saved. Your canvas is unchanged.");
+    throw new ProjectSetupError("Browser storage is full, so the re-synced canvas was not saved. Your canvas is unchanged.");
   }
   return merged;
 }
 
 /** The link records the new ref and when it synced. False when this browser could not store it. */
 function recordSync(
-  projectId: string,
+  project: ResyncProjectRef,
+  original: StoredProject | null,
   repo: LinkedRepoInfo,
   analysis: RepoAnalysisResult,
   target: AnalyzeTarget,
@@ -741,8 +832,14 @@ function recordSync(
   } else if (target.kind === "installed") {
     linkedRepo.installationId = target.repo.installationId;
   }
-  const local = getProjectById(projectId);
-  const saved = !local || trySaveLocalProject({ ...local, linkedRepo, linkedRepoKey: linkedRepo.repoKey ?? local.linkedRepoKey });
+  const local = getProjectById(project.id);
+  // A cloud save can finish after the browser switched accounts. Never
+  // relink the new card. Older callers only carried the original repo link.
+  const same = local && original && (local.convexProjectId
+    ? local.convexProjectId === project.convexProjectId && local.convexProjectId === original.convexProjectId
+    : !original.convexProjectId && sameLocalProject(local, original) &&
+      (!project.convexProjectId || (!project.createdAt && original.linkedRepo?.fullName === repo.fullName)));
+  const saved = !!same && trySaveLocalProject({ ...local, linkedRepo, linkedRepoKey: linkedRepo.repoKey ?? local.linkedRepoKey });
   window.dispatchEvent(new Event("projects-updated"));
   return saved;
 }

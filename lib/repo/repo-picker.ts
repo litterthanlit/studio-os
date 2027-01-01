@@ -290,6 +290,9 @@ export function inferVercelAppRoot(vercelJsonRaw: string, treePaths: string[]): 
   return null;
 }
 
+/** Only designer-facing copy authored by Studio can pass through setup unchanged. */
+export class ProjectSetupError extends Error {}
+
 export type RepoInputErrorCode =
   | "sign_in_required"
   | "not_found_signed_out"
@@ -334,7 +337,7 @@ export function repoInputError(code: RepoInputErrorCode): {
  * Maps a failed analyze-repo response to picker copy. A 401 means the Studio OS session is
  * missing: sign-in copy, no retry. A 404 on a pasted public URL only suggests connecting GitHub
  * when the deployment has the GitHub App and the user has not connected it; otherwise it is a
- * plain not-found. A 403 means the installation is not the user's or is suspended. Returns null for statuses without dedicated copy, so the caller shows the server message.
+ * plain not-found. A 403 means the installation is not the user's or is suspended. Returns null for statuses without dedicated copy so the caller can offer a safe retry.
  */
 export function analyzeRepoError(
   status: number,
@@ -346,6 +349,7 @@ export function analyzeRepoError(
     return repoInputError(suggestConnect ? "not_found_signed_out" : "not_found");
   }
   if (status === 403) return repoInputError("no_access");
+  if (status === 413) return repoInputError("too_large");
   if (status === 429) return repoInputError("rate_limited");
   return null;
 }

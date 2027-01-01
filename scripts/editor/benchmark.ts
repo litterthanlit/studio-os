@@ -85,7 +85,7 @@ async function measure(browser: Browser, bundle: Awaited<ReturnType<typeof owner
     const start = () => page.evaluate(() => (window as unknown as Probe).clickAt);
     const timeout = 200_000;
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file }));
-    await button("Run & share in Studio").click();
+    await button("Run and open").click();
     await page.locator(".object iframe, [role=alert]").first().waitFor({ timeout });
     if (await page.getByRole("alert").count()) assert.fail(await page.getByRole("alert").first().innerText());
     const firstMs = await painted(title, size) - await start();
@@ -140,7 +140,7 @@ async function measure(browser: Browser, bundle: Awaited<ReturnType<typeof owner
     }
     const afterMiB = await heapMiB(page);
     await button("Keep").click();
-    await button("Copy the patch").waitFor({ timeout });
+    await button("Copy for your coding agent").waitFor({ timeout });
     const rebuilt = page.frameLocator('iframe[title="Built with the change"]').locator("h1");
     const original = page.frameLocator('iframe[title="In the code now"]').locator("h1");
     const keepMs = Math.max(await painted(original, size), await painted(rebuilt, 33)) - await start();

@@ -101,7 +101,7 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, name: example.component ?? name, file, props: JSON.stringify(props) }));
     await page.addScriptTag({ content: js });
     const button = (label: string) => page.getByRole("button", { name: label, exact: true });
-    const run = button("Run & share in Studio");
+    const run = button("Run and open");
     await run.waitFor();
     assert.equal(builds.length, 0);
     if (folders.length > 1) await page.getByText("Included workspaces · " + folders.join(", "), { exact: true }).waitFor();
@@ -147,7 +147,7 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
     assert.deepEqual(builds, [file]);
     await shot("reloaded");
     await button("Keep").click();
-    await button("Copy the patch").waitFor({ timeout: 160_000 });
+    await button("Copy for your coding agent").waitFor({ timeout: 160_000 });
     const draft = (await store.draft(design))!;
     assert.deepEqual(builds, [file, file]);
     assert.deepEqual(draft.change.unresolved, []);

@@ -23,7 +23,7 @@ export function FullInspector({
   onEdit,
   force,
   onScrub,
-  onTyping,
+  onTyping = () => {},
   onCancel,
   ...rest
 }) {
@@ -151,7 +151,8 @@ const InspectorSession = React.memo(function InspectorSession({
     <div className="editor-shell" data-editor-theme={dark ? "dark" : "light"}>
       <div
         className="editor-inspector"
-        onFocusCapture={(e) => e.currentTarget.contains(e.target) && e.target.matches("input,textarea") && onTyping()}
+        onInputCapture={(e) => !leaving.current && e.currentTarget.contains(e.target) && e.target.matches("input,textarea") && onTyping(true)}
+        onBlurCapture={(e) => !leaving.current && e.target.matches("input,textarea") && onTyping(false)}
         onKeyDownCapture={escape}
         onPointerDownCapture={(e) => {
           if (!e.isPrimary || e.button !== 0) return;

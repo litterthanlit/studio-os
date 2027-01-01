@@ -32,7 +32,7 @@ const tidy = (value: string) => (value === "normal" ? "0px" : hex(value).replace
 function said(property: string, was: string, now: string) {
   const [a, b] = [tidy(was), tidy(now)];
   const name = NAMES[property] ?? property.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase());
-  if (a.length + b.length > 60) return `${name} changes`;
+  if (a.length + b.length > 60) return `${name} ${property === "text" ? "change" : "changes"}`;
   const px = /^-?[\d.]+px$/;
   return px.test(a) && px.test(b) ? `${name} ${a.slice(0, -2)} to ${b.slice(0, -2)} px` : `${name} ${a} to ${b}`;
 }
@@ -56,6 +56,9 @@ export function differences(before: Mark[], after: Mark[]): Difference[] {
     }
     if (was.text !== is.text) grouped.set("text", [was.text, is.text]);
     const looks = [...grouped].filter(([p]) => !grouped.has(FOLLOWS[p])).map(([property, [a, b]]) => ({ property, words: said(property, a, b) }));
+    // Visibility can change without altering a single measured style, word or box.
+    if (!looks.length && was.visible !== undefined && is.visible !== undefined && was.visible !== is.visible)
+      looks.push({ property: "visibility", words: is.visible ? "Becomes visible" : "Is hidden" });
     const moved = (["x", "y", "w", "h"] as const).some((side) => Math.abs(was.box[side] - is.box[side]) > 1);
     if (looks.length || moved) out.push({ part: was.part, copy: was.copy, looks, moved });
   }

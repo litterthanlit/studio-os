@@ -5,6 +5,7 @@ import { GeistPixelCircle } from "geist/font/pixel";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Preloader } from "@/components/preloader";
+import { introScript } from "@/lib/intro";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { StudioConvexProvider } from "./convex-provider";
 
@@ -78,6 +79,7 @@ export default function RootLayout({
             __html: `(function(){var t=localStorage.getItem('theme')||'light';document.documentElement.setAttribute('data-theme',t);})();`,
           }}
         />
+        <script dangerouslySetInnerHTML={{ __html: introScript }} />
       </head>
       <body className={`${GeistSans.className} h-full`} suppressHydrationWarning>
         <StudioConvexProvider>

@@ -3,8 +3,7 @@
 import * as React from "react";
 import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-
-const SESSION_KEY = "studio-os:preloader-shown";
+import { INTRO_KEY } from "@/lib/intro";
 
 const SPRING = { type: "spring" as const, stiffness: 420, damping: 32 };
 
@@ -60,7 +59,7 @@ export function Preloader({ children }: { children: React.ReactNode }) {
     if (isEmbed) return;
     let show = false;
     try {
-      show = !window.matchMedia("(prefers-reduced-motion: reduce)").matches && !sessionStorage.getItem(SESSION_KEY);
+      show = !window.matchMedia("(prefers-reduced-motion: reduce)").matches && !sessionStorage.getItem(INTRO_KEY);
     } catch {
       // Skip the animation if storage is blocked.
     }
@@ -71,7 +70,7 @@ export function Preloader({ children }: { children: React.ReactNode }) {
     const t = window.setTimeout(() => {
       setOverlay("dismissed");
       try {
-        sessionStorage.setItem(SESSION_KEY, "1");
+        sessionStorage.setItem(INTRO_KEY, "1");
       } catch {
         // It plays again on the next load.
       }
@@ -90,7 +89,7 @@ export function Preloader({ children }: { children: React.ReactNode }) {
             <motion.div
               key="preloader"
               aria-hidden="true"
-              className="fixed inset-0 z-[99999] flex items-center justify-center bg-[#0F1729] motion-reduce:hidden [@media(scripting:none)]:hidden"
+              className="fixed inset-0 z-[99999] flex items-center justify-center bg-[#0F1729] motion-reduce:hidden [[data-intro=seen]_&]:hidden [@media(scripting:none)]:hidden"
               initial={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.28, ease: [0.25, 0.1, 0.25, 1] }}

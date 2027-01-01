@@ -13,7 +13,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/cloud/editor": ["./prototypes/matter-editor/*.css"],
     "/api/cloud/editor": ["./build/editor-runner.mjs", "./lib/cloud/runner/tools/editor/package*.json",
-      "./lib/cloud/runner/tools/editor/install.mjs"],
+      "./lib/cloud/runner/tools/editor/install.mjs", "./lib/cloud/runner/tools/editor/packages.mjs"],
     "/api/cloud": ["./lib/cloud/runner/capture.mjs", "./lib/cloud/runner/tools/*", "./lib/cloud/layout-live/extract.mjs", "./packages/instrument/src/page/runtime.ts", "./packages/instrument/src/page/still.ts"],
   },
   outputFileTracingExcludes: {
@@ -90,7 +90,7 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        // /embed/* must be frameable by IDE webviews and MCP App hosts; all other routes remain DENY.
+        // /embed/* must be frameable by IDE webviews and MCP App hosts; the exact editor exception follows.
         source: "/((?!embed/|embed$).*)",
         headers: [
           { key: "X-Frame-Options", value: "DENY" },
@@ -107,7 +107,8 @@ const nextConfig: NextConfig = {
         // A component runs here in a page written into its frame. Nothing may take that frame to another address.
         source: "/cloud/editor",
         headers: [
-          { key: "Content-Security-Policy", value: "frame-ancestors 'none'; frame-src 'none'" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'; frame-src 'none'" },
         ],
       },
       {

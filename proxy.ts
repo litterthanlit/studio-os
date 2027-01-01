@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 const PUBLIC_PREFIXES = ["/auth", "/onboarding", "/share", "/published", "/.well-known", "/oauth", "/helper/"];
-const PUBLIC_EXACT = ["/", "/privacy", "/robots.txt", "/sitemap.xml", "/manifest.webmanifest", "/icon.svg"];
+const PUBLIC_EXACT = ["/", "/privacy", "/project-data", "/robots.txt", "/sitemap.xml", "/manifest.webmanifest", "/icon.svg"];
 
 function isPublic(pathname: string): boolean {
   return PUBLIC_EXACT.includes(pathname) || PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));

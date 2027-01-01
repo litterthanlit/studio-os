@@ -9,8 +9,8 @@ export const PROTOCOL = 1;
 export type Box = { x: number; y: number; w: number; h: number };
 /** One copy of a part on screen, counted from the top of the page. */
 export type Spot = { part: PartId; copy: number };
-/** One copy of a part as the browser draws it: where it is, what it looks like and the words it holds itself. */
-export type Mark = Spot & { box: Box; css: Declarations; text: string };
+/** One copy of a part as the browser draws it. Older saved pages don't report visibility. */
+export type Mark = Spot & { box: Box; css: Declarations; text: string; visible?: boolean };
 export type Shown = { part: PartId; css: Declarations; states: [InteractionState, Declarations][]; text?: string };
 
 export type ToPage =
@@ -35,8 +35,11 @@ export type FromPage =
   | { type: "drawn"; seq: number }
   | { type: "size"; width: number; height: number }
   /** From the innermost part outwards. A component's use comes right after the element it draws. One is `lent` when the
-   *  component drops what it is given where it is used, so only Studio knows the two belong together. */
-  | { type: "at"; seq: number; path: (Spot & { box: Box; lent?: true })[] }
+   *  component drops what it is given where it is used, so only Studio knows the two belong together. `says` marks one
+   *  with words of its own. */
+  | { type: "at"; seq: number; path: (Spot & { box: Box; lent?: true; says?: true })[] }
+  /** Someone scrolls or swipes inside an app that is taller than the screen. Its frame shows all of it, so Studio has to move it. */
+  | { type: "pan"; x: number; y: number }
   /** A part that isn't on screen is left out. */
   | { type: "read"; seq: number; values: Record<PartId, Record<string, string>> }
   /** Where the selected part's copies are, and how the browser draws the selected one. Comes again whenever
@@ -48,7 +51,8 @@ export type FromPage =
   | { type: "scan"; seq: number; marks: Mark[]; more: boolean }
   /** Every copy of each watched part. One that isn't on screen is left out. */
   | { type: "watched"; boxes: Record<PartId, Box[]> }
-  | { type: "problem"; message: string };
+  /** `blank` says whether nothing but the reason is on the page. Pages built before it was sent leave it out. */
+  | { type: "problem"; message: string; blank?: boolean };
 
 /* The component is someone's running code, and everything it loads runs with it. What comes back is read as strictly as
    anything from outside: the shapes above, finite numbers, and no more than a real page would send. */
@@ -61,8 +65,9 @@ const list = <T>(it: unknown, is: (one: unknown) => one is T): it is T[] => Arra
 const table = (it: unknown, is: (one: unknown) => boolean): it is Plain => plain(it) && Object.keys(it).length <= MANY && Object.entries(it).every(([k, v]) => k.length <= LONG && is(v));
 const isHex = (it: unknown): it is string => typeof it === "string" && /^#[\dA-F]{6}$/.test(it);
 const isBox = (it: unknown): it is Box => plain(it) && [it.x, it.y, it.w, it.h].every(Number.isFinite);
-const isSpot = (it: unknown): it is Spot & { box: Box } => plain(it) && short(it.part) && Number.isInteger(it.copy) && isBox(it.box);
-const isMark = (it: unknown): it is Mark => isSpot(it) && short((it as Plain).text) && table((it as Plain).css, (v) => short(v));
+const isSpot = (it: unknown): it is Plain & Spot & { box: Box } => plain(it) && short(it.part) && Number.isInteger(it.copy) && isBox(it.box);
+const isMark = (it: unknown): it is Mark => isSpot(it) && short(it.text) && table(it.css, (v) => short(v))
+  && (it.visible === undefined || typeof it.visible === "boolean");
 const isLook = (it: unknown): boolean => table(it, (v) => short(v) || Number.isFinite(v) || table(v, (inner) => Number.isFinite(inner)));
 
 export function fromPage(it: unknown): FromPage | undefined {
@@ -77,6 +82,7 @@ export function fromPage(it: unknown): FromPage | undefined {
       && short(it.text, 100_000) && plain(it.drives) && typeof it.drives.size === "boolean" && typeof it.drives.ink === "boolean"
       && (it.reads === undefined || (plain(it.reads) && isHex(it.reads.ink) && isHex(it.reads.on))),
     gone: () => short(it.part),
+    pan: () => Number.isFinite(it.x) && Number.isFinite(it.y),
     scan: () => count(it.seq) && list(it.marks, isMark) && typeof it.more === "boolean",
     watched: () => table(it.boxes, (v) => list(v, isBox)),
     problem: () => short(it.message, 10_000),

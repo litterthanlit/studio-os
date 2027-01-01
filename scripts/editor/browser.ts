@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import * as esbuild from "esbuild";
-import { chromium, type Browser, type Locator, type Page } from "playwright";
+import { chromium, type Browser, type FrameLocator, type Locator, type Page } from "playwright";
 import type { ChatPage } from "./host";
 
 export const evidence = process.env.STUDIO_EDITOR_EVIDENCE;
@@ -18,15 +18,15 @@ export function launchBrowser() {
 
 // Chromium may report unscaled child coordinates across a sandboxed frame.
 // Aim at the first line (a wrapped heading can have separately editable children).
-export async function selectInArtboard(page: Page, element: Locator) {
-  const box = (await page.locator(".object iframe").boundingBox())!;
+export async function selectInArtboard(page: Page, element: Locator, clickCount = 1, root: FrameLocator | Page = page) {
+  const box = (await root.locator(".object iframe").boundingBox())!;
   const point = await element.evaluate(el => {
     const rect = el.getBoundingClientRect();
     const line = parseFloat(getComputedStyle(el).lineHeight) || rect.height;
     return { x: (rect.left + Math.min(rect.width / 2, 24)) / innerWidth,
       y: (rect.top + Math.min(line, rect.height) / 2) / innerHeight };
   });
-  await page.mouse.click(box.x + point.x * box.width, box.y + point.y * box.height);
+  await page.mouse.click(box.x + point.x * box.width, box.y + point.y * box.height, { clickCount });
 }
 
 export async function openChat(browser: Browser, studio: ChatServer, options: { width: number; height: number; theme?: string; panel?: boolean; video?: string }) {

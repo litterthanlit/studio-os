@@ -331,6 +331,9 @@ main[data-code] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+[data-code] .inshead .repeat-scope {
+  white-space: normal;
+}
 [data-code] .inshead .state {
   gap: 4px;
   min-height: 28px;
@@ -406,6 +409,8 @@ main[data-code] {
 }
 .tune .matter-tray {
   --slab: 22px;
+  /* Radix sets touch-action: none inline. Let a swipe scroll the inspector. */
+  touch-action: pan-y !important;
 }
 /* 32 px to grab, 24 px to look at. */
 .tune .matter-tray::before {
@@ -445,6 +450,10 @@ main[data-code] {
 /* Words and colors */
 [data-code] .code-words {
   margin: 0 0 16px;
+}
+[data-code] .size-note {
+  margin: 0 0 14px;
+  text-align: left;
 }
 [data-code] .paints {
   display: grid;
@@ -704,4 +713,42 @@ main[data-code] {
     padding: 0;
     font-size: 12px;
   }
+}
+/* Nothing is chosen yet. The room for the controls says what goes there. */
+[data-code] .nothing-chosen {
+  bottom: auto;
+  height: auto;
+  padding: 18px;
+}
+[data-code] .nothing-chosen h3 {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 550;
+}
+[data-code] .nothing-chosen p {
+  margin: 0;
+  color: var(--secondary);
+  line-height: 1.5;
+}
+
+/* A page that is scrolled goes under the bar, so the bar stays readable on top of any color. */
+.wide header::before,
+.mobiletools::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -20px -20px auto;
+  height: 88px;
+  background: linear-gradient(var(--canvas) 72%, transparent);
+  opacity: 0;
+  transition: opacity 0.16s;
+  pointer-events: none;
+}
+.mobiletools::before {
+  inset: -80px -9px auto;
+  height: 148px;
+}
+.under-bar :is(header, .mobiletools)::before {
+  opacity: 1;
 }

@@ -1,6 +1,6 @@
 // The editor's end of the line to a running component. See page/protocol.ts for what is said on it.
 import { activeOf, type EditorDoc, type PartId } from "./document";
-import { cssOf, stateCss } from "./style";
+import { cssOf, stateCss, type Style } from "./style";
 import { PROTOCOL, fromPage, type FromPage, type Shown, type ToPage } from "./page/protocol";
 
 export type Live = {
@@ -21,9 +21,18 @@ export type Scan = Pick<Extract<FromPage, { type: "scan" }>, "marks" | "more">;
 type Path = Extract<FromPage, { type: "at" }>["path"];
 
 const isUse = (id: PartId) => /#[^.]+\.[A-Z]/.test(id);
-export const shownIn = (doc: EditorDoc): Shown[] =>
+// The editor replaces a style object on change. Only that immutable caller
+// opts into sharing declarations between the drag, the inspector and Undo.
+export const shownIn = (doc: EditorDoc, cache?: WeakMap<Style, Pick<Shown, "css" | "states">>): Shown[] =>
   // Where a component is used says more than how it is made, so those come last.
-  Object.entries(activeOf(doc).edits).sort(([a], [b]) => Number(isUse(a)) - Number(isUse(b))).map(([part, { style, text }]) => ({ part, css: cssOf(style), states: stateCss(style), ...(text !== undefined ? { text } : {}) }));
+  Object.entries(activeOf(doc).edits).sort(([a], [b]) => Number(isUse(a)) - Number(isUse(b))).map(([part, { style, text }]) => {
+    let rules = cache?.get(style);
+    if (!rules) {
+      rules = { css: cssOf(style), states: stateCss(style) };
+      cache?.set(style, rules);
+    }
+    return { part, ...rules, ...(text !== undefined ? { text } : {}) };
+  });
 
 export const SILENT = "Your component didn’t start here. This app may block it, or its code may be waiting for something.";
 
@@ -31,7 +40,7 @@ export const SILENT = "Your component didn’t start here. This app may block it
  * A sandboxed page can still send itself to another address, with whatever it knows in the link. Its own policy
  * can't stop that, only the page around it can. A page written into the frame, as ours is, still opens.
  */
-function keepFramesHere() {
+function keepFramesHere(document: Document) {
   if (document.head.querySelector("meta[data-studio-frames]")) return;
   const rule = document.createElement("meta");
   rule.httpEquiv = "Content-Security-Policy";
@@ -40,15 +49,30 @@ function keepFramesHere() {
   document.head.append(rule);
 }
 
-/** Runs the page in `frame` on an origin of its own. It can run its scripts and nothing else. */
-export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message: FromPage) => void): Live {
+/**
+ * A page that answers within a frame is waited for, so each picture gets its own frame. A slower one gets the next edit
+ * before it has answered, and never more than this many, so a drag can't queue up.
+ */
+const FRAME = 20;
+const AHEAD = 3;
+
+type Hand = (frame: HTMLIFrameElement, message: object, ports: MessagePort[]) => void;
+/**
+ * Runs the page in `frame` on an origin of its own. It can run its scripts and nothing else. The page only takes its
+ * line from the document it stands in, so a frame inside another document needs that document's own `hand`.
+ */
+export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message: FromPage) => void,
+  hand: Hand = (it, message, ports) => it.contentWindow!.postMessage(message, "*", ports)): Live {
+  const home = frame.ownerDocument, view = home.defaultView!;
   const channel = new MessageChannel();
   const port = channel.port1;
   let ready = false;
   let watches = false;
   let watching: PartId[] = [];
   let seq = 0;
-  let drawing = false;
+  let unanswered = 0;
+  let sent = 0;
+  let soon: ReturnType<typeof setTimeout> | undefined;
   let next: { shown: Shown[]; live: boolean } | undefined;
   const waiting: ToPage[] = [];
   const asked = new Map<number, (path: Path) => void>();
@@ -56,8 +80,12 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   const scanning = new Map<number, (scan: Scan) => void>();
   const send = (message: ToPage) => void (ready ? port.postMessage(message) : waiting.push(message));
   const flush = () => {
-    if (drawing || !next || !ready) return;
-    drawing = true;
+    clearTimeout(soon);
+    if (!next || !ready || unanswered >= AHEAD) return;
+    const wait = unanswered ? sent + FRAME - performance.now() : 0;
+    if (wait > 0) return void (soon = setTimeout(flush, wait));
+    sent = performance.now();
+    unanswered += 1;
     port.postMessage({ type: "show", seq: ++seq, ...next } satisfies ToPage);
     next = undefined;
   };
@@ -71,7 +99,7 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
       if (watches && watching.length) port.postMessage({ type: "watch", parts: watching } satisfies ToPage);
       for (const message of waiting.splice(0)) port.postMessage(message);
     } else if (data.type === "drawn") {
-      drawing = false;
+      unanswered = Math.max(0, unanswered - 1);
       flush();
     } else if (data.type === "at") {
       asked.get(data.seq)?.(data.path);
@@ -91,13 +119,14 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   // Some chat apps don't let a view run a page inside it. Without this it would only look empty.
   const late = setTimeout(() => ready || hear({ type: "problem", message: SILENT }), 12_000);
   const greet = (event: MessageEvent) => {
-    if (event.source !== frame.contentWindow || event.data?.studio !== "editable") return;
-    window.removeEventListener("message", greet);
+    // Both can be null when a comparison closes with a greeting queued.
+    if (!event.source || event.source !== frame.contentWindow || event.data?.studio !== "editable") return;
+    view.removeEventListener("message", greet);
     if (event.data.protocol !== PROTOCOL) return hear({ type: "problem", message: "This component was opened by another version of Studio. Open it again." });
-    frame.contentWindow!.postMessage({ studio: "edit" }, "*", [channel.port2]);
+    hand(frame, { studio: "edit" }, [channel.port2]);
   };
-  window.addEventListener("message", greet);
-  keepFramesHere();
+  view.addEventListener("message", greet);
+  keepFramesHere(home);
   frame.setAttribute("sandbox", "allow-scripts");
   frame.referrerPolicy = "no-referrer";
   frame.srcdoc = html;
@@ -129,7 +158,8 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
     },
     close() {
       clearTimeout(late);
-      window.removeEventListener("message", greet);
+      clearTimeout(soon);
+      view.removeEventListener("message", greet);
       port.close();
       for (const resolve of asked.values()) resolve([]);
       for (const resolve of reading.values()) resolve({});

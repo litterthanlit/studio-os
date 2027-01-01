@@ -1,6 +1,9 @@
 /** Hand edits and agent edits on one saved design. Real rules and Convex functions, no network. */
 import assert from "node:assert/strict";
+import { openFrame, shownIn } from "../../lib/editor/frame";
+import { PROTOCOL, type ToPage } from "../../lib/editor/page/protocol";
 import { chatHost, type SyncReply } from "../../lib/editor/chat";
+import { hasEditTargets } from "../../lib/editor/component";
 import { afterWrite, newDoc, NO_LOOK, type BuiltDoc } from "../../lib/editor/document";
 import type { EditorRemote } from "../../lib/editor/host";
 import { serverHost } from "../../lib/editor/local";
@@ -14,6 +17,56 @@ const until = async (what: string, ready: () => unknown) => {
   for (let i = 0; i < 200; i++) { if (ready()) return; await wait(20); }
   assert.fail("Timed out: " + what);
 };
+
+/** Each pointer movement changes one immutable edit. Existing parts and the
+ * panel that follows the immediate draw should reuse its declarations. */
+function dragStyles() {
+  const doc = newDoc({ entry: { file: "Page.tsx", name: "Page" }, files: {}, repo: null, commit: null, root: "", look: NO_LOOK }, {});
+  const cache = new WeakMap();
+  let reads = 0;
+  const prior = Object.fromEntries(Array.from({ length: 60 }, (_, i) =>
+    ["part" + i, { style: { get fontSize() { reads++; return 18; }, states: { hover: { opacity: 0.6 } } } }]));
+  for (let px = 20; px < 40; px++) {
+    const edits = { ...prior, dragged: { style: { fontSize: px }, text: "Size " + px } };
+    const next = { ...doc, variants: [{ ...doc.variants[0], edits }] };
+    const direct = shownIn(next, cache);
+    assert.deepEqual(shownIn(next, cache), direct);
+    assert.deepEqual(direct.find(it => it.part === "part0")?.states, [["hover", { opacity: "0.6" }]]);
+    const part = direct.find(it => it.part === "dragged")!;
+    assert.equal(part.css["font-size"], px + "px");
+    assert.equal(part.text, "Size " + px);
+  }
+  assert.equal(reads, 60, "A drag kept rebuilding CSS for untouched parts");
+}
+
+/** A drag draws one picture per frame, whether the page is quick to answer or slow. */
+async function pacing() {
+  const view = new EventTarget(), contentWindow = {};
+  const got: Extract<ToPage, { type: "show" }>[] = [];
+  let page!: MessagePort;
+  const live = openFrame({ contentWindow, setAttribute() {}, ownerDocument: { defaultView: view, head: { querySelector: () => true } } } as unknown as HTMLIFrameElement,
+    "", () => {}, (_, __, [port]) => { page = port; });
+  view.dispatchEvent(Object.assign(new Event("message"), { source: contentWindow, data: { studio: "editable", protocol: PROTOCOL } }));
+  page.onmessage = ({ data }) => { if (data.type === "show") got.push(data); };
+  page.postMessage({ type: "ready", protocol: PROTOCOL });
+  await wait(30);
+  const drag = (n: number) => live.show([{ part: "p" + n, css: {}, states: [] }], true);
+  const last = () => got.at(-1)?.shown[0]?.part;
+  try {
+    drag(0); drag(1); drag(2);
+    await wait(8);
+    assert.deepEqual([got.length, last()], [1, "p0"], "A second edit in the same frame waits for the answer");
+    page.postMessage({ type: "drawn", seq: got[0]!.seq });
+    await until("the newest edit follows the answer", () => got.length === 2);
+    assert.equal(last(), "p2", "The edit between them is never drawn");
+
+    // This page never answers again. The drag goes on, and stops at three.
+    for (let n = 3; n < 30; n++) { drag(n); await wait(8); }
+    assert.equal(got.length, 4, "No more than three edits wait for a slow page");
+    page.postMessage({ type: "drawn", seq: got[1]!.seq });
+    await until("the last edit is drawn", () => last() === "p29");
+  } finally { live.close(); page.close(); }
+}
 
 function patches() {
   let seed = 7;
@@ -59,6 +112,160 @@ function resetEdits() {
   console.log("PASS clearing the final property leaves concurrent part and style edits intact");
 }
 
+/** Another tab's save reaches this one after the person started editing a stale page. */
+async function lateHandEdit() {
+  for (const [otherSize, gap, byHand] of [[37, 10, "both"], [36, 10, "both"], [37, 10, "neither"],
+    [32, 10, "both"], [32, 8, "size"], [32, 8, "gap"]] as const) {
+    const doc = { size: 32, gap: 8 };
+    const local = { ...doc, size: 36 };
+    const poll = Promise.withResolvers<SyncReply>();
+    let writes = 0;
+    const host = chatHost({
+      start: { doc, revision: 1 },
+      document: { designId: "test", title: "Test", strip: d => d, fill: d => d, changes: () => [], property: path => path },
+      link: {
+        tell() {}, ask: async () => false,
+        async sync(args) {
+          if (args.steps) writes++;
+          return args.revision === 1 ? poll.promise : { revision: args.revision + (args.steps ? 1 : 0) };
+        },
+      },
+    });
+    try {
+      host.onRemote(update => host.commit(update.onto(host.current()!)));
+      const request = host.retry();
+      host.commit(local);
+      assert.match(host.saved(), /saving/i, "The editor cannot claim a pending change is saved");
+      // Another tab can edit and Undo before the poll returns, leaving the
+      // same value or even the same whole document as before.
+      poll.resolve({ revision: otherSize === doc.size ? 3 : 2, doc: { size: otherSize, gap },
+        ...(byHand !== "neither" && { hand: byHand === "both" ? [["size"], ["gap"]] : [[byHand]] }) });
+      await request;
+      const sizeChanged = byHand === "size" || byHand === "both";
+      if (sizeChanged && otherSize !== local.size) {
+        await assert.rejects(host.settle(host.current()!), /another tab/i);
+        assert.deepEqual(host.current(), local, "The unsaved hand edit stays on screen");
+        assert.equal(writes, 0, "A late poll must not silently authorize overwriting another tab's edit");
+      } else {
+        await host.settle(host.current()!);
+        assert.match(host.saved(), /is saved/i);
+        assert.deepEqual(host.current(), { size: 36, gap }, "Merge unrelated edits and keep the hand edit over the agent's");
+        assert.equal(writes, sizeChanged ? 0 : 1);
+      }
+    } finally { host.close(); }
+  }
+  console.log("PASS a late poll cannot hide a concurrent hand edit, matching values still converge");
+}
+
+/** The embedded editor has no browser draft. Keep its disputed value on
+ * screen and stop instead of promoting a queued Undo past another save. */
+async function lateMatchingSave() {
+  for (const other of ["size", "gap"]) {
+    const doc = { size: 32, gap: 8 };
+    const reply = Promise.withResolvers<SyncReply>();
+    let writes = 0;
+    const host = chatHost({
+      start: { doc, revision: 1 },
+      document: { designId: "test", title: "Test", strip: d => d, fill: d => d, changes: () => [], property: path => path },
+      link: {
+        tell() {}, ask: async () => false,
+        async sync(args) {
+          if (args.steps) writes++;
+          return args.revision === 1 ? reply.promise : { revision: args.revision + (args.steps ? 1 : 0) };
+        },
+      },
+    });
+    try {
+      host.onRemote(update => host.commit(update.onto(host.current()!)));
+      host.commit({ ...doc, size: 41 });
+      const request = host.retry();
+      host.commit(doc);
+      reply.resolve({ revision: other === "size" ? 2 : 3, doc: { ...doc, size: 41 }, hand: [[other]] });
+      await request;
+      if (other === "size") {
+        await assert.rejects(host.settle(host.current()!), /another tab/i);
+        assert.equal(writes, 1, "The Undo must not erase the matching value from the other tab");
+      } else {
+        await host.settle(host.current()!);
+        assert.equal(writes, 2, "A different property must not block Undo");
+      }
+      assert.deepEqual(host.current(), doc);
+    } finally { host.close(); }
+  }
+  console.log("PASS a queued Undo cannot silently replace an identical edit from another panel");
+}
+
+async function missingTarget() {
+  const reason = "The code or version changed. Reload to review your unsaved edits.";
+  const local = { size: 31 };
+  let writes = 0;
+  const host = chatHost({
+    start: { doc: { size: 20 }, revision: 1 },
+    document: { designId: "test", title: "Test", strip: d => d, fill: d => d, changes: () => [], property: path => path },
+    link: {
+      tell() {}, ask: async () => false,
+      async sync() { writes++; throw new Error(reason); },
+    },
+  });
+  try {
+    host.commit(local);
+    await assert.rejects(host.settle(local), { message: reason });
+    await host.retry();
+    assert.equal(writes, 1, "A removed target cannot be fixed by retrying");
+    assert.deepEqual(host.current(), local, "The unsaved value stays on screen");
+    assert.equal(host.saved(), reason);
+  } finally { host.close(); }
+  console.log("PASS a removed target stops retries and leaves the unsaved value on screen");
+}
+
+async function lostReplyAfterDeletion() {
+  const file = "Card.jsx", part = file + "#Card.span.0";
+  const deleted = newDoc({ entry: { file, name: "Card" }, files: {}, repo: null, commit: null, root: "", look: NO_LOOK },
+    { [part]: { name: "Label", tag: "span", file, parent: null, line: 1 } });
+  for (const list of ["variants", "captures"] as const) for (const reply of ["lost", "late"]) {
+    const doc = structuredClone(deleted);
+    doc[list].push({ id: "b", name: "Version B", at: 1, edits: {} });
+    const edit = (fontSize: number) => {
+      const local = structuredClone(doc);
+      local[list].at(-1)!.edits[part] = { style: { fontSize } };
+      return local;
+    };
+    const answer = Promise.withResolvers<SyncReply>();
+    let writes = 0, backup = "";
+    const kind = { designId: "test", title: "Test", strip: (d: typeof doc) => d, fill: (d: typeof doc) => d,
+      changes: () => [], property: (path: string[]) => path, hasEditTargets };
+    const host = chatHost({
+      start: { doc, revision: 1 }, document: kind,
+      draft: { restore: d => d, save(base, current) {
+        backup = JSON.stringify(diff(base as unknown as Json, current as unknown as Json));
+      } },
+      link: {
+        tell() {}, ask: async () => false,
+        async sync(args) {
+          if (args.steps && ++writes === 1 && reply === "lost") throw new Error("Lost reply");
+          return answer.promise;
+        },
+      },
+    });
+    try {
+      host.onRemote(update => host.commit(update.onto(host.current()!)));
+      host.commit(edit(35));
+      const request = host.retry();
+      if (reply === "lost") await request;
+      const latest = edit(41);
+      host.commit(latest);
+      answer.resolve({ revision: 3, doc: deleted as unknown as Json });
+      await (reply === "lost" ? host.retry() : request);
+      assert.match(host.saved(), /version changed/i, list + " + " + reply);
+      assert.deepEqual(host.current(), latest, "The unsaved value stays on its original version");
+      assert.match(backup, /"value":41/);
+      await host.retry();
+      assert.equal(writes, 1, "The removed version must not be re-created");
+    } finally { host.close(); }
+  }
+  console.log("PASS a lost or late save cannot clear the edit or recreate a removed version or capture");
+}
+
 async function largeReset() {
   const designId = "large-reset", projectId = "test", file = "List.jsx";
   const ids = Array.from({ length: 81 }, (_, i) => file + "#List.span." + i);
@@ -76,7 +283,7 @@ async function largeReset() {
   };
   const sync = (args: object) => designSession(store, designRequest.parse({ action: "sync", designId, projectId, ...args })) as Promise<SyncReply>;
   const batches: number[] = [];
-  let pending = 0;
+  let pending = 0, dropReply = true;
   const host = chatHost<typeof doc>({
     start: { doc, revision: 1 },
     document: { designId, title: "List", strip: d => d, fill: d => d, changes: () => [], property: path => path },
@@ -86,7 +293,7 @@ async function largeReset() {
       async sync(args) {
         batches.push(args.steps?.length ?? 0);
         const reply = await sync(args);
-        if (batches.length === 1) throw new Error("Lost reply");
+        if (dropReply) { dropReply = false; throw new Error("Lost reply"); }
         return reply;
       },
     },
@@ -114,6 +321,21 @@ async function largeReset() {
     assert.deepEqual(batches.slice(3), [400, 5]);
     assert.equal(pending, 0);
     assert.deepEqual(record.doc, restored, "Undo reaches the server with the concurrent edit intact");
+    // A real Undo after a lost response needs a read first. Another
+    // property can have changed since that response was sent.
+    dropReply = true;
+    const resized = structuredClone(restored);
+    resized.variants[0].edits[last].style.fontSize = 39;
+    host.commit(resized);
+    await host.retry();
+    await sync({ revision: record.revision, steps: [{ path: ["variants", "a", "edits", last, "style", "opacity"], value: 0.4 }] });
+    host.commit(restored);
+    await host.retry();
+    await host.settle(host.current()!);
+    const final = host.current()!.variants[0].edits[last].style;
+    assert.equal(final.fontSize, 24, "Polling after a lost reply must not reverse Undo");
+    assert.equal(final.opacity, 0.4);
+    assert.deepEqual(record.doc, host.current());
     console.log("PASS large reset and Undo fit sync limits and preserve a concurrent edit across a lost reply");
   } finally { host.close(); }
 }
@@ -162,8 +384,14 @@ async function localRename() {
 
 async function main() {
   await localRename();
+  dragStyles();
+  await pacing();
   patches();
   resetEdits();
+  await lateHandEdit();
+  await lateMatchingSave();
+  await missingTarget();
+  await lostReplyAfterDeletion();
   await largeReset();
   const { store, as, ownerId, otherId, projectId } = await testDesigns();
   const run = async (input: Record<string, unknown>) =>

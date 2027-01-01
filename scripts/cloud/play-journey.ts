@@ -7,7 +7,7 @@ import type { Browser } from "playwright";
 import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import { CloudError, exactEdits } from "../../lib/cloud/edits";
 import { capture } from "../../lib/cloud/runner/capture.mjs";
-import { preparePlan } from "../../lib/cloud/runner/plan";
+import { preparePlan } from "../../lib/cloud/runner/preview";
 import { sanitizeFrame, type LayoutRequest } from "../../lib/cloud/runner/sandbox";
 import { playInSandbox } from "../../lib/cloud/runner/play";
 import type { LiveSurface } from "../../lib/cloud/live";

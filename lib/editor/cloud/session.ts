@@ -3,22 +3,26 @@ import { applyEdits, CloudError, digest, editable } from "@/lib/cloud/edits";
 import { editorInput } from "@/lib/cloud/runner/editor-plan";
 import { validPath } from "@/lib/cloud/runner/plan";
 import { getConvexErrorCode } from "@/lib/convex/convex-error";
+import { extractRoutesFromPaths } from "@/lib/repo/analyze-repo";
 import type { CloudLink } from "@/lib/cloud/store";
 import type { RenderInput } from "@/lib/cloud/types";
 import { component } from "../component";
 import { linesOf, type EditorDoc } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
 import { editorPath } from "./link";
+import { COMPONENT_ONLY, pageFor, savedRoute } from "./pages";
 import { targets } from "./search";
 import { packedPage } from "./store";
 import { DesignError, designRequest, designSession, pageRequest, propValues, refreshed, type DesignRecord, type DesignRequest, type DrawnPlace } from "../session";
-import { componentsIn } from "../source/exports";
+import { componentExports, sendsOn } from "../source/exports";
+import { rootOf } from "../source/root";
 import { inspectComponents, type Prop } from "../source/props";
-import { issues } from "../source/issues";
+import { issues, type Issue } from "../source/issues";
 import { placesIn, readable, type Sources } from "../source/places";
+import { quietNote } from "../source/services";
 import { changeFor, pathIn } from "../source/write";
 import type { Built } from "../workshop";
-import { drawnKey, type CloudDesignStore } from "./store";
+import { drawnKey, type CloudDesignStore, type KeepAttempt } from "./store";
 import type { InstallStore } from "./install";
 
 const validFile = (file: string) => validPath(file) && editable(file, "") && /\.[jt]sx$/.test(file);
@@ -30,7 +34,8 @@ const projectId = z.string().min(1).max(128);
 const confirmation = z.string().regex(/^[a-f0-9]{64}$/);
 const ownerInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("recent"), projectId }).strict(),
-  z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default("") }).strict(),
+  z.object({ action: z.literal("screens"), projectId }).strict(),
+  z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default(""), route: z.string().max(2000).optional() }).strict(),
   z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64),
     props: propValues.default({}), fresh: z.boolean().optional() }).strict(),
   pageRequest.omit({ page: true }).extend({ projectId, again: z.literal(true), at: z.literal(0).default(0),
@@ -40,17 +45,28 @@ export const hostedRequest = z.union([ownerInput, designRequest]);
 type Input = z.infer<typeof hostedRequest>;
 type Entry = z.infer<typeof entry>;
 /** `props` are the values it asks for, so the owner can fill them in before it runs. */
-export type Candidate = Entry & { label?: string; pin: string; props: Prop[]; problem?: string };
+export type Candidate = Entry & { label?: string; pin: string; props: Prop[]; problem?: string;
+  /** The path this page answers. A part of a page has none. */
+  route?: string;
+  /** What is missing from a page that does open, because it comes from a sign-in or data service. */
+  note?: string;
+  /** For a page that can't open, the parts it is made of that can. */
+  parts?: string[] };
+/** A picture of a running page, taken when the project was imported or synced. */
+export type Screen = { route: string; image: string };
 export type Recent = Awaited<ReturnType<CloudDesignStore["recent"]>>[number];
 type Drawing = Entry & { props?: Record<string, unknown> };
 export type Catalog = {
   repo: string; root: string; commit: string; candidates: Candidate[];
+  /** The pin for the requested path, or null when its page cannot be opened. */
+  requestedPage?: string | null;
   /** The app's own scripts, which run before the build. */
   prepare: string[];
   install: string; workspaces: string[]; sharedFiles: string[]; omitted: string[]; next: boolean; more: boolean;
 };
 
 type Files = RenderInput["files"];
+type Plan = ReturnType<typeof editorInput>["plan"];
 export type WorkshopServices = {
   store: CloudDesignStore;
   origin: string;
@@ -66,13 +82,6 @@ function ownerLink(origin: string, projectId: string, params: Record<string, str
   return new URL(editorPath(projectId, params), origin).href;
 }
 
-// app/page.tsx can export Home. This is only a search label. The pin and the
-// build still use "default", and anonymous exports still use the filename.
-function defaultLabel(source: string) {
-  return /^export\s+default\s+(?:async\s+)?(?:function|class)\s+([A-Z]\w{0,79})\b/m.exec(source)?.[1]
-    ?? /^export\s+default\s+([A-Z]\w{0,79})[ \t]*(?:;|$)/m.exec(source)?.[1];
-}
-
 // GitHub returns a filtered snapshot and the owner-only list of skipped paths.
 // Enforce the same boundary for an adapter that supplies a raw checkout.
 async function ownerSource(services: WorkshopServices, link: CloudLink) {
@@ -81,36 +90,130 @@ async function ownerSource(services: WorkshopServices, link: CloudLink) {
   return editorInput(files, link.rootPath, omitted);
 }
 
+/** Use the same app-relative page paths for the catalog and a confirmed rebuild. */
+function pagesIn({ sources, omitted, prefix, framework }: Plan) {
+  const next = framework === "next";
+  // Resolve the path before filtering by extension, exports, search or list size.
+  // Omitted files still reserve their routes. Their contents remain unavailable.
+  const files = [...Object.keys(sources), ...omitted].filter(path => path.startsWith(prefix)).map(path => path.slice(prefix.length));
+  // A Next.js app can keep ordinary components in a folder called pages. Only the router's own folder has paths.
+  const paths = next ? files.filter(file => /^(?:src\/)?(?:app|pages)\//.test(file)) : files;
+  const routes = new Map(extractRoutesFromPaths(paths, "", next ? "nextjs-app" : "unknown", paths.length).map(page => [page.filePath, page.path]));
+  function components(file: string) {
+    const bytes = sources[prefix + file];
+    if (!bytes || bytes.length > 1_000_000 || !validFile(file) ||
+        /(?:^|\/)(?:dist|coverage|public|out|build)\/|\.(?:stories|test|spec)\./.test(file)) return;
+    const { names, label, passed } = componentExports(Buffer.from(bytes).toString());
+    if (routes.has(file) && passed) names.unshift("default");
+    return { names, label };
+  }
+  // The mounted app includes the header and frame around an index component.
+  // Decide which one draws Home before a search or exact build hides the other.
+  const mounted = next ? undefined : rootOf(file => sources[prefix + file] && Buffer.from(sources[prefix + file]).toString());
+  const main = mounted && entry.safeParse({ file: mounted.file, name: mounted.name }).success &&
+    components(mounted.file)?.names.includes(mounted.name) ? mounted : undefined;
+  function routeOf({ file, name }: Entry) {
+    if (file === main?.file && name === main.name) return "/";
+    const route = name === "default" ? routes.get(file) : undefined;
+    return main && route === "/" ? undefined : route;
+  }
+  return { routes, routeOf, components };
+}
+
+const routeToSave = (part: Entry, route?: string) => route ?? (savedRoute(part) ? COMPONENT_ONLY : undefined);
+
+/** Older builds could save both the app and its index as Home. Keep Recent
+ * newest-first and all designs accessible. Compare only the newest version of
+ * each component, so a fresh design still replaces an older one of its own. */
+function recentPages(items: Recent[]) {
+  const homes = new Map<string, Recent>();
+  for (const item of items) {
+    if (savedRoute(item) !== "/") continue;
+    const key = JSON.stringify([item.file, item.name]);
+    if (!homes.has(key)) homes.set(key, item);
+  }
+  if (homes.size < 2) return items;
+  const choices = [...homes.values()];
+  const edited = choices.filter(item => item.activeEdited ?? item.edited);
+  const eligible = edited.length ? edited : choices;
+  // When both have edits (or neither does), prefer the mounted app. Only
+  // mounting could have assigned "/" to a file or export that isn't an index.
+  const home = eligible.find(item => item.name !== "default" ||
+    extractRoutesFromPaths([item.file], "", "vite-react")[0]?.path !== "/") ?? eligible[0];
+  return items.map(item => savedRoute(item) === "/" && (item.file !== home.file || item.name !== home.name)
+    ? { ...item, route: COMPONENT_ONLY } : item);
+}
+
+/** Pages first, "/" before the rest. Then the parts, with the files that only wrap or decorate a page last. */
+const rank = ({ route, file, name }: { route?: string; file: string; name: string }) =>
+  route !== undefined ? 0 : /(?:^|\/)(?:layout|template|loading|error|global-error|not-found|default|_app|_document)\.[jt]sx$/.test(file) || /Icon$/.test(name) ? 2 : 1;
+
 // The owner alone can enumerate a private repo. Search is static. No npm, Vite,
 // sandbox or source transfer to a connected chat happens at this point.
-function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, words: string, exact?: Entry): Catalog {
+function catalog(plan: Plan, link: CloudLink, words: string, exact?: Entry, route?: string): Catalog {
   const { rootPath: root, repoKey: repo, baseSha: commit } = link;
   const { prefix, sources } = plan;
   const candidates: Omit<Candidate, "props">[] = [];
-  for (const [path, bytes] of Object.entries(sources)) {
-    if (!path.startsWith(prefix) || bytes.length > 1_000_000) continue;
+  const { routes, routeOf, components } = pagesIn(plan);
+  const matched = route && pageFor([...routes.values()].map(route => ({ route })), route);
+  for (const path of Object.keys(sources)) {
+    if (!path.startsWith(prefix)) continue;
     const file = path.slice(prefix.length);
-    if ((exact && file !== exact.file) || !validFile(file) ||
-        /(?:^|\/)(?:dist|coverage|public|out|build)\/|\.(?:stories|test|spec)\./.test(file)) continue;
-    const source = Buffer.from(bytes).toString();
-    for (const name of componentsIn(source)) {
+    if (exact && file !== exact.file) continue;
+    const found = components(file);
+    if (!found) continue;
+    const { names, label: defaultLabel } = found;
+    for (const name of names) {
       if ((exact && name !== exact.name) || !entry.safeParse({ file, name }).success) continue;
-      const label = name === "default" ? defaultLabel(source) : undefined;
+      const label = name === "default" ? defaultLabel : undefined;
       if (!targets({ file, name, label }, words)) continue;
+      const route = routeOf({ file, name });
       const pin = digest([repo, link.repoId, link.installationId, link.branch, root, commit, plan.pin, file, name]);
-      candidates.push({ file, name, pin, ...(label ? { label } : {}) });
+      candidates.push({ file, name, pin, ...(label ? { label } : {}), ...(route ? { route } : {}) });
     }
   }
-  candidates.sort((a, b) => a.file.length - b.file.length || a.file.localeCompare(b.file));
-  const read = new Map<string, ReturnType<typeof inspectComponents>>();
-  const listed = candidates.slice(0, 60).map(it => {
-    const bytes = sources[prefix + it.file];
+  // A page that waits for a server can still be edited piece by piece.
+  const pieces = new Map<string, string[]>();
+  const inspected = new Map<string, ReturnType<typeof inspectComponents>>();
+  const inspect = ({ file, name }: Entry) => {
+    const bytes = sources[prefix + file];
     // A file this long is generated. Reading it would hold up the list for everyone else.
-    if (!read.has(it.file)) read.set(it.file, bytes.length > 200_000 ? () => ({ props: [] }) : inspectComponents(Buffer.from(bytes).toString(), it.file));
-    const { props, issue } = read.get(it.file)!(it.name);
-    return { ...it, props, ...(plan.framework === "next" && issue ? { problem: issues[issue] } : {}) };
+    if (!inspected.has(file)) inspected.set(file, bytes.length > 200_000 ? () => ({ props: [] }) : inspectComponents(Buffer.from(bytes).toString(), file));
+    return inspected.get(file)!(name);
+  };
+  let app: ReturnType<typeof placesIn> | undefined;
+  // Two folders can each have a Header. Follow the page's own imports to the one it draws.
+  const drawnIn = (file: string) => (app ??= appIn(sources, root, plan.framework === "next")).drawnIn(file);
+  const read = (file: string) => { const bytes = sources[prefix + file]; return !bytes || bytes.length > 200_000 ? "" : Buffer.from(bytes).toString(); };
+  // Following imports takes a while in a large app, so only one that uses such a service pays for it.
+  const quiet = candidates.some(it => quietNote([read(it.file)]));
+  const notes = new Map<string, string>();
+  for (const page of candidates) {
+    if (!page.route) continue;
+    if (plan.framework !== "next" || !inspect(page).issue) {
+      const note = quiet && quietNote([page.file, ...drawnIn(page.file).map(it => it.file)].map(read));
+      if (note) notes.set(page.pin, note);
+      continue;
+    }
+    const used = drawnIn(page.file);
+    pieces.set(page.pin, candidates.filter(it => !it.route && used.some(own => own.file === it.file && own.name === it.name) &&
+      !inspect(it).issue).slice(0, 8).map(it => it.pin));
+  }
+  const near = new Set([...pieces.values()].flat());
+  candidates.sort((a, b) => rank(a) - rank(b) || Number(near.has(b.pin)) - Number(near.has(a.pin)) || (a.route ?? a.file).length - (b.route ?? b.file).length || a.file.localeCompare(b.file));
+  // The page someone asked for is listed with its parts, however many others there are.
+  const asked = matched ? candidates.find(it => it.route === matched.route) : route ? pageFor(candidates, route) : undefined;
+  const wanted = new Set(asked && [asked.pin, ...pieces.get(asked.pin) ?? []]);
+  const problem = (it: (typeof candidates)[number], issue?: Issue) => plan.framework !== "next" ? undefined
+    : it.route && sendsOn(read(it.file)) ? "It only sends people on to another page."
+    : issue && (it.route ? "Its content comes from your server." : issues[issue]);
+  const listed = candidates.filter((it, i) => i < 60 || wanted.has(it.pin)).map(it => {
+    const { props, issue } = inspect(it);
+    return { ...it, props, ...(problem(it, issue) ? { problem: problem(it, issue) } : {}),
+      ...(notes.has(it.pin) ? { note: notes.get(it.pin) } : {}), ...(pieces.get(it.pin)?.length ? { parts: pieces.get(it.pin) } : {}) };
   });
-  return { repo, root, commit, candidates: listed, more: candidates.length > 60, install: plan.install, sharedFiles: plan.sharedFiles,
+  return { repo, root, commit, candidates: listed, ...(matched && { requestedPage: asked?.pin ?? null }),
+    more: candidates.length > listed.length, install: plan.install, sharedFiles: plan.sharedFiles,
     prepare: plan.generators, workspaces: plan.workspaces, omitted: plan.omitted, next: plan.framework === "next" };
 }
 
@@ -120,10 +223,10 @@ async function current({ head, signal }: WorkshopServices, link: CloudLink) {
     throw new DesignError("The branch moved. Re-sync this project before building. Your saved design is unchanged.", 409);
 }
 
-async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, omitted: string[]) {
+async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, omitted: string[], keep?: KeepAttempt) {
   const { store, signal } = services;
   await current(services, link);
-  await store.start(link);
+  await store.start(link, keep);
   const built = await services.build({ files, wanted, repo: link.repoKey, commit: link.baseSha, rootPath: link.rootPath,
     signal, installs: services.installs?.(link) })
     .catch(error => {
@@ -169,7 +272,7 @@ function missingEdits(record: DesignRecord, next: EditorDoc, link: CloudLink, me
 /** Exact revision and scope the owner reviews before running newer code. */
 export type SharedConsent = Pick<Catalog, "repo" | "commit" | "workspaces" | "prepare" | "install" | "next"> &
   { files: string[]; folder: string; confirmation: string };
-const sharedConsent = (designId: string, link: CloudLink, plan: ReturnType<typeof editorInput>["plan"]): SharedConsent => ({
+const sharedConsent = (designId: string, link: CloudLink, plan: Plan): SharedConsent => ({
   repo: link.repoKey, commit: link.baseSha, prepare: plan.generators, workspaces: plan.workspaces,
   install: plan.install, next: plan.framework === "next", files: plan.sharedFiles, folder: link.rootPath, confirmation: digest([designId, link, plan.pin]),
 });
@@ -193,7 +296,7 @@ async function reopen(services: WorkshopServices, designId: string, link: CloudL
 }
 
 /** The app's own code at the pin, read and never run. A file this long is generated. */
-function appIn(files: Files, root: string) {
+function appIn(files: Files, root: string, next: boolean) {
   const prefix = root ? root + "/" : "";
   const sources: Sources = {};
   for (const [path, bytes] of Object.entries(files)) {
@@ -201,7 +304,7 @@ function appIn(files: Files, root: string) {
     if (path.startsWith(prefix) && readable(file) && bytes.length <= 200_000 && !/(?:^|\/)(?:node_modules|dist|coverage|public|out|build)\//.test(file))
       sources[file] = Buffer.from(bytes).toString();
   }
-  return placesIn(sources);
+  return placesIn(sources, next);
 }
 
 /** At a time. Each is a build in a sandbox of its own, and counts as one start. */
@@ -214,8 +317,9 @@ async function elsewhere(services: WorkshopServices, input: Extract<DesignReques
   const link = await store.link();
   if (source.commit !== link.baseSha || source.root !== link.rootPath || source.repo !== link.repoKey)
     throw new DesignError("The project moved to newer code since you opened this. Open it again first.", 409);
-  const { files, plan: { omitted } } = await ownerSource(services, link);
-  if (input.action === "reach") return appIn(files, link.rootPath).reachOf(input.parts, source.entry);
+  const { files, plan } = await ownerSource(services, link);
+  const { omitted } = plan;
+  if (input.action === "reach") return appIn(files, link.rootPath, plan.framework === "next").reachOf(input.parts, source.entry);
   let code = files;
   if (input.change !== undefined) {
     // The exact edits Studio saved at Keep. The panel only names them.
@@ -241,9 +345,9 @@ async function elsewhere(services: WorkshopServices, input: Extract<DesignReques
 }
 
 // The owner endpoint can return the whole bounded page (at most 2.4 MB).
-// Pin every subsequent read to the first page ID. Chat keeps its smaller pieces.
+// Convex returns it in one snapshot. Piece-based adapters remain pinned to the same page ID.
 async function ownerPage(store: CloudDesignStore, designId: string, page?: string) {
-  const { next, ...first } = await store.page(designId, page);
+  const { next, ...first } = await store.page(designId, page, 0, true);
   for (let at = next; at !== undefined;) {
     const piece = await store.page(designId, first.page, at);
     first.text += piece.text;
@@ -263,8 +367,9 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   if (doc.source.commit !== link.baseSha || doc.source.root !== link.rootPath || doc.source.repo !== link.repoKey)
     return { kept: { ok: false, why: "The project moved to newer code since you opened this. Your edits are saved. Open it again to put them on the new code." } };
   // Start with untouched GitHub bytes, never a diff or file supplied by the panel.
-  const { files, plan: { omitted } } = await ownerSource(services, link);
-  const change = changeFor(doc, files, lost, appIn(files, link.rootPath));
+  const { files, plan } = await ownerSource(services, link);
+  const { omitted } = plan;
+  const change = changeFor(doc, files, lost, appIn(files, link.rootPath, plan.framework === "next"));
   if (!change.ok) return { kept: change };
   if (!change.edits.length) return { kept: { ok: false, why: "No editable source changes to keep yet." } };
   const draft = await store.draft(designId);
@@ -274,10 +379,18 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   }
   const paths = Object.keys(doc.source.files).map(file => pathIn(link.rootPath, file));
   const after = applyEdits(files, { rootPath: link.rootPath, paths }, change.edits);
-  const { html } = await build(services, link, after, drawing(doc), omitted);
-  // A concurrent edit or relink while Vite ran invalidates the save atomically.
-  const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html }, true);
-  return { kept, page, text, next, omitted };
+  const attempt = crypto.randomUUID();
+  try {
+    const { html } = await build(services, link, after, drawing(doc), omitted,
+      { designId, revision, attempt, previous: draft?.page });
+    // A concurrent edit or relink while Vite ran invalidates the save atomically.
+    const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html }, true, attempt);
+    return { kept, page, text, next, omitted };
+  } catch (error) {
+    // If the connection is gone too the reservation expires by itself.
+    await store.releaseKeep(designId, attempt).catch(() => undefined);
+    throw error;
+  }
 }
 
 export async function hostedSession(services: WorkshopServices, input: Input) {
@@ -285,14 +398,15 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
   const { projectId } = input;
   if (input.action === "approve" || input.action === "write" || input.action === "undo")
     throw new DesignError("Hosted component changes are drafts only.", 403);
-  if (input.action === "recent" || input.action === "build" || input.action === "catalog" || input.action === "keep" || input.action === "reach" || input.action === "draw") {
+  if (input.action === "recent" || input.action === "screens" || input.action === "build" || input.action === "catalog" || input.action === "keep" || input.action === "reach" || input.action === "draw") {
     if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
-    if (input.action === "recent") return { recent: await store.recent() };
+    if (input.action === "recent") return { recent: recentPages(await store.recent()) };
+    if (input.action === "screens") return { screens: await store.screens() };
     if (input.action === "keep") return keep(services, input);
     if (input.action === "reach" || input.action === "draw") return elsewhere(services, input);
     const link = await store.link();
     const { files, plan } = await ownerSource(services, link);
-    if (input.action === "catalog") return catalog(plan, link, input.words);
+    if (input.action === "catalog") return catalog(plan, link, input.words, undefined, input.route);
     const [selected] = catalog(plan, link, "", input.entry).candidates;
     if (!selected || selected.pin !== input.pin) throw new DesignError("The component changed. Choose it again.", 409);
     if (selected.problem) throw new DesignError(selected.problem, 422);
@@ -302,10 +416,10 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     // Nothing moved, so there is nothing to build, and a kept draft stays.
     if (saved && component.parse(saved.doc).source.commit === link.baseSha) return { designId: saved.designId };
     const wanted = { ...input.entry, ...(Object.keys(input.props).length ? { props: input.props } : {}) };
-    const built = await build(services, link, files, wanted, plan.omitted);
+    const built = { ...await build(services, link, files, wanted, plan.omitted), route: routeToSave(selected, selected.route) };
     // Reuse the exact bytes just committed instead of fetching them again.
     if (!before) {
-      const { designId, initial } = await store.create(built, link);
+      const { designId, initial } = await store.create(built, link, !input.fresh);
       return { designId, initial };
     }
     // If edits no longer fit, the picker already obtained consent to this exact build.
@@ -326,7 +440,9 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
         const consent = sharedConsent(input.designId, link, plan);
         if (!("shared" in input) || input.shared !== consent.confirmation) return { consent, omitted };
       }
-      const built = await build(services, link, files, drawing(saved), omitted);
+      const wanted = drawing(saved);
+      const route = routeToSave(wanted, pagesIn(plan).routeOf(wanted));
+      const built = { ...await build(services, link, files, wanted, omitted), route };
       const { conflict, initial } = await reopen(services, input.designId, link, built,
         "without" in input ? input.without : undefined);
       return conflict ? { conflict, omitted } : { ...initial, omitted };

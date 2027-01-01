@@ -5,7 +5,7 @@ import { afterWrite, carry, same, type EditorDoc } from "./document";
 import { MAX_PART, opSchema, type DocumentKind } from "./kind";
 import { matter } from "./matter";
 import { diff, patch, reach, touches, type Json, type Step } from "./patch";
-import { SOURCE_CHANGED, type EditorSelection } from "./host";
+import { HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED, type EditorSelection, type HandHistory } from "./host";
 import type { FileChanges, Kept } from "./source/change";
 import type { PagePiece, Pages, Workshop } from "./workshop";
 
@@ -31,6 +31,8 @@ export type DesignState = {
   sourceRevision?: number;
   /** A path the person set, as JSON, and the revision it was saved in. */
   hand: Record<string, number>;
+  /** Opaque acknowledgments for the owner, indexed by retained hand revision. */
+  handSaves?: Record<number, string>;
   /** The same for the agent, so a hand edit made before seeing it still wins. */
   agent: Record<string, number>;
   /** The agent's latest changes, newest last. */
@@ -58,7 +60,8 @@ export class DesignError extends Error {
 const designId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 const revision = z.number().int().nonnegative();
 const json: z.ZodType<Json> = z.json() as z.ZodType<Json>;
-const stepSchema = z.object({ path: z.array(z.string().max(MAX_PART)).min(1).max(12), value: json.optional() }).strict();
+const editPath = z.array(z.string().max(MAX_PART)).min(1).max(12);
+const stepSchema = z.object({ path: editPath, value: json.optional() }).strict();
 const selection = z.object({ id: z.string().max(MAX_PART), label: z.string().max(120) }).strict().nullable();
 
 /** Plain values only. They become part of the code that draws the component. */
@@ -85,6 +88,8 @@ export const designRequest = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("sync"), projectId: z.string(), designId, revision,
     steps: z.array(stepSchema).max(400).optional(), selection: selection.optional(),
+    saveId: z.string().uuid().optional(),
+    fence: z.array(editPath).max(400).optional(),
   }).strict(),
   // The rest is for the panel, on a design that is a real component.
   pageRequest.extend({ without: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
@@ -149,7 +154,7 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
       const kind = kindOf(current.kind);
       const result = kind.applyOps(current.doc, input.ops);
       // Hand edits made after the agent's last read win, property by property.
-      const unseen = since(current.hand, input.revision).map(kind.property);
+      const unseen = handSince(current.hand, input.revision).map(kind.property);
       const steps = diff(current.doc, result.doc);
       const held = steps.filter((step) =>
         reach(current.doc, step).map(kind.property).some((path) => unseen.some((mine) => touches(mine, path))));
@@ -170,7 +175,7 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
   }
 
   // The panel. Most calls find nothing new, so they read only the small head row.
-  if (!input.steps?.length) {
+  if (!input.steps?.length && !input.fence?.length) {
     const head = await store.head(input.designId);
     if (!head) throw new DesignError("That design no longer exists. Open a new one.", 404);
     if (head.revision === input.revision) {
@@ -179,10 +184,10 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     }
   }
   const steps = input.steps ?? [];
-  const { record, changed } = await save(store, input.designId, (current) => {
+  const { record, changed, hand, confirmed } = await save(store, input.designId, (current) => {
     // Check inside each compare-and-swap attempt. A rebuild can win the race
     // after our first read and reuse the exact same part IDs.
-    if (steps.length && current.kind === "component" &&
+    if ((steps.length || input.fence?.length) && current.kind === "component" &&
         (input.revision < (current.sourceRevision ?? 1) || input.revision > current.revision))
       throw new DesignError(SOURCE_CHANGED, 409);
     const kind = kindOf(current.kind);
@@ -191,12 +196,41 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
     const covering = steps.filter((step) => step.value !== undefined).flatMap((step) => kind.hiding(step.path))
       .filter((path) => recent.some((theirs) => touches(path, theirs))).map((path) => ({ path }));
     const doc = steps.length ? checked(kind, patch(current.doc, [...covering, ...steps] as Step[]), current.doc) : current.doc;
+    // A replay of an acknowledged write is harmless. A different value
+    // from a stale tab must not overwrite a hand edit it never saw.
+    // Include these same paths on a late poll. The person can start a
+    // gesture before the reply arrives, even when no steps were sent.
+    const newer = current.kind === "component" && input.revision < current.revision
+      ? handSince(current.hand, input.revision) : [];
+    // When two requests set the same value, only the first changed it.
+    // Applying a different field in this batch must not take over its receipt.
+    const written = steps.length && newer.length ? diff(current.doc, doc) : steps;
+    if (newer.length && written.some(step => newer.some(path => touches(path, step.path))))
+      throw new DesignError(HAND_CHANGED, 409);
     if (steps.length && current.kind === "component" && !hasEditTargets(doc as EditorDoc, steps as Step[]))
-      throw new DesignError("The code or version changed. Reload to review your unsaved edits.", 409);
+      throw new DesignError(TARGET_CHANGED, 409);
+    // Undo can return a field to its original value while a timed-out save
+    // is still on the way. A read alone cannot rule that save out. Record
+    // these paths in the same compare-and-swap used by the delayed write.
+    // A retry after a lost reply needs no second revision.
+    const fence = current.kind === "component" ? (input.fence ?? [])
+      .filter(path => !newer.some(old => old.length <= path.length && touches(old, path)))
+      .map(path => ({ path })) : [];
+    // Tell the sender which individual fields still have its receipt.
+    // Never return another tab’s ID, or treat a history cutoff as proof.
+    const confirmed = input.saveId ? newer.filter(path =>
+      path.length && current.handSaves?.[current.hand[JSON.stringify(path)]] === input.saveId) : [];
+    const hand = mark(current.hand, [...written, ...fence], current.revision + 1, true);
+    // A receipt distinguishes "my write landed" from a later hand edit
+    // with an identical value. It never authorizes or bypasses a write.
+    const handSaves = current.handSaves || input.saveId ? Object.fromEntries([...new Set(Object.values(hand))].flatMap(at => {
+      const id = at === current.revision + 1 ? input.saveId : current.handSaves?.[at];
+      return id ? [[at, id]] : [];
+    })) : undefined;
     return {
-      doc,
-      hand: mark(current.hand, steps, current.revision + 1), agent: current.agent, notes: current.notes,
-      extra: { refused: [], kept: [] },
+      doc, hand, ...(handSaves && { handSaves }), agent: current.agent, notes: current.notes,
+      extra: { refused: [], kept: [], fenced: !!fence.length, ...(newer.length && { hand: newer }),
+        ...(confirmed.length && { confirmed }) },
     };
   });
   if (input.selection !== undefined && input.revision >= (record.sourceRevision ?? 1) && input.revision <= record.revision)
@@ -204,7 +238,8 @@ export async function designSession(store: DesignStore, input: DesignRequest, { 
   // Send the document only when it holds something this panel has not seen.
   const behind = record.revision - (changed ? 1 : 0) > input.revision;
   const news = record.notes.filter((n) => n.revision > input.revision).at(-1);
-  return { ...identity(record), ...(behind ? { doc: record.doc } : {}), ...(news ? { note: news.note } : {}) };
+  return { ...identity(record), ...(behind ? { doc: record.doc } : {}), ...(hand && { hand }),
+    ...(confirmed && { confirmed }), ...(news ? { note: news.note } : {}) };
 }
 
 /* Real components */
@@ -354,20 +389,47 @@ function short(files: Record<string, string>) {
 const since = (paths: Record<string, number>, revision: number) =>
   Object.entries(paths).filter(([, at]) => at > revision).map(([path]) => JSON.parse(path) as string[]);
 
-function mark(paths: Record<string, number>, steps: readonly { path: string[] }[], revision: number) {
-  const next = { ...paths };
-  for (const { path } of steps) {
-    // Setting a whole part replaces what was recorded inside it.
-    for (const key of Object.keys(next)) {
-      const old = JSON.parse(key) as string[];
-      if (old.length >= path.length && touches(path, old)) delete next[key];
-    }
-    next[JSON.stringify(path)] = revision;
+// An empty path covers everything. Once we forget individual hand edits,
+// an older tab must review the latest version before replacing any of them.
+// Older full histories have no marker, so use their oldest retained revision.
+const oldestUnknown = (paths: Record<string, number>) =>
+  paths["[]"] ?? (Object.keys(paths).length >= MAX_PATHS ? Math.min(...Object.values(paths)) : 0);
+const handSince = (paths: Record<string, number>, revision: number) =>
+  revision < oldestUnknown(paths) ? [[]] : since(paths, revision);
+
+/** Send the same history boundary used by sync, from the exact design
+ * revision that supplied the owner's page. No notes or edits go with it. */
+export function handHistory({ hand, handSaves }: Pick<DesignState, "hand" | "handSaves">): HandHistory {
+  const floor = oldestUnknown(hand);
+  const history: HandHistory = floor ? [{ path: [], revision: floor }] : [];
+  for (const [path, revision] of Object.entries(hand)) {
+    if (path === "[]") continue;
+    history.push({ path: JSON.parse(path), revision, saveId: handSaves?.[revision] });
   }
-  return Object.fromEntries(Object.entries(next).sort((a, b) => b[1] - a[1]).slice(0, MAX_PATHS));
+  return history;
 }
 
-type Extra = { refused: { op: unknown; why: string }[]; kept: string[] };
+function mark(paths: Record<string, number>, steps: readonly { path: string[] }[], revision: number, hand = false) {
+  if (!steps.length) return paths;
+  const next = new Map(Object.entries(paths).map(([key, at]) => [key, { path: JSON.parse(key) as string[], at }]));
+  const floor = hand ? oldestUnknown(paths) : 0;
+  next.delete("[]");
+  for (const { path } of steps) {
+    // Setting a whole part replaces what was recorded inside it.
+    for (const [key, { path: old }] of next) {
+      if (old.length >= path.length && touches(path, old)) next.delete(key);
+    }
+    next.set(JSON.stringify(path), { path, at: revision });
+  }
+  const recent = [...next].sort((a, b) => b[1].at - a[1].at);
+  const capped = hand && (floor > 0 || recent.length >= MAX_PATHS);
+  const limit = MAX_PATHS - Number(capped);
+  const result = Object.fromEntries(recent.slice(0, limit).map(([key, { at }]) => [key, at]));
+  if (capped) result["[]"] = Math.max(floor, recent[limit]?.[1].at ?? 0);
+  return result;
+}
+
+type Extra = { refused: { op: unknown; why: string }[]; kept: string[]; hand?: string[][]; confirmed?: string[][]; fenced?: boolean };
 
 async function save(
   store: DesignStore, id: string,
@@ -377,7 +439,7 @@ async function save(
     const current = await store.read(id);
     if (!current) throw new DesignError("That design no longer exists. Open a new one.", 404);
     const { extra, ...state } = change(current);
-    if (JSON.stringify(state.doc) === JSON.stringify(current.doc)) return { record: current, changed: false, ...extra };
+    if (!extra.fenced && JSON.stringify(state.doc) === JSON.stringify(current.doc)) return { record: current, changed: false, ...extra };
     const record = { ...current, ...state, revision: current.revision + 1 };
     if (await store.write(record, current.revision)) return { record, changed: true, ...extra };
   }

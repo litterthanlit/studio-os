@@ -1,30 +1,34 @@
 "use client";
 
+import { SendFeedback } from "@/components/modals/send-feedback";
+
+import { navigateEditor, reportEditor } from "./CanvasBridge";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, Component } from "lucide-react";
 import { chatHost, type SyncReply } from "@/lib/editor/chat";
 import { chatCodeHost, type ChatCodeHost } from "@/lib/editor/chat-code";
-import { component } from "@/lib/editor/component";
-import type { EditorDoc } from "@/lib/editor/document";
+import { component, hasEditTargets } from "@/lib/editor/component";
+import { activeOf, type EditorDoc } from "@/lib/editor/document";
 import { tidied } from "@/lib/editor/groups";
 import type { EditorLoad } from "@/lib/editor/host";
 import { ownerDraft, type DraftWarning } from "@/lib/editor/cloud/draft";
-import { editorPath, projectAnchor } from "@/lib/editor/cloud/link";
-import type { ReopenConflict, SharedConsent } from "@/lib/editor/cloud/session";
+import { projectAnchor } from "@/lib/editor/cloud/link";
+import type { ReopenConflict, Screen, SharedConsent } from "@/lib/editor/cloud/session";
 import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
 import { OmittedFiles, Picker } from "./Picker";
+import type { Pictures } from "./Pages";
 import { SharedStyles } from "./SharedStyles";
-import { signIn } from "./request";
+import { ownerReason, OwnerRequestError, signIn } from "./request";
+import { canvasPath, hasStopped, noteStopped, pathFrom, visitIn, type Visit } from "./visit";
 import styles from "./workshop.module.css";
 
 export type Post = (input: { action: string; [key: string]: unknown }, signal?: AbortSignal) => Promise<object>;
-type DesignInfo = { designId: string; shared?: string; conflict?: ReopenConflict; omitted?: string[] };
+type DesignInfo = { designId: string; shared?: string; conflict?: ReopenConflict; omitted?: string[]; /** Its page was just built. */ fresh?: boolean };
 export type Built = DesignInfo & { initial?: object };
-type Props = { ownerId: string; projectId: string; post: Post };
+type Props = { ownerId: string; visit: Visit; post: Post };
 type Session = { onOpened?(): void; notice?: "signin" | "account" | "retry"; checking?: boolean };
 const loadParts = () => import("@/prototypes/matter-editor/parts");
 const loadInspector = async () => (await import("@/prototypes/matter-editor/FullInspector")).FullInspector;
-const reason = (error: unknown) => error instanceof Error ? error.message : "Couldn’t open this component.";
 
 export function Status({ children, alert }: { children: ReactNode; alert?: boolean }) {
   return <main className={styles.stage}>
@@ -32,14 +36,20 @@ export function Status({ children, alert }: { children: ReactNode; alert?: boole
   </main>;
 }
 
-function ProjectNav({ projectId, host, notice, problem }: {
-  projectId: string; host?: ChatCodeHost; notice?: Session["notice"]; problem?: string;
+function BackupNotice({ warning }: { warning: DraftWarning }) {
+  return <div>
+    {warning.message}
+    {warning.pending && <details><summary>Unsaved values</summary><pre tabIndex={0}>{warning.pending}</pre></details>}
+  </div>;
+}
+
+function ProjectNav({ visit, host, notice, problem, conflict, warning, checking, noBackup }: {
+  visit: Visit; host?: ChatCodeHost; notice?: Session["notice"]; problem?: string;
+  conflict?: boolean; warning?: DraftWarning; checking?: boolean; noBackup?: boolean;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [conflict, setConflict] = useState(false);
   useEffect(() => host?.onStatus(status => {
-    setConflict(status === "conflict");
     if (status === "saved") setError("");
   }), [host]);
   async function save(target?: string) {
@@ -49,8 +59,10 @@ function ProjectNav({ projectId, host, notice, problem }: {
     try {
       if (target) {
         const doc = host.current();
-        if (doc) await host.settle(doc);
-        location.assign(target);
+        // A confirmed edit is safe to leave even if the network has just
+        // dropped. Keep and Write still check the latest revision.
+        if (doc && host.hasUnsavedEdits()) await host.settle(doc);
+        navigateEditor(target);
       } else await host.retry();
     } catch {
       setError("Your edits haven’t saved yet. Check your connection and try again.");
@@ -61,37 +73,78 @@ function ProjectNav({ projectId, host, notice, problem }: {
     event.preventDefault();
     void save(event.currentTarget.href);
   }
+  const back = visit.canvas ? "Back to canvas" : "Back to project";
   return <nav className={styles.nav} aria-label="Studio">
-    <a href={"/home#" + projectAnchor(projectId)} title="Back to project" onClick={leave}><ArrowLeft size={16} aria-hidden /><span>Back to project</span></a>
-    {host && <a href={editorPath(projectId)} title="Components" onClick={leave}><Component size={16} aria-hidden /><span>Components</span></a>}
+    <a href={visit.canvas ? canvasPath(visit) : "/home#" + projectAnchor(visit.projectId)} title={back} onClick={leave}><ArrowLeft size={16} aria-hidden /><span>{back}</span></a>
+    {host && <a href={pathFrom(visit)} title="Components" onClick={leave}><Component size={16} aria-hidden /><span>Components</span></a>}
+    <SendFeedback screen="editor" compact={!!host} />
     {saving && <span role="status">Saving…</span>}
-    {notice === "signin" || notice === "account" || problem === signIn ? <span role="alert" className={styles.notice}>
-      {notice === "account" ? "Use the account that opened this design." : "Keep this tab open while you sign in."}
+    {notice === "signin" || problem === signIn ? <span role="alert" className={styles.notice}>
+      Keep this tab open while you sign in.
       <a href="/auth/login?next=/home" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Sign in</a>
-    </span> : conflict ? <span role="alert" className={styles.notice}>{host?.saved()}</span> :
-    (notice === "retry" || error || problem) && <span role="alert" className={styles.notice}>
-      {error || (notice === "retry" ? "Studio couldn’t confirm access." : "Not saved yet. " + problem)}
+    </span> : conflict && checking ? <span role="status">Checking your account…</span> :
+    conflict ? <div role="alert" className={styles.notice}>
+      <div>
+        {noBackup ? "Studio couldn’t save this edit. Copy your changes before leaving this tab." : host?.saved()}
+        {warning && <BackupNotice warning={warning} />}
+      </div>
+      {!noBackup && <button onClick={() => location.reload()}>Reload to review</button>}
+    </div> :
+    (notice === "retry" || error || problem) && <div role="alert" className={styles.notice}>
+      <div>
+        {error || (notice === "retry" ? "Studio couldn’t confirm access." : "Not saved yet. " + problem)}
+        {warning && <BackupNotice warning={warning} />}
+      </div>
       <button disabled={saving} onClick={() => void save()}>{notice === "retry" ? "Try again" : "Retry saving"}</button>
-    </span>}
+    </div>}
   </nav>;
 }
 
-function Design({ ownerId, projectId, designId, post, conflict, shared: agreedPlan, initial, omitted = [], onOpened, notice, checking }:
+function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, initial, fresh = false, omitted = [], onOpened, notice, checking }:
   Props & DesignInfo & Session & { initial: RefObject<object | undefined> }) {
+  const { projectId } = visit;
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> & { conflict?: ReopenConflict } }>();
+  const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> & { conflict?: ReopenConflict; reviewHint?: string } }>();
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
   const [problem, report] = useState("");
   const [warning, warn] = useState<DraftWarning>();
+  const [saveConflict, setSaveConflict] = useState(false);
+  useEffect(() => view?.host.onStatus(status => setSaveConflict(status === "conflict")), [view]);
   const [paths, exclude] = useState(omitted);
-  const [asking, ask] = useState<SharedConsent & { answer(agreed: boolean): void }>();
+  const newest = useRef(fresh);
+  /** A saved page can come from a Studio that couldn't show it yet. That is worth one new build, with every edit kept. */
+  const mend = () => {
+    const worth = !newest.current && !hasStopped(designId);
+    newest.current = true;
+    if (!worth) noteStopped(designId);
+    return worth;
+  };
+  const [asking, ask] = useState<SharedConsent & { omitted?: string[]; answer(agreed: boolean): void }>();
+  const [recovery, showRecovery] = useState<{ answer(restore: boolean): void }>();
+  const question = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { if (recovery) question.current?.focus(); }, [recovery]);
   useEffect(() => {
     let closed = false;
+    let openedByOwner = onOpened;
     const controller = new AbortController();
+    const chooseRecovery = () => new Promise<boolean>(resolve => {
+      // The authorized page has arrived. Keep it private if another tab
+      // signs out or changes accounts while the question is open.
+      openedByOwner?.();
+      openedByOwner = undefined;
+      const answer = (restore: boolean) => {
+        controller.signal.removeEventListener("abort", stop);
+        showRecovery(undefined);
+        resolve(restore);
+      };
+      const stop = () => answer(false);
+      controller.signal.addEventListener("abort", stop);
+      showRecovery({ answer });
+    });
     // Kept for this tab, so a second choice about lost edits doesn't ask about the same files again.
     let shared = agreedPlan;
-    const agree = (consent: SharedConsent) => new Promise<boolean>(resolve => {
+    const agree = (consent: SharedConsent, omitted?: string[]) => new Promise<boolean>(resolve => {
       const answer = (agreed: boolean) => {
         controller.signal.removeEventListener("abort", stop);
         ask(undefined);
@@ -99,16 +152,21 @@ function Design({ ownerId, projectId, designId, post, conflict, shared: agreedPl
       };
       const stop = () => answer(false);
       controller.signal.addEventListener("abort", stop);
-      ask({ ...consent, answer });
+      ask({ ...consent, omitted, answer });
     });
     const call = async (action: string, args: object) => {
       try {
-        const send = () => post({ ...args, ...("again" in args && shared && { shared }), projectId, designId, action }, controller.signal);
+        const send = () => post({ ...args, ...("again" in args && shared && { shared }), projectId, designId, action }, controller.signal)
+          .catch(error => {
+            if (controller.signal.aborted || error instanceof OwnerRequestError) throw error;
+            throw new OwnerRequestError(0, ownerReason(error, action));
+          });
         let reply = await send();
         // The code can move again while the list is open. Show each new list.
         while (!closed && action === "page" && "consent" in reply) {
           const consent = reply.consent as SharedConsent;
-          if (!await agree(consent)) throw new Error("Studio didn’t open the newer code. Your design and edits are unchanged.");
+          const omitted = "omitted" in reply && Array.isArray(reply.omitted) ? reply.omitted : undefined;
+          if (!await agree(consent, omitted)) throw new Error("Studio didn’t open the newer code. Your design and edits are unchanged.");
           shared = consent.confirmation;
           reply = await send();
         }
@@ -120,34 +178,54 @@ function Design({ ownerId, projectId, designId, post, conflict, shared: agreedPl
         }
         return reply;
       } catch (e) {
-        if (!closed && action === "sync") report(reason(e));
+        if (!closed && action === "sync") report(ownerReason(e, action));
         throw e;
       }
     };
-    const host = chatCodeHost(chatHost<EditorDoc>({
-      document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: tidied },
-      draft: ownerDraft(ownerId, projectId, designId, issue => { if (!closed) warn(issue); }),
-      dark: () => document.documentElement.dataset.theme === "dark",
+    const draft = ownerDraft(ownerId, projectId, designId, issue => { if (!closed) warn(issue); });
+    const host: ChatCodeHost = chatCodeHost(chatHost<EditorDoc>({
+      document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: tidied, hasEditTargets },
+      draft,
+      dark: () => (document.querySelector<HTMLElement>("[data-canvas-theme]")?.dataset.canvasTheme ?? document.documentElement.dataset.theme) === "dark",
       link: {
         sync: args => call("sync", args) as Promise<SyncReply>,
         ask: async () => false,
         tell() {},
       },
-    }), (tool, args) => {
-      if (tool === "app_load_design" && initial.current && !Object.keys(args).length) return Promise.resolve(initial.current);
-      return call(tool === "app_load_design" ? "page" : "keep", args);
+    }), async (tool, args) => {
+      const first = tool === "app_load_design" && !host.current() && !Object.keys(args).length;
+      const reply = first && initial.current ? initial.current : await call(tool === "app_load_design" ? "page" : "keep", args);
+      if (!closed && first && "doc" in reply && "revision" in reply && typeof reply.revision === "number") {
+        await draft.confirmRecovery(reply.doc as EditorDoc, reply.revision, chooseRecovery);
+        controller.signal.throwIfAborted();
+      }
+      return reply;
     }, { reviewOnly: true, around: call });
 
-    void host.load().then(opened => {
-      if (closed) return;
+    // Removing an iframe with browser Back does not fire beforeunload.
+    // Check both exits synchronously, including any edit still under the pointer.
+    const check = (event: Event) => {
+      host.flushDraft();
+      if (draft.atRisk()) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", check, { signal: controller.signal });
+    document.addEventListener("studio:check-close", check, { signal: controller.signal });
+
+    void draft.reserve(controller.signal).then(() => closed ? undefined : host.load()).then(opened => {
+      if (closed || !opened) return;
       initial.current = undefined;
-      onOpened?.();
-      setView({ host, opened: { ...opened, conflict } });
+      openedByOwner?.();
+      // The edits survive a reload. Review needs a fresh check of the
+      // source, so the button goes back to Keep until that check succeeds.
+      const restored = !conflict && !host.hasUnsavedEdits() && Object.keys(activeOf(opened.doc).edits).length > 0;
+      const reviewHint = restored ? "Your saved edits are here. Use Keep to review the code." : undefined;
+      setView({ host, opened: { ...opened, reviewHint, conflict } });
     }).catch(err => {
       host.close();
+      controller.abort();
       if (!closed) {
         initial.current = undefined;
-        setError(reason(err));
+        setError(ownerReason(err, "page"));
       }
     });
     return () => { closed = true; controller.abort(); host.close(); };
@@ -157,48 +235,81 @@ function Design({ ownerId, projectId, designId, post, conflict, shared: agreedPl
     <h1>Couldn’t open this design</h1>
     <p>{error}</p>
     <button onClick={() => { setError(""); retry(n => n + 1); }}>Retry opening</button>
-    <a href={editorPath(projectId)}>Choose a component</a>
-    <ProjectNav projectId={projectId} />
+    <a href={pathFrom(visit)}>Choose a component</a>
+    <ProjectNav visit={visit} />
   </Status>;
-  if (!view) return <Status>Opening your saved design…<ProjectNav projectId={projectId} /></Status>;
+  if (recovery) return <Status>
+    <h1 ref={question} tabIndex={-1}>Restore edits from this tab?</h1>
+    <p>Studio found unsaved edits. If you copied another tab, you may have undone them there.</p>
+    <p>Use the saved version to review the unsaved values without applying them.</p>
+    <button onClick={() => recovery.answer(false)}>Use saved version</button>{" "}
+    <button onClick={() => recovery.answer(true)}>Restore edits</button>
+  </Status>;
+  if (!view) return <Status>Opening your saved design…<ProjectNav visit={visit} /></Status>;
   return <div className={styles.editor}>
-    {/* The editor holds the way back in its own top row. It is hidden while another account is signed in. */}
-    {notice === "account" && <ProjectNav projectId={projectId} host={view.host} notice={notice} problem={problem} />}
+    {/* Owner supplies a separate sign-in screen while the editor is private. */}
     <div className={styles.frame} data-component-editor="" hidden={notice === "account"}>
+      {/* A rejected sign-in can hide the private backup values. It cannot
+          make a reload safe if the live editor still holds the only copy. */}
       <div id="app" ref={setRoot}>
-        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts}
-          nav={notice === "account" ? undefined : <ProjectNav projectId={projectId} host={view.host} notice={notice} problem={problem} />} />}
+        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend}
+          nav={notice === "account" ? undefined : <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem}
+            conflict={saveConflict} checking={checking} noBackup={warning?.unavailable}
+            warning={!checking && !notice ? warning : undefined} />} />}
       </div>
     </div>
-    {!checking && !notice && !problem && (warning ? <div role="alert" className={styles.warning}>
-      {warning.message}
-      {warning.pending && <details><summary>Unsaved values</summary><pre>{warning.pending}</pre></details>}
+    {!checking && !notice && !problem && !saveConflict && (warning ? <div role="alert" className={styles.warning}>
+      <BackupNotice warning={warning} />
     </div> : !!paths.length && <div className={styles.warning} role="status">
       <details>
-        <summary>Left out of the sandbox ({paths.length})</summary>
+        <summary>Left out of the copy ({paths.length})</summary>
         <OmittedFiles paths={paths} />
         <button onClick={() => exclude([])}>Dismiss</button>
       </details>
     </div>)}
-    {asking && notice !== "account" && <SharedStyles key={asking.confirmation} {...asking} />}
+    {asking && !checking && notice !== "account" && <SharedStyles key={asking.confirmation} {...asking} />}
   </div>;
+}
+
+const none: Pictures = new Map();
+
+/** The pages as they look today. Choosing still works without them, so a failure stays quiet. */
+function usePictures(projectId: string, post: Post, wanted: boolean) {
+  const [pictures, show] = useState(none);
+  useEffect(() => {
+    if (!wanted) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    queueMicrotask(async () => {
+      if (signal.aborted) return;
+      const { screens } = await post({ action: "screens", projectId }, signal).catch(() => ({ screens: [] })) as { screens: Screen[] };
+      if (!signal.aborted) show(new Map(screens.map(it => [it.route, it.image])));
+    });
+    return () => controller.abort();
+  }, [projectId, post, wanted]);
+  return pictures;
 }
 
 export function Workshop({ ownerId, query, post, ...session }: { ownerId: string; query: string; post: Post } & Session) {
   const params = new URLSearchParams(query);
-  const projectId = params.get("projectId")!;
+  const [visit, go] = useState(() => visitIn(params));
+  const { projectId } = visit;
   const designId = params.get("designId");
   const [design, open] = useState<DesignInfo | undefined>(designId ? { designId } : undefined);
   const initial = useRef<object | undefined>(undefined);
-  if (design) return <Design {...design} {...session} {...{ ownerId, projectId, post, initial }} />;
+  const pictures = usePictures(projectId, post, !design);
+  if (design) return <Design {...design} {...session} {...{ ownerId, visit, post, initial }} />;
   return <main className={styles.stage}>
     <div className={styles.picker}>
-      <ProjectNav projectId={projectId} />
-      <Picker projectId={projectId} post={post} params={params} onBuilt={({ initial: saved, ...built }) => {
+      <ProjectNav visit={visit} />
+      <Picker {...{ ownerId, projectId, post, params, pictures }} onBuilt={({ initial: saved, ...built }, from) => {
         // Replace the consent link so reload always returns to the saved design.
-        window.history.replaceState(null, "", editorPath(projectId, { designId: built.designId }));
+        window.history.replaceState(null, "", pathFrom(from, { designId: built.designId }));
+        reportEditor();
+        go(from);
         initial.current = saved;
-        open(built);
+        // Without its page, this is the design they saved earlier.
+        open({ ...built, fresh: !!saved });
       }} />
     </div>
   </main>;

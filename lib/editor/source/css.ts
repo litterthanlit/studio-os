@@ -58,6 +58,11 @@ export function lookOf(css: string, names: Iterable<string>): Look {
 
 export type Put = { start: number; end: number; text: string };
 
+/** Only replace a whole background when both sides are known colors.
+ * A variable can hold an image, and a single word can set a position. */
+export const plainColor = (value: string) =>
+  /^(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|(?:rgba?|hsla?|oklch|oklab|lab|lch|hwb|color)\([^()]*\)|transparent|currentcolor|white|black)$/i.test(value.trim());
+
 /** Sets a property in the one plain rule for a class, or nothing when there is no such rule. */
 export function putInRule(source: string, name: string, property: string, value: string): Put | undefined {
   const rule = ruleOf(source, name);
@@ -65,12 +70,12 @@ export function putInRule(source: string, name: string, property: string, value:
   const own = rule.nodes.filter((n): n is Declaration => n.type === "decl" && longhands(n.prop).some((p) => longhands(property).includes(p)));
   const last = own.at(-1);
   const place = (n: Declaration) => ({ start: n.source!.start!.offset, end: n.source!.end!.offset });
-  const plainColor = last?.prop === "background" && /^(?:#\w+|\w+|(?:rgb|hsl|oklch|oklab|lab|lch)a?\([^()]*\)|var\([^()]*\))$/.test(last.value);
-  if (last && ((plainColor && property === "background-color") || longhands(last.prop).every((p) => longhands(property).includes(p)))) {
+  const fill = last?.prop === "background" && property === "background-color" && plainColor(last.value) && plainColor(value);
+  if (last && (fill || longhands(last.prop).every((p) => longhands(property).includes(p)))) {
     const { start, end } = place(last);
     const semicolon = source[end - 1] === ";" ? ";" : "";
     // `background: #fff` says only a color, and it stays the way it was written.
-    const as = last.prop === "background" && property === "background-color" ? last.prop : property;
+    const as = fill ? last.prop : property;
     return { start, end, text: `${as}: ${value}${last.important ? " !important" : ""}${semicolon}` };
   }
   const after = last ?? rule.nodes.filter((n) => n.type === "decl").at(-1);
@@ -79,7 +84,7 @@ export function putInRule(source: string, name: string, property: string, value:
     const line = source.slice(source.lastIndexOf("\n", start - 1) + 1, start);
     const semicolon = source[end - 1] === ";" || source[end] === ";";
     const at = source[end] === ";" ? end + 1 : end;
-    return { start: at, end: at, text: `${semicolon ? "" : ";"}${/^\s*$/.test(line) ? `\n${line}` : " "}${property}: ${value};` };
+    return { start: at, end: at, text: `${semicolon ? "" : ";"}${/^\s*$/.test(line) ? `\n${line}` : " "}${property}: ${value}${last?.important ? " !important" : ""};` };
   }
   const open = source.indexOf("{", rule.source!.start!.offset) + 1;
   return { start: open, end: open, text: `\n  ${property}: ${value};${/^\s*\n/.test(source.slice(open)) ? "" : "\n"}` };

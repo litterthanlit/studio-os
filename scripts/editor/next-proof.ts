@@ -8,7 +8,7 @@ import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { launchBrowser } from "./browser";
 import { journey } from "./next-journey";
 import { refusals } from "./next-errors";
-import { packageBoundaries } from "./next-packages";
+import { packageBoundaries, quietPackages } from "./next-packages";
 
 const root = "apps/shop";
 const folders = [root, "packages/content", "packages/labels"];
@@ -28,6 +28,45 @@ async function fixture(dir = "scripts/editor/next-workspace", app = root) {
   return unpackEditor(stream, app);
 }
 
+/** Pages that need what their layouts put around them. */
+const framed = Object.fromEntries(Object.entries({
+  "layout.jsx": `import "./globals.css";
+import { Session } from "../ui/Session";
+import { Header } from "../ui/Header";
+export const metadata = { title: "Shop" };
+export default function Layout({ children }) {
+  return <html lang="en"><head><meta name="theme-color" content="white" /></head><body><Session name="Ada"><Header />{children}<footer>Open until six</footer></Session></body></html>;
+}
+`,
+  "../ui/Session.jsx": `"use client";
+import { createContext, useContext } from "react";
+const Context = createContext(null);
+export const Session = ({ name, children }) => <Context.Provider value={{ name }}>{children}</Context.Provider>;
+export const useSession = () => { const it = useContext(Context); if (!it) throw new Error("No session"); return it; };
+`,
+  "../ui/Header.jsx": `export const Header = () => <header>Harvest shop</header>;
+`,
+  "about/page.jsx": `"use client";
+import { useSession } from "../../ui/Session";
+export default function About() {
+  return <main style={{ boxSizing: "border-box" }} className="about"><h1 style={{ fontSize: 40 }}>Picked by {useSession().name}</h1></main>;
+}
+`,
+  "about/layout.jsx": `import "./about.css";
+export default function AboutLayout({ children }) { return <section>{children}</section>; }
+`,
+  "about/about.css": `.about { min-height: 100vh; }
+`,
+  "club/layout.jsx": `"use client";
+import { useState } from "react";
+export default function Gate({ children }) { const [member] = useState(null); return member ? children : <p>Checking your membership</p>; }
+`,
+  "club/page.jsx": `"use client";
+import { useSession } from "../../ui/Session";
+export default function Club() { return <h1 style={{ fontSize: 40 }}>Club of {useSession().name}</h1>; }
+`,
+}).map(([path, text]) => [join(root, "src/app", path), Buffer.from(text)]));
+
 async function main() {
   process.env.STUDIO_CLOUD_RUNNER = "vercel";
   await buildEditorRunner(process.cwd());
@@ -36,6 +75,7 @@ async function main() {
   const checkout = { files, root, repo: "test/shop", commit: "a".repeat(40), folders, forbidden };
   const browser = await launchBrowser();
   try {
+    await quietPackages(browser);
     // create-next-app 16.5.3 --yes --use-npm. Preserve its optional npm
     // aliases, Turbopack rule, fonts and the exact generated page source.
     const fresh = await fixture("scripts/editor/fresh-next", "");
@@ -71,6 +111,22 @@ async function main() {
         await frame.locator("button").evaluate(el => (el as HTMLElement).click());
         await frame.getByText("Add a bag (1)").waitFor();
       },
+    });
+    await journey(browser, { ...checkout, files: { ...files, ...framed } }, {
+      file: "src/app/about/page.jsx", name: "default", selector: "h1", text: "Picked by Ada",
+      size: 40, edit: 52, change: { before: "fontSize: 40", after: "fontSize: 52" },
+      async inspect(frame) {
+        await frame.getByText("Harvest shop").waitFor();
+        await frame.getByText("Open until six").waitFor();
+        // A section as tall as the window doesn't grow with the page around it.
+        assert.equal(await frame.locator("main").evaluate(el => el.getBoundingClientRect().height), 900);
+        assert.equal(await frame.locator("html html, div body").count(), 0);
+      },
+    });
+    // A layout that waits for a sign-in it can't have here must not hide the page.
+    await journey(browser, { ...checkout, files: { ...files, ...framed } }, {
+      file: "src/app/club/page.jsx", name: "default", selector: "h1", text: "Club of Ada",
+      size: 40, edit: 52, change: { before: "fontSize: 40", after: "fontSize: 52" },
     });
     await refusals(browser, checkout);
   } finally { await browser.close(); }

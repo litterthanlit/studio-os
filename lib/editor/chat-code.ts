@@ -2,14 +2,14 @@
 // A hosted panel hands off to the signed-in, review-only browser.
 import type { ChatHost } from "./chat";
 import type { EditorDoc } from "./document";
-import type { EditorLoad } from "./host";
+import type { EditorLoad, HandHistory } from "./host";
 import type { CodeHost } from "./local";
 import type { Entry, Reach } from "./reach";
 import type { DrawnPlace } from "./session";
 import type { Kept } from "./source/change";
 import { unpack, type Done, type PagePiece, type Written } from "./workshop";
 
-type First = PagePiece & { doc: EditorDoc; revision: number; sourceRevision?: number; note?: string };
+type First = PagePiece & { doc: EditorDoc; revision: number; sourceRevision?: number; handHistory?: HandHistory; note?: string };
 export type ChatCodeHost = Omit<ChatHost<EditorDoc>, "keep" | "load"> & CodeHost & {
   continueInStudio?(doc: EditorDoc): Promise<void>;
 };
@@ -38,7 +38,7 @@ export function chatCodeHost(
     const first = reply as First;
     const html = await whole(first);
     // A newer page is not a newer document. What the person did while it loaded stays, and saves as usual.
-    if (again || !drawn) host.restart(first.doc, first.revision, first.sourceRevision);
+    if (again || !drawn) host.restart(first.doc, first.revision, first.sourceRevision, first.handHistory);
     drawn = codeOf(first.doc);
     return { html, note: first.note };
   };
@@ -88,7 +88,7 @@ export function chatCodeHost(
     },
   });
   // Every place is a private build here, and there are only so many in an hour. The person says when.
-  if ("reviewOnly" in destination) return destination.around ? { ...review, ...elsewhere(destination.around), drawAsked: "Each place is one private build. You have 20 an hour." } : review;
+  if ("reviewOnly" in destination) return destination.around ? { ...review, ...elsewhere(destination.around), drawAsked: "Each one counts as a run of your app. You have 20 an hour." } : review;
   const step = (name: string, args: object) => call("app_keep_design", { key: destination.key, step: name, ...args });
   return {
     ...review,

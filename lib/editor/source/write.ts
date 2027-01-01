@@ -8,9 +8,9 @@ import type { Entry } from "../reach";
 import { cssOf, stateCss, type Declarations } from "../style";
 import type { Change, FileChanges, Files, Lost, NoChange, Unresolved } from "./change";
 import { takesLook, type Takes } from "./accept";
-import { hasRule, putInRule, type Put } from "./css";
+import { hasRule, plainColor, putInRule, type Put } from "./css";
 import type { Places } from "./places";
-import { readFile, type ReadFile, type ReadPart, type Words } from "./read";
+import { canAddClass, readFile, type ReadFile, type ReadPart, type Words } from "./read";
 import { classFor, gathered } from "./words";
 
 export type { Change, Files, Kept, Lost, NoChange, Unresolved } from "./change";
@@ -79,7 +79,7 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
             for (const property of Object.keys(css)) no(property, `${part.tag} can’t look different in one place yet. ${why} Change it everywhere, or ask your agent.`);
             continue;
           }
-          const own = putInline(part, css, no);
+          const own = putInline(part, text, css, no);
           const writes = [...own.puts, ...addInline(part, own.rest, no)];
           add(part.file, ...writes);
           if (takes.door && writes.length) {
@@ -89,7 +89,7 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
           continue;
         }
       }
-      const inline = putInline(part, css, no);
+      const inline = putInline(part, text, css, no);
       add(part.file, ...inline.puts);
       if (source.look.tailwind) add(part.file, ...putClasses(part, text, inline.rest, stateCss(edit.style), source.look, lost.filter((l) => l.part === id).map((l) => l.property), no, (n) => notes.add(n)));
       else {
@@ -115,9 +115,23 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
     const after = applied(before, list);
     // The new file has to hold the same parts in the same places, or the edit went somewhere it shouldn't.
     if (/\.[cm]?[jt]sx?$/.test(file)) {
-      const now = readFile(after, file).parts.map((p) => p.id).join();
-      if (now !== (read.get(file) ?? readFile(before, file)).parts.map((p) => p.id).join()) return { ok: false, why: `Studio couldn't write ${pathIn(source.root, file)} safely. Nothing changed.` };
-      keptFiles[file] = { before: source.files[file], after: hashOf(after) };
+      const was = (read.get(file) ?? readFile(before, file)).parts;
+      const now = readFile(after, file).parts;
+      if (was.length !== now.length || now.some((part, i) => part.id !== was[i].id))
+        return { ok: false, why: `Studio couldn't write ${pathIn(source.root, file)} safely. Nothing changed.` };
+      // Include enclosing JSX changed by the patch. A label inside a
+      // button needs proof of the button too. Copies require the full file.
+      const parts: NonNullable<FileChanges[string]["parts"]> = {};
+      for (const [index, to] of now.entries()) {
+        const from = was[index];
+        if (!from.identity || !to.identity || from.identity === to.identity || from.repeated || to.repeated) continue;
+        // A child changed inside an unchanged layout box. Its own earlier
+        // style may be arriving with this Keep and still needs its proof.
+        if (from.box && from.box === to.box) continue;
+        parts[to.id] = { before: from.identity, after: to.identity,
+          ...(from.box && to.box && { box: { before: from.box, after: to.box } }) };
+      }
+      keptFiles[file] = { before: source.files[file], after: hashOf(after), ...(Object.keys(parts).length && { parts }) };
     }
     all.push(...hunksOf(pathIn(source.root, file), before, list));
   }
@@ -134,7 +148,7 @@ const meets = (a: string[], b: string[]) => a.some((p) => b.includes(p));
 const literal = (value: string) => (/^-?\d+(?:\.\d+)?px$/.test(value) ? value.slice(0, -2) : value === "0" ? "0" : JSON.stringify(value));
 
 /** An inline style beats every class, so a property that is set there is changed there. */
-function putInline(part: ReadPart, css: Declarations, no: Refuse): { puts: Put[]; rest: Declarations } {
+function putInline(part: ReadPart, source: string, css: Declarations, no: Refuse): { puts: Put[]; rest: Declarations } {
   const rest = { ...css };
   const puts: Put[] = [];
   if (part.inline.how !== "object") return { puts, rest };
@@ -145,9 +159,20 @@ function putInline(part: ReadPart, css: Declarations, no: Refuse): { puts: Put[]
     const set = Object.keys(keys).filter((k) => meets(longhands(kebab(k)), mine));
     if (!set.length) continue;
     delete rest[property];
+    const last = set.at(-1)!;
+    const { start, end, key } = keys[last];
+    const previous = kebab(last);
+    const fill = property === "background-color" && previous === "background" && !css.background &&
+      /["']/.test(source[start]) && plainColor(source.slice(start + 1, end - 1)) && plainColor(value);
     if (set.some((k) => !keys[k].fixed)) no(property, "The code works this out while the app runs.");
-    else if (set.length === 1 && covers(mine, longhands(kebab(set[0])))) puts.push({ start: keys[set[0]].start, end: keys[set[0]].end, text: literal(value) });
-    else added.push(`${camel(property)}: ${literal(value)}`);
+    else if (previous === property || fill) puts.push({ start, end, text: literal(value) });
+    else if (set.length === 1 && covers(mine, longhands(previous)) && !Object.hasOwn(css, previous)) {
+      // One corner becomes all corners. Keep any comment between the key and value.
+      puts.push({ ...key, text: camel(property) }, { start, end, text: literal(value) });
+    } else if (Object.hasOwn(keys, camel(property))) {
+      // An earlier key loses to a later shorthand. A duplicate key would fail TypeScript.
+      no(property, "Another style overrides this one. Studio can’t safely change it here.");
+    } else added.push(`${camel(property)}: ${literal(value)}`);
   }
   if (added.length) puts.push({ start: at, end: at, text: `, ${added.join(", ")}` });
   return { puts, rest };
@@ -156,7 +181,7 @@ function putInline(part: ReadPart, css: Declarations, no: Refuse): { puts: Put[]
 function addInline(part: ReadPart, css: Declarations, no: Refuse): Put[] {
   const entries = Object.entries(css);
   if (!entries.length) return [];
-  if (part.inline.how === "code") return entries.forEach(([property]) => no(property, "The code works this element's style out while the app runs.")), [];
+  if (part.inline.how === "code") return entries.forEach(([property]) => no(property, "The app sets this style elsewhere. Studio can’t safely change it here.")), [];
   const text = entries.map(([property, value]) => `${camel(property)}: ${literal(value)}`).join(", ");
   if (part.inline.how === "none") return [{ start: part.at, end: part.at, text: ` style={{ ${text} }}` }];
   return [{ start: part.inline.at, end: part.inline.at, text: part.inline.empty ? ` ${text} ` : `, ${text}` }];
@@ -177,7 +202,7 @@ function wear({ root, as }: NonNullable<Takes["door"]>, own: Put[]): Put[] {
 /** Plain CSS. A rule is only changed when this element is the only one that uses it, because that is what was on screen. */
 function putRules(part: ReadPart, parts: ReadPart[], css: Declarations, known: Record<string, string>, open: (file: string) => string | undefined, add: (file: string, ...puts: Put[]) => void, app?: Pick<Places, "sharesRule">) {
   const rest = { ...css };
-  if (part.classes.how !== "written") return { rest };
+  if (part.classes.how !== "written" || part.classes.joined) return { rest };
   const sheets = Object.keys(known).filter((f) => f.endsWith(".css"));
   const names = [
     ...part.classes.modules.map(({ file, name }) => ({ files: [file], name, uses: (p: ReadPart) => p.classes.how === "written" && p.classes.modules.some((m) => m.name === name && m.file === file) })),
@@ -203,11 +228,13 @@ type Token = { name: string; start: number; end: number; word: Words };
 /** The class that says something now gives way to the one that says it instead. The rest stay where they are. */
 function putClasses(part: ReadPart, source: string, css: Declarations, states: [keyof typeof STATES, Declarations][], look: Look, lost: string[], no: Refuse, note: (n: string) => void): Put[] {
   if (!Object.keys(css).length && !states.length) return [];
-  if (part.classes.how === "code") {
-    for (const property of Object.keys(css)) no(property, "The code puts this element's classes together while the app runs. Ask your agent to change it there.");
-    for (const [state, values] of states) for (const property of Object.keys(values)) no(`${property} on ${state}`, "The code puts this element's classes together while the app runs.");
+  const unavailable = (styles: Declarations) => {
+    const why = "The app sets this style elsewhere. Studio can’t safely change it here.";
+    for (const property of Object.keys(styles)) no(property, why);
+    for (const [state, values] of states) for (const property of Object.keys(values)) no(`${property} on ${state}`, why);
     return [];
-  }
+  };
+  if (!canAddClass(part.classes)) return unavailable(css);
   const words = part.classes.how === "written" ? part.classes.words : [];
   const tokens: Token[] = words.flatMap((word) => [...word.text.matchAll(/\S+/g)].map((m) => ({ name: m[0], start: word.start + m.index, end: word.start + m.index + m[0].length, word })));
   const gone = new Set<Token>();
@@ -250,7 +277,7 @@ function putClasses(part: ReadPart, source: string, css: Declarations, states: [
   const puts: Put[] = [];
   const first = [...gone].sort((a, b) => a.start - b.start)[0];
   const home = first?.word ?? words.find((w) => !w.maybe && w.text.trim()) ?? words.find((w) => !w.maybe);
-  if (!home) return Object.keys(want).forEach((p) => no(p, "This element's classes are all in another file.")), [];
+  if (!home) return unavailable(want);
   // A quote that would end the string can't be in it.
   const ends = source[home.start - 1];
   const joined = now.join(" ").replaceAll(ends === "'" ? "'" : '"', ends === "'" ? '"' : "'");

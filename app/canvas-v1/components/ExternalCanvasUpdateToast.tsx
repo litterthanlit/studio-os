@@ -8,6 +8,8 @@ type ExternalCanvasUpdateToastProps = {
   /** Text of the action button. "OK" when the toast reports a finished merge. */
   actionLabel?: string;
   onReload: () => void;
+  /** A download request can be cancelled in the browser's save dialog. */
+  onConfirmSaved?: () => void;
   onDismiss: () => void;
 };
 
@@ -16,6 +18,7 @@ export function ExternalCanvasUpdateToast({
   message = "Canvas updated externally",
   actionLabel = "Reload",
   onReload,
+  onConfirmSaved,
   onDismiss,
 }: ExternalCanvasUpdateToastProps) {
   // The live region stays mounted so a screen reader announces the message when it appears.
@@ -28,9 +31,9 @@ export function ExternalCanvasUpdateToast({
       {visible ? (
         <div
           data-external-canvas-toast="true"
-          className="pointer-events-auto flex w-max max-w-[min(560px,calc(100vw-32px))] items-center gap-2.5 editor-menu px-3 py-1.5 text-[11.5px] leading-[1.4] text-[var(--text-primary)]"
+          className={`pointer-events-auto flex w-max max-w-[min(560px,calc(100vw-32px))] items-center gap-2.5 editor-menu px-3 py-1.5 text-[11.5px] leading-[1.4] text-[var(--text-primary)] ${onConfirmSaved ? "flex-wrap" : ""}`}
         >
-          <span className="min-w-0 font-medium">{message}</span>
+          <span className={`min-w-0 font-medium ${onConfirmSaved ? "basis-full" : ""}`}>{message}</span>
           <button
             type="button"
             onClick={onReload}
@@ -38,6 +41,12 @@ export function ExternalCanvasUpdateToast({
           >
             {actionLabel}
           </button>
+          {onConfirmSaved && (
+            <button type="button" className="shell-focus min-h-11 cursor-pointer px-2 font-medium underline"
+              onClick={onConfirmSaved}>
+              I saved it
+            </button>
+          )}
           <button
             type="button"
             onClick={onDismiss}

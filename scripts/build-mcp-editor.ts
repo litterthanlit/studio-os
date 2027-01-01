@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
+import { transformSync } from "esbuild";
 
 const ROOT = process.cwd();
 const APP = path.join(ROOT, "packages/mcp-app-editor/src");
@@ -9,11 +10,18 @@ const OUT = path.join(ROOT, "lib/mcp-apps/studio-editor-app-html.ts");
 // What else changes? and Matter's slider (18 KB compressed, most of it Radix).
 const MAX_RAW = 2060 * 1024, MAX_GZIP = 600 * 1024;
 
+function styleSheet(text: string) {
+  const { code } = transformSync(text, {
+    loader: "css", minifyWhitespace: true, legalComments: "inline", charset: "utf8",
+  });
+  return `<style>${code.replace(/<\/style/gi, "<\\/style")}</style>`;
+}
+
 async function main() {
   const { editorParts } = await import("../prototypes/matter-editor/page.mjs");
   const { js, css, licenses } = await editorParts(path.join(APP, "main.tsx"));
   // The view loads the typeface itself, because a chat app may block fonts in styles.
-  const styles = [...css.map((text) => text.replace(/@font-face\s*{[^}]*base64[^}]*}/, "")), readFileSync(path.join(APP, "chat.css"), "utf8")].map((text) => `<style>${text.replace(/<\/style/gi, "<\\/style")}</style>`);
+  const styles = [...css.map((text) => text.replace(/@font-face\s*{[^}]*base64[^}]*}/, "")), readFileSync(path.join(APP, "chat.css"), "utf8")].map(styleSheet);
   const html = readFileSync(path.join(APP, "index.html"), "utf8")
     .replace("<!--STYLES-->", () => styles.join("\n"))
     .replace("/*SCRIPT*/", () => js)

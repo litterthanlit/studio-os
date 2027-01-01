@@ -1,12 +1,13 @@
+import { traceFailure } from "@/lib/feedback-server";
 import { NextRequest, NextResponse } from "next/server";
 import {
   captureDeadlineMs,
+  captureMode,
   capturePages,
   capturePageUrl,
   claimCaptureSlot,
   MAX_CAPTURE_PATHS,
   MAX_FALLBACK_CAPTURE_PATHS,
-  type CaptureMode,
 } from "@/lib/repo/capture-pages";
 import { readGuardedJson } from "@/lib/security/api-guard";
 import { isPublicHttpsUrl } from "@/lib/security/public-address";
@@ -21,6 +22,10 @@ export const dynamic = "force-dynamic";
  * rest as taken. A client disconnect closes the browser and frees the slot.
  */
 export async function POST(req: NextRequest) {
+  return traceFailure(await capture(req), "import");
+}
+
+async function capture(req: NextRequest) {
   const guarded = await readGuardedJson<unknown>(req, {
     requireAuth: true,
     maxBytes: 16 * 1024,
@@ -35,6 +40,7 @@ export async function POST(req: NextRequest) {
     discoverNavigation?: unknown;
     deadlineMs?: unknown;
     mode?: unknown;
+    opens?: unknown;
   } | null;
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
@@ -46,7 +52,7 @@ export async function POST(req: NextRequest) {
   if (discoverNavigation !== undefined && typeof discoverNavigation !== "boolean") {
     return NextResponse.json({ error: "discoverNavigation must be a boolean" }, { status: 400 });
   }
-  const mode: CaptureMode = rawMode ?? "image+design";
+  const mode = captureMode(rawMode, body.opens === true);
   if (!Array.isArray(paths) || paths.length > MAX_CAPTURE_PATHS) {
     return NextResponse.json({ error: `paths must be an array of at most ${MAX_CAPTURE_PATHS} paths` }, { status: 400 });
   }

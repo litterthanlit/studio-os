@@ -4,10 +4,15 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex/server";
 import { extractBearerToken } from "@/lib/repo/github-app";
 import { guardRequest } from "@/lib/security/api-guard";
+import { traceFailure } from "@/lib/feedback-server";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
+  return traceFailure(await disconnectGithub(req), "import");
+}
+
+async function disconnectGithub(req: NextRequest) {
   const guarded = await guardRequest(req, {
     requireAuth: true,
     rateLimit: {
@@ -16,11 +21,15 @@ export async function POST(req: NextRequest) {
       windowMs: 60 * 60 * 1000,
     },
   });
-  if (!guarded.ok) return guarded.response;
+  if (!guarded.ok) {
+    if (guarded.response.status !== 429) return guarded.response;
+    return NextResponse.json({ error: "You’ve reached the GitHub request limit. Wait a little, then try again." },
+      { status: 429, headers: guarded.response.headers });
+  }
 
   const client = getConvexClient();
   if (!client) {
-    return NextResponse.json({ error: "Convex is not configured" }, { status: 500 });
+    return NextResponse.json({ error: "Studio can’t disconnect GitHub right now. Try again later." }, { status: 500 });
   }
 
   try {
@@ -45,8 +54,7 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ error: "Sign in required" }, { status: 401 });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to disconnect GitHub";
-    return NextResponse.json({ error: message }, { status: 502 });
+  } catch {
+    return NextResponse.json({ error: "Studio couldn’t confirm that GitHub disconnected. Refresh to check, then try again." }, { status: 502 });
   }
 }

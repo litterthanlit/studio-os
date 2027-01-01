@@ -136,6 +136,28 @@ async function toTheCode() {
   }
 }
 
+/** The first screen of a Vite app is drawn inside what its entry file puts around it. One that can't be drawn that way is drawn alone. */
+async function provided(browser: Browser) {
+  const app = copy("plain");
+  const write = (file: string, text: string) => writeFileSync(path.join(app.folder, file), text);
+  const main = /src="\/?([^"]+\.jsx?)"/.exec(app.read("index.html"))![1];
+  write("src/Theme.jsx", 'import { createContext } from "react";\nexport const Tone = createContext();\nexport const Theme = ({ tone, children }) => <Tone.Provider value={tone}>{children}</Tone.Provider>;');
+  write("src/Broken.jsx", 'export default function Broken() { throw new Error("no server"); }');
+  write("src/Home.jsx", 'import { useContext } from "react";\nimport { Tone } from "./Theme";\nexport default function Home({ greets = "nobody" }) { return <h1>{greets} {useContext(Tone) ?? "alone"}</h1>; }');
+  const entry = (around: (it: string) => string) => write(main, `import { StrictMode } from "react";\nimport { createRoot } from "react-dom/client";\nimport Broken from "./Broken";\nimport { Theme } from "./Theme";\nimport Home from "./Home";\ncreateRoot(document.getElementById("root")).render(${around('<Home greets="Ada" />')});`);
+  for (const [around, says] of [
+    [(it: string) => `<StrictMode><Theme tone="warm">${it}</Theme></StrictMode>`, "Ada warm"],
+    [(it: string) => `<Broken><Theme tone="warm">${it}</Theme></Broken>`, "Ada alone"],
+  ] as const) {
+    entry(around);
+    const { html } = await openComponent({ folder: app.folder, file: "src/Home.jsx", root: app.app });
+    const page = await browser.newPage();
+    await page.setContent(html);
+    await page.getByRole("heading", { name: says, exact: true }).waitFor({ timeout: 10_000 });
+    await page.close();
+  }
+}
+
 async function plain(browser: Browser, code: string) {
   const app = copy("plain");
   const id = (rest: string) => `src/Checkout.jsx#Checkout.${rest}`;
@@ -297,11 +319,16 @@ async function byHand(browser: Browser) {
   await dialog.getByRole("button", { name: "Approve" }).click();
   await dialog.getByRole("button", { name: "Write to my files" }).waitFor();
   assert.equal(app.read("src/Team.tsx"), before);
+  const preview = await page.locator(".object iframe").elementHandle();
   await dialog.getByRole("button", { name: "Write to my files" }).click();
   await dialog.waitFor({ state: "hidden", timeout: 30_000 });
   assert.match(app.read("src/Team.tsx"), new RegExp(`font-semibold text-\\[${shown}px\\]">People<`));
-  await page.waitForTimeout(500);
-  assert.equal(await value("h1", "font-size"), `${shown}px`, "the code says it now");
+  // The dialog closes on write. The old preview already shows the hand
+  // edit, so only a new frame can prove what the rebuilt files render.
+  await page.waitForFunction(old => !old.isConnected, preview);
+  const heading = page.frameLocator(".object iframe").locator("h1");
+  assert.equal(await heading.innerText(), "People");
+  assert.equal(await heading.evaluate(el => getComputedStyle(el).fontSize), `${shown}px`, "the code says it now");
   assert.deepEqual(problems, []);
   await page.close();
   await server.close();
@@ -589,6 +616,8 @@ async function main() {
     const code = await script();
     await plain(browser, code);
     console.log("ok plain CSS, CSS modules, inline styles and words");
+    await provided(browser);
+    console.log("ok a Vite app's first screen inside its own providers");
     await tailwind(browser, code);
     console.log("ok Tailwind classes, component uses and states");
     reads();

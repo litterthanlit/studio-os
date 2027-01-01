@@ -122,10 +122,14 @@
 }
 .code-diff {
   max-height: 44vh;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .code-diff span {
   display: block;
+  /* Keep the + or - in its own column when a long line wraps. */
+  padding-inline-start: 1ch;
+  text-indent: -1ch;
 }
 .code-diff [data-line="in"] {
   color: #17734f;
@@ -143,6 +147,11 @@
 .dark .code-diff [data-line="out"] {
   color: #f0938d;
 }
+.inspector .code-style-limit {
+  margin: 0 18px 12px;
+  line-height: 1.4;
+  text-align: left;
+}
 .code-left {
   background: var(--faint);
   border-radius: 13px;
@@ -157,6 +166,7 @@
 }
 .code-left p {
   margin: 8px 0 0;
+  overflow-wrap: anywhere;
 }
 .code-stopped {
   max-width: 60ch;
@@ -354,7 +364,26 @@
   scrollbar-width: thin;
   scrollbar-color: var(--darkline) transparent;
 }
+.dialog.review #draft-status {
+  margin: 0 0 12px;
+}
+.dialog.review:has(#review-warning) {
+  scroll-padding-bottom: 132px;
+}
+.dialog.review:has(.copy-result:not(:empty)) {
+  scroll-padding-bottom: 184px;
+}
+.dialog.review .copy-result {
+  order: -1;
+  width: 100%;
+  line-height: 1.4;
+  font-size: 13px;
+}
+.dialog.review .copy-result:empty {
+  position: absolute;
+}
 .dialog.review .foot {
+  flex-wrap: wrap;
   position: sticky;
   z-index: 1;
   bottom: -24px;
@@ -362,6 +391,16 @@
   padding: 14px 24px 18px;
   border-top: 1px solid var(--line);
   background: var(--paper);
+}
+.dialog.review #review-warning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  font-size: 13px;
+}
+.mobile .dialog.review #review-warning {
+  width: 100%;
 }
 .mobile .dialog.review .foot {
   bottom: -20px;
@@ -374,7 +413,8 @@
   gap: 12px;
 }
 .mobile .else-two {
-  grid-template-columns: 1fr;
+  /* Keep the full-width iframe inside the crop, including after a resize. */
+  grid-template-columns: minmax(0, 1fr);
 }
 .else-wrote {
   position: absolute;

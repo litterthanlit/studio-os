@@ -5,13 +5,19 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { changedFiles } from "../../lib/editor/source/rebuild";
 import { changeFor, hashOf, type Change } from "../../lib/editor/source/write";
+import type { FileChanges } from "../../lib/editor/source/change";
 import { designPart, readFile as readParts } from "../../lib/editor/source/read";
 import { openParts } from "../../lib/editor/source/open";
 import { serverHost } from "../../lib/editor/local";
+import { fileStore } from "../../lib/editor/files";
+import type { Json } from "../../lib/editor/patch";
+import { designSession } from "../../lib/editor/session";
 import { test } from "node:test";
-import { hostedRequest, hostedSession, type WorkshopServices } from "../../lib/editor/cloud/session";
+import { hostedRequest, hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
-import { carry, newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
+import { savedPageFor, savedRoute } from "../../lib/editor/cloud/pages";
+import { carry, MAX_VARIANTS, newDoc, NO_LOOK, rememberKept, type EditorDoc } from "../../lib/editor/document";
+import { agree, hasAgreed } from "../../app/cloud/editor/visit";
 import { testStore } from "../cloud/test-store";
 
 const file = "src/Panel.jsx", first = "a".repeat(40), second = "b".repeat(40);
@@ -83,6 +89,280 @@ for (const captured of [false, true]) test("reopen after losing only a " + (capt
   assert.equal(opened.doc!.source.commit, "c".repeat(40));
   assert.deepEqual((await store.read(designId))!.doc, opened.doc);
   assert.notEqual((await store.page(designId)).page, before.page);
+});
+
+test("a remembered yes covers only what was shown, shared styles included", () => {
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value),
+  } });
+  try {
+    const shown: Catalog = { repo: source.repo, root: "apps/shop", commit: first, candidates: [], prepare: ["a.js"], install: "npm ci",
+      workspaces: ["packages/a"], sharedFiles: ["styles/a.css"], omitted: [".env"], next: true, more: false };
+    agree("owner", "project", shown);
+    assert(hasAgreed("owner", "project", { ...shown, candidates: [], more: true }));
+    assert(!hasAgreed("other", "project", shown));
+    for (const change of [{ commit: second }, { prepare: [] }, { install: "npm install" }, { workspaces: [] },
+      { sharedFiles: ["styles/a.css", "styles/b.css"] }, { omitted: [] }]) assert(!hasAgreed("owner", "project", { ...shown, ...change }), JSON.stringify(change));
+  } finally {
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
+
+test("the one page of a Vite app keeps its path, on newer code too", async () => {
+  const { db, auth, project, projectId } = await testStore(first, source.repo);
+  const store = cloudStore(auth as never, project);
+  const app: Record<string, Buffer> = { ...files, [file]: Buffer.from("export function Panel() { return <h1>New</h1> }\nexport function Other() { return <p>Part</p> }"),
+    "index.html": Buffer.from('<div id="root"></div><script type="module" src="/src/main.jsx"></script>'),
+    "src/main.jsx": Buffer.from('import { createRoot } from "react-dom/client";\nimport { Panel } from "./Panel";\ncreateRoot(document.getElementById("root")).render(<Panel />);') };
+  const services: WorkshopServices = {
+    store, origin: "https://studio.invalid", role: "owner", head: async link => link.baseSha, source: async () => app,
+    build: async ({ commit, wanted }) => ({ doc: newDoc({ ...source, commit, entry: wanted as typeof source.entry }, { title }), html: "<h1>New</h1>" }),
+  };
+  const send = (body: object) => hostedSession(services, hostedRequest.parse({ projectId, ...body }));
+  const { candidates } = await send({ action: "catalog" }) as { candidates: { file: string; name: string; pin: string }[] };
+  for (const { pin, ...entry } of candidates.filter(it => it.file === file))
+    await send({ action: "build", pin, entry: { file: entry.file, name: entry.name } });
+  const routes = async () => Object.fromEntries((await store.recent()).map(it => [it.name, it.route]));
+  assert.deepEqual(await routes(), { Panel: "/", Other: undefined });
+  await db.run(async ctx => {
+    const { linkedRepo } = (await ctx.db.get(projectId))!;
+    await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: second } });
+  });
+  const designId = (await store.recent()).find(it => it.name === "Panel")!.designId;
+  const again = { action: "page", designId, again: true };
+  const { consent } = await send(again) as { consent: { confirmation: string } };
+  await send({ ...again, shared: consent.confirmation });
+  assert.equal((await store.read(designId))!.revision, 2);
+  assert.deepEqual(await routes(), { Panel: "/", Other: undefined });
+});
+
+for (const { root, file, route, nextRoute } of [
+  { root: "", file: "src/routes/pricing.tsx", route: "/pricing", nextRoute: "/pricing" },
+  { root: "web", file: "src/pages/Home.tsx", route: "/", nextRoute: "/" },
+  { root: "apps/shop", file: "src/shop/pages/01-info/02-pricing.tsx", route: "/info/pricing", nextRoute: "/" },
+]) test("Vite edits stay on the catalog page after saving and reopening " + file, async () => {
+  const { db, auth, project, projectId } = await testStore(first, source.repo, root);
+  const store = cloudStore(auth as never, project);
+  const entry = { file, name: "default" };
+  const prefix = root ? root + "/" : "";
+  let builds = 0;
+  const services: WorkshopServices = {
+    store, origin: "https://studio.invalid", role: "owner", head: async link => link.baseSha,
+    source: async link => {
+      const current = link.baseSha === first ? route : nextRoute;
+      const main = current === "/" ? file.slice(4) : "App.tsx";
+      const app = {
+        ...files,
+        "index.html": Buffer.from('<div id="root"></div><script type="module" src="/src/main.tsx"></script>'),
+        "src/main.tsx": Buffer.from('import { createRoot } from "react-dom/client";\nimport Page from "./' + main +
+          '";\ncreateRoot(document.getElementById("root")!).render(<Page />);'),
+        "src/App.tsx": Buffer.from("export default function App() { return <h1>App</h1> }"),
+        [file]: Buffer.from("export default function Screen() { return <h1>Title</h1> }"),
+      };
+      return Object.fromEntries(Object.entries(app).map(([name, bytes]) => [prefix + name, bytes]));
+    },
+    build: async ({ commit, wanted }) => {
+      builds++;
+      assert.deepEqual(wanted, entry);
+      const doc = newDoc({ ...source, entry, root, commit, files: { [file]: "0".repeat(64) } }, { title: { ...title, file } });
+      return { doc, html: "<h1>Title</h1>", route: "/untrusted" };
+    },
+  };
+  const send = (body: object) => hostedSession(services, hostedRequest.parse({ projectId, ...body }));
+  const choose = async (path: string) => {
+    const catalog = await send({ action: "catalog", route: path }) as Catalog;
+    const page = catalog.candidates.find(it => it.pin === catalog.requestedPage);
+    assert(page);
+    assert.equal(page.file, file);
+    assert.equal(page.route, path);
+    return page.pin;
+  };
+  const onCanvas = async (path: string) => {
+    const [item] = await store.recent();
+    const route = savedRoute(item);
+    const saved = savedPageFor(route ? [{ ...item, route }] : [], path);
+    return [route, saved?.designId, saved?.activeEdited ?? saved?.edited];
+  };
+  const { designId } = await send({ action: "build", pin: await choose(route), entry }) as { designId: string };
+  await send({ action: "sync", designId, revision: 1, steps: [
+    { path: ["variants", "a", "edits", "title", "style", "fontSize"], value: 45 },
+  ] });
+  const initial = await onCanvas(route);
+  await db.run(async ctx => {
+    const { linkedRepo } = (await ctx.db.get(projectId))!;
+    await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: second } });
+  });
+  await choose(nextRoute);
+  const again = { action: "page", designId, again: true };
+  const { consent } = await send(again) as { consent: { confirmation: string } };
+  assert.equal(builds, 1, "The new revision still requires consent");
+  await send({ ...again, shared: consent.confirmation });
+  assert.equal(builds, 2);
+  assert.equal((await store.read(designId))!.revision, 3);
+  assert.deepEqual([initial, await onCanvas(nextRoute)], [[route, designId, true], [nextRoute, designId, true]]);
+});
+
+test("legacy Next.js designs without a saved route still identify the page and exclude named parts", () => {
+  const file = "src/pages/Home.tsx";
+  assert.equal(savedRoute({ file, name: "default" }), "/Home");
+  assert.equal(savedRoute({ file, name: "Title" }), undefined);
+  assert.equal(savedRoute({ file: "app/(shop)/orders/page.tsx", name: "default" }), "/orders");
+});
+
+async function viteHome(folder: string, appFile = "src/App.tsx", beforeBuild?: () => Promise<void>) {
+  const { auth, project, projectId } = await testStore(first, source.repo);
+  const store = cloudStore(auth as never, project);
+  const app = { file: appFile, name: "default" };
+  const body = { file: "src/" + folder + "/index.tsx", name: "default" };
+  const archive = {
+    ...files,
+    "index.html": Buffer.from('<div id="root"></div><script type="module" src="/src/main.tsx"></script>'),
+    "src/main.tsx": Buffer.from('import { createRoot } from "react-dom/client";\nimport App from "./App";\ncreateRoot(document.getElementById("root")!).render(<App />);'),
+    [body.file]: Buffer.from("export default function Home() { return <article>Body</article> }"),
+    [app.file]: Buffer.from('import Home from "./' + folder + '";\nexport default function App() { return <><header>Title</header><Home /></> }'),
+  };
+  const drawn = (entry: typeof app) => ({
+    doc: newDoc({ ...source, entry, files: { [entry.file]: "0".repeat(64) } }, { title: { ...title, file: entry.file } }),
+    html: entry.file === app.file ? "<header>Title</header><article>Body</article>" : "<article>Body</article>",
+  });
+  let reads = 0;
+  const services: WorkshopServices = {
+    store, origin: "https://studio.invalid", role: "owner", head: async link => link.baseSha,
+    source: async () => { reads++; return archive; }, build: async ({ wanted }) => {
+      await beforeBuild?.();
+      return drawn(wanted);
+    },
+  };
+  const send = (args: object) => hostedSession(services, hostedRequest.parse({ projectId, ...args }));
+  const catalog = (words = "") => send({ action: "catalog", route: "/", words }) as Promise<Catalog>;
+  const open = async (entry: typeof app, list: Catalog) => {
+    const selected = list.candidates.find(it => it.file === entry.file && it.name === entry.name);
+    assert(selected);
+    return (await send({ action: "build", entry, pin: selected.pin }) as { designId: string }).designId;
+  };
+  const edit = (designId: string) => send({ action: "sync", designId, revision: 1, steps: [
+    { path: ["variants", "a", "edits", "title", "style", "fontSize"], value: 45 },
+  ] });
+  const recent = async () => {
+    const before = reads;
+    const result = await send({ action: "recent" }) as { recent: Awaited<ReturnType<typeof store.recent>> };
+    assert.equal(reads, before, "The canvas only needs saved metadata");
+    return result.recent;
+  };
+  const previous = async (entry: typeof app) => (await store.create({ ...drawn(entry), route: "/" }, await store.link())).designId;
+  return { app, body, store, send, catalog, open, edit, recent, previous };
+}
+
+test("A slower first build in another tab cannot hide a saved edit or open its unedited build", async () => {
+  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  let builds = 0;
+  const { app, catalog, store, edit, send, recent } = await viteHome("pages", undefined, async () => {
+    if (++builds === 1) {
+      started.resolve();
+      await finish.promise;
+    }
+  });
+  const { requestedPage } = await catalog();
+  const build = { action: "build", entry: app, pin: requestedPage };
+  const slower = send(build);
+  await Promise.race([started.promise, slower.then(() => assert.fail("Expected a first build"))]);
+  const first = await send(build) as { designId: string; initial?: unknown };
+  assert(first.initial);
+  await edit(first.designId);
+  finish.resolve();
+  const later = await slower as { designId: string; initial?: unknown };
+  assert.equal(later.designId, first.designId, "Both tabs should open the same saved design");
+  assert.equal(later.initial, undefined, "A discarded build must never supply the starting page");
+  assert.deepEqual((await recent()).map(it => [it.designId, it.edited]), [[first.designId, true]]);
+  const record = await store.read(later.designId);
+  assert.equal(record?.revision, 2);
+  assert.equal((record.doc as unknown as EditorDoc).variants[0].edits.title.style.fontSize, 45);
+  const separate = await send({ ...build, fresh: true }) as { designId: string; initial?: unknown };
+  assert.notEqual(separate.designId, first.designId, "An explicit fresh start must still be independent");
+  assert(separate.initial);
+  assert.equal((await recent()).length, 2);
+});
+
+for (const folder of ["routes", "pages"]) {
+  test("Vite Home keeps the whole app after opening its " + folder + "/index body separately", async () => {
+    const { app, body, store, catalog, open, edit, recent, send } = await viteHome(folder);
+    const list = await catalog();
+    const id = await open(app, list);
+    await edit(id);
+    const filtered = await catalog(body.file);
+    const part = await open(body, filtered);
+    const visible = async () => (await recent()).filter(it => savedRoute(it) === "/")
+      .map(it => [it.designId, it.activeEdited ?? it.edited]);
+    const after = await visible();
+    await send({ action: "page", designId: part, again: true });
+    assert.deepEqual([after, await visible()], [[[id, true]], [[id, true]]]);
+    assert.equal(list.candidates.find(it => it.pin === list.requestedPage)?.file, app.file);
+    assert.deepEqual(list.candidates.filter(it => it.route === "/").map(it => it.file), [app.file]);
+    assert.deepEqual(filtered.candidates.map(it => [it.file, it.route]), [[body.file, undefined]]);
+    assert.equal(filtered.requestedPage, null);
+    assert.equal((await store.read(id))!.revision, 2);
+    assert.equal((await store.read(part))!.revision, 2);
+  });
+
+  test("Vite Home restores existing header edits when an old " + folder + "/index was opened later", async () => {
+    const { app, body, previous, edit, recent, store, catalog, open, send } = await viteHome(folder);
+    const header = await previous(app);
+    await edit(header);
+    const part = await previous(body);
+    assert.equal(await open(body, await catalog(body.file)), part, "Keep the old component design accessible");
+    const saved = await recent();
+    assert.deepEqual(saved.map(it => it.designId), [part, header]);
+    assert.equal(saved.find(it => savedRoute(it) === "/")?.designId, header);
+    const doc = (await store.read(header))!.doc as unknown as EditorDoc;
+    assert.equal(doc.variants[0].edits.title.style.fontSize, 45);
+    const fresh = await previous(app);
+    assert.equal((await recent()).find(it => savedRoute(it) === "/")?.designId, fresh,
+      "A fresh design of the same component still takes precedence");
+    await edit(part);
+    await send({ action: "page", designId: part, again: true });
+    const updated = (await store.read(part))!.doc as unknown as EditorDoc;
+    assert.equal(updated.variants[0].edits.title.style.fontSize, 45);
+    assert.equal((await recent()).find(it => savedRoute(it) === "/")?.designId, fresh,
+      "Reopening an old body as a component must retain its edits without taking over Home");
+  });
+
+  test("Vite Home prefers the whole app when it and an old " + folder + "/index have the same edit status", async () => {
+    const { app, body, previous, edit, recent, store } = await viteHome(folder);
+    const header = await previous(app);
+    const part = await previous(body);
+    const home = async () => (await recent()).find(it => savedRoute(it) === "/")?.designId;
+    const original = await home();
+    await edit(part);
+    assert.equal(await home(), part, "Keep existing edits visible when only the old index has them");
+    await edit(header);
+    const later = await previous(body);
+    await edit(later);
+    const items = await recent();
+    assert.equal(items[0].designId, later);
+    assert.deepEqual(items.map(it => it.designId), (await store.recent()).map(it => it.designId));
+    assert.deepEqual(new Set(items.map(it => it.designId)), new Set([header, part, later]));
+    assert(items.every(it => it.edited));
+    assert.deepEqual([original, await home()], [header, header]);
+  });
+}
+
+test("Vite Home does not infer a page from a separately opened pages/index component", async () => {
+  const { body, open, catalog, store, recent, send } = await viteHome("pages");
+  const part = await open(body, await catalog(body.file));
+  const [created] = await store.recent();
+  await send({ action: "page", designId: part, again: true });
+  const [reopened] = await recent();
+  assert.deepEqual([created.route, reopened.route], ["", ""]);
+  assert.equal(savedRoute(reopened), undefined);
+});
+
+test("Vite Home still uses the available index when the mounted component cannot be opened", async () => {
+  const { body, catalog } = await viteHome("routes", "src/App.ts");
+  const list = await catalog();
+  assert.equal(list.candidates.find(it => it.pin === list.requestedPage)?.file, body.file);
 });
 
 for (const scope of ["script", "workspace", "revision"]) test("reopen requires consent before a changed " + scope, async () => {
@@ -318,7 +598,88 @@ test("matching a box still requires a unique address on both sides or matching c
   assert.match(carry(fromCode(original.replace("Plan", "Delete")), title).conflict ?? "", /45px/);
 });
 
-for (const scenario of ["after sync", "after a further edit", "after a concurrent reopen"]) test("hosted reopen recognizes the exact Keep patch " + scenario, async () => {
+test("unchanged words inside a different action or keyed row require review", () => {
+  const screen = (row: string, handler: string, description = "Summary") =>
+    fromCode(`export function Panel(){return <main><section data-key="${row}">
+      <button onClick={${handler}}><span>Apply</span></button><p>${description}</p>
+    </section></main>}`);
+  const saved = styleAll(screen("shipping", "applyShipping"), partId("span"));
+  for (const newer of [screen("billing", "applyShipping"), screen("shipping", "cancelOrder")]) {
+    const result = carry(newer, saved);
+    assert.match(result.conflict ?? "", /45px/);
+    assert.deepEqual(result.doc.variants.map(item => item.edits), [{}, {}]);
+    assert.deepEqual(result.doc.captures[0].edits, {});
+  }
+  const unrelated = carry(screen("shipping", "applyShipping", "Order summary"), saved);
+  assert.equal(unrelated.conflict, undefined);
+  assert.deepEqual(unrelated.doc.variants, saved.variants);
+});
+
+test("an expired Keep can neither save nor release its replacement", async () => {
+  const { db, auth, project } = await testStore(first, source.repo);
+  const store = cloudStore(auth as never, project);
+  const pin = await store.link();
+  const doc = styleAll(fromCode(original), heading);
+  const { designId } = await store.create({ doc, html: "<h1>Plan</h1>" }, pin);
+  const changed = changeFor(doc, { [file]: original }, []);
+  assert(changed.ok);
+  const build = { ...changed, html: "<h1>Changed</h1>" };
+  const claim = (attempt: string) => store.start(pin, { designId, revision: 1, attempt });
+  await claim("expired");
+  await db.run(async ctx => {
+    const body = (await ctx.db.query("editorDesignStates").unique())!;
+    const state = JSON.parse(body.state);
+    state.buildingKeep.until = Date.now() - 1;
+    await ctx.db.patch(body._id, { state: JSON.stringify(state) });
+  });
+  await assert.rejects(store.keep(designId, 1, build, true, "expired"), /REVISION_CONFLICT/);
+  await claim("retry");
+  await store.releaseKeep(designId, "expired");
+  await assert.rejects(store.keep(designId, 1, build, true, "expired"), /REVISION_CONFLICT/);
+  assert.equal(await store.draft(designId), undefined);
+  const current = await store.keep(designId, 1, build, true, "retry");
+  assert.equal((await store.draft(designId))!.page, current.page);
+});
+
+test("overlapping Keep requests reserve one build and one draft across servers", async () => {
+  const { db, auth, project, projectId } = await testStore(first, source.repo);
+  const store = () => cloudStore(auth as never, project);
+  const doc = styleAll(fromCode(original), heading);
+  const { designId } = await store().create({ doc, html: "<h1>Plan</h1>" }, await store().link());
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  let builds = 0;
+  const keep = () => hostedSession({
+    store: store(), role: "owner", origin: "https://studio.invalid", head: async link => link.baseSha,
+    source: async () => ({ ...files, [file]: Buffer.from(original) }),
+    async build({ files }) {
+      builds++;
+      if (builds === 1) throw new Error("Build failed");
+      if (builds === 2) {
+        started.resolve();
+        await finish.promise;
+      }
+      return { doc: fromCode(Buffer.from(files[file]).toString()), html: "<h1>Changed</h1>" };
+    },
+  }, { action: "keep", projectId, designId, revision: 1, lost: [] });
+  const before = await store().read(designId);
+  await assert.rejects(keep(), /Build failed/);
+  assert.deepEqual(await store().read(designId), before, "A failed build releases the reservation for retry");
+  const pending = keep();
+  await started.promise;
+  const duplicate = async () => {
+    await assert.rejects(keep(), /already preparing/i);
+    assert.equal(await store().draft(designId), undefined);
+  };
+  const [kept] = await Promise.all([pending, duplicate().finally(() => finish.resolve())]);
+  assert.equal(builds, 2, "Another tab must not run a duplicate build");
+  const retried = await keep();
+  assert("page" in kept && "page" in retried && kept.page === retried.page, "Retry reuses the saved page");
+  assert.equal(builds, 2);
+  assert.equal((await db.run(ctx => ctx.db.query("cloudUsage").unique()))!.starts, 2);
+});
+
+for (const scenario of ["after sync", "after a further edit", "after a concurrent reopen", "with another edit in the same file"]) test("hosted reopen recognizes the exact Keep patch " + scenario, async () => {
   const { db, auth, project, projectId } = await testStore(first, source.repo);
   const store = cloudStore(auth as never, project);
   const saved = styleAll(fromCode(original), heading);
@@ -355,7 +716,7 @@ for (const scenario of ["after sync", "after a further edit", "after a concurren
   jsx = exact.replace("Plan", "Another heading");
   assert.match((await reopen()).conflict!.values, /45px/);
   assert.deepEqual((await store.read(designId))!.doc, saved);
-  jsx = exact;
+  jsx = scenario === "with another edit in the same file" ? exact.replace("One word", "A different paragraph") : exact;
   const result = await reopen();
   assert.equal(result.conflict, undefined, "The kept change itself is safe");
   assert.deepEqual(result.doc!.variants[1], saved.variants[1]);
@@ -363,7 +724,60 @@ for (const scenario of ["after sync", "after a further edit", "after a concurren
   assert.equal(result.doc!.source.commit, second);
 });
 
-test("a standalone editor restart recognizes a kept patch without a Write receipt", async () => {
+test("a kept label and container survive an independent edit to the paragraph in the same file", () => {
+  const saved = styleAll(fromCode(original), heading);
+  saved.variants[0].edits[heading] = { style: { fontSize: 45 }, text: "Subscription" };
+  saved.variants[0].edits[partId("section")] = { style: { opacity: 0.8 } };
+  const change = changeFor(saved, { [file]: original });
+  assert(change.ok);
+  const exact = changedFiles({ [file]: original }, change, "").get(file)!;
+  const fresh = fromCode(exact.replace("One word", "New copy"), second);
+  assert.match(carry(fresh, saved).conflict ?? "", /Subscription/, "The address alone does not prove a match");
+  const { before, after } = change.keptFiles![file];
+  const legacy = { [file]: { before, after } };
+  assert.equal(carry(fromCode(exact), saved, legacy).conflict, undefined);
+  assert.match(carry(fresh, saved, legacy).conflict ?? "", /Subscription/, "Old proofs still require an exact file");
+  const result = carry(fresh, saved, change.keptFiles);
+  assert.equal(result.conflict, undefined);
+  assert.deepEqual(result.doc.variants, saved.variants);
+  assert.deepEqual(result.doc.captures, saved.captures);
+  assert.doesNotMatch(JSON.stringify(change.keptFiles), /Plan|Subscription|One word|fontSize/);
+  saved.variants[1].edits[partId("p")] = { style: { fontSize: 13 } };
+  const mixed = carry(fresh, saved, change.keptFiles);
+  assert.match(mixed.conflict ?? "", /13px/);
+  assert.doesNotMatch(mixed.conflict!, /Subscription|45px|22px/);
+  assert.deepEqual(mixed.doc.variants[1].edits, { [heading]: saved.variants[1].edits[heading] });
+  const damaged = structuredClone(change.keptFiles!);
+  Object.assign(damaged[file].parts![heading], { box: {} });
+  assert.match(carry(fromCode(exact.replace("Subscription", "Cancel")), saved, damaged).conflict ?? "", /Subscription/,
+    "An incomplete local receipt cannot establish a match");
+});
+
+test("an element receipt never follows moved, duplicated or repurposed actions", () => {
+  const before = `export function Panel(){return <section data-key="plan"><button onClick={save}><span>Apply</span></button><p>Review</p></section>}`;
+  const saved = styleAll(fromCode(before), partId("span"));
+  const change = changeFor(saved, { [file]: before });
+  assert(change.ok);
+  const exact = changedFiles({ [file]: before }, change, "").get(file)!;
+  const button = exact.match(/<button.*?<\/button>/)![0];
+  for (const other of [
+    exact.replace("save", "erase"),
+    exact.replace('"plan"', '"billing"'),
+    exact.replace("Apply", "Delete"),
+    exact.replace(button, button + button),
+    exact.replace(button, button + "<button onClick={save}><span>Apply</span></button>"),
+    exact.replace(button, button + "<button onClick={save}><span>Apply</span></button>".repeat(2)),
+  ]) {
+    const result = carry(fromCode(other, second), saved, change.keptFiles);
+    assert.match(result.conflict ?? "", /45px/, other);
+    assert.deepEqual(result.doc.variants.map(item => item.edits), [{}, {}]);
+    assert.deepEqual(result.doc.captures[0].edits, {});
+  }
+  assert.equal(carry(fromCode(exact.replace("Review", "Summary"), second), saved, change.keptFiles).conflict, undefined);
+});
+
+for (const combined of [false, true]) test("a standalone editor restart recognizes a kept patch without a Write receipt" +
+  (combined ? " alongside a sibling edit" : ""), async () => {
   const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const fetch = globalThis.fetch;
   try {
@@ -383,10 +797,13 @@ test("a standalone editor restart recognizes a kept patch without a Write receip
     const exact = changedFiles({ [file]: original }, change, "").get(file)!;
     doc = fromCode(exact.replace("Plan", "Delete"));
     await assert.rejects(serverHost("other").load(), /45px/);
-    doc = fromCode(exact);
+    doc = fromCode(combined ? exact.replace("One word", "A different paragraph") : exact);
     const restarted = (await serverHost("next").load()).doc;
     assert.deepEqual(restarted.variants[1], saved.variants[1]);
     assert.deepEqual(restarted.captures, saved.captures);
+    const stored = [...values.values()].map(text => JSON.parse(text)).find(value => value.source);
+    assert.equal(stored.source.files[file], doc.source.files[file],
+      "The next local reopen uses the newly recognized code");
     doc = fromCode("// unrelated change after reopen\n" + exact);
     assert.deepEqual((await serverHost("again").load()).doc.captures, saved.captures);
   } finally {
@@ -394,6 +811,119 @@ test("a standalone editor restart recognizes a kept patch without a Write receip
     if (storage) Object.defineProperty(globalThis, "localStorage", storage);
     else Reflect.deleteProperty(globalThis, "localStorage");
   }
+});
+
+for (const extra of ["", "export const footer = 'Updated';\n"]) test("an earlier Keep inside a shared button lands after a second Keep" +
+  (extra ? " with another change in the file" : ""), () => {
+  const before = "export function Panel(){return <button onClick={save}><span>Apply</span><em>Now</em></button>}";
+  const a = fromCode(before);
+  a.variants[0].edits = { [partId("span")]: { style: { fontSize: 41 } } };
+  a.variants.push({ id: "b", name: "Other", edits: { [partId("em")]: { style: { fontSize: 19 } } } });
+  const b = { ...a, active: "b" };
+  const left = changeFor(a, { [file]: before }), right = changeFor(b, { [file]: before });
+  assert(left.ok && right.ok && left.keptFiles && right.keptFiles);
+  const firstOnly = extra + changedFiles({ [file]: before }, left, "").get(file)!;
+  const lastOnly = extra + changedFiles({ [file]: before }, right, "").get(file)!;
+  const previous = rememberKept(a, undefined, left.keptFiles);
+  assert.equal(carry(fromCode(firstOnly, second), b, previous).conflict, undefined);
+  const proofs = rememberKept(b, previous, right.keptFiles);
+  for (const jsx of [firstOnly, lastOnly]) {
+    const reopened = carry(fromCode(jsx, second), b, proofs);
+    assert.equal(reopened.conflict, undefined);
+    assert.deepEqual(reopened.doc.variants, b.variants);
+    const changed = carry(fromCode(jsx.replace("save", "erase"), second), b, proofs);
+    assert.match(changed.conflict ?? "", /41px/);
+    assert.match(changed.conflict ?? "", /19px/);
+  }
+  assert.deepEqual(rememberKept(b, proofs, right.keptFiles), proofs, "A repeated Keep adds no new evidence");
+});
+
+test("earlier Keep hashes are bounded and apply only to the base they were checked against", () => {
+  const saved = styleAll(fromCode(original), heading);
+  const fresh: EditorDoc[] = [];
+  let proofs: FileChanges | undefined;
+  for (let i = 0; i <= MAX_VARIANTS; i++) {
+    saved.variants[0].edits[heading] = { style: { fontSize: 24 + i } };
+    const change = changeFor(saved, { [file]: original });
+    assert(change.ok && change.keptFiles);
+    proofs = rememberKept(saved, proofs, change.keptFiles);
+    fresh.push(fromCode(changedFiles({ [file]: original }, change, "").get(file)!, second));
+  }
+  assert(proofs);
+  assert.equal(proofs[file].earlier?.length, MAX_VARIANTS - 1);
+  assert.equal(proofs[file].parts![heading].earlier?.length, MAX_VARIANTS - 1);
+  assert.ok(carry(fresh[0], saved, proofs).conflict, "Expired evidence requires review");
+  assert.equal(carry(fresh[1], saved, proofs).conflict, undefined);
+  const { before, after, earlier } = proofs[file];
+  assert.equal(carry(fresh[1], saved, { [file]: { before, after, earlier } }).conflict, undefined);
+  const rebased = styleAll(fromCode("// Different base\n" + original), heading);
+  assert.ok(carry(fresh[1], rebased, proofs).conflict);
+});
+
+for (const mode of ["hosted", "folder", "standalone"]) test("separate Keeps from two versions land together in one file • " + mode, async () => {
+  const a = styleAll(fromCode(original), heading);
+  a.variants[0].edits[partId("section")] = { style: { opacity: 0.8 } };
+  a.variants[1].edits = { [partId("p")]: { style: {}, text: "Two words" } };
+  const b = { ...a, active: "b" };
+  const firstKeep = changeFor(a, { [file]: original }), lastKeep = changeFor(b, { [file]: original });
+  assert(firstKeep.ok && lastKeep.ok && firstKeep.keptFiles && lastKeep.keptFiles);
+  const together = changedFiles({ [file]: original }, firstKeep, "").get(file)!.replace("One word", "Two words");
+  const fresh = fromCode(together, second);
+  let reopened: EditorDoc;
+  if (mode === "standalone") {
+    const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage"), fetch = globalThis.fetch;
+    const values = new Map<string, string>();
+    try {
+      Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+        getItem: (key: string) => values.get(key), setItem: (key: string, value: string) => values.set(key, value),
+      } });
+      let doc = a;
+      globalThis.fetch = async path => Response.json(path === "/keep" ? (doc === a ? firstKeep : lastKeep) : { doc, html: "<h1>Plan</h1>" });
+      const host = serverHost("local");
+      await host.load();
+      host.commit(doc);
+      assert((await host.keep(doc)).ok);
+      doc = b;
+      host.commit(doc);
+      assert((await host.keep(doc)).ok);
+      doc = fresh;
+      reopened = (await serverHost("next").load()).doc;
+    } finally {
+      globalThis.fetch = fetch;
+      if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+      else Reflect.deleteProperty(globalThis, "localStorage");
+    }
+  } else {
+    let proofs;
+    if (mode === "hosted") {
+      const { auth, project, projectId } = await testStore(first, source.repo);
+      const store = cloudStore(auth as never, project);
+      const html = "<h1>Plan</h1>";
+      const { designId } = await store.create({ doc: a, html }, await store.link());
+      await store.keep(designId, 1, { ...firstKeep, html });
+      await designSession(store, { action: "sync", designId, projectId, revision: 1, steps: [{ path: ["active"], value: "b" }] });
+      await store.keep(designId, 2, { ...lastKeep, html });
+      assert.deepEqual((await store.draft(designId))!.change, lastKeep, "The review still covers only the latest Keep");
+      proofs = (await store.read(designId))!.keptFiles;
+    } else {
+      const home = mkdtempSync(join(tmpdir(), "studio-keeps-"));
+      try {
+        const store = fileStore("project", home), designId = "twoKeeps";
+        const record = { designId, kind: "component" as const, selection: null, hand: {}, agent: {}, notes: [] };
+        assert(await store.write({ ...record, doc: a as unknown as Json, revision: 1 }, 0));
+        assert(await store.rememberKeep!(designId, 1, firstKeep.keptFiles));
+        assert(await store.write({ ...record, doc: b as unknown as Json, revision: 2 }, 1));
+        assert(await store.rememberKeep!(designId, 2, lastKeep.keptFiles));
+        proofs = (await fileStore("project", home).read(designId))!.keptFiles;
+      } finally { rmSync(home, { recursive: true, force: true }); }
+    }
+    const result = carry(fresh, b, proofs);
+    assert.equal(result.conflict, undefined);
+    reopened = result.doc;
+    assert.match(carry(fromCode(together.replace("Plan", "Delete")), b, proofs).conflict ?? "", /45px/);
+  }
+  assert.deepEqual(reopened.variants, b.variants);
+  assert.deepEqual(reopened.captures, b.captures);
 });
 
 test("an original box moved inside a new wrapper or between parents cannot lend its style to a replacement", () => {
@@ -416,4 +946,37 @@ test("a box’s own editable words are distinct from its children", () => {
   saved.variants[0].edits = { [partId("div")]: { style: {}, text: "Subscribe" } };
   assert.match(carry(panel("Cancel", "Version"), saved).conflict ?? "", /Subscribe/);
   assert.equal(carry(panel("Plan", "Revision"), saved).conflict, undefined);
+});
+
+test("lost local Write reply clears only the values in the receipt before Undo", async () => {
+  const part = file + "#Panel.h1.1";
+  const original = newDoc(source, { [part]: title });
+  const reviewed = structuredClone(original);
+  reviewed.variants[0].edits[part] = { style: { fontSize: 43, opacity: 0.6 } };
+  const draft = structuredClone(reviewed);
+  draft.variants[0].edits[part].style.opacity = 0.8;
+  const before = source.files[file], after = "1".repeat(64);
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const fetch = globalThis.fetch;
+  try {
+    let saved = JSON.stringify(draft);
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+      getItem: (key: string) => key.endsWith(":keep") ? null : saved,
+      setItem: (_: string, value: string) => { saved = value; },
+    } });
+    globalThis.fetch = async () => Response.json({
+      doc: { ...original, source: { ...source, files: { [file]: after } }, approvedFiles: { [file]: { before, after } } },
+      written: { receipt: "once", what: "Saved" }, applied: { reviewed, unresolved: [{ part, property: "opacity" }] },
+    });
+    const reopened = await serverHost("local").load();
+    assert.equal(reopened.written?.receipt, "once");
+    assert.deepEqual(reopened.doc.variants[0].edits[part].style, { opacity: 0.8 });
+    globalThis.fetch = async () => Response.json({ doc: { ...original, approvedFiles: { [file]: { before: after, after: before } } } });
+    const undone = await serverHost("local").load();
+    assert.deepEqual(undone.doc.variants[0].edits[part].style, { opacity: 0.8 });
+  } finally {
+    globalThis.fetch = fetch;
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
 });

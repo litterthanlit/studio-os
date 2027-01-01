@@ -11,11 +11,11 @@ export type Words = Span & { text: string; maybe: boolean };
 export type Classes =
   | { how: "none" }
   /** `styles.card` names a rule in another file. */
-  | { how: "written"; words: Words[]; modules: { file: string; name: string }[] }
+  | { how: "written"; words: Words[]; modules: { file: string; name: string }[]; joined?: true }
   | { how: "code" };
 export type Inline =
   | { how: "none" }
-  | { how: "object"; at: number; empty: boolean; keys: Record<string, Span & { fixed: boolean }> }
+  | { how: "object"; at: number; empty: boolean; keys: Record<string, Span & { key: Span; fixed: boolean }> }
   | { how: "code" };
 export type Copy = (Span & { text: string; quoted: boolean }) | null;
 export type ReadPart = Part & {
@@ -94,7 +94,7 @@ function identify(nodes: Map<ReadPart, Element>, scopes: Map<ReadPart, Node>) {
       // Root fragments have no editable parent. Their binding distinguishes
       // identical fragments assigned to different fields in the same component.
       const context = part.parent ? parents.get(part.parent)?.identity : signature(scopes.get(part)!);
-      if (CONTAINER.test(part.tag)) part.repeated = part.identity;
+      part.repeated = part.identity;
       part.identity = digest(JSON.stringify([part.identity, count, context]));
     }
     const opening = openings.get(part);
@@ -115,11 +115,16 @@ function identify(nodes: Map<ReadPart, Element>, scopes: Map<ReadPart, Node>) {
   }
 }
 
+/** In Tailwind, only a complete, unconditional class list can take a new utility. */
+export const canAddClass = (classes: Classes) => classes.how === "none" ||
+  (classes.how === "written" && !classes.joined && classes.words.some(w => !w.maybe));
+
 /** Local builds and the hosted reread at the pin must save the same evidence. */
 export function designPart(p: ReadPart, tailwind: boolean): Part {
+  const made = tailwind ? !canAddClass(p.classes) : p.inline.how === "code";
   return { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent, identity: p.identity,
     ...(p.box ? { box: p.box } : {}), ...(p.repeated ? { repeated: p.repeated } : {}),
-    ...(p.copy ? { words: true } : {}), ...(tailwind && p.classes.how === "code" ? { made: true } : {}) };
+    ...(p.copy ? { words: true } : {}), ...(made ? { made: true } : {}) };
 }
 
 export function readFile(source: string, file: string): ReadFile {
@@ -233,8 +238,15 @@ function classesOf(value: Node | null, source: string, modules: Map<string, stri
   const words: Words[] = [];
   const found: { file: string; name: string }[] = [];
   let unread = false;
+  let joined = false;
+  const edge = (n: Node, side: "left" | "right") => {
+    while (n.type === "BinaryExpression" && n.operator === "+") n = n[side] as Node;
+    return n.type === "StringLiteral" ? String(n.value) : "";
+  };
   const take = (start: number, end: number, maybe: boolean) => {
     const text = source.slice(start, end);
+    // A blank between two expressions belongs to both. Keep a standalone empty attribute editable.
+    if (!text.trim() && (start !== value.start + 1 || end !== value.end - 1)) return;
     // An escape or an entity stands for other characters than the ones here.
     if (/[\\&]/.test(text) && !/^[^\\]*\[&[^\\]*$/.test(text)) unread = true;
     else words.push({ start, end, text, maybe });
@@ -242,11 +254,24 @@ function classesOf(value: Node | null, source: string, modules: Map<string, stri
   const look = (n: Node, maybe: boolean): void => {
     if (n.type === "StringLiteral") return take(n.start + 1, n.end - 1, maybe);
     if (n.type === "TemplateLiteral") {
-      for (const q of n.quasis as Node[]) if (q.end > q.start) take(q.start, q.end, maybe);
+      const literals = n.quasis as Node[];
+      for (const [i, q] of literals.entries()) {
+        const text = source.slice(q.start, q.end);
+        const between = i > 0 && i < literals.length - 1;
+        if (between && !text) joined = true;
+        if (!text) continue;
+        if ((i > 0 && !/^\s/.test(text)) || (i < literals.length - 1 && !/\s$/.test(text))) joined = true;
+        take(q.start, q.end, maybe);
+      }
       for (const e of n.expressions as Node[]) look(e, maybe);
       return;
     }
-    if (n.type === "BinaryExpression" && n.operator === "+") return look(n.left as Node, maybe), look(n.right as Node, maybe);
+    if (n.type === "BinaryExpression" && n.operator === "+") {
+      const left = n.left as Node, right = n.right as Node;
+      if (!/\s$/.test(edge(left, "right")) && !/^\s/.test(edge(right, "left"))) joined = true;
+      look(left, maybe);
+      return look(right, maybe);
+    }
     if (n.type === "ConditionalExpression") return look(n.consequent as Node, true), look(n.alternate as Node, true);
     if (n.type === "LogicalExpression") return look(n.right as Node, true);
     if (n.type === "CallExpression" && JOINERS.test(String((n.callee as Node).name))) return (n.arguments as Node[]).forEach((a) => look(a, maybe));
@@ -259,7 +284,8 @@ function classesOf(value: Node | null, source: string, modules: Map<string, stri
   };
   look(value, false);
   // With no name of its own to add to, the whole value is worked out somewhere else.
-  return unread || (!words.some((w) => !w.maybe) && !found.length) ? { how: "code" } : { how: "written", words, modules: found };
+  return unread || (!words.some((w) => !w.maybe) && !found.length) ? { how: "code" }
+    : { how: "written", words, modules: found, ...(joined ? { joined: true } : {}) };
 }
 
 function inlineOf(value: Node | null): Inline {
@@ -271,7 +297,8 @@ function inlineOf(value: Node | null): Inline {
     // What a spread holds could be anything, so nothing here is sure.
     if (p.type !== "ObjectProperty" || p.computed) return { how: "code" };
     const [key, it] = [p.key as Node, p.value as Node];
-    keys[String(key.name ?? key.value)] = { start: it.start, end: it.end, fixed: /^(?:String|Numeric)Literal$/.test(it.type) || (it.type === "UnaryExpression" && (it.argument as Node).type === "NumericLiteral") };
+    keys[String(key.name ?? key.value)] = { start: it.start, end: it.end, key: { start: key.start, end: key.end },
+      fixed: /^(?:String|Numeric)Literal$/.test(it.type) || (it.type === "UnaryExpression" && (it.argument as Node).type === "NumericLiteral") };
   }
   return { how: "object", at: properties.length ? properties.at(-1)!.end : value.start + 1, empty: !properties.length, keys };
 }

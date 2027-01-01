@@ -3,6 +3,7 @@
 
 import type { Browser, Page } from "puppeteer-core";
 import type { DesignNode } from "@/lib/canvas/design-node";
+import { hostedEditorEnabled } from "@/lib/editor/cloud/enabled";
 import type { LivePageResult } from "@/lib/import/live-page";
 import { closeBrowserForcefully } from "@/lib/render/browser";
 import type { PublicTransport } from "@/lib/render/public-fetch";
@@ -29,6 +30,10 @@ export {
 } from "@/lib/repo/capture-paths";
 
 export type CaptureMode = "image" | "image+design";
+
+/** Where the editor opens the real page, a copy drawn from its HTML is only a worse second one. */
+export const captureMode = (asked: CaptureMode = "image+design", opens: boolean): CaptureMode =>
+  opens && hostedEditorEnabled() ? "image" : asked;
 
 const VIEWPORT = { width: 1440, height: 900 } as const;
 /** One page: the load event and network idle together, at most. */

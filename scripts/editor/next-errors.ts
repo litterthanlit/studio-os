@@ -32,9 +32,33 @@ export async function refusals(browser: Browser, checkout: Checkout) {
       entry: { file, name: item.name }, pin: item.pin }), { status: 422, message: problem });
   }
 
+  // An app with more pages than the list holds still opens the one that was asked for, with its parts.
+  const many = { ...files };
+  for (let i = 0; i < 70; i++) many[`${root}/src/app/p${i}/page.tsx`] = Buffer.from(`export default function P() { return <p>${i}</p> }`);
+  for (const folder of ["admin", "reports"]) many[`${root}/src/${folder}/Total.tsx`] = Buffer.from("export function Total() { return <b>12</b> }");
+  many[root + "/src/app/reports/yearly/[year]/page.tsx"] = Buffer.from('import { Total } from "@/reports/Total";\nexport default async function Report() { return <Total /> }');
+  const large: WorkshopServices = { ...services, source: async () => many };
+  const report = async (route?: string) => (await hostedSession(large, { action: "catalog", projectId, words: "", ...(route ? { route } : {}) }) as Catalog);
+  assert(!(await report()).candidates.some(c => c.route?.startsWith("/reports")));
+  const asked = await report("/reports/yearly/2026");
+  const found = asked.candidates.find(c => c.route === "/reports/yearly/[year]")!;
+  assert.deepEqual(asked.candidates.filter(c => found.parts?.includes(c.pin)).map(c => c.file), ["src/reports/Total.tsx"], "Only the one it imports");
+  assert.equal(asked.more, true);
+
   // This dependency only becomes apparent when the alias is resolved in Vite.
   const build = (file: string) => testBuild({ files, rootPath: root, repo, commit, wanted: { file } }, folders, forbidden);
   await assert.rejects(build("src/Indirect.tsx"), { status: 422, message: issues.server });
+
+  // A page file can only pass on a component from elsewhere. It opens as that page, unless what it passes on needs a server.
+  add("src/screens/Visit.tsx", 'export function Visit() { return <h2 className="visit">Come over</h2> }');
+  add("src/app/visit/page.tsx", 'export { Visit as default } from "@/screens/Visit";');
+  add("src/screens/Late.tsx", "export default async function Late() { return <p>Late</p> }");
+  add("src/app/late/page.tsx", 'export { default } from "@/screens/Late";');
+  const passing = await hostedSession(services, { action: "catalog", projectId, words: "", route: "/visit" }) as Catalog;
+  assert.equal(passing.candidates.find(c => c.route === "/visit")?.file, "src/app/visit/page.tsx");
+  const visit = await build("src/app/visit/page.tsx");
+  assert(Object.values(visit.doc.parts).some(p => p.file === "src/screens/Visit.tsx" && p.tag === "h2"));
+  await assert.rejects(build("src/app/late/page.tsx"), { status: 422, message: issues.async });
 
   files["packages/content/face.woff2"] = readFileSync("prototypes/matter-editor/geist.woff2");
   files["packages/content/index.js"] = Buffer.from([
@@ -152,7 +176,7 @@ export async function refusals(browser: Browser, checkout: Checkout) {
     await wrapper.getByText("Preview child").waitFor();
     await button.click();
     await frames.last().getByText("Fail").click();
-    for (const [frame, reason] of [[first, /drew nothing/i], [frames.last(), /stopped while rendering/i]] as const) {
+    for (const [frame, reason] of [[first, /drew nothing/i], [frames.last(), /couldn’t show this/i]] as const) {
       const alert = frame.getByRole("alert");
       await alert.waitFor({ state: "visible" });
       assert.match(await alert.innerText(), reason);

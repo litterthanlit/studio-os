@@ -14,6 +14,7 @@ import { LivePlay } from "./LivePlay";
 import { MotionPreview } from "./MotionPreview";
 import { Preview, Slider, displayValue, type Change } from "./Preview";
 import { mayUseDrawingCode, supportsDiscovery, useCloudSession, type EditorProps } from "./useCloudSession";
+import { playBlocked, PlayBlocked } from "./PlayBlocked";
 import "./editor.css";
 
 function Back({ onExit }: Pick<EditorProps, "onExit">) {
@@ -34,6 +35,12 @@ export function CloudEditor(props: EditorProps) {
 function Session(props: EditorProps) {
   const state = useCloudSession(props);
   const { data, busy, reconnecting, refreshing, error, refresh } = state;
+  if (!data && state.blocked) return <main className="ce-root ce-center"><section className="ce-launch ce-panel" role="status">
+    <Back onExit={props.onExit} />
+    <h1>{playBlocked}</h1>
+    <PlayBlocked projectId={props.projectId} reason={error} button="ce-primary" />
+    {!props.onExit && <div className="ce-row"><a href="/home">View projects</a></div>}
+  </section></main>;
   if (!data) return <Notice onExit={props.onExit}>{error || "Opening your project…"}
     {error && <button className="ce-primary" disabled={busy} onClick={refresh}>Try again</button>}</Notice>;
   return <>

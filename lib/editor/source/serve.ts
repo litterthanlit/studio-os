@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { parseDoc, same } from "../document";
+import { parseDoc, same, type EditorDoc } from "../document";
 import type { Entry } from "../reach";
 import type { Built } from "../workshop";
 import { folderWorkshop } from "./folder";
@@ -19,9 +19,22 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
   // This server holds one component. The browser owns its draft.
   const review = { designId: key, revision: 0 };
   let open: Built | undefined;
+  // This server and folderWorkshop have the same lifetime. Never save a
+  // receipt in browser storage or restore one on a different server.
+  let written: { receipt: string; what: string } | undefined;
+  let restored: { receipt: string; note: string } | undefined;
+  const resultFor = (receipt: unknown) =>
+    restored && restored.receipt === receipt ? { ok: true, note: restored.note } : null;
+  // Match folderWorkshop's retained approvals by their unique review id.
+  // A lost Write response must still retire precisely the edits that landed.
+  const reviews = new Map<string, EditorDoc>();
+  let applied: { reviewed: EditorDoc; unresolved: Lost[] } | undefined;
 
   const actions: Record<string, (body: Record<string, unknown>) => Promise<unknown>> = {
-    open: async () => (open = await workshop.open(opening)),
+    async open() {
+      open = await workshop.open(opening);
+      return { ...open, written, applied };
+    },
     async keep({ doc: raw, lost }): Promise<Kept> {
       const theirs = parseDoc(raw);
       if (!theirs || !open) return { ok: false, why: "Open the component again." };
@@ -30,13 +43,44 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
       // Another tab can reopen this component and reuse IDs for different elements.
       if (!same(theirs.source, source) || !same(theirs.parts, parts))
         return { ok: false, why: "The code changed in another tab. Your edits are still here. Reopen the component to review them." };
-      return workshop.keep({ ...theirs, source, parts }, Array.isArray(lost) ? lost.filter((l): l is Lost => typeof l?.part === "string" && typeof l.property === "string") : [], review);
+      const reviewed = { ...theirs, source, parts };
+      const result = await workshop.keep(reviewed, Array.isArray(lost) ? lost.filter((l): l is Lost => typeof l?.part === "string" && typeof l.property === "string") : [], review);
+      if (result.ok && result.edits.length) {
+        reviews.set(result.id, reviewed);
+        for (const old of [...reviews.keys()].slice(0, -20)) reviews.delete(old);
+      }
+      return result;
     },
     approve: ({ id, reason }) => workshop.approve(String(id), String(reason ?? "").slice(0, 2000), review),
-    write: ({ id }) => workshop.write(String(id), review),
+    async write({ id }) {
+      const result = await workshop.write(String(id), review);
+      if (result.ok) {
+        restored = undefined;
+        written = { receipt: result.receipt, what: result.note };
+        const reviewed = reviews.get(String(id));
+        applied = reviewed && { reviewed, unresolved: result.unresolved };
+      }
+      return result;
+    },
     reach: async ({ parts }) => (open ? workshop.reach!(Array.isArray(parts) ? parts.filter((p): p is string => typeof p === "string") : [], open.doc.source.entry) : { of: [], parts: [], places: [], clear: [] }),
     draw: ({ places, change }) => workshop.draw!(entriesIn(places), typeof change === "string" ? change : undefined),
-    undo: ({ receipt }) => workshop.undo!(key, String(receipt)),
+    async undo({ receipt }) {
+      const alreadyRestored = resultFor(receipt);
+      if (alreadyRestored) return alreadyRestored;
+      const result = await workshop.undo!(key, String(receipt));
+      if (result.ok && written && written.receipt === receipt) {
+        restored = { receipt: written.receipt, note: result.note };
+        written = undefined;
+        applied = undefined;
+      }
+      return result;
+    },
+    // A reply may be lost after the files were restored. Only the matching
+    // receipt can confirm this Undo, and only until the next successful Write.
+    async undoResult({ receipt }) {
+      if (written && written.receipt === receipt) return null;
+      return resultFor(receipt) ?? { ok: false, why: "A newer change took its place. Open the code again to check your files." };
+    },
   };
 
   const server = createServer((request, response) => {

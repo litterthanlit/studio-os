@@ -7,7 +7,7 @@ import { testStore } from "./test-store";
 import { api } from "../../convex/_generated/api";
 import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import { CloudError } from "../../lib/cloud/edits";
-import { preparePlan } from "../../lib/cloud/runner/plan";
+import { preparePlan } from "../../lib/cloud/runner/preview";
 import type { CloudResponse } from "../../lib/cloud/types";
 import { fixtureRunner, loadFixture, sampleOptions, sampleRefinement } from "./runner";
 import { viewerHtml } from "./viewer/harness";

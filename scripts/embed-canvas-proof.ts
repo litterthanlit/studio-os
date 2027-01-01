@@ -143,6 +143,14 @@ async function main() {
       assert.ok(!cspNoneRegex.test("/embed/canvas"), "/embed/canvas must omit frame-ancestors 'none'");
       assert.ok(!cspNoneRegex.test("/published/123"), "/published/123 must omit frame-ancestors 'none'");
 
+      // Next applies the last matching header. Only this document can
+      // overlay the canvas. Its own sealed preview still cannot navigate.
+      const editorHeaders = prodHeaders.find(r => r.source === "/cloud/editor")!.headers;
+      assert.equal(editorHeaders.find(h => h.key === "X-Frame-Options")?.value, "SAMEORIGIN");
+      assert.equal(editorHeaders.find(h => h.key === "Content-Security-Policy")?.value,
+        "frame-ancestors 'self'; frame-src 'none'");
+      assert.ok(xfoRegex.test("/cloud/editor/other") && cspNoneRegex.test("/cloud/editor/other"));
+
       const embedRuleProd = prodHeaders.find((r) => r.source === "/embed/:path*");
       assert.ok(embedRuleProd, "/embed/:path* rule must exist in production");
       const embedCspProd = embedRuleProd.headers.find(

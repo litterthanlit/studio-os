@@ -64,6 +64,7 @@ async function savedScreen(page: Page, options: {
   edited?: boolean;
   layout?: Layout;
   baseline?: string;
+  built?: string;
   shared?: boolean;
   screens?: (parts: string[]) => string[];
   reach?: (parts: string[]) => Promise<void>;
@@ -103,7 +104,7 @@ async function savedScreen(page: Page, options: {
     if (action === "draw" && options.draw) {
       const request = body as Drawing;
       const why = await options.draw(request);
-      const built = request.change ? screen("Tea plans") : options.baseline ?? html;
+      const built = request.change ? options.built ?? screen("Tea plans") : options.baseline ?? html;
       return { drawn: request.places.slice(0, 4).map(() => why
         ? { ok: false, why }
         : { ok: true, page: "", text: gzipSync(built).toString("base64") }) };
@@ -358,6 +359,24 @@ for (const layout of ["collapsed", "visibility:hidden", "opacity:0 ancestor", "l
     check();
   });
 }
+
+test("Keep leaves a shared screen unchecked when only that screen hides the edited heading", async t => {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  const { button, check } = await savedScreen(page, {
+    edited: true, shared: true, draw: async () => {},
+    baseline: screen("Orders", false, "opacity:0 ancestor"),
+    built: screen("Tea plans", false, "opacity:0 ancestor"),
+  });
+  await button("Keep").click();
+  await button("Check these places").click();
+  const review = page.locator('.else-review[aria-busy="false"]');
+  const row = review.locator("li").filter({ hasText: "Tea plans" });
+  assert.equal(await row.getAttribute("data-state"), "unchecked");
+  assert.match(await review.innerText(), /Not checked\s+Pricing[\s\S]*couldn’t compare/);
+  assert.doesNotMatch(await review.innerText(), /Not checked\s+Card/);
+  check();
+});
 
 test("four unchanged previews cannot speak for an unchecked fifth screen", async t => {
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });

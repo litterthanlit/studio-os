@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { NextRequest } from "next/server";
 import { POST as analyze } from "../../app/api/projects/analyze-repo/route";
 import { analyzeTarget, requestCapture, setupErrorFrom } from "../../lib/repo/setup-requests";
+import { resolveResyncTarget } from "../../lib/repo/resync-project";
 import { currentIssue, tracePattern } from "../../lib/feedback";
 import { INSTALLATION_BLOCKED_CODE, INSTALLATION_BLOCK_MESSAGE } from "../../lib/repo/installation-access";
 import { LOCAL_PROJECT_SAVE_ERROR } from "../../lib/project-store";
@@ -10,6 +11,39 @@ import { LOCAL_PROJECT_SAVE_ERROR } from "../../lib/project-store";
 const target = { kind: "installed" as const, repo: { id: 101, installationId: 7, fullName: "flora/private" } };
 const diagnostics = "PRIVATE source, user text, and provider credentials";
 const read = (signal = new AbortController().signal) => analyzeTarget(target, undefined, signal, true);
+
+for (const stage of ["request", "response body", "cancel"]) {
+  test("Re-sync stops a stalled GitHub installation lookup during " + stage, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const late = Promise.withResolvers<Response>();
+    let active: AbortSignal | undefined;
+    const caller = new AbortController();
+    const linked = { source: "github" as const, fullName: target.repo.fullName, installationId: 7 };
+    const pending = resolveResyncTarget(linked, {
+      signal: caller.signal, github: { connected: true, configured: true }, ignoreStoredInstallationId: true,
+      fetchImpl: async (url, init) => {
+        assert.equal(url, "/api/integrations/github/repos");
+        active = init?.signal ?? undefined;
+        if (stage !== "response body") return late.promise;
+        return { ok: true, json: () => late.promise.then(res => res.json()) } as Response;
+      },
+    }).then(result => result.kind, error => error);
+    await new Promise(resolve => setImmediate(resolve));
+    if (stage === "cancel") caller.abort();
+    else t.mock.timers.tick(30_000);
+    const result = await Promise.race([pending, new Promise(resolve => setImmediate(() => resolve("stuck")))]);
+    late.resolve(Response.json({ repos: [{ ...target.repo, installationId: 9 }] }));
+    assert.notEqual(result, "stuck", "Re-sync must release the button");
+    assert(active?.aborted);
+    if (stage === "cancel") assert.equal(result.name, "AbortError");
+    else {
+      assert.equal(caller.signal.aborted, false);
+      assert.equal(setupErrorFrom(result).action, "retry");
+      assert.match(setupErrorFrom(result).message, /too long.*try again/i);
+    }
+    assert.equal(await pending, result, "The late response must not start another read");
+  });
+}
 
 for (const stage of ["request", "response body", "cancel"] as const) {
   test("a stalled project read always ends, including the " + stage, async t => {

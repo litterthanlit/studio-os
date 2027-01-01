@@ -365,11 +365,11 @@ async function bundle() {
   return result.outputFiles.find(file => !file.path.endsWith(".css"))!.text;
 }
 
+const origin = "https://studio.invalid";
 async function homeFixture(suite: TestContext) {
   const script = await bundle();
   const browser = await launchBrowser();
   suite.after(() => browser.close());
-  const origin = "https://studio.invalid";
   async function open() {
     const home = await (await browser.newContext()).newPage();
     home.context().setDefaultTimeout(10_000);
@@ -597,7 +597,7 @@ test("Home deletes the confirmed project and only that project", async suite => 
     await home.getByRole("button", { name: "Delete Tea" }).waitFor({ state: "hidden" });
     // Try even the old button from before the account changed. The new
     // dialog must not reveal the name or have a destructive control at all.
-    await confirm!.evaluate(button => button.click());
+    await confirm!.evaluate(button => (button as HTMLButtonElement).click());
     assert.doesNotMatch(await dialog.innerText(), /Tea/);
     assert.equal(await dialog.getByRole("button", { name: "Delete Project" }).count(), 0);
     assert.deepEqual(await home.evaluate("window.attempts"), []);

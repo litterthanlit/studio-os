@@ -902,12 +902,22 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     step();
     panTo(offset[0], offset[1] + by);
   }, [tapped]);
-  const place = (box, by = 0) => ({
-    left: G.X - (pageWidth * G.factor) / 2 + box.x * G.factor - by,
-    top: G.top + box.y * G.factor - by,
-    width: box.w * G.factor + by * 2,
-    height: box.h * G.factor + by * 2,
-  });
+  // The iframe clips an overflowing page. Keep Studio's marks inside the same edges
+  // without changing the app's layout or drawing a new corner where it was cut off.
+  const place = (box, by = 0) => {
+    const left = Math.max(0, box.x);
+    const right = Math.min(pageWidth, box.x + box.w);
+    return {
+      display: box.x >= pageWidth || box.x + box.w <= 0 ? "none" : undefined,
+      left: G.X - (pageWidth * G.factor) / 2 + left * G.factor - by,
+      top: G.top + box.y * G.factor - by,
+      width: Math.max(0, right - left) * G.factor + by * 2,
+      height: box.h * G.factor + by * 2,
+      borderLeftColor: box.x < 0 ? "transparent" : undefined,
+      borderRightColor: box.x + box.w > pageWidth ? "transparent" : undefined,
+    };
+  };
+  const selectedBox = seen?.boxes[seen.copy];
   useSelectionGlide(frameRef, seen && [seen.part, seen.copy].join());
 
   /* Keep, approve, and what comes after */
@@ -1612,7 +1622,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
               {seen.boxes.map(
                 (box, i) => i !== seen.copy && <div key={i} className="code-copy" style={place(box, 2)} />,
               )}
-              <div ref={frameRef} aria-hidden="true" className="selection-frame" style={place(seen.boxes[seen.copy], 4)} />
+              <div ref={frameRef} aria-hidden="true" className="selection-frame" style={place(selectedBox, 4)} />
               {/* This holds the pointer, because a handle goes away when its space closes or its part wraps. */}
               <div
                 ref={spaces}
@@ -1643,8 +1653,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                   />
                 ))}
               </div>
-              <div className="selection" style={place(seen.boxes[seen.copy], 4)}>
-                {CORNERS.map(([corner, words, way]) => (
+              <div className="selection" style={place(selectedBox, 4)}>
+                {CORNERS.map(([corner, words, way]) => (way > 0 ? selectedBox.x >= 0 : selectedBox.x + selectedBox.w <= pageWidth) && (
                   <button
                     key={corner}
                     tabIndex={-1}
@@ -1658,7 +1668,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                     }}
                     onPointerMove={(e) => {
                       if (!drag.current) return;
-                      const most = Math.round(Math.min(seen.boxes[seen.copy].w, seen.boxes[seen.copy].h) / 2);
+                      const most = Math.round(Math.min(selectedBox.w, selectedBox.h) / 2);
                       const next = drag.current.from + (way * (e.clientX - drag.current.x)) / G.factor;
                       adjust({ borderRadius: clamp(Math.round(next), 0, most) });
                     }}

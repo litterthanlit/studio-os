@@ -1,6 +1,6 @@
 /** The actual account screens with a deliberately stalled or unavailable provider. */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { build } from "esbuild";
 import { launchBrowser } from "../editor/browser";
 
@@ -130,8 +130,8 @@ test("a tester can recover from a sign-in problem without provider jargon", asyn
   } finally { await browser.close(); }
 });
 
-test("signing out with browser-only work", async suite => {
-  const code = await accountScreen(`
+function settingsScreen() {
+  return accountScreen(`
     import { createRoot } from "react-dom/client";
     import { SettingsAccountAuth } from "./app/(dashboard)/settings/SettingsAccountAuth";
     import { CanvasProvider, useCanvas } from "./lib/canvas/canvas-context";
@@ -141,7 +141,9 @@ test("signing out with browser-only work", async suite => {
     function Sample() {
       const { savedCanvasLoaded, dispatch } = useCanvas();
       return savedCanvasLoaded && <button onClick={() => dispatch({
-        type: "ADD_ITEM", item: createCodeItem({ id: "private-change", x: 0, y: 0 }),
+        type: "ADD_ITEM", item: createCodeItem({
+          id: window.account === "visitor" ? "visitor-change" : "private-change", x: 0, y: 0,
+        }),
       })}>Edit sample</button>;
     }
     const root = createRoot(document.getElementById("app"));
@@ -161,7 +163,7 @@ test("signing out with browser-only work", async suite => {
       root.render(location.pathname === "/settings" ? <SettingsAccountAuth />
         : <CanvasProvider projectId="starter-canvas"><Sample /></CanvasProvider>);
     };
-    window.show("owner");
+    window.show(location.search === "?visitor" ? "visitor" : "owner");
   `, {
     "@/lib/convex/is-configured": "export const isConvexConfigured = () => true",
     "@/convex/_generated/api": "export const api = {users: {current: 'user'}, projects: {listMine: 'list'}, canvasPresence: {}}",
@@ -175,8 +177,16 @@ test("signing out with browser-only work", async suite => {
       export const useQueries = () => ({});
       export const useMutation = () => async () => {};`,
   });
-  const browser = await launchBrowser();
-  suite.after(() => browser.close());
+}
+
+describe("signing out with browser-only work", () => {
+  let code: string;
+  let browser: Awaited<ReturnType<typeof launchBrowser>>;
+  before(async () => {
+    code = await settingsScreen();
+    browser = await launchBrowser();
+  });
+  after(() => browser?.close());
   const origin = "https://studio.invalid";
   const body = "studio-os:canvas-v3:starter-canvas";
   async function open(direct = false) {
@@ -203,12 +213,14 @@ test("signing out with browser-only work", async suite => {
     return { context, canvas, settings, button, dialog, confirm, saved };
   }
 
-  await suite.test("the warning is visible before a click and cancellation keeps the edit", async t => {
+  test("the warning is visible before a click and cancellation keeps the edit", async t => {
     const { context, settings, button, dialog, saved } = await open();
     t.after(() => context.close());
     const warning = await settings.locator("body").innerText();
     assert.match(warning, /starter canvas/i);
     assert.match(warning, /browser/i);
+    assert.match(warning, /online project edits waiting to sync/i);
+    assert.match(warning, /sign back in.*same account/i);
     const before = await saved();
     await button.press("Enter");
     assert.equal(await settings.evaluate("window.calls"), 0);
@@ -224,7 +236,7 @@ test("signing out with browser-only work", async suite => {
     assert.equal(await settings.evaluate("window.calls"), 0);
   });
 
-  await suite.test("a failed sign-out explains the loss, protects private work and allows retry", async t => {
+  test("a failed sign-out explains the loss, protects private work and allows retry", async t => {
     const { context, settings, button, confirm, saved } = await open();
     t.after(() => context.close());
     await button.click();
@@ -245,7 +257,7 @@ test("signing out with browser-only work", async suite => {
     assert.equal(await settings.evaluate("window.calls"), 2);
   });
 
-  await suite.test("a confirmation belongs to the account that opened it", async t => {
+  test("a confirmation belongs to the account that opened it", async t => {
     const { context, settings, button, dialog, saved } = await open();
     t.after(() => context.close());
     await button.click();
@@ -257,7 +269,47 @@ test("signing out with browser-only work", async suite => {
     assert.equal(await settings.evaluate("window.calls"), 0);
   });
 
-  await suite.test("blocked site data stops sign-out until browser cleanup can be retried", async t => {
+  for (const change of ["a different account", "a newer sign-out in another tab"]) {
+    test("a late sign-out failure cannot erase the new sample after " + change, async t => {
+      const { context, canvas, settings, button, confirm, saved } = await open();
+      t.after(() => context.close());
+      await button.click();
+      await confirm();
+      assert.equal(await saved(), null);
+      if (change === "a different account") {
+        await settings.evaluate('window.show("visitor")');
+        await settings.getByText("visitor", { exact: true }).waitFor();
+      } else {
+        // The Settings tab may still be showing the earlier account.
+        await canvas.evaluate("window.clearSession()");
+      }
+      await settings.evaluate("window.openSample()");
+      await canvas.goto(origin + "/canvas?visitor");
+      const edit = canvas.getByRole("button", { name: "Edit sample" });
+      await edit.click();
+      await canvas.waitForFunction(key => localStorage.getItem(key)?.includes("visitor-change"), body);
+      await settings.evaluate("window.finish(false)");
+      const reopened = await saved();
+      assert(reopened && reopened.includes("visitor-change"), "The earlier sign-out erased the new account’s edit");
+      assert(!reopened.includes("private-change"));
+      assert.equal(await settings.getByRole("alert").count(), 0);
+      assert(await edit.isVisible(), "The new account’s canvas must stay open");
+    });
+  }
+
+  test("the signed-out screen can appear before the final cleanup of a late write", async t => {
+    const { context, settings, button, confirm, saved } = await open();
+    t.after(() => context.close());
+    await button.click();
+    await confirm();
+    await settings.evaluate("window.show(null)");
+    await settings.getByText("Not signed in", { exact: true }).waitFor();
+    await settings.evaluate(key => localStorage.setItem(key, "late browser copy"), body);
+    await settings.evaluate("window.finish(true)");
+    assert.equal(await saved(), null);
+  });
+
+  test("blocked site data stops sign-out until browser cleanup can be retried", async t => {
     const { context, settings, button, confirm, saved } = await open();
     t.after(() => context.close());
     const before = await saved();
@@ -289,7 +341,7 @@ test("signing out with browser-only work", async suite => {
   });
 
   for (const direct of [false, true]) {
-    await suite.test("an obsolete sample tab cannot restore private edits after sign-out " +
+    test("an obsolete sample tab cannot restore private edits after sign-out " +
       (direct ? "from a direct link" : "from Home"), async t => {
       const { context, canvas, settings, saved } = await open(direct);
       t.after(() => context.close());

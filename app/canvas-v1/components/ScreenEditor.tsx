@@ -1,9 +1,9 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { screenRoute } from "@/lib/cloud/canvas";
-import { matchesCanvas, returnScreen, visitIn } from "@/app/cloud/editor/visit";
+import { matchesCanvas, returnScreen, visitIn, type Visit } from "@/app/cloud/editor/visit";
 import { SendFeedback } from "@/components/send-feedback";
 
 const editor = "/cloud/editor";
@@ -20,7 +20,7 @@ function canClose(frame: HTMLIFrameElement | null) {
 
 const Layer = createContext<{
   connect: (project: { id?: string } | undefined) => void;
-  returned?: string;
+  returned?: Visit[];
   finish: (target: string | undefined, switched: boolean) => void;
 } | null>(null);
 
@@ -35,7 +35,10 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
   const [query, setQuery] = useState("");
   const [slow, setSlow] = useState(false);
   const [lockedOut, setLockedOut] = useState<"waiting" | "retry">();
-  const [returned, setReturned] = useState<string>();
+  const [returned, setReturned] = useState<Visit[]>();
+  // Switching pages replaces one history entry. Keep the earlier locations
+  // in this tab only until Back can refresh their pictures together.
+  const earlierPages = useRef<Visit[]>([]);
   const frame = useRef<HTMLIFrameElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLAnchorElement | null>(null);
@@ -60,6 +63,7 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
       return;
     }
     current.current = "";
+    earlierPages.current = [];
     setQuery("");
   }, [connected, query]);
 
@@ -77,6 +81,13 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
     return true;
   }, []);
 
+  const returnToCanvas = useCallback(() => {
+    setReturned([...earlierPages.current, visitIn(new URLSearchParams(current.current))]);
+    earlierPages.current = [];
+    current.current = "";
+    setQuery("");
+  }, []);
+
   useEffect(() => {
     function restore() {
       const next = new URLSearchParams(location.search).get("edit");
@@ -86,11 +97,7 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
         current.current = next;
         owned.current = !!history.state?.studioScreen;
         setQuery(next);
-      } else if (current.current) {
-        setReturned(current.current);
-        current.current = "";
-        setQuery("");
-      }
+      } else if (current.current) returnToCanvas();
     }
     function onHistoryChange() {
       const address = new URL(location.href);
@@ -107,7 +114,7 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
     restore();
     addEventListener("popstate", onHistoryChange);
     return () => removeEventListener("popstate", onHistoryChange);
-  }, [canvas, projectId, leave]);
+  }, [canvas, projectId, leave, returnToCanvas]);
 
   function open(event: MouseEvent) {
     if (event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -137,10 +144,8 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
     const addr = new URL(location.href);
     addr.searchParams.delete("edit");
     history.replaceState(null, "", addr);
-    setReturned(current.current);
-    current.current = "";
-    setQuery("");
-  }, [leave]);
+    returnToCanvas();
+  }, [leave, returnToCanvas]);
 
   useEffect(() => {
     const modal = dialog.current;
@@ -157,6 +162,9 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
       if (child.pathname !== editor || !matchesCanvas(child.search, canvas, new URLSearchParams(query).get("projectId") ?? undefined)) return;
       clearTimeout(timeout);
       setSlow(false);
+      const last = visitIn(new URLSearchParams(current.current));
+      const next = visitIn(new URLSearchParams(child.search));
+      if ((last.item || last.screen) && (last.item !== next.item || last.screen !== next.screen)) earlierPages.current.push(last);
       current.current = child.search.slice(1);
       const addr = new URL(location.href);
       addr.searchParams.set("edit", current.current);
@@ -216,14 +224,17 @@ export function ScreenEditor({ projectId, routes }: { projectId?: string; routes
     connect({ id: projectId });
     return () => connect(undefined);
   }, [projectId, connect]);
-  const visit = returned ? visitIn(new URLSearchParams(returned)) : undefined;
-  const target = visit && returnScreen(visit, state.items.map(item => ({ id: item.id, path: screenRoute(item) })), routes ?? []);
-  const screen = visit?.screen;
-  // Cover the last picture before the canvas paints, including when the
-  // editor switched to a different page from the one that opened it.
+  const targets = useMemo(() => {
+    if (!returned) return;
+    const screens = state.items.map(item => ({ id: item.id, path: screenRoute(item) }));
+    return returned.map(visit => returnScreen(visit, screens, routes ?? []));
+  }, [returned, state.items, routes]);
+  const target = targets?.at(-1);
+  const screen = returned?.at(-1)?.screen;
+  // Cover every visited screen before paint. Only the last gets focus.
   useLayoutEffect(() => {
-    if (returned) dispatchEvent(new CustomEvent("studio:refresh-pages", { detail: target }));
-  }, [returned, target]);
+    if (targets) dispatchEvent(new CustomEvent("studio:refresh-pages", { detail: targets }));
+  }, [targets]);
 
   useEffect(() => {
     if (!returned || !savedCanvasLoaded) return;

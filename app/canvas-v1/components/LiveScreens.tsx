@@ -386,7 +386,9 @@ function useSavedPages(id: string, token: string) {
     let active: AbortController | undefined;
     const { items } = pending.current;
     function look(event?: Event) {
-      if (event instanceof CustomEvent && typeof event.detail === "string") items.add(event.detail);
+      if (event instanceof CustomEvent && Array.isArray(event.detail)) {
+        for (const item of event.detail) if (typeof item === "string") items.add(item);
+      }
       if (items.size) {
         const returning = { items: [...items] };
         setLatest(old => ({ id, saved: old?.id === id ? old.saved : [], returning }));

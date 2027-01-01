@@ -492,7 +492,7 @@ async function proof() {
     for (const renew of [false, true]) {
       await page.goto(origin + "&editor&returning");
       await page.waitForFunction("!!window.releaseOld");
-      await page.evaluate(id => dispatchEvent(new CustomEvent("studio:refresh-pages", { detail: id })), item.id);
+      await page.evaluate(id => dispatchEvent(new CustomEvent("studio:refresh-pages", { detail: [id] })), item.id);
       await page.waitForFunction("!!window.releaseReturn");
       const checking = page.getByText("Checking saved edits…", { exact: true });
       assert(await checking.isVisible());

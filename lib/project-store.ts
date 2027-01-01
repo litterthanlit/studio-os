@@ -145,6 +145,15 @@ export function hasLegacyCanvasInput(projectId: string): boolean {
   }
 }
 
+/** A cached card can outlive its canvas. An unreadable body is not an empty one. */
+export function hasNoCanvasData(projectId: string): boolean {
+  try {
+    return getStorage()?.getItem(CANVAS_V3_PREFIX + projectId) === null && !hasLegacyCanvasInput(projectId);
+  } catch {
+    return false;
+  }
+}
+
 function isQuotaExceededError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   const name = "name" in err ? String((err as { name?: unknown }).name ?? "") : "";

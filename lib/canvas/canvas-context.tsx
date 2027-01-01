@@ -31,7 +31,8 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { projectRemoved, watchProjectRemoval } from "@/lib/project-deletion";
 import {
-  getProjectById, hasLegacyCanvasInput, localProjectRemovalCheck, protectNewCanvas, SESSION_CLEARED_KEY, subscribeToProjects,
+  getProjectById, hasLegacyCanvasInput, hasNoCanvasData, localProjectRemovalCheck, protectNewCanvas,
+  SESSION_CLEARED_KEY, subscribeToProjects,
 } from "@/lib/project-store";
 import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
 import {
@@ -725,7 +726,8 @@ function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: 
   if (needsIdentity && !checking) {
     // An untouched blank canvas has no private content. Allow a new,
     // independent browser canvas without inheriting the old cloud ID.
-    if (cached.cloudId && getSavedUnifiedCanvasHash(projectId) !== hashCanvasPersistState(createEmptyCanvas())) {
+    const cardOnly = lookup.isResolved && !cached.meta && hasNoCanvasData(projectId);
+    if (cached.cloudId && !cardOnly && getSavedUnifiedCanvasHash(projectId) !== hashCanvasPersistState(createEmptyCanvas())) {
       return <ClosedCanvas needsOwner />;
     }
     // A temporary loss of the lookup must not unmount a local editor.
@@ -2382,9 +2384,9 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       suppressUnmodifiedCacheSaveRef.current = false;
       if (hasHydratedRef.current && !hasInitialReconciledRef.current) {
         hasPreReconcileUserEditRef.current = true;
-        if (onGuestEdit) {
+        if (onGuestEdit || (blank && cached.cloudId)) {
           guestEdit.current = true;
-          onGuestEdit();
+          onGuestEdit?.();
         }
       }
     }
@@ -2401,7 +2403,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       }
     }
     dispatch(action);
-  }, [onGuestEdit]);
+  }, [blank, cached.cloudId, onGuestEdit]);
 
   const authorship = authorshipFromCanvasDocument(remoteDoc);
   const livePresence = formatAgentPresence(authorship, presenceNowMs);

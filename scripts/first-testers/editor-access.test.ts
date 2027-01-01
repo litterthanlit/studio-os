@@ -372,6 +372,70 @@ test("a focused dial follows the other tab before the next arrow key", async t =
   second.check();
 });
 
+async function mixedPadding(t: TestContext) {
+  const { a, b, first, second, saved } = await twoEditors(t);
+  const set = async (side: string, value: string) => {
+    const field = b.getByLabel(side + " padding value", { exact: true });
+    await field.fill(value);
+    await field.press("Enter");
+    await saved(b);
+  };
+  await second.button("Each side").click();
+  await set("Left", "8");
+  await set("Right", "12");
+  const right = (px: number) => first.title.evaluate(async (el, wanted) => {
+    for (let frame = 0; frame < 360; frame++) {
+      if (getComputedStyle(el).paddingRight === wanted) return;
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+    throw new Error("Expected right padding " + wanted + ", saw " + getComputedStyle(el).paddingRight);
+  }, px + "px");
+  await right(12);
+  await first.button("Each side").click();
+  const sides = a.getByLabel("Sides padding value", { exact: true });
+  assert.equal(await sides.inputValue(), "–");
+  const padding = () => first.read().then(record => (record.doc as EditorDoc).variants[0].edits[headingId].style.padding);
+  return { a, first, second, saved, sides, set, right, padding };
+}
+
+test("a mixed padding dial cannot erase a newer edit to just the right side", async t => {
+  const { a, first, second, saved, sides, set, right, padding } = await mixedPadding(t);
+  await sides.fill("49");
+  await set("Right", "20");
+  const conflict = a.getByText(/Another tab saved a different value/).first();
+  await Promise.race([right(20), conflict.waitFor()]);
+  assert(await sides.evaluate(el => el === document.activeElement));
+  await sides.press("Tab");
+  await Promise.race([saved(), conflict.waitFor()]);
+  assert.equal((await padding())?.right, 20, "Blur overwrote the latest right padding");
+  await a.reload();
+  await a.getByText("Unsaved values", { exact: true }).click();
+  assert.match(await a.locator("details pre").innerText(), /right[\s\S]*49/);
+  await right(20);
+  assert.equal((await padding())?.right, 20);
+  first.check();
+  second.check();
+});
+
+test("a mixed padding dial cannot clamp stale input after the other side changes", async t => {
+  const { first, second, saved, sides, set, right, padding } = await mixedPadding(t);
+  await sides.fill("490");
+  await set("Right", "20");
+  await right(20);
+  await sides.press("Tab");
+  await saved();
+  assert.deepEqual(await padding(), { left: 8, right: 20 });
+  await sides.fill("35");
+  await sides.press("Escape");
+  await right(20);
+  await sides.fill("8");
+  await sides.press("Enter");
+  await saved();
+  assert.deepEqual(await padding(), { left: 8, right: 8 });
+  first.check();
+  second.check();
+});
+
 test("a typed dial keeps unfinished input, units, clamping and Escape", async t => {
   const { first, saved } = await twoEditors(t);
   const { field, title } = first;

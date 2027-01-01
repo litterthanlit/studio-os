@@ -879,8 +879,10 @@ function proof5SourceRouteAndDeadCodeHygiene() {
 
   assert.match(
     homeClient,
-    /const\s*\{\s*projects,\s*signedIn,\s*loading\s*\}\s*=\s*useStudioProjects\(\)/,
+    /const\s*\{\s*projects,\s*signedIn,\s*loading,\s*ownerId:\s*currentOwner,\s*deletions\s*\}\s*=\s*useStudioProjects\(\)/,
+    "Home must read projects, sign-in state, pending reads and queued deletions for the current owner",
   );
+  assert.match(homeClient, /ownerId !== currentOwner/, "A stale dialog must recheck the project owner");
   assert.match(
     homeClient,
     /if\s*\(\s*projectPendingDelete\.convexProjectId\s*&&\s*convexReady\s*&&\s*signedIn\s*\)/,

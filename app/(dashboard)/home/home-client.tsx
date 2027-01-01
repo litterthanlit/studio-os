@@ -571,7 +571,7 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
     if (!projectPendingDelete || deleting) return;
     setDeleteProblem(null);
     const { ownerId, convexProjectId, id } = projectPendingDelete;
-    if (convexProjectId) {
+    if (projectPendingDelete.convexProjectId && convexReady && signedIn) {
       const ownsProject = projects.some(p => p.ownerId === ownerId && p.convexProjectId === convexProjectId);
       if (!ownerId || ownerId !== currentOwner || (!cloudRemoved && !ownsProject)) {
         setDeleteProblem("Sign in with the account that owns this project and try again.");
@@ -580,6 +580,10 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
       const done = await removeCloudProject(projectPendingDelete, () =>
         deleteProjectMutation({ projectId: convexProjectId as Id<"projects"> }));
       if (done) setProjectPendingDelete(current => current?.convexProjectId === convexProjectId ? null : current);
+      return;
+    }
+    if (convexProjectId) {
+      setDeleteProblem("Sign in with the account that owns this project and try again.");
       return;
     }
     try {

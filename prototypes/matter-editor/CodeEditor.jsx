@@ -983,10 +983,15 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   };
   /** The review opens at once, and each place is added to it as it is checked. */
   const looking = ref(0);
-  const lookAround = async (doc, change, unresolved, allowed) => {
+  const lookAround = async (doc, change, unresolved, allowed, previous) => {
     const mine = ++looking.current;
     const active = () => mine === looking.current && doc === current.current && !gone.current;
     const tell = (next) => active() && setRows(next);
+    const offer = (requested, rows) => setLater(() => () => {
+      if (!active()) return;
+      others.show(requested);
+      lookAround(doc, change, unresolved, requested, rows);
+    });
     const here = { id: "here", title, here: true };
     // “Check these places” must never build screens for a previous change.
     setLater(null);
@@ -997,11 +1002,14 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       if (!allowed && others.needsConsent(reach) && reach.places.some((p) => p.draw)) {
         const requested = reach;
         reach = { ...reach, places: reach.places.map((p) => (p.draw ? { ...p, draw: undefined, why: "Studio hasn’t drawn it yet." } : p)) };
-        setLater(() => () => active() && (others.show(requested), lookAround(doc, change, unresolved, requested)));
+        offer(requested);
       }
       const pages = await others.draw(reach.places.slice(0, 12));
       if (!active()) return;
-      await checkPlaces({ host, doc, title, change, unresolved, before: html, reach, pages, width: pageWidth, tell });
+      const checked = await checkPlaces({ host, doc, title, change, unresolved, before: html, reach, pages, width: pageWidth, tell, previous });
+      // Another batch costs more builds. Wait for a click, even when only
+      // the changed copy is missing. Bind it to this exact review.
+      if (active() && checked.some(row => row.retry)) offer(reach, checked);
     } catch (error) {
       // Even if other screens are unreachable, the current screen is
       // already built. Check it now and keep both versions for Write and Undo.

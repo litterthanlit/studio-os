@@ -261,15 +261,19 @@ export function WhatElse({ Live, reach: { reach, pages, waits, cost, show, drawi
 }
 
 /** Builds every place with the kept change in it, and compares each with what was on screen. One at a time, so a screen shows up as soon as it is checked. */
-export async function checkPlaces({ host, doc, title, change, unresolved, before, reach, pages, width, tell }) {
+export async function checkPlaces({ host, doc, title, change, unresolved, before, reach, pages, width, tell, previous }) {
   const parts = reach.parts;
   const shown = written(doc, unresolved);
   const rows = [
     { id: "here", title, here: true, before, after: change.html },
-    ...reach.places.map((place) => {
+    ...reach.places.map((place, i) => {
+      // A retry only reuses rows from this same ordered set and change.
+      const last = previous?.[i + 1];
+      if (last && !last.retry) return last;
       const was = place.draw && pages[keyOf(place.draw)];
       const why = place.why ?? (was?.ok ? undefined : (was?.why ?? limit));
-      return { id: place.id, title: place.title, route: place.route, place, before: was?.html, ...(why ? { state: "unchecked", words: why } : {}) };
+      return { id: place.id, title: place.title, route: place.route, place, before: was?.html,
+        ...(why ? { state: "unchecked", words: why, retry: i < 12 && !!place.draw && !place.why } : {}) };
     }),
   ];
   tell([...rows]);
@@ -280,7 +284,7 @@ export async function checkPlaces({ host, doc, title, change, unresolved, before
     for (const row of open) {
       const it = made[entries.findIndex((e) => keyOf(e) === keyOf(row.place.draw))];
       if (it?.ok) row.after = it.html;
-      else Object.assign(row, { state: "unchecked", words: it?.why || "Studio couldn’t compare this screen. Reopen the design and try Keep again." });
+      else Object.assign(row, { state: "unchecked", words: it?.why || "This screen needs a separate preview.", retry: true });
     }
   }
   for (const row of rows) {
@@ -354,7 +358,7 @@ export function PlacesReview({ Live, rows, width, theme, check, cost }) {
       {part("Not checked", rows.filter((r) => r.state === "unchecked"))}
       {check && (
         <>
-          <B className="soft full" i={Eye} onClick={check}>Check these places</B>
+          <B className="soft full" i={Eye} onClick={check}>{rows.some(r => r.retry) ? "Retry unchecked previews" : "Check these places"}</B>
           <p className="minor">Studio may build two previews per screen, before and after. {cost}</p>
         </>
       )}

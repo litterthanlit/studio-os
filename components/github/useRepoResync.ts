@@ -160,8 +160,8 @@ export function useRepoResync(github?: ResyncOptions["github"], projects?: reado
       } catch (error) {
         if (!controller.signal.aborted) set({ status: "error", error: setupErrorFrom(error, RESYNC_SIGN_IN_MESSAGE) });
       } finally {
-        window.clearTimeout(saveTimer);
         done();
+        window.clearTimeout(saveTimer);
         if (controllers.current.get(project.id) === controller) controllers.current.delete(project.id);
       }
     },

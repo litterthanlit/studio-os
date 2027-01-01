@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { screenRoute } from "@/lib/cloud/canvas";
 import { matchesCanvas, returnScreen, visitIn } from "@/app/cloud/editor/visit";
+import { SendFeedback } from "@/components/send-feedback";
 
 const editor = "/cloud/editor";
 const selector = "a[data-screen-editor]";
@@ -33,7 +34,7 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
   const projectId = connected?.id;
   const [query, setQuery] = useState("");
   const [slow, setSlow] = useState(false);
-  const [lockedOut, setLockedOut] = useState(false);
+  const [lockedOut, setLockedOut] = useState<"waiting" | "retry">();
   const [returned, setReturned] = useState<string>();
   const frame = useRef<HTMLIFrameElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -43,13 +44,19 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
   const owned = useRef(false);
   const held = useRef(false);
 
+  function lockDraft() {
+    const doc = frame.current?.contentDocument;
+    const locked = doc && !doc.dispatchEvent(new Event("studio:lock-draft", { cancelable: true }));
+    setLockedOut(previous => locked ? undefined : previous ? "retry" : "waiting");
+  }
+
   useLayoutEffect(() => {
     if (connected || !query) return;
     const doc = frame.current?.contentDocument;
     if (doc && !backedUp(doc)) {
       // Only a Studio editor that has locked the owner's work may stay visible.
       held.current = true;
-      setLockedOut(doc.dispatchEvent(new Event("studio:lock-draft", { cancelable: true })));
+      lockDraft();
       return;
     }
     current.current = "";
@@ -185,10 +192,14 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
           node.dataset.openPage = direct.current;
           direct.current = undefined;
         }
-      }} title="Screen editor" className={lockedOut ? "hidden" : "block h-full w-full border-0"} src={editor + "?" + query} />
+      }} title="Screen editor" hidden={!!lockedOut} className={lockedOut ? "hidden" : "block h-full w-full border-0"} src={editor + "?" + query} />
       {lockedOut ? <div role="alert" className="p-6">
-        Studio couldn’t check access to your unsaved edits. Keep this tab open.
-        {" "}<button className="underline" onClick={back}>Back to canvas</button>
+        <p>{lockedOut === "retry" ? "Studio still can’t show this draft." : "Studio couldn’t check access to your unsaved edits."} Keep this tab open.</p>
+        <div className="mt-3 flex flex-wrap items-center gap-x-5">
+          <button type="button" className="shell-focus min-h-11 underline" onClick={lockDraft}>Try again</button>
+          <button type="button" className="shell-focus min-h-11 underline" onClick={back}>Back to canvas</button>
+          <SendFeedback screen="editor" />
+        </div>
       </div> : slow && <div role="alert" className="absolute inset-x-0 top-0 bg-white p-3 text-center text-black">
         The editor is taking longer than usual. <button className="underline" onClick={back}>Back to canvas</button>
       </div>}

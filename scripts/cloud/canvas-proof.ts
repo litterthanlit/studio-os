@@ -121,7 +121,7 @@ async function proof() {
     "@/lib/repo/use-repo-snapshot":
       'export const useRepoSnapshot=id=>({snapshot:{projectId:id, routes:["/pay","/(store)/pay","/shop","/invoice/:id","/docs/*"].map(path=>({path}))}});',
     "@/hooks/use-studio-projects":
-      'import {useState} from "react"; export const useStudioProjects=()=>{const [ready,set]=useState(!location.search.includes("disabled"));window.enableProject=()=>set(true);return {signedIn:true,projects:ready?[{id:"brand",name:"Test App",convexProjectId:"project",source:"convex",linkedRepo:{source:"github",lastSyncedRef:new URLSearchParams(location.search).get("ref")??undefined},cloudEligible:!location.search.includes("setup")}]:[]}};',
+      'import {useState} from "react"; export const useStudioProjects=()=>{const [ready,set]=useState(!location.search.includes("disabled"));window.enableProject=()=>set(true);return {signedIn:true,ownerId:"current-owner",projects:ready?[{id:"brand",name:"Test App",convexProjectId:"project",source:"convex",linkedRepo:{source:"github",lastSyncedRef:new URLSearchParams(location.search).get("ref")??undefined},cloudEligible:!location.search.includes("setup")}]:[]}};',
     "@/lib/canvas/canvas-context":
       "export const useCanvas=()=>({savedCanvasLoaded:true,dispatch:event=>window.lastAction=event,state:{viewport:{zoom:0.5},items:[" +
       JSON.stringify(item) +
@@ -144,6 +144,10 @@ async function proof() {
       let calls=0;
       window.fetch=async (url,options)=>{
         if(url!=="/api/cloud/editor") return fetch(url,options);
+        if (params.has("localWords")) {
+          const entry = {file:"app/work/shop/page.tsx", name:"default", edited:false};
+          return Response.json({recent:[{...entry, designId:"newer", updatedAt:8},{...entry, designId:"mine", updatedAt:7}]});
+        }
         if (params.has("picture")) {
           if (JSON.parse(options.body).action === "page") {
             window.reads = (window.reads ?? 0) + 1;
@@ -165,7 +169,7 @@ async function proof() {
       CloudPage({searchParams: Promise.resolve(Object.fromEntries(params))}).then(node=>root.render(node),e=>root.render(e.message));
     else if (location.pathname==="/home")
       root.render(["one","two"].map(id=><ProjectPlay key={id} projectId={id} name={id} version="abc"/>));
-    else root.render(<LiveScreens projectId="brand" editorEnabled={params.has("editor")}><div id="canvas">{(params.has("picture")||params.has("returning"))&&<SavedScreen item={screen}/>}Saved canvas
+    else root.render(<LiveScreens projectId="brand" editorEnabled={params.has("editor")}><div id="canvas">{(params.has("picture")||params.has("returning")||params.has("localWords"))&&<SavedScreen item={screen}/>}Saved canvas
     <input aria-label="Local edit"/>{params.has("editor")&&<><EditScreen item={screen}/><ScreenEdits item={screen}/></>}<LiveCanvasStart>Local start</LiveCanvasStart><ScreenMenu/><RedesignScreen route="/work/shop"/><LiveScreenRow/></div></LiveScreens>);`,
     },
     define: { "process.env.NODE_ENV": '"production"', "process.env.STUDIO_CLOUD_ENABLED": "window.cloudEnabled",
@@ -523,6 +527,38 @@ async function proof() {
         "A successful retry with no active edits uncovers the original");
     }
     expectedToken = "test-only";
+    // A backup is scoped to the signed-in owner, project and an actual
+    // design. Only the editor itself may inspect the stored words.
+    const journal = 'studio:unsaved:["current-owner","project","mine"]:tab';
+    await page.evaluate(key => {
+      for (const other of [key.replace("current-owner", "guest"), key.replace("project", "project2"), key.replace("mine", "mine2")])
+        localStorage.setItem(other, "private text");
+    }, journal);
+    await page.goto(origin + "&editor&localWords");
+    const lastSaved = () => page.waitForFunction(() => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes("designId=newer"));
+    await lastSaved();
+    const pending = page.getByText("Edits in this browser");
+    assert.equal(await pending.count(), 0, "Other people's drafts never change the canvas");
+    await page.evaluate(key => {
+      localStorage.setItem(key, "private text");
+      const read = Storage.prototype.getItem;
+      Storage.prototype.getItem = function(name) {
+        if (name.startsWith("studio:unsaved:")) document.body.dataset.readJournal = "yes";
+        return read.call(this, name);
+      };
+    }, journal);
+    await refresh();
+    await pending.waitFor();
+    assert(await pending.isVisible(), "A second design at this address cannot hide the local edit");
+    assert.match((await edit.getAttribute("href"))!, /designId=mine/, "Check the design with the backup");
+    assert.equal(await page.locator("body").getAttribute("data-read-journal"), null, "Don't read the journal on the canvas");
+    assert.doesNotMatch(await page.locator("body").innerText(), /private text/);
+    await page.evaluate(key => {
+      localStorage.removeItem(key);
+      dispatchEvent(new StorageEvent("storage", { key, oldValue: "private text", storageArea: localStorage }));
+    }, journal);
+    await lastSaved();
+    assert.equal(await pending.count(), 0);
     console.log("PASS stale reads cannot replace the last edit, failed picture refresh can be retried");
     for (const mode of ["first", "resume"] as const) {
       landing = mode;

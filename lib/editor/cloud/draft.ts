@@ -240,13 +240,12 @@ export function ownerDraft(
         let outstanding = fields(doc);
         let sends = 0, saveId: string | undefined;
         for (const entry of saved.filter(matches)) {
-          // A duplicated tab can inherit a temporary copy before the original
-          // tab discards a follow-up edit. A server receipt only confirms what
-          // was sent. Without a durable copy or path history, treat a newer
-          // revision as touching every field, keeping differing values for review.
-          const history = (temporary?.includes(entry) ? undefined : current?.hand) ??
-            (current ? [{ path: [], revision: current.revision }] : []);
-          const next = replay(local, doc, entry, history);
+          // A duplicate may have a temporary copy from before a later Undo.
+          // Don't apply uncertain changes. Keep the actual field history so
+          // a save still in flight can't undo the owner's return to baseline.
+          const review = temporary?.includes(entry) && current && current.revision > (entry.revision ?? 1);
+          const history = current?.hand ?? (current ? [{ path: [], revision: current.revision }] : []);
+          const next = replay(local, doc, entry, history, review);
           if (next) {
             local = next.doc;
             recovered = true;
@@ -325,7 +324,7 @@ function readPending(raw: string): Pending[] {
   return items;
 }
 
-function replay(doc: EditorDoc, server: EditorDoc, entry: Pending, history: HandHistory):
+function replay(doc: EditorDoc, server: EditorDoc, entry: Pending, history: HandHistory, review = false):
   { doc: EditorDoc; waiting?: Step[]; rejected?: Pending } | undefined {
   const current = fields(doc);
   const sent = entry.sending ?? [];
@@ -350,7 +349,7 @@ function replay(doc: EditorDoc, server: EditorDoc, entry: Pending, history: Hand
     landed.some(saved => saved.path.length <= step.path.length && touches(saved.path, step.path));
   const requested = [...entry.steps, ...undo];
   const conflicts = diff(current, patch(current, requested)).filter(step =>
-    changed.some(other => touches(step.path, other.path)) ||
+    review || changed.some(other => touches(step.path, other.path)) ||
     newer.some(hand => touches(step.path, hand.path) && !confirmed(step, hand)));
   // Keep version creation, selection, groups and ordering atomic. Independent
   // element values from the same journal can still be recovered one by one.
@@ -365,7 +364,11 @@ function replay(doc: EditorDoc, server: EditorDoc, entry: Pending, history: Hand
       same(edits.groups ?? {}, checked.groups ?? {}) && same(edits.suggested ?? {}, checked.suggested ?? {}))
     return {
       doc: diff(current, fields(checked)).length ? { ...checked, source: doc.source, parts: doc.parts } : doc,
-      waiting: sent.filter(step => allowed(step) && !landed.includes(step) && !newer.some(hand => touches(step.path, hand.path))),
+      // On an uncertain restore we can still protect an explicit Undo that
+      // already matches the server. This records the field without editing it.
+      waiting: sent.filter(step => allowed(step) && !landed.includes(step) &&
+        (!review || undo.some(back => touches(step.path, back.path))) &&
+        !newer.some(hand => touches(step.path, hand.path))),
       rejected: conflicts.length ? { ...entry, unmatched: true, steps: entry.steps.filter(blocked),
         before: entry.before?.filter(blocked), sending: entry.sending?.filter(blocked), after: entry.after?.filter(blocked) } : undefined,
     };

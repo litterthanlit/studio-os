@@ -16,6 +16,7 @@ import {
 import { analyzeRepoFiles } from "../../lib/repo/analyze-repo";
 import { createProjectFromAnalysis } from "../../lib/repo/create-project-from-analysis";
 import { resyncProject } from "../../lib/repo/resync-project";
+import { setupErrorFrom } from "../../lib/repo/setup-requests";
 import { createEmptyCanvas } from "../../lib/canvas/unified-canvas-state";
 import { testStore } from "../cloud/test-store";
 import { launchBrowser } from "./browser";
@@ -66,6 +67,65 @@ test("Re-sync cannot join a different project with the same name", async t => {
   assert.equal(request.mock.callCount(), 2);
   assert.deepEqual(results.map(r => r.status), ["rejected", "rejected"]);
 });
+
+test("Re-sync cannot start a write if its last warning closed the project", async t => {
+  guestStorage(t);
+  const analysis = analyzeRepoFiles({
+    source: "github", fullName: "owner/tea", ref: "b".repeat(40),
+    githubRepoId: 7, installationId: 11, rootPath: "", defaultBranch: "main",
+    files: [{ path: "app/page.tsx", content: "export default function Cup(){ return <h1>Tea</h1>; }" }],
+  });
+  t.mock.method(globalThis, "fetch", async () => Response.json({ analysis, appRoots: [], previewUrl: null }));
+  const controller = new AbortController();
+  let changes = 0;
+  const result = await resyncProject({ id: "tea", convexProjectId: "cloud", linkedRepo: analysis.linkedRepo }, {
+    applyCanvas: () => { ++changes; return createEmptyCanvas(); },
+    convex: { mutation: async () => { ++changes; } } as never,
+    signal: controller.signal, onWarnings: () => controller.abort(),
+  });
+  assert.equal(result, "aborted");
+  assert.equal(changes, 0);
+});
+
+for (const failed of [false, true]) {
+  test(`Re-sync cannot abandon or duplicate an in-flight save after leaving the page (failed: ${failed})`, async t => {
+    guestStorage(t);
+    const analysis = analyzeRepoFiles({
+      source: "github", fullName: "owner/tea", ref: "b".repeat(40),
+      githubRepoId: 7, installationId: 11, rootPath: "", defaultBranch: "main",
+      files: [{ path: "app/page.tsx", content: "export default function Cup(){ return <h1>Tea</h1>; }" }],
+    });
+    t.mock.method(globalThis, "fetch", async () => Response.json({ analysis, appRoots: [], previewUrl: null }));
+    const controller = new AbortController();
+    const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    let merges = 0, writes = 0;
+    const project = { id: "tea", convexProjectId: "cloud", linkedRepo: analysis.linkedRepo };
+    const options = {
+      applyCanvas: () => { ++merges; return createEmptyCanvas(); },
+      convex: { mutation: async () => { ++writes; started.resolve(); await finish.promise; } } as never,
+    };
+    const first = resyncProject(project, { ...options, signal: controller.signal });
+    await started.promise;
+    controller.abort();
+    const second = resyncProject(project, options);
+    const results = Promise.allSettled([first, second]);
+    if (failed) finish.reject(new Error("PRIVATE backend details"));
+    else finish.resolve();
+    for (const result of await results) {
+      if (failed) {
+        assert.equal(result.status, "rejected", "The live canvas changed. A failed save cannot report a clean cancellation.");
+        const issue = setupErrorFrom(result.reason);
+        assert.match(issue.message, /sav.*try again/i);
+        assert.doesNotMatch(issue.message, /PRIVATE/);
+      } else {
+        assert.deepEqual(result, { status: "fulfilled", value: "applied" });
+      }
+    }
+    assert.equal(first, second);
+    assert.equal(merges, 1);
+    assert.equal(writes, 1);
+  });
+}
 
 for (const timing of ["before the read", "during the read", "during an online save"]) {
   test("Re-sync cannot update a replacement project " + timing, async t => {

@@ -338,6 +338,25 @@ assert.deepEqual(mixedOrder.change.unresolved, []);
 for (const token of ["hover:opacity-60", "focus-visible:opacity-90", "active:bg-[#DCEACD]"])
   assert(mixedOrder.after["A.jsx"].includes(token), mixedOrder.after["A.jsx"]);
 
+// Spaces between computed classes are separators. A utility must never
+// become part of a name the app builds at runtime.
+for (const expression of [
+  '`${s.box} ${s.active}`', 's.box + " " + s.active',
+  '`card-${size}`', '`${size}-card`', '"card-" + size', 'size + "-card"',
+]) {
+  const project = { ...buy, "A.jsx": buy["A.jsx"].replace("s.box", expression) };
+  const next = kept(project, Object.keys(project), edits);
+  assert.equal(next.after["A.jsx"], project["A.jsx"].replace("Buy", "Order"), expression);
+  assert.deepEqual(next.change.unresolved, order.change.unresolved, expression);
+  assert(designPart(readFile(project["A.jsx"], "A.jsx").parts[0], true).made);
+}
+for (const expression of ['`${s.box} inline ${s.active}`', 's.box + " inline " + s.active', '""']) {
+  const project = { ...buy, "A.jsx": buy["A.jsx"].replace("s.box", expression) };
+  const next = kept(project, Object.keys(project), edits);
+  assert(!next.change.unresolved.length && next.after["A.jsx"].includes("hover:opacity-60"), expression);
+  assert(!designPart(readFile(project["A.jsx"], "A.jsx").parts[0], true).made);
+}
+
 // The pricing cards use the background shorthand for a single color.
 // Check the actual applied code, including the order of overlapping JSX properties.
 const fill = { "A.jsx#A.div.1": { style: { background: "#DCEACD" } } };

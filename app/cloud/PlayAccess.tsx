@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useState } from "react";
-import { useGithubConnect } from "@/components/github/useGithubConnect";
+import { GITHUB_WAIT_MS, useGithubConnect } from "@/components/github/useGithubConnect";
 import { useRepoResync } from "@/components/github/useRepoResync";
 import type { LinkedRepoInfo } from "@/lib/repo/repo-types";
 
@@ -34,9 +34,15 @@ export function PlayAccess({ projectId, slug, name, repo }: {
     if (!ready) return;
     const controller = new AbortController();
     const { signal } = controller;
+    // Both lookups share one deadline, including any stalled response bodies.
+    const deadline = window.setTimeout(() => {
+      controller.abort();
+      setAccess("failed");
+    }, GITHUB_WAIT_MS);
     async function lookup() {
       const url = "/api/integrations/github/repos?q=" + encodeURIComponent(source.fullName);
       const response = await fetch(url, { signal, cache: "no-store" });
+      if (signal.aborted) return;
       if (response.status === 501) return setAccess("unavailable");
       if (!response.ok) throw new Error();
       const { repos } = await response.json() as { repos: Match[] };
@@ -53,6 +59,7 @@ export function PlayAccess({ projectId, slug, name, repo }: {
       // An empty repository search can also mean an owned repo wasn't selected.
       // Check every account, even on a fresh visit after a full-page redirect.
       const accounts = await fetch("/api/integrations/github/status", { signal, cache: "no-store" });
+      if (signal.aborted) return;
       if (!accounts.ok) throw new Error();
       const { installations } = await accounts.json() as { installations: Installation[] };
       if (signal.aborted) return;
@@ -61,8 +68,12 @@ export function PlayAccess({ projectId, slug, name, repo }: {
       const organization = installations.some(i => i.accountType === "Organization" && i.accountLogin.toLowerCase() === owner);
       setAccess(organization || (personal.length > 0 && !owns) ? "fork" : "connect");
     }
-    void lookup().catch(() => { if (!signal.aborted) setAccess("failed"); });
-    return () => controller.abort();
+    void lookup().catch(() => { if (!signal.aborted) setAccess("failed"); })
+      .finally(() => window.clearTimeout(deadline));
+    return () => {
+      window.clearTimeout(deadline);
+      controller.abort();
+    };
   }, [ready, check, source]);
 
   const busy = github.connecting || status?.status === "syncing" || !access;
@@ -85,7 +96,7 @@ export function PlayAccess({ projectId, slug, name, repo }: {
         Studio will re-sync {repo.rootPath || "this app"} and ask before running it.</p>
       <p role="status">{pending || github.error || github.notice || (status?.status === "error" ? status.error.message :
         access === "unavailable" ? "GitHub connection is unavailable on this Studio deployment." :
-        access === "failed" ? "Couldn’t check GitHub access." :
+        access === "failed" ? "Couldn’t check GitHub access. Check your connection and try again." :
         access === "connect" && check.afterConnect ? "Choose this repository in your GitHub App settings." :
         status?.status === "synced" ? "Check access in Settings if the preview doesn’t open." : "")}</p>
       {pending ? <button className="ce-primary" onClick={() => checkSave({ id: slug, convexProjectId: projectId })}>

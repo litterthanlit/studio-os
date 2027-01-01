@@ -75,7 +75,7 @@
 </details>
 
 ## Next
-1. Check the last build, public journeys, Astra sign-off and all seven jobs against the release head in [#279](https://github.com/litterthanlit/studio-os/pull/279).
+1. Use [#279](https://github.com/litterthanlit/studio-os/pull/279) for the exact release commit, its independent Astra review, the six public journeys and the seven CI jobs. Recording those results on the PR keeps the reviewed commit unchanged.
 2. Leave the PR in draft for Nick. [Review and release steps](#needs-nick)
 
 ## Decisions
@@ -263,7 +263,13 @@ Two new reviewers used disposable local accounts on the production build at 2046
 - Both understood the draft was saved in Studio and the repository was unchanged. The desktop reviewer undid one accidental change while using the browser's color picker. A separate plain HTML page with just a color input and a button reproduced the same Playwright click going through the native picker to the control below.
 - The desktop reviewer initially had to scroll to learn that edits affected all three plans. At c2590fe9 the new test found “Box, 3 on screen”. At 069f5baf the selection header says “Edits affect all 3 on screen” and wraps in narrow panels. The test confirmed the scope without scrolling for the phone and desktop before either edit. Astra cleared the change through 8b4bd984. Two embedded builds matched at 2,097,449 bytes and 611,804 compressed.
 
+### Handoff checks
+
+- At 05:19 UTC on January 1, GitHub still showed main at 06b0459c. The six input PRs were open and unchanged. All six heads and main are ancestors of this branch. Only #279 is the release PR.
+- [CI at 9794d072](https://github.com/litterthanlit/studio-os/actions/runs/53091604918) passed all seven jobs. Verify reported 139/139 proof scripts passed, 267 lint warnings, zero errors and matching generated bundles. Chromium ran the short journey, 22 strict browser proofs and the import proof. Firefox and WebKit also passed the interrupted Keep and Undo checks. The workflow omits live model and paid service calls.
+- The [Claude workflow](../.github/workflows/claude-review.yml) stopped at its 16-group limit in an offline planning check at 8b4bd984. Consolidating the [gallery](first-testers/README.md) at 866f6518 brought all 277 files into 16 groups without changing the workflow. The [full guide](first-testers/studio-first-testers.pdf) retains the original pixels of all 28 screenshots. The workflow uses summary findings on a diff this large. No Claude calls ran in this check.
+
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.
-2. Decide whether to authorize a staging run and its cost. On an isolated test deployment, use the matching Convex schema and functions before the web build. Verify the [read-only GitHub App](deploy/github.md), [sandbox isolation](cloud-editing.md#staging-checklist), `STUDIO_EDITOR_ENABLED=1`, `STUDIO_CLOUD_ENABLED=1` and `STUDIO_CLOUD_RUNNER=vercel`. Keep saved installs, publishing and service-agent access off.
+2. Decide whether to authorize a staging run and its cost. On an isolated test deployment, use the matching Convex schema and functions before the web build. Verify the [read-only GitHub App](deploy/github.md), [sandbox isolation](cloud-editing.md#staging-checklist), `STUDIO_EDITOR_ENABLED=1`, `STUDIO_CLOUD_ENABLED=1` and `STUDIO_CLOUD_RUNNER=vercel`. Leave `STUDIO_EDITOR_SAVED_INSTALLS`, `STUDIO_CLOUD_PUBLISH_ENABLED` and `ALLOW_SERVICE_AGENT_ACCESS` unset.
 3. Use a disposable personal repository without secrets. Check GitHub sign-in, import, the permission question, a real sandbox build, two edits, draft comparison, Back, reload, Undo and deletion. Check feedback by report ID. Confirm the repository is unchanged and the sandbox has stopped. Decide whether to merge #279 and release to testers. For a rollback restore the prior web build and fix the schema forward.

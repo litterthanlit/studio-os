@@ -1469,6 +1469,31 @@ const cases: Record<string, () => Promise<void>> = {
     await publish(undefined);
     equal(document.querySelector("[data-canvas-probe]")?.textContent === "40", false, "The previous account's cache was visible");
   },
+  async "a cloud card alone cannot block a blank visit or claim a new edit"() {
+    localStorage.clear();
+    projectCard("first");
+    server.projectId = "";
+    await publish(undefined);
+    equal(!!document.querySelector("[data-canvas-probe]"), true, "No private content to unlock");
+    equal(current.state.items.length, 0, "A fresh local canvas");
+    await dispatch({ type: "ADD_ITEM", item: createCodeItem({ id: "local", x: 51, y: 0 }) });
+    await act(async () => root.render(null));
+    equal(loadCanvasSyncMetadata(slug)?.guest, true, "A separate browser copy");
+    server.projectId = "first";
+    await publish(null);
+    await advance(debounce);
+    equal(server.writes.some(write => write.state.items.length > 0), false, "An old card cannot send the new edit");
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 51, "The local edit survived");
+  },
+  async "a cloud card with older references still needs its own account"() {
+    localStorage.clear();
+    projectCard("first");
+    localStorage.setItem(`studio-os:canvas-session:${slug}`, JSON.stringify({ componentPrompt: "Previous visitor" }));
+    server.projectId = "";
+    await publish(undefined);
+    equal(!!document.querySelector("[data-canvas-probe]"), false, "A missing lookup cannot open private data");
+    equal(loadUnifiedCanvas(slug).prompt.value, "Previous visitor", "Previous content is preserved");
+  },
   async "a token alone cannot expose a cached canvas, and its owner can return to an offline edit"() {
     await editWithoutCloud();
     server.signedIn = false;

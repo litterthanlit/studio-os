@@ -56,10 +56,12 @@
 - Settings and the data page distinguish canvas drafts erased on sign-out from pending screen edits that can be recovered in the same account and browser.
 - A second editing tab preserves the first tab’s unsent canvas version before saving its own work. If the browser can’t keep a backup, a cancelled download still leaves the file available. Guest edits stay separate from a project of the same name after sign-in.
 - The screen editor checks for unsaved work before closing with Escape, browser Back or reload. Cancelling leaves the document in place. The Back to canvas link works offline after a confirmed save.
+- Studio can recover from a stalled GitHub status check or repository lookup. A partial response no longer removes a connected project’s editing access. Re-sync follows the selected project, even when the name is reused. Leaving during a save cannot start a second copy of the same write.
+- A browser that can store the canvas but cannot record its owner no longer stores a private draft without that owner. This covers older drafts, delayed replies and viewport changes.
 
 ## Next
-1. Monitor [4db3f63b CI](https://github.com/litterthanlit/studio-os/actions/runs/53079320032), confirm the local production build at c637e87e and check failure to write canvas metadata.
-2. Repeat independent desktop and phone trials with the fixes, the six real projects and signed-in timing. Capture the updated pictures.
+1. Recheck the latest GitHub recovery and canvas ownership fixes with Astra, type checking and lint. Push the release branch and repeat the signed-in production test.
+2. Repeat independent desktop and phone trials with the fixes and run all six real projects. Complete the picture comparison.
 3. Full CI on the final SHA. Keep this PR a draft.
 
 ## Decisions
@@ -73,6 +75,8 @@
 - During import, reserve the name for five minutes. A closed tab cannot leave an empty card behind. If the save response goes missing, confirm the original project ID before offering Open. If Studio cannot confirm, direct the owner to Projects before importing another copy.
 - At 100 saved routes, a complete summary is indistinguishable from a truncated one. Prefer exact saved matches at the limit and when GitHub reports a partial file tree. Edit checks all available routes in the selected app, including workspaces.
 - A conflicting revision stays online. Keep a disputed draft in the existing browser backup list for the same project and owner. Download draft saves a local JSON file. Studio has no automatic import for that file.
+- Stop waiting for the GitHub status or installation list after 20 seconds. Re-sync may use the public version after a complete lookup confirms no matching installation. A timeout, malformed list or partial list is inconclusive. Keep the existing connection and offer a retry.
+- Cancel outstanding reads when a person leaves. Once a canvas write starts, keep a single save in progress and let anyone who comes back see its outcome.
 
 ## Evidence
 - Node 22 and system Chromium, disposable files. Short journey passed local Write, failed rebuild, reload, exact Undo and two-tab handoff. Hosted fixture passed disconnected tab close, reload, double Keep, changed source, reopen and Undo. Real app sources inside Linux isolation passed the initial journey for simple-portfolio, demo-spa-react-vite, turborepo and React-Weather-App. The stronger run below supersedes this first pass. See [journey scope](../scripts/editor/journey.md).
@@ -149,6 +153,10 @@
 - Three additional guest and account transitions failed in 62a97900. At cc29f9d5 the canvas checks passed 92/92. At 06f55898 the second editing tab reopened at 22 instead of 33. Neither Home nor closing the tab warned about the loss. All 95 checks passed at d4c2fdf2. The other tab’s 16 px version remained available.
 - The screen editor lost an offline edit in three tests with a full browser store (6d18ea85). At 565bf0d4 all three passed. At 472551c2 Chromium showed its real reload question. Cancel kept the text and retry saved it. With a saved screen, fd1b31b4 reproduced the extra request on Back. All four passed after a0d2370f. Astra cleared both the competing-tab and Back cases.
 - Rechecked main and #273 through #279 at 03:12 UTC. The input heads were unchanged. The regenerated editor at c637e87e matched on a second build at 2,095,340 bytes raw and 611,141 compressed.
+- [4db3f63b CI](https://github.com/litterthanlit/studio-os/actions/runs/53079320032) passed all six jobs on the first attempt, including [app](https://github.com/litterthanlit/studio-os/actions/runs/53079320032/job/164366507091), [cloud](https://github.com/litterthanlit/studio-os/actions/runs/53079320032/job/164366507153) and the [short Chromium journey](https://github.com/litterthanlit/studio-os/actions/runs/53079320032/job/164366507072). At c637e87e the local production build passed all 28 steps again. All 21 screenshots matched the previous run. A separate phone sign-up timed out during concurrent tests. It passed unchanged in isolation, including the form, first visit, feedback and import.
+- At c637e87e the signed-in production timing ran three times again. Median Edit to consent took 1,398 ms, Run to page 820 ms, Edit to visible change 2,910 ms and reopen 1,462 ms. Drag delivered 37 fps with 50 ms between frames at the 95th percentile. The first change ranged from 2,746 to 4,568 ms. These are local results with a simulated runner. The baseline above used the same setup.
+- At 42a2db57, 85f2f77d and caf89b9a the new checks caught missing ownership on the first write, stale replies and a clean pan. After cc49efd3 all 102 canvas checks and 27 sync checks passed. GitHub status failed 24 of 26 new Settings and canvas checks at 83b0c5e2. The whole file passed 42/42 at 1e3d9ea0, including stalled response bodies, retry and changing account.
+- The new stalled GitHub reads failed at 12a676a9 and passed at 7299c684. Four more cases failed at 889e3066 for a second project of the same name. All passed after 3fb02c3d. Astra then identified two recovery issues. Six incomplete GitHub lookups failed at 677e3d09 and all 16 reader checks passed after dd4c3a0b. Three cancellation cases failed at 0636b59f and all 10 focused checks passed at f58f4557. The onboarding proof passed with browser screenshots disabled. Rebuilding the embedded canvas and editor produced no diff.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

@@ -140,6 +140,56 @@ async function reloadDuringSave(next: "move" | "undo", remoteRevision = 3) {
   return release;
 }
 
+async function competingDraft(storageFull = false) {
+  const release = await startHeldSave();
+  await move(16);
+  await act(async () => root.render(null));
+  equal(loadUnifiedCanvas(slug).items[0]?.x, 16, "The later edit reached the cache");
+  server.failure = "CANVAS_REVISION_CONFLICT";
+  await release();
+  server.failure = "";
+  const key = `studio-os:canvas-conflict-backup:${slug}`;
+  const setItem = Storage.prototype.setItem;
+  try {
+    if (storageFull) Storage.prototype.setItem = function (name, value) {
+      if (name === key) throw new DOMException("Full", "QuotaExceededError");
+      setItem.call(this, name, value);
+    };
+    await publish(remote(22, 3));
+    await advance(debounce);
+  } finally {
+    Storage.prototype.setItem = setItem;
+  }
+  equal(current.state.items[0]?.x, 22, "The competing edit is visible");
+  saved(10);
+  if (storageFull) {
+    equal(/before (leaving|closing)/i.test(document.body.innerText), true, "Warn that the draft needs saving now");
+  } else {
+    equal(!!localStorage.getItem(key), true, "A disputed draft has a browser backup");
+    await act(async () => root.render(null));
+    await publish(remote(22, 3));
+  }
+  const clickLink = HTMLAnchorElement.prototype.click;
+  const makeUrl = URL.createObjectURL;
+  const copies: Blob[] = [];
+  let name = "";
+  try {
+    HTMLAnchorElement.prototype.click = function () { name = this.download; };
+    URL.createObjectURL = (body) => {
+      if (body instanceof Blob) copies.push(body);
+      return makeUrl(body);
+    };
+    await click("Download draft");
+  } finally {
+    HTMLAnchorElement.prototype.click = clickLink;
+    URL.createObjectURL = makeUrl;
+  }
+  equal(name.endsWith(".json"), true, "Local draft file");
+  equal(copies.length, 1, "One draft");
+  equal(JSON.parse(await copies[0].text()).items[0].x, 16, "The local file contains the disputed edit");
+  equal(server.writes.length, 1, "Downloading never sends the disputed change");
+}
+
 async function duringSave(secondEdit: () => Promise<void>, expected: number, hold = 100) {
   const acknowledge = await startHeldSave();
   await secondEdit();
@@ -638,6 +688,8 @@ const cases: Record<string, () => Promise<void>> = {
     equal(current.state.items[0]?.x, 10, "A later revision wins");
     equal(server.writes.length, 1, "No unverified draft can replace it");
   },
+  "a competing revision stays online and the owner can recover the disputed draft after reload": () => competingDraft(),
+  "a full browser keeps the disputed draft available until the owner can download it": () => competingDraft(true),
   async "an early edit on a legacy unbound cache is private to the verified project"() {
     saveCanvasSyncMetadata(slug, { source: "remote", revision: 2, savedAt: 100 });
     await publish(undefined);

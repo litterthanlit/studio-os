@@ -1,4 +1,4 @@
-import { pageFor } from "@/lib/editor/cloud/pages";
+import { savedPageFor } from "@/lib/editor/cloud/pages";
 import type { Catalog } from "@/lib/editor/cloud/session";
 import { editorPath } from "@/lib/editor/cloud/link";
 import { projectRemoved } from "@/lib/project-deletion";
@@ -28,11 +28,11 @@ export function returnScreen({ item, screen }: Visit, screens: { id: string; pat
   if (!screen) return;
   const exact = screens.find(entry => entry.path === screen);
   if (exact) return exact.id;
-  // A static route such as /orders/new outranks /orders/[id]. Without
-  // a concrete address, never guess which of several captures to select.
+  // Use the same route evidence as the Edited badge. A partial list
+  // cannot confirm a dynamic page, even when only one capture matches.
   if (!routes.includes(screen)) return;
-  const pages = routes.map(route => ({ route }));
-  const matches = screens.filter(entry => entry.path && pageFor(pages, entry.path)?.route === screen);
+  const page = [{ route: screen }];
+  const matches = screens.filter(entry => entry.path && savedPageFor(page, entry.path, routes));
   return matches.length === 1 ? matches[0].id : undefined;
 }
 

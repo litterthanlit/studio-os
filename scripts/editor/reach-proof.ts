@@ -320,6 +320,13 @@ async function repeated(browser: Browser, html: string) {
   await expectSize(16);
   await page.keyboard.up("Space");
   await expectSize(20);
+  // A key released over the next button no longer reaches Original.
+  await page.keyboard.down("Space");
+  await expectSize(16);
+  await page.keyboard.press("Tab");
+  await page.keyboard.up("Space");
+  assert.equal(await original.getAttribute("aria-pressed"), "false", "Leaving the button must end the comparison");
+  await expectSize(20);
   await at.review();
   assert.match(await corners.innerText(), /3 copies on this screen/);
   assert.match(await review.locator(".diffrow", { hasText: "Type size" }).innerText(), /2 copies on this screen/);

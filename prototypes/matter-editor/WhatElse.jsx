@@ -265,14 +265,14 @@ export async function checkPlaces({ host, doc, title, change, unresolved, before
   const parts = reach.parts;
   const shown = written(doc, unresolved);
   const rows = [
-    { id: "here", title, here: true, before, after: change.html },
+    { id: "here", title, here: true, before, after: change.html, width },
     ...reach.places.map((place, i) => {
       // A retry only reuses rows from this same ordered set and change.
       const last = previous?.[i + 1];
       if (last && !last.retry) return last;
       const was = place.draw && pages[keyOf(place.draw)];
       const why = place.why ?? (was?.ok ? undefined : (was?.why ?? limit));
-      return { id: place.id, title: place.title, route: place.route, place, before: was?.html,
+      return { id: place.id, title: place.title, route: place.route, place, before: was?.html, width,
         ...(why ? { state: "unchecked", words: why, retry: i < 12 && !!place.draw && !place.why } : {}) };
     }),
   ];
@@ -295,7 +295,7 @@ export async function checkPlaces({ host, doc, title, change, unresolved, before
 }
 
 /** The files again, after they were written or put back. Every place has to look like the version it is meant to be. */
-export async function recheck({ host, rows, html, width, want }) {
+export async function recheck({ host, rows, html, want }) {
   const open = rows.filter((r) => r[want] && r.state !== "unchecked");
   const others = open.filter((r) => !r.here);
   const made = others.length ? await host.draw(others.map((r) => ({ file: r.place.draw.file, name: r.place.draw.name }))) : NONE;
@@ -304,7 +304,7 @@ export async function recheck({ host, rows, html, width, want }) {
   for (const row of open) {
     const now = row.here ? { ok: true, html } : made[others.indexOf(row)];
     if (!now?.ok) continue;
-    const said = await checkPlace({ before: row[want], after: now.html, width });
+    const said = await checkPlace({ before: row[want], after: now.html, width: row.width });
     if (said.state === "unchecked") continue;
     count++;
     if (said.state !== "same") wrong.push(row.title);

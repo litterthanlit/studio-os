@@ -964,7 +964,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
         ...result.unresolved,
         ...(checked ? unresolvedFrom(mineNow, checked.lost) : []),
       ];
-      setKept({ doc: mineNow, edits, change: result, checked, unresolved });
+      // Reopening Review reuses this comparison, even if the editor resized.
+      setKept({ doc: mineNow, edits, change: result, checked, unresolved, width: pageWidth });
       setRows(null);
       if (host.reach && host.draw && result.html && result.edits.length) lookAround(mineNow, result, unresolved);
       approve(false);
@@ -1131,7 +1132,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     let said = "";
     try {
       if (was?.length) {
-        const { count, wrong } = await recheck({ host, rows: was, html: now, width: pageWidth, want });
+        const { count, wrong } = await recheck({ host, rows: was, html: now, want });
         const like = want === "before" ? "as before" : "like the version you approved";
         if (!count) said = "Studio couldn’t compare these files. Open the screen again to check the change.";
         else {
@@ -2047,7 +2048,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                 kept={kept}
                 parts={doc.parts}
                 html={html}
-                width={pageWidth}
+                width={kept.width}
                 theme={scheme}
                 showcode={showcode}
                 code={code}
@@ -2055,7 +2056,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                 why={why}
                 reason={host.approve ? reason : undefined}
                 here={rows?.[0]}
-                places={<PlacesReview Live={Live} rows={rows} check={later} cost={host.drawAsked} width={pageWidth} theme={scheme} />}
+                places={<PlacesReview Live={Live} rows={rows} check={later} cost={host.drawAsked} width={kept.width} theme={scheme} />}
               >
                 <B onClick={() => show("")}>Keep editing</B>
                 {approved && host.next ? (

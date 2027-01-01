@@ -7,7 +7,7 @@ test("a 390 px feedback report is explicit, safe to retry and leaves focus on th
   const script = await build({
     stdin: { contents: `
       import { createRoot } from "react-dom/client";
-      import { SendFeedback } from "./components/send-feedback";
+      import { SendFeedback } from "./components/modals/send-feedback";
       import { rememberResponse } from "./lib/feedback";
       import { setApiAuthToken } from "./lib/api-auth-fetch";
       setApiAuthToken("PRIVATE");

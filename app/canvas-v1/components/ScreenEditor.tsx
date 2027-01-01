@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { screenRoute } from "@/lib/cloud/canvas";
 import { matchesCanvas, returnScreen, visitIn, type Visit } from "@/app/cloud/editor/visit";
-import { SendFeedback } from "@/components/send-feedback";
+import { SendFeedback } from "@/components/modals/send-feedback";
 
 const editor = "/cloud/editor";
 const selector = "a[data-screen-editor]";

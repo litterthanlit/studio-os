@@ -1,6 +1,6 @@
 "use client";
 
-import { SendFeedback } from "@/components/send-feedback";
+import { SendFeedback } from "@/components/modals/send-feedback";
 
 import { navigateEditor, reportEditor } from "./CanvasBridge";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";

@@ -62,7 +62,7 @@ test("a tester can recover from a sign-in problem without provider jargon", asyn
       return { page, button };
     }
     const css = await postcss([tailwind({ optimize: false })]).process(
-      '@import "tailwindcss" source(none); @source "./auth/login/page.tsx"; @source "../components/send-feedback.tsx";',
+      '@import "tailwindcss" source(none); @source "./auth/login/page.tsx"; @source "../components/modals/send-feedback.tsx";',
       { from: resolve("app/globals.css") });
     for (const methods of ["password only", "all"]) await suite.test("Create account explains what to fill in first · " + methods, async t => {
       const { page, button } = await open("", false, true, "reduce", methods);

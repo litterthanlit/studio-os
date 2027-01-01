@@ -1,6 +1,6 @@
 "use client";
 
-import { SendFeedback } from "@/components/send-feedback";
+import { SendFeedback } from "@/components/modals/send-feedback";
 
 /**
  * EditorTransportBar — quiet floating bottom dock for canvas tools and Direction (K).

@@ -6,7 +6,7 @@ import { Check, GitBranch, Lock, RefreshCw, Unlink } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { clearIssue, rememberResponse } from "@/lib/feedback";
-import { SendFeedback } from "@/components/send-feedback";
+import { SendFeedback } from "@/components/modals/send-feedback";
 import { readWithin } from "@/lib/repo/setup-requests";
 import { BlockedInstallationNotes } from "@/components/github/BlockedInstallationNotes";
 import { useGithubStatus } from "@/components/github/useGithubStatus";

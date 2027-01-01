@@ -1,6 +1,6 @@
 "use client";
 
-import { SendFeedback } from "@/components/send-feedback";
+import { SendFeedback } from "@/components/modals/send-feedback";
 
 import * as React from "react";
 import Link from "next/link";

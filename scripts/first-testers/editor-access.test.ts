@@ -1234,7 +1234,7 @@ test("the project menu and comparison controls stay reachable at each header bre
   const { button, check } = await open(page);
   // The Workshop fixture normally omits the app utilities used by Send feedback.
   const css = await postcss([tailwind({ optimize: false })]).process(
-    '@import "tailwindcss" source(none); @source "../components/send-feedback.tsx";',
+    '@import "tailwindcss" source(none); @source "../components/modals/send-feedback.tsx";',
     { from: resolve("app/globals.css") });
   await page.addStyleTag({ content: css.css });
   const blocked: Record<number, (string | null)[]> = {};

@@ -23,12 +23,12 @@ export default function ProjectData() {
         <h2 className="mb-1 font-semibold">While you edit</h2>
         <p>Studio saves your canvas, images, preview, source needed for editing and draft changes with your project. Connected agents can read the code and edits you share. Keep checks a copy and shows the code change. Your GitHub repository stays unchanged.</p>
         <p className="mt-2">When image analysis is enabled, Studio can send canvas images, including page pictures, to AI providers to identify colors, fonts and tags automatically.</p>
-        <p className="mt-2">This browser can hold local copies and pending edits. The starter canvas is saved in this browser.</p>
+        <p className="mt-2">Signing out erases projects saved only in this browser, including starter canvas edits. For online projects, this browser can keep a recovery copy of edits waiting to save. Sign back in with the same account here to recover them.</p>
       </section>
       <section>
         <h2 className="mb-1 font-semibold">Feedback and deletion</h2>
         <p>Feedback records your selected issue, Studio screen, error category and report references. It excludes screenshots, source code and credentials.</p>
-        <p className="mt-2">In Projects, choose the trash button on a card and confirm Delete Project. Access ends immediately. Studio clears this browser’s copies and removes project files in the background. Clear site data on any other device that holds local copies.</p>
+        <p className="mt-2">In Projects, choose the trash button on a card and confirm Delete Project. Online project deletion may wait for a connection. Access ends when Studio receives the request. Studio clears this browser’s copies and removes project files in the background. Clear site data on any other device that holds local copies.</p>
       </section>
       <Link href="/privacy" className={link}>Read the privacy policy</Link>
     </article>

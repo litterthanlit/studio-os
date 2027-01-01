@@ -613,7 +613,8 @@ function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: 
     const hasCopy = !!(copy.cloudId || copy.localOnly || copy.meta || loadSavedUnifiedCanvas(projectId));
     // A later sign-in cannot claim an unlisted canvas that was already here.
     const localOnly = copy.localOnly || (hasCopy && !copy.cloudId && !ownerId);
-    const checkStorage = hasCopy && !copy.cloudId && !copy.meta && !localOnly;
+    // Older revisions can lack both a project and a guest marker.
+    const checkStorage = hasCopy && !copy.cloudId && !copy.meta?.guest && !localOnly;
     return { ...copy, hasCopy, localOnly, checkStorage };
   });
   const [opened, setOpened] = useState({ ownerId, cloudId });

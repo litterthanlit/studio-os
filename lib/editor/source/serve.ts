@@ -23,6 +23,8 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
   // receipt in browser storage or restore one on a different server.
   let written: { receipt: string; what: string } | undefined;
   let restored: { receipt: string; note: string } | undefined;
+  const resultFor = (receipt: unknown) =>
+    restored && restored.receipt === receipt ? { ok: true, note: restored.note } : null;
   // Match folderWorkshop's retained approvals by their unique review id.
   // A lost Write response must still retire precisely the edits that landed.
   const reviews = new Map<string, EditorDoc>();
@@ -63,6 +65,8 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
     reach: async ({ parts }) => (open ? workshop.reach!(Array.isArray(parts) ? parts.filter((p): p is string => typeof p === "string") : [], open.doc.source.entry) : { of: [], parts: [], places: [], clear: [] }),
     draw: ({ places, change }) => workshop.draw!(entriesIn(places), typeof change === "string" ? change : undefined),
     async undo({ receipt }) {
+      const alreadyRestored = resultFor(receipt);
+      if (alreadyRestored) return alreadyRestored;
       const result = await workshop.undo!(key, String(receipt));
       if (result.ok && written && written.receipt === receipt) {
         restored = { receipt: written.receipt, note: result.note };
@@ -74,7 +78,8 @@ export async function serveEditor(opening: Opening, page: () => string, { port =
     // A reply may be lost after the files were restored. Only the matching
     // receipt can confirm this Undo, and only until the next successful Write.
     async undoResult({ receipt }) {
-      return restored && restored.receipt === receipt ? { ok: true, note: restored.note } : null;
+      if (written && written.receipt === receipt) return null;
+      return resultFor(receipt) ?? { ok: false, why: "A newer change took its place. Open the code again to check your files." };
     },
   };
 

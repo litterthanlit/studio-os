@@ -15,6 +15,8 @@ export type CodeHost = EditorHost<EditorDoc, Kept> & {
   drawAsked?: string;
   /** Takes back what was written last. */
   undo?(receipt: string): Promise<Done>;
+  /** A matching write with no recorded Undo returns null. Never writes. */
+  checkUndo?(receipt: string): Promise<Done | null>;
 };
 
 export function serverHost(key: string): CodeHost {
@@ -36,6 +38,7 @@ export function serverHost(key: string): CodeHost {
   let drafts: EditorHost<EditorDoc | undefined>;
   let kept: EditorHost<FileChanges | undefined>;
   let pending: { snapshot: string; confirmation: string } | undefined;
+  const checkUndo = (receipt: string) => ask("undoResult", { receipt });
   return {
     kind: "local",
     async load(_again, without): Promise<EditorLoad<EditorDoc>> {
@@ -87,11 +90,12 @@ export function serverHost(key: string): CodeHost {
     next: { label: "Write to my files", run: (id) => ask("write", { id }) },
     reach: (parts) => ask("reach", { parts }),
     draw: (places, change) => ask("draw", { places, change }),
+    checkUndo,
     async undo(receipt) {
       try {
         return await ask("undo", { receipt });
       } catch (error) {
-        const confirmed = await ask("undoResult", { receipt }).catch(() => null);
+        const confirmed = await checkUndo(receipt).catch(() => null);
         if (confirmed) return confirmed;
         throw error;
       }

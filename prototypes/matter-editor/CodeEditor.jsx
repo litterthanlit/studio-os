@@ -1146,13 +1146,17 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const takeBack = async () => {
     if (writing.current) return;
     writing.current = true;
-    setBusy("Taking it back");
+    const change = wrote.unconfirmed ?? wrote;
+    setBusy(wrote.unconfirmed ? "Checking your files" : "Taking it back");
     try {
-      const it = await host.undo(wrote.receipt);
-      if (!it.ok) return setWrote({ ...wrote, said: it.why, back: true });
-      await refreshRestored({ what: it.note, rows: wrote.rows });
+      const it = wrote.unconfirmed ? await host.checkUndo(change.receipt) : await host.undo(change.receipt);
+      if (!it) return setWrote({ ...change, said: "Studio has no record of that Undo. Try Undo again." });
+      if (!it.ok) return setWrote({ ...change, said: it.why, back: true });
+      await refreshRestored({ what: it.note, rows: change.rows });
     } catch (error) {
-      note(error.message);
+      if (host.checkUndo) setWrote({ what: "Studio couldn’t confirm Undo", unconfirmed: change,
+        said: "Check your connection, then check your files." });
+      else note(error.message);
     } finally {
       writing.current = false;
       setBusy("");
@@ -1877,7 +1881,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
           <p>
             <b>{wrote.what}.</b> {wrote.busy ? "Checking every place again…" : wrote.said}
           </p>
-          {!wrote.back && <B i={Undo2} disabled={!!busy || wrote.busy} onClick={takeBack}>Undo this change</B>}
+          {!wrote.back && <B i={wrote.unconfirmed ? RotateCcw : Undo2} disabled={!!busy || wrote.busy}
+            onClick={takeBack}>{wrote.unconfirmed ? "Check files" : "Undo this change"}</B>}
           {wrote.refresh && <B disabled={!!busy} onClick={() => refreshRestored(wrote)}>Retry preview</B>}
           <B i={X} label="Dismiss" disabled={wrote.busy} onClick={() => setWrote(null)} />
         </div>

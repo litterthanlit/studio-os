@@ -11,9 +11,9 @@
 | Release check | Evidence so far |
 | --- | --- |
 | Import, edit, recover, Keep and Undo | [Six real apps](../scripts/editor/journey.md) passed, including five mapped pages and a component from a hash-routed app. GitHub and sandbox services were simulated. The shorter CI test also writes and restores a real local file. |
-| Two changes without help | Three independent rounds passed on desktop and at 390 px. In the [third trial](#third-trial), each reviewer returned through Projects and checked both changes after a second reload. The reviewers were agents using browser screenshots with no walkthrough. |
+| Two changes without help | Four independent rounds passed on desktop and at 390 px. In the [fourth trial](#fourth-trial), each reviewer returned through Projects, read the code change and checked both edits after a second reload. The reviewers were agents using browser screenshots with no walkthrough. |
 | Lost work, blocked controls and misleading status | Cancel can only remove an unpublished import. Delete checks the original project identity. A private offline draft needs matching owner and revision records before Studio allows an unguarded exit. If the browser refuses storage, forcing the tab closed despite the warning can still lose the only copy. |
-| CI and production build | [020335d6](https://github.com/litterthanlit/studio-os/actions/runs/53089310166) passed seven jobs including app, cloud, the hosted editor and all three browser engines. The local production test passed 30/30 on that commit. |
+| CI and production build | [9794d072](https://github.com/litterthanlit/studio-os/actions/runs/53091604918) passed seven jobs including app, cloud, the hosted editor and all three browser engines. The local production test passed 30/30 on the same code at 2046d15f. [Latest checks](https://github.com/litterthanlit/studio-os/pull/279/checks) |
 
 <details>
 <summary>Changes by stage and review round</summary>
@@ -75,9 +75,8 @@
 </details>
 
 ## Next
-1. Rerun the signed-in build, six public projects and seven CI jobs with the fixes from the third trial.
-2. Update the gallery, repeat the unaided trial on the candidate and resolve any remaining review findings.
-3. Full CI and independent Astra review on the final SHA. Keep the PR a draft.
+1. Check the last build, public journeys, Astra sign-off and all seven jobs against the release head in [#279](https://github.com/litterthanlit/studio-os/pull/279).
+2. Leave the PR in draft for Nick. [Review and release steps](#needs-nick)
 
 ## Decisions
 - Preserve the selective installer and its npm fallback. Workspace Play and Edit install from the project root.
@@ -254,6 +253,15 @@ Two new reviewers used the production build at 020335d6. Each had a fresh browse
 | Reopen the edited page | 1,800 ms | 1,555 ms |
 | Drag | 28 fps | 34 fps |
 | Frame interval during drag, 95th percentile | 76 ms | 51 ms |
+
+### Fourth trial
+
+Two new reviewers used disposable local accounts on the production build at 2046d15f. Each saw the app through a browser and chose the edits independently. They could use clicks, taps, scrolling and keys, with no walkthrough, code access or hints. The simulated GitHub installation, preview service and example app matched the prior round. Times include browser startup and screenshot waits.
+
+- At 1,366 × 850, the reviewer changed the three Pricing descriptions from 16 to 21 px, returned through Projects and reloaded. Switching the layout stretched all three buttons across their cards. The first Keep request came at 2m02s, the next at 3m32s. The reviewer confirmed four property changes in `app/pricing/page.tsx` and both edits after one more reload at about 3m52s. The phone preview clipped the pricing grid in both versions of this example. The reviewer correctly flagged the extra wrapping from the larger type.
+- At 390 × 844, the reviewer scrolled the controls to reduce the Home heading from 96 to 48 px, returned through Projects and reloaded. The cover still showed the original with its explanatory label. Continue editing restored the smaller heading. The reviewer set the green panel corners from 24 to 48 px. An initial tap selected the number, a second reached the dial. Keep requests came at 1m37s and 3m03s. The reviewer found only `fontSize` and `borderRadius` in `app/page.tsx` and confirmed both changes after another reload at about 3m50s.
+- Both understood the draft was saved in Studio and the repository was unchanged. The desktop reviewer undid one accidental change while using the browser's color picker. A separate plain HTML page with just a color input and a button reproduced the same Playwright click going through the native picker to the control below.
+- The desktop reviewer initially had to scroll to learn that edits affected all three plans. At c2590fe9 the new test found “Box, 3 on screen”. At 069f5baf the selection header says “Edits affect all 3 on screen” and wraps in narrow panels. The test confirmed the scope without scrolling for the phone and desktop before either edit. Astra cleared the change through 8b4bd984. Two embedded builds matched at 2,097,449 bytes and 611,804 compressed.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

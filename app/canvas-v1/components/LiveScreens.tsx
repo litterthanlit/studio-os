@@ -49,6 +49,7 @@ type Bridge = {
   editPath?: (route: string, itemId: string, designId?: string) => string;
   leave: () => void;
   routes?: string[];
+  returning?: { items: string[]; failed?: boolean };
   pictureAttempt: number;
   pictureFailed: (designId: string, updatedAt: number) => void;
   /** Pages with work saved in the editor, by path. */
@@ -95,7 +96,7 @@ function BridgeProvider({ id, canvas, name, token, version, routes, children }: 
   const [layoutBusy, setLayoutBusy] = useState(false);
   const [layoutError, setLayoutError] = useState("");
   const [recent, setRecent] = useState<Recent[]>([]);
-  const { saved, failed } = useSavedPages(canvas ? id : "", token);
+  const { saved, failed, returning } = useSavedPages(canvas ? id : "", token);
   const [unavailable, setUnavailable] = useState<Record<string, number>>({});
   const [pictureAttempt, tryPictures] = useState(0);
   const pictureFailed = useCallback((designId: string, updatedAt: number) =>
@@ -275,6 +276,7 @@ function BridgeProvider({ id, canvas, name, token, version, routes, children }: 
         recent,
         focus,
         routes,
+        returning,
         pictureAttempt,
         pictureFailed,
         saved,
@@ -374,11 +376,19 @@ export function RedesignScreen({ route, legacyCapture }: { route?: string; legac
 
 /** The picture is of the published app, so work saved in the editor has to be told apart from it. */
 function useSavedPages(id: string, token: string) {
-  const [latest, setLatest] = useState<{ id: string; saved: Bridge["saved"]; failed?: boolean }>();
+  const [latest, setLatest] = useState<{ id: string; saved: Bridge["saved"]; failed?: boolean; returning?: Bridge["returning"] }>();
   useEffect(() => {
     if (!id || !token) return;
     let active: AbortController | undefined;
-    function look() {
+    // A second visit or a tab change can interrupt this same lookup.
+    // Keep every returning screen covered until the newest read settles.
+    const items = new Set<string>();
+    function look(event?: Event) {
+      if (event instanceof CustomEvent && typeof event.detail === "string") items.add(event.detail);
+      if (items.size) {
+        const returning = { items: [...items] };
+        setLatest(old => ({ id, saved: old?.id === id ? old.saved : [], returning }));
+      }
       // A cold read may finish after a quick trip through Edit. Never
       // let it put back the old picture, badge, or link to a stale design.
       active?.abort();
@@ -390,9 +400,10 @@ function useSavedPages(id: string, token: string) {
           const route = savedRoute(it);
           return route ? [{ route, edited: it.activeEdited ?? !!it.edited, designId: it.designId, updatedAt: it.updatedAt }] : [];
         });
+        items.clear();
         setLatest({ id, saved });
       }).catch(() => {
-        if (!signal.aborted) setLatest({ id, saved: [], failed: true });
+        if (!signal.aborted) setLatest({ id, saved: [], failed: true, returning: { items: [...items], failed: true } });
       });
     }
     look();
@@ -408,39 +419,44 @@ function useSavedPages(id: string, token: string) {
       document.removeEventListener("visibilitychange", visible);
     };
   }, [id, token]);
-  return latest?.id === id ? latest : { saved: [], failed: false };
+  return latest?.id === id ? latest : { saved: [], failed: false, returning: undefined };
 }
-const useEdited = (item: CanvasItem) => {
+const useSavedScreen = (item: CanvasItem) => {
   const live = useContext(Context);
   const route = screenRoute(item);
+  const returning = live?.returning;
+  if (returning?.items.includes(item.id)) return { waiting: returning.failed ? "Picture unavailable" : "Checking saved edits…" };
   const saved = live && route ? savedPageFor(live.saved, route, live.routes) : undefined;
-  return saved?.edited ? saved : undefined;
+  return { edited: saved?.edited ? saved : undefined };
 };
 
 /** Shows the edits where they were made, so coming back never looks as if they were lost. */
 export function SavedScreen({ item }: { item: CanvasItem }) {
   const { state } = useCanvas();
   const { page, pictureAttempt, pictureFailed } = useContext(Context) ?? {};
-  const { designId, updatedAt } = useEdited(item) ?? {};
+  const { edited, waiting } = useSavedScreen(item);
+  const { designId, updatedAt } = edited ?? {};
   const load = useCallback((signal: AbortSignal) => page!(designId!, signal), [page, designId]);
   const onFailure = useCallback(() => pictureFailed?.(designId!, updatedAt!), [pictureFailed, designId, updatedAt]);
+  if (waiting) return <span role="status" className="pointer-events-none absolute inset-0 grid place-items-center bg-card-bg text-center text-text-secondary"
+    style={{ fontSize: 13 / Math.max(state.viewport.zoom, 0.1) }}>{waiting}</span>;
   return page && designId ? <SavedPage key={[designId, updatedAt, pictureAttempt].join(":")}
     width={item.width} height={item.height} zoom={state.viewport.zoom} load={load} onFailure={onFailure} /> : null;
 }
 
 export function ScreenEdits({ item }: { item: CanvasItem }) {
-  return useEdited(item) ? <span className="text-[var(--accent-text)]"> · Edited in Studio, not in your code yet</span> : null;
+  return useSavedScreen(item).edited ? <span className="text-[var(--accent-text)]"> · Edited in Studio, not in your code yet</span> : null;
 }
 
 /** Opens the page that draws this screen in the component editor. Shows nothing for a screen it can't open. */
 export function EditScreen({ item, className, ref }: { item: CanvasItem; className?: string; ref?: Ref<HTMLAnchorElement> }) {
   const live = useContext(Context);
   const route = screenRoute(item);
-  const edited = useEdited(item);
+  const { edited, waiting } = useSavedScreen(item);
   if (!live?.editPath || !route) return null;
   // Saved work opens by its own id, so the editor needn't read the repository to find it. Only the repository can tell
   // whether /orders/new has a page of its own or is drawn by a saved /orders/[id], so the editor looks for that one.
-  const designId = live.saved.find((it) => it.route === route)?.designId;
+  const designId = waiting ? undefined : live.saved.find((it) => it.route === route)?.designId;
   // Load the editor as a document so its frame-src policy is in effect.
   return <a ref={ref} data-screen-editor href={live.editPath(route, item.id, designId)} data-testid="edit-selected-screen" aria-label={(edited ? "Continue editing " : "Edit ") + route}
     onClick={event => {

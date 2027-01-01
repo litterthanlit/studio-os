@@ -216,24 +216,27 @@ export function ScreenEditor({ projectId, routes }: { projectId?: string; routes
     connect({ id: projectId });
     return () => connect(undefined);
   }, [projectId, connect]);
-  useEffect(() => {
-    if (returned) dispatchEvent(new Event("studio:refresh-pages"));
-  }, [returned]);
+  const visit = returned ? visitIn(new URLSearchParams(returned)) : undefined;
+  const target = visit && returnScreen(visit, state.items.map(item => ({ id: item.id, path: screenRoute(item) })), routes ?? []);
+  const screen = visit?.screen;
+  // Cover the last picture before the canvas paints, including when the
+  // editor switched to a different page from the one that opened it.
+  useLayoutEffect(() => {
+    if (returned) dispatchEvent(new CustomEvent("studio:refresh-pages", { detail: target }));
+  }, [returned, target]);
 
   useEffect(() => {
     if (!returned || !savedCanvasLoaded) return;
-    const visit = visitIn(new URLSearchParams(returned));
-    if (visit.screen && /[[:]/.test(visit.screen) && !routes) return;
-    const target = returnScreen(visit, state.items.map(item => ({ id: item.id, path: screenRoute(item) })), routes ?? []);
+    if (screen && /[[:]/.test(screen) && !routes) return;
     // A captured screen is a reference. Only frames and text get an activeItemId.
     if (target && !state.selection.selectedItemIds.includes(target)) {
       // Only a switch to another screen should move the canvas.
-      if (visit.screen) dispatchEvent(new CustomEvent("studio:focus-screen", { detail: target }));
+      if (screen) dispatchEvent(new CustomEvent("studio:focus-screen", { detail: target }));
       else dispatch({ type: "SELECT_ITEM", itemId: target });
       return;
     }
-    const handle = requestAnimationFrame(() => finish(target, !!visit.screen));
+    const handle = requestAnimationFrame(() => finish(target, !!screen));
     return () => cancelAnimationFrame(handle);
-  }, [returned, finish, savedCanvasLoaded, routes, state.items, state.selection.selectedItemIds, dispatch]);
+  }, [returned, target, screen, finish, savedCanvasLoaded, routes, state.selection.selectedItemIds, dispatch]);
   return null;
 }

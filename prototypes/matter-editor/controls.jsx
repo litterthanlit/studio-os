@@ -35,22 +35,29 @@ const typed = (text, suffix) => {
 };
 /** The number next to a slider. It can always be typed, and it stays once the field is left. */
 export function Typed({ name, min, max, value, suffix, change, finish, cancel, mixed, describedBy }) {
-  const [typing, setTyping] = state(null);
-  const start = ref("");
+  const [entry, setEntry] = state(null);
+  const shown = mixed ? "" : String(value);
+  // Keep the text (including partial numbers and units) while its preview
+  // is current. Another tab can replace that value without moving focus.
+  // Blur and the next arrow key must then use the new number.
+  if (entry && entry.preview !== shown) setEntry(null);
+  const start = entry?.start ?? shown;
+  const typing = entry?.text ?? null;
   const undo = ref(false);
   const type = (text) => {
-    setTyping(text);
-    if (mixed) return;
     // Until it is a number this control can show, such as the 4 of 40, the part looks as it did.
     const next = typed(text, suffix);
-    if (text !== start.current && next >= min && next <= max) change(next);
+    const preview = !mixed && text !== start && next >= min && next <= max;
+    setEntry({ start, text, preview: preview ? String(next) : start });
+    if (mixed) return;
+    if (preview) change(next);
     else cancel();
   };
   const leave = () => {
-    const next = typing === null || typing === start.current ? undefined : typed(typing, suffix);
+    const next = typing === null || typing === start ? undefined : typed(typing, suffix);
     if (next !== undefined) change(clamp(next, min, max));
     finish();
-    setTyping(null);
+    setEntry(null);
   };
   return (
     <div className="value">
@@ -62,12 +69,11 @@ export function Typed({ name, min, max, value, suffix, change, finish, cancel, m
         title={mixed ? "Mixed. Type a number to set them all." : undefined}
         onFocus={(e) => {
           // Mixed starts empty, so typing the first side's own number still sets them all.
-          start.current = mixed ? "" : String(value);
-          setTyping(start.current);
+          setEntry({ start: shown, text: shown, preview: shown });
           e.target.select();
         }}
         onBlur={() => {
-          if (undo.current) setTyping(null);
+          if (undo.current) setEntry(null);
           else leave();
           undo.current = false;
         }}
@@ -78,8 +84,7 @@ export function Typed({ name, min, max, value, suffix, change, finish, cancel, m
             e.preventDefault();
             const by = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 4 : 1);
             const next = clamp((typed(typing ?? "", suffix) ?? value) + by, min, max);
-            start.current = String(next);
-            setTyping(start.current);
+            setEntry(null);
             change(next);
             finish();
           }

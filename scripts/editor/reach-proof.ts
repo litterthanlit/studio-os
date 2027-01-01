@@ -275,13 +275,14 @@ async function repeated(browser: Browser, html: string) {
   const it = project({ [file]: screen("Plans", `
     <div style={{ display: "flex", gap: 16 }}>
       {["Taster", "Monthly", "Yearly"].map(plan =>
-        <button key={plan} style={{ borderRadius: 999, minWidth: 180, height: 48 }}>{plan}</button>)}
+        <button key={plan} className="primary" style={{ borderRadius: 999, minWidth: 180, height: 48 }}>{plan}</button>)}
     </div>
     {["Two teas", "Four teas"].map(detail => <p key={detail} style={{ fontSize: 16 }}>{detail}</p>)}`) });
   const at = await open(browser, html, it, file, { width: 390, height: 844 });
   const { page, button } = at;
   await at.pick("Taster");
   await page.locator(".inshead").getByText(/3 on screen/).waitFor();
+  await page.locator(".inspector .else").getByText(/all 3 copies on this screen/).waitFor();
   await page.getByLabel("Corners value", { exact: true }).fill("9");
   await page.keyboard.press("Enter");
   const review = await at.review();

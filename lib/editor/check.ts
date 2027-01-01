@@ -115,8 +115,35 @@ export type Verdict = {
   /** `differs` when the built page isn't what the edit looked like. */
   state: "changes" | "same" | "differs" | "unchecked";
   words: string;
+  /** Copies changed per property of a repeated part, from this screen's comparison. */
+  repeated?: Record<PartId, Record<string, number>>;
 };
 export const EMPTY = "It drew nothing here. It may need a sign-in, data or a value.";
+
+/** Count a copy once per edit, even when one declaration sets four corners.
+ * The first copy's value and the currently selected layer cannot tell us this. */
+function repeatedEdits(shown: Shown[], before: Scan, after: Scan) {
+  const repeated: NonNullable<Verdict["repeated"]> = Object.create(null);
+  for (const { part, css, text } of shown) {
+    const was = before.marks.filter(m => m.part === part);
+    const now = after.marks.filter(m => m.part === part);
+    if (was.length === 1 && now.length === 1) continue;
+    const counts: Record<string, number> = {};
+    repeated[part] = counts;
+    // Missing, reordered or older marks don't give us a reliable total.
+    if (!was.length || was.length !== now.length || was.some((m, i) => m.copy !== i || now[i].copy !== i ||
+      m.visible === undefined || now[i].visible === undefined)) continue;
+    const changed = (differs: (i: number) => boolean) =>
+      was.filter((m, i) => (m.visible || now[i].visible) && differs(i)).length;
+    for (const property of Object.keys(css)) {
+      const fields = longhands(property);
+      if (was.some((m, i) => fields.some(p => m.css[p] === undefined || now[i].css[p] === undefined))) continue;
+      counts[property] = changed(i => fields.some(p => was[i].css[p] !== now[i].css[p]));
+    }
+    if (text !== undefined) counts.words = changed(i => was[i].text !== now[i].text);
+  }
+  return repeated;
+}
 
 /** The edits drawn over the page as it is, next to the page built from the changed code. They have to agree, all over. */
 export async function checkPlace({ before, after, shown = [], parts = [], here, width, recheck }: {
@@ -151,7 +178,8 @@ export async function checkPlace({ before, after, shown = [], parts = [], here, 
       return { state: "unchecked", words: why + (missing.length ? " Studio couldn’t compare " + missing.join(", ") + "." : "") };
     }
     const more = limit ? " " + limit : loose ? " This screen keeps moving, so positions weren’t compared." : "";
-    return { state: changes.length ? "changes" : "same", words: sentence(changes) + more };
+    const repeated = here && !limit && !loose ? repeatedEdits(shown, was, now) : undefined;
+    return { state: changes.length ? "changes" : "same", words: sentence(changes) + more, repeated };
   } catch (error) {
     return { state: "unchecked", words: (error as Error).message };
   }

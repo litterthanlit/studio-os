@@ -1463,6 +1463,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       Live={Live}
       reach={others}
       part={spot.part}
+      copies={seen?.boxes.length}
       title={title}
       shown={shown}
       width={pageWidth}
@@ -2160,10 +2161,11 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
       .map((l) => {
         const [name, ...value] = l.split(": ");
         const now = value.join(": ");
-        return { id, name, old: was(checked, id, name), now: name === "words" ? JSON.parse(now) : now };
+        const copies = here?.repeated?.[id]?.[name];
+        return { id, name, copies, old: was(checked, id, name), now: name === "words" ? JSON.parse(now) : now };
       })
-      // A gap is written as a pair, and one of the two can be what it was.
-      .filter(({ old, now }) => old !== now),
+      // One half of a gap may be unchanged. The first copy can also be the only one already at this value.
+      .filter(({ old, now, copies }) => old !== now || copies),
   );
   return (
     <>
@@ -2204,12 +2206,15 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
         </pre>
       ) : (
         <div className="diff">
-          {rows.map(({ id, name, old, now }) => (
+          {rows.map(({ id, name, old, now, copies }) => (
             <div className="diffrow" key={id + name}>
-              <span>{parts[id]?.name}</span>
+              <span>
+                {parts[id]?.name}
+                {copies > 1 && <small className="repeat-summary">{copies} copies on this screen</small>}
+              </span>
               <div>
                 {nameOf(name)}
-                {old !== undefined && <><s>{old}</s> to</>}
+                {old !== undefined && old !== now && <><s>{old}</s> to</>}
                 <b>{now}</b>
               </div>
             </div>

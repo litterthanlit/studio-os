@@ -197,7 +197,7 @@ function PlaceCard({ Live, place, page, shown, width, theme, part, dragging, tel
 }
 
 /** Under the sliders, for the part that is selected. */
-export function WhatElse({ Live, reach: { reach, pages, waits, cost, show, drawing, checkAgain }, part, title, shown, width, theme, dragging, canDraw, style }) {
+export function WhatElse({ Live, reach: { reach, pages, waits, cost, show, drawing, checkAgain }, part, copies, title, shown, width, theme, dragging, canDraw, style }) {
   // The list closes again when it is about something else.
   const [opened, open] = state(null);
   const more = opened === reach;
@@ -223,7 +223,8 @@ export function WhatElse({ Live, reach: { reach, pages, waits, cost, show, drawi
           <B className="soft full" onClick={checkAgain}>Check again</B>
         </>
       ) : !places.length ? (
-        <p>Nothing. Only {title} uses this{clear.length ? ", so " + (clear.length > 3 ? "the other " + clear.length + " screens stay" : list(clear.map((c) => c.title)) + (clear.length > 1 ? " stay" : " stays")) + " as " + (clear.length > 1 ? "they are" : "it is") : ""}.</p>
+        <p>{copies > 1 ? `Edits apply to all ${copies} copies on this screen. ` : "Nothing. "}
+          Only {title} uses this{clear.length ? ", so " + (clear.length > 3 ? "the other " + clear.length + " screens stay" : list(clear.map((c) => c.title)) + (clear.length > 1 ? " stay" : " stays")) + " as " + (clear.length > 1 ? "they are" : "it is") : ""}.</p>
       ) : (
         <p role="status">
           {list(names) || title} {names.length > 1 ? "are" : "is"} also in {plural(places.length, "other place")}.{" "}
@@ -319,6 +320,7 @@ export function PlacesReview({ Live, rows, width, theme, check, cost }) {
   if (!rows) return null;
   const others = rows.filter((r) => !r.here);
   const here = rows.find((r) => r.here);
+  const single = here.repeated && !Object.keys(here.repeated).length;
   const group = (states) => others.filter((r) => states.includes(r.state));
   const row = (r) => (
     <li key={r.id} data-state={r.state ?? "waiting"}>
@@ -350,7 +352,8 @@ export function PlacesReview({ Live, rows, width, theme, check, cost }) {
     <section className="else else-review" aria-labelledby="what-else-review" aria-busy={rows.some((r) => !r.state)}>
       <h3 id="what-else-review">What else changes?</h3>
       {here.state === "differs" && <p className="else-wrong">{ic(TriangleAlert, 16)} On this screen: {here.words}</p>}
-      {!others.length && <p role="status">{here.state ? "Nothing else in your app uses this." : "Checking where else this appears…"}</p>}
+      {!others.length && <p role="status">{!here.state ? "Checking where else this appears…" :
+        single ? "Nothing else in your app uses this." : "No other pages or components use this."}</p>}
       {part("Checking", others.filter((r) => !r.state))}
       {part("Doesn’t match your edit", group(["differs"]))}
       {part("Changes too", group(["changes"]))}

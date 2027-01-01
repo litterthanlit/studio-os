@@ -247,6 +247,20 @@ describe("signing out with browser-only work", () => {
     assert.equal(await settings.getByRole("link", { name: /projects/i }).getAttribute("href"), "/home");
   });
 
+  test("both sign-out warnings distinguish an unsynced online canvas from a screen editor draft", async t => {
+    const { context, button, dialog } = await open();
+    t.after(() => context.close());
+    const description = (control: typeof button) => control.evaluate(el =>
+      document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? "");
+    const warning = await description(button);
+    await button.click();
+    for (const text of [warning, await description(dialog)]) {
+      assert.match(text, /erase[^.]*unsynced canvas edits[^.]*online projects/i);
+      assert.match(text, /screen editor[^.]*sign back in|sign back in[^.]*screen editor/i);
+      assert.match(text, /conflict copies/i);
+    }
+  });
+
   for (const waiting of ["account check", "sign-out"]) {
     test("a stalled " + waiting + " in Settings gives a safe way to check again", async t => {
       const { context, settings, button, confirm } = await open();

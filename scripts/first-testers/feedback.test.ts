@@ -20,6 +20,8 @@ const allow = async () => ({ configured: true, allowed: true, remaining: 5, retr
 test("the project data page distinguishes local sign-out cleanup, account recovery and queued deletion", () => {
   const text = renderToStaticMarkup(createElement(ProjectData)).replace(/<[^>]*>/g, " ");
   assert.match(text, /signing out.*starter canvas/i);
+  assert.match(text, /erase[^.]*unsynced canvas edits[^.]*online projects/i);
+  assert.match(text, /screen editor[^.]*recovery copy|recovery copy[^.]*screen editor/i);
   assert.match(text, /sign back in.*same account/i);
   assert.match(text, /deletion.*connection/i);
   assert.doesNotMatch(text, /access ends immediately/i);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, before, test, type TestContext } from "node:test";
 import { gzipSync } from "node:zlib";
 import axe from "axe-core";
 import { buildSync } from "esbuild";
@@ -71,7 +71,7 @@ async function savedScreen(page: Page, options: {
   saved.parts[headingId].name = "“Orders”";
   if (options.edited) saved.variants[0].edits[headingId] = { style: {}, text: "Tea plans" };
   const { designId } = await store.create({ doc: saved, html: options.layout ? screen("Orders", false, options.layout) : html }, await store.link());
-  const owner = await serveOwner(page, bundle, async body => {
+  const post = async (body: object) => {
     const { action, parts, again } = body as { action: string; parts: string[]; again?: boolean };
     if (action === "page") {
       const current = await store.page(designId);
@@ -113,7 +113,8 @@ async function savedScreen(page: Page, options: {
       diff: "-" + find + "\n+" + replace, unresolved: [], notes: [], lines: [{ path: file, line: 2 }],
     };
     return { kept, page: "test", text: gzipSync(screen("Tea plans", faded, options.layout)).toString("base64") };
-  });
+  };
+  const owner = await serveOwner(page, bundle, post);
   await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, designId }));
   if (options.layout === "collapsed") {
     await owner.button("Use the app (I)").click();
@@ -121,8 +122,90 @@ async function savedScreen(page: Page, options: {
     await owner.button("Edit (E)").click();
   }
   await owner.title.waitFor();
-  return owner;
+  return { ...owner, post, read: async () => (await store.read(designId))! };
 }
+
+async function twoEditors(t: TestContext, edited = false) {
+  const open = async () => {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    return page;
+  };
+  const a = await open(), b = await open();
+  const first = await savedScreen(a, { edited });
+  const second = await serveOwner(b, bundle, first.post);
+  await b.goto(a.url());
+  for (const page of [a, b]) await page.getByRole("treeitem").last().click();
+  const words = (page: Page) => page.getByRole("textbox", { name: "Words", exact: true });
+  const rename = async (text: string) => {
+    await words(b).fill(text);
+    await words(b).press("Enter");
+    await first.title.filter({ hasText: text }).waitFor();
+  };
+  const saved = () => a.waitForFunction(() => !Object.keys(sessionStorage).some(k => k.startsWith("studio:pending:")));
+  return { a, first, second, words: words(a), rename, saved };
+}
+
+for (const state of ["focused", "typed", "replaced remotely"]) {
+  test("Escape in All properties preserves a second editor’s change when Font size is " + state, async t => {
+    const { a, first, second, rename, saved } = await twoEditors(t);
+    const { button, title, read } = first;
+    await button("All properties").click();
+    const size = a.getByLabel("Font size", { exact: true });
+    await size.focus();
+    if (state !== "focused") {
+      await size.fill("44");
+      await expectSize(second.title, 44);
+    }
+    if (state === "replaced remotely") {
+      await second.field.fill("50");
+      await second.field.press("Enter");
+      await expectSize(title, 50);
+    }
+    await rename("Coffee");
+    const before = await read();
+    assert(await size.evaluate(el => el === document.activeElement));
+    await a.keyboard.press("Escape");
+    // Let the inspector leave the field and run its cancellation before checking storage.
+    await a.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
+    await saved();
+    const after = await read();
+    const px = state === "replaced remotely" ? 50 : 32;
+    assert.deepEqual((after.doc as EditorDoc).variants[0].edits[headingId],
+      { text: "Coffee", style: px === 32 ? {} : { fontSize: px } });
+    if (state !== "typed") assert.equal(after.revision, before.revision, "Escape sent an unnecessary write");
+    await expectSize(title, px);
+    assert.equal(await size.inputValue(), String(px));
+    assert.equal(await title.innerText(), "Coffee");
+    await button("Undo (⌘Z)").click();
+    await title.filter({ hasText: "Orders" }).waitFor();
+    await expectSize(title, px);
+    await button("Redo (⇧⌘Z)").click();
+    await title.filter({ hasText: "Coffee" }).waitFor();
+    await saved();
+    await a.reload();
+    await title.filter({ hasText: "Coffee" }).waitFor();
+    await expectSize(title, px);
+    first.check();
+    second.check();
+  });
+}
+
+test("typing in focused Words continues from a second editor’s saved heading", async t => {
+  const { a, first, second, words, rename, saved } = await twoEditors(t, true);
+  await words.press("End");
+  assert.equal(await words.inputValue(), "Tea plans");
+  await rename("Coffee");
+  assert(await words.evaluate(el => el === document.activeElement));
+  await a.keyboard.type("!");
+  await a.keyboard.press("Enter");
+  await saved();
+  assert.equal(((await first.read()).doc as EditorDoc).variants[0].edits[headingId].text, "Coffee!");
+  await a.reload();
+  await first.title.filter({ hasText: "Coffee!" }).waitFor();
+  first.check();
+  second.check();
+});
 
 test("the Words limit accepts 2,000 characters and explains an overlong edit", () => {
   const text = "a".repeat(2000);

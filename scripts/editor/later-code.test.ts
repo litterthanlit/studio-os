@@ -109,7 +109,7 @@ const read = async ({ text }: { text: string }) => JSON.parse(await unpack([text
 const packedSize = (bytes: number): string => randomBytes(bytes * 3 / 4).toString("base64");
 
 test("a page is sent the code it asks for, for its owner and for their agent", async () => {
-  const { open, ask, docOf, agent, send } = await project();
+  const { open, ask, docOf, agent } = await project();
   const designId = await open();
   assert.deepEqual(Object.keys((await docOf(designId)).source.files), ["src/App.jsx"]);
   for (const role of ["owner", "agent"] as const) {

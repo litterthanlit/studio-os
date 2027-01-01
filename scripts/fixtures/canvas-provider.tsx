@@ -1281,6 +1281,39 @@ const cases: Record<string, () => Promise<void>> = {
   "a session-only offline draft marker cannot make a bound edit safe to close": () => offlineDraftWithBlockedMarker(false, false),
   "a previous shared draft marker cannot certify a different offline edit": () => offlineDraftWithBlockedMarker(true, false),
   "a body without a new marker in either storage area is unsaved": () => offlineDraftWithBlockedMarker(false, true),
+  async "a same-tab reload keeps protecting the offline edit until another tab can recover it"() {
+    const original = { ...remote(), state: loadUnifiedCanvas(slug) };
+    saveCanvasSyncMetadata(slug, {
+      revision: 2, source: "remote", savedAt: 100, contentHash: hashCanvasPersistState(original.state), cloudId: "project",
+    });
+    const draft = canvas(12);
+    saveUnifiedCanvas(slug, draft, { touchSyncMeta: false });
+    const syncKey = `studio-os:canvas-v3-sync:${slug}`;
+    sessionStorage.setItem(syncKey, JSON.stringify({
+      revision: 2, source: "local", savedAt: 200, contentHash: hashCanvasPersistState(draft), cloudId: "project",
+    }));
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && key === syncKey) throw new DOMException("Full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    };
+    try {
+      await publish(undefined);
+      await advance(550);
+      equal(current.state.items[0]?.x, 12, "Reload kept the draft");
+      equal(await closeTab(), false, "The session is still the only way to recover it");
+      equal(!!findButton("Retry"), true, "The restored edit offers a retry");
+    } finally {
+      Storage.prototype.setItem = setItem;
+    }
+    await click("Retry");
+    equal(await closeTab(), true, "Shared storage is available now");
+    await act(async () => root.render(null));
+    sessionStorage.clear();
+    await publish(original);
+    await advance(debounce);
+    saved(12);
+  },
   async "an acknowledgement stored only in this tab cannot certify the later edit for a fresh visit"() {
     const release = await startHeldSave();
     const setItem = Storage.prototype.setItem;

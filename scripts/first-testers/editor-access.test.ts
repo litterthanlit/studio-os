@@ -81,6 +81,7 @@ async function savedScreen(page: Page, options: {
   reach?: (parts: string[]) => Promise<void>;
   draw?: (request: Drawing) => Promise<void | string>;
   onKeep?: (words: string | undefined) => void | Promise<void>;
+  beforeSave?: () => Promise<void>;
   offline?: () => boolean;
   newer?: "page" | "source";
 } = {}) {
@@ -104,7 +105,9 @@ async function savedScreen(page: Page, options: {
     }
     if (action === "sync") {
       if (options.offline?.()) throw new Error("Offline");
-      return designSession(store, designRequest.parse(body));
+      const request = designRequest.parse(body);
+      if (request.action === "sync" && request.steps?.length) await options.beforeSave?.();
+      return designSession(store, request);
     }
     if (action === "reach") {
       await options.reach?.(parts);
@@ -292,14 +295,14 @@ test("Back to canvas after a confirmed save works offline without requesting ano
   check();
 });
 
-async function twoEditors(t: TestContext, edited = false) {
+async function twoEditors(t: TestContext, edited = false, beforeSave?: () => Promise<void>) {
   const open = async () => {
     const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
     t.after(() => page.close());
     return page;
   };
   const a = await open(), b = await open();
-  const first = await savedScreen(a, { edited });
+  const first = await savedScreen(a, { edited, beforeSave });
   const second = await serveOwner(b, bundle, first.post);
   await b.goto(a.url());
   for (const page of [a, b]) await page.getByRole("treeitem").last().click();
@@ -309,9 +312,85 @@ async function twoEditors(t: TestContext, edited = false) {
     await words(b).press("Enter");
     await first.title.filter({ hasText: text }).waitFor();
   };
-  const saved = () => a.waitForFunction(() => !Object.keys(sessionStorage).some(k => k.startsWith("studio:pending:")));
-  return { a, first, second, words: words(a), rename, saved };
+  const saved = (page = a) => page.waitForFunction(() => !Object.keys(sessionStorage).some(k => k.startsWith("studio:pending:")));
+  return { a, b, first, second, words: words(a), rename, saved };
 }
+
+for (const action of ["Undo", "typing a new size"]) {
+  test("a delayed matching save leaves the other tab's size intact after " + action, { timeout: 45_000 }, async t => {
+    const sent = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    let writes = 0;
+    const { a, b, first, second, saved } = await twoEditors(t, false, async () => {
+      if (++writes === 1) { sent.resolve(); await release.promise; }
+    });
+    t.after(() => release.resolve());
+    await first.field.fill("41");
+    await first.field.press("Enter");
+    await sent.promise;
+    if (action === "Undo") await first.button("Undo (⌘Z)").click();
+    else await first.field.fill("49"); // Leave the number focused across the reply.
+    await expectSize(first.title, action === "Undo" ? 32 : 49);
+    await second.field.fill("41");
+    await second.field.press("Enter");
+    await saved(b);
+    assert.equal((await first.read()).revision, 2);
+    release.resolve();
+    const review = a.getByText("Unsaved values", { exact: true });
+    await review.waitFor();
+    await expectSize(first.title, 41);
+    if (action !== "Undo") assert(await first.field.evaluate(el => el === document.activeElement));
+    const visible = await first.field.inputValue();
+    await review.click();
+    if (action !== "Undo") assert.match(await a.locator("details pre").innerText(), /fontSize[\s\S]*49/);
+    await a.reload();
+    await review.waitFor();
+    await expectSize(first.title, 41);
+    await expectSize(second.title, 41);
+    assert.equal(visible, "41", "The number must follow the actual heading before blur");
+    assert.equal(writes, 2, "Leaving the field resubmitted a disputed value");
+    assert.equal((await first.read()).revision, 2);
+    first.check();
+    second.check();
+  });
+}
+
+test("a focused dial follows the other tab before the next arrow key", async t => {
+  const { first, second, saved } = await twoEditors(t);
+  await first.field.focus();
+  await second.field.fill("46");
+  await second.field.press("Enter");
+  await expectSize(first.title, 46);
+  await first.field.press("ArrowUp");
+  await saved();
+  await expectSize(first.title, 47);
+  assert.equal(await first.field.inputValue(), "47");
+  first.check();
+  second.check();
+});
+
+test("a typed dial keeps unfinished input, units, clamping and Escape", async t => {
+  const { first, saved } = await twoEditors(t);
+  const { field, title } = first;
+  await field.fill("4");
+  assert.equal(await field.inputValue(), "4");
+  await expectSize(title, 32);
+  await field.press("End");
+  await field.press("2");
+  await expectSize(title, 42);
+  await field.fill("42 px");
+  assert.equal(await field.inputValue(), "42 px");
+  await field.press("Enter");
+  await saved();
+  await field.fill("51");
+  await expectSize(title, 51);
+  await field.press("Escape");
+  await expectSize(title, 42);
+  await field.fill("3");
+  await field.press("Tab");
+  await saved();
+  await expectSize(title, 8);
+  first.check();
+});
 
 for (const state of ["focused", "typed", "replaced remotely"]) {
   test("Escape in All properties preserves a second editor’s change when Font size is " + state, async t => {

@@ -11,9 +11,9 @@
 | Release check | Evidence so far |
 | --- | --- |
 | Import, edit, recover, Keep and Undo | [Six real apps](../scripts/editor/journey.md) passed, including five mapped pages and a component from a hash-routed app. GitHub and sandbox services were simulated. The shorter CI test also writes and restores a real local file. |
-| Two changes without help | Four independent rounds passed on desktop and at 390 px. In the [fourth trial](#fourth-trial), each reviewer returned through Projects, read the code change and checked both edits after a second reload. The reviewers were agents using browser screenshots with no walkthrough. |
+| Two changes without help | Four independent rounds passed on desktop and at 390 px. Both [fifth trial](#fifth-trial) reviewers returned through Projects and checked both changes after reloading. The phone reviewer found a partial draft easy to mistake for a complete one. The reviewers were agents using browser screenshots with no walkthrough. |
 | Lost work, blocked controls and misleading status | Cancel can only remove an unpublished import. Delete checks the original project identity. A private offline draft needs matching owner and revision records before Studio allows an unguarded exit. If the browser refuses storage, forcing the tab closed despite the warning can still lose the only copy. |
-| CI and production build | [14b132ab](https://github.com/litterthanlit/studio-os/actions/runs/53093825771) passed all seven jobs including app, cloud, the hosted editor and all three browser engines before the final fixes below. [Latest checks](https://github.com/litterthanlit/studio-os/pull/279/checks) |
+| CI and production build | [f0f149fb](https://github.com/litterthanlit/studio-os/actions/runs/53097491786) passed all seven jobs including app, cloud, the hosted editor and all three browser engines before the partial draft fixes below. [Latest checks](https://github.com/litterthanlit/studio-os/pull/279/checks) |
 
 <details>
 <summary>Changes by stage and review round</summary>
@@ -288,6 +288,22 @@ Two new reviewers used disposable local accounts on the production build at 2046
 - [CI at b7ab7294](https://github.com/litterthanlit/studio-os/actions/runs/53095569083) passed six jobs including app and cloud. The hosted editor job caught three timing failures. Two checks read “Checking…” before React rendered the outcome of Open. At 62894c79 the checks wait for the visible result and verify navigation, storage and write counts. The collapsed page test missed the heading after clicking inside the preview. At 852d66b2 it waits for the page to fit, clicks, verifies the heading and checks it again in Edit. All eight comparisons passed twice locally with the original timeouts.
 
 - Astra found one more case when the left and right padding differed. At be16511f typing 49 into Sides and leaving the field overwrote a newer right padding of 20. Typing 490 applied the limit of 400 to both sides. At 195eff95 Studio tracks both values and backs up a valid edit before the person leaves the field. The other tab's 20 survived. Studio kept the disputed 49 for review. Out-of-range input couldn’t overwrite either side. All six focused control tests and 110 import and rollback checks passed. Astra cleared the control and browser test changes. Rebuilding the embedded apps at 8ab2de22 produced identical files.
+
+### Fifth trial
+
+At f0f149fb both reviewers used new local accounts, the production build and the same simulated GitHub installation and build service as in the fourth trial. All six public journeys, the 30 signed-in app checks and `npm run verify` passed separately.
+
+- At 1,366 × 850, the reviewer resized the Pricing heading from 64 to 56 px and chose a green fill for all three plans after reading the shared scope. They read the two changes in `app/pricing/page.tsx` and saw them after a return visit and reload. Keep requests came at 2m12s and 4m33s. The browser driver again clicked through the native color picker. Undo and keyboard input worked.
+- At 390 × 844, the reviewer changed the Home heading from 96 to 52 px and the green panel corners from 24 to 48 px. Keep requests for those changes came at 1m26s and 4m21s. The reviewer confirmed both changes in `app/page.tsx` and after reload. In between, they tried two navigation changes that the draft omitted. The explanation was below the visible area, while Copy stayed in view. This round exposed a blocker.
+
+### Partial drafts and clean code
+
+- At 8e5c807a both widths reproduced the hidden warning. At f7a68ea2 Review explains what is missing before showing the previews. A reminder stays beside Copy, including for keyboard users. At d723842f a real Vite component with a named style showed no warning before editing. At 91ed8a89 the inspector explains the limit and the permission question explains that Keep saves a draft in Studio. The browser test checked that the earlier patch was unchanged.
+- At 9b5e586c a late clipboard reply could show success over the next review or replace its summary with code. At 1ec6a46c the reply belongs to the original review. Both late responses and both current responses passed. Two embedded builds matched at 963562a4.
+- The desktop reviewer noticed a second color beside the first. At a32005bd a mixed background could even produce a duplicate key. At 84304bac a CSS variable that could contain an image was overwritten. At d728385a Corners changed only one corner. At 289a14ce and 8c7fec7a plain fills change in place and the writer preserves other background settings. If a later shorthand hides an earlier key and Studio cannot safely change it, Review lists the omission. Astra cleared the writer changes.
+- At 03f44f1a Astra’s example with a Tailwind app and a CSS Module dropped hover, pressed and focus changes while keeping the words. At d862323a all three remain available after a local Write. At 8927f250 the writer could also attach a new class to a generated name. At a2a4f497 six unsafe expressions stayed intact and three editable cases still accepted the new classes. The inspector warns when Studio cannot safely add a class.
+
+- Astra cleared the partial draft and class handling changes at a2a4f497. The browser portion of `proof:editor-code` passed again, including CSS Modules, inline styles, Tailwind states, a local file change, keyboard and phone controls. The offline Claude planning check covered 278 files in 16 groups.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

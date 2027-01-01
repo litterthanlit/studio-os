@@ -1,6 +1,6 @@
 # First testers
 
-[Draft #279](https://github.com/litterthanlit/studio-os/pull/279) · [Next](#next) · [Decisions](#decisions) · [Evidence](#evidence) · [Needs Nick](#needs-nick)
+[Draft #279](https://github.com/litterthanlit/studio-os/pull/279) · [Before and after](first-testers/README.md) · [Next](#next) · [Decisions](#decisions) · [Evidence](#evidence) · [Needs Nick](#needs-nick)
 
 **What testers can try.** Sign in, connect a personal GitHub repository, choose an app and open a screen. Edit over the canvas, compare with Original, review the exact file changes in Keep and copy a draft. Return to the same project and make a second change. Hosted Keep never writes to GitHub. On a local checkout, a separate approval and Write can change files. The first-run sample is an editable canvas that stays in the browser.
 
@@ -200,6 +200,7 @@ The fresh reviewers used production Studio at b53cb593 in separate Chromium prof
 - At 8ab74fac the 81 GitHub cases passed, including stalled Disconnect, safe feedback, recovery guidance and a plain-language explanation of the website lookup permission. Astra found that Enter could choose a different repository than the checkmark, and that two failed Settings actions could leave stale status or feedback. The Enter regression failed at 843f661c and all 15 phone picker checks passed at 098ff3b2.
 - At c833041d, 11 reach checks and 13 focused browser cases passed with the copy counts for each edit. The visible instruction to hold Original failed at 3f16340d. The keyboard test then found that holding Space and tabbing could hide the edits indefinitely. After 45f002d6 the style visibly switched from 20 to 16 px and back on release and on focus change.
 - [Chromium at b53cb593](https://github.com/litterthanlit/studio-os/actions/runs/53082272716/job/164376636972) passed the short journey, the hosted suite and the first strict browser group. GitHub cancelled it at 20 minutes during the last HTML import. At 68eacd6a, a comparison of the parsed workflows confirmed identical setup and all five Chromium steps across two jobs. The three CI selection checks passed on Node 22.
+- The 390 px overflow case failed at 587bd6cb. At 598652a3, the phone kept four handles on a full button, two on a clipped one and no outline for the offscreen one. The review still verified all three in the rebuilt code. At a847ce3f the longer comparison label obscured the menu at 560 px. After 9e32a164 all nine widths from 390 to 1366 px passed. Rebuilding the embedded apps twice at d3cb9dab produced identical files.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

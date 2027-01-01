@@ -1,7 +1,5 @@
 import { savedPageFor } from "@/lib/editor/cloud/pages";
-import type { Catalog } from "@/lib/editor/cloud/session";
 import { editorPath } from "@/lib/editor/cloud/link";
-import { projectRemoved } from "@/lib/project-deletion";
 
 /** Where the person came from, so the way back leads to the screen they left. */
 export type Visit = { projectId: string; canvas?: string; item?: string; screen?: string };
@@ -43,16 +41,14 @@ export const pathFrom = (visit: Visit, params: Record<string, string> = {}) =>
 export const canvasPath = (visit: Visit) =>
   "/canvas?" + new URLSearchParams({ project: visit.canvas!, ...place(visit) });
 
-/** One click belongs to one freshly mounted editor frame. Tab storage
- * survives Back, and a copied URL must never inherit permission to run. */
-export function takeEdit(projectId: string, route: string | null) {
-  if (typeof window === "undefined" || !route) return false;
-  const frame = window.frameElement;
-  if (!frame) return false;
-  const requested = frame.getAttribute("data-open-page");
-  frame.removeAttribute("data-open-page");
-  return requested === JSON.stringify([projectId, route]);
+/** A page by its path, or a component by the code that draws it. */
+export type Wanted = { route: string } | { file: string; name: string };
+export function wantedIn(params: URLSearchParams): Wanted | undefined {
+  const route = params.get("route"), file = params.get("file"), name = params.get("name");
+  return route ? { route } : file && name ? { file, name } : undefined;
 }
+/** Whether a link leads to a page, rather than to the list of them. */
+export const opensPage = (params: URLSearchParams) => params.has("designId") || !!wantedIn(params);
 
 const stopped = "studio:stopped";
 const stops = (): string[] => {
@@ -65,17 +61,4 @@ const stops = (): string[] => {
 export const hasStopped = (designId: string) => stops().includes(designId);
 export function noteStopped(designId: string) {
   try { localStorage.setItem(stopped, JSON.stringify([designId, ...stops().filter(it => it !== designId)].slice(0, 50))); } catch { /* It tries again next time. */ }
-}
-
-const key = (ownerId: string, projectId: string) => "studio:agreed:" + JSON.stringify([ownerId, projectId]);
-/** Everything the owner is shown before the first run. Newer code, or any other change to it, asks again. */
-const scope = ({ repo, root, commit, install, prepare, workspaces, sharedFiles, omitted }: Catalog) =>
-  JSON.stringify([repo, root, commit, install, prepare, workspaces, sharedFiles, omitted]);
-
-export function hasAgreed(ownerId: string, projectId: string, catalog: Catalog) {
-  try { return localStorage.getItem(key(ownerId, projectId)) === scope(catalog); } catch { return false; }
-}
-export function agree(ownerId: string, projectId: string, catalog: Catalog) {
-  if (projectRemoved(ownerId, projectId)) return;
-  try { localStorage.setItem(key(ownerId, projectId), scope(catalog)); } catch { /* It asks next time. */ }
 }

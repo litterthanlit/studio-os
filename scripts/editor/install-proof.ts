@@ -54,7 +54,7 @@ full({ [manifest]: json({ ...pkg, dependencies: { ...pkg.dependencies, lodash: "
 full({ [manifest]: json({ ...pkg, dependencies: { ...pkg.dependencies, next: "15.0.0" } }) });
 const changed = structuredClone(lock);
 changed.packages["node_modules/typescript"].integrity = "sha512-" + "A".repeat(86) + "==";
-assert.notEqual(plan({ [lockfile]: json(changed) }).pin, plan().pin, "Even omitted packages contribute to the consent pin");
+assert.equal(plan({ [lockfile]: json(changed) }).commands, plan().commands, "A package update never asks again. Its own scripts don’t run");
 changed.packages["node_modules/typescript"].resolved = "https://example.invalid/typescript.tgz";
 assert.throws(() => plan({ [lockfile]: json(changed) }), /public npm registry/);
 console.log("PASS full Next lock validated, pinned client dependency closure, full install on uncertainty");

@@ -267,7 +267,8 @@ function framesOf(parts, places) {
 
 /** `nav` is where this page came from. Only a page on Studio's own site has one.
  *  `behind` is the commit GitHub has newer code for, if that is the one on screen.
- *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, nav?: React.ReactNode, mend?: () => boolean, behind?: string }} props */
+ *  `onDrawn` hears when there is something to see, or a reason there isn't.
+ *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, nav?: React.ReactNode, mend?: () => boolean, behind?: string, onDrawn?: () => void }} props */
 export function CodeEditor(props) {
   const { host } = props;
   // The document learns what is in the code before the page runs it. Only what shows that has to be drawn again.
@@ -280,7 +281,7 @@ export function CodeEditor(props) {
   return <Rest.Provider value={host.later && rest}><Editor {...props} learned={learned} /></Rest.Provider>;
 }
 
-function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behind, learned }) {
+function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behind, onDrawn, learned }) {
   const rail = useRailResize({
     side: "right",
     storageKey: "studio-panel-width",
@@ -599,6 +600,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
     line.current?.send({ type: "select", spot, state: STATES[forced] });
   }, [spot, forced, html, frameRun]);
   const hear = (message) => {
+    if (message.type === "problem" || (message.type === "size" && !message.waiting)) onDrawn?.();
     if (message.type === "size") {
       drawnTall.current = message.height;
       setSize(message);

@@ -1,8 +1,13 @@
 /** Browser-facing editor failures. No account, project, network or sandbox required. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createGzip } from "node:zlib";
 import type { NextRequest } from "next/server";
 import { ownerRequest, OwnerRequestError, signIn } from "../../app/cloud/editor/request";
+import { pack } from "tar-stream";
+import { CloudError } from "../../lib/cloud/edits";
+import { unpackEditor } from "../../lib/cloud/github";
+import { prepareEditor } from "../../lib/cloud/runner/editor-plan";
 import { HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED } from "../../lib/editor/host";
 
 const sensitive = "const caption = secret_token; at /tmp/workshop.tsx:10:21";
@@ -61,6 +66,48 @@ for (const [status, message, expected] of [
     });
   });
 }
+
+test("Every reason an app can’t open reaches its owner in a sentence of its own", async context => {
+  const json = (value: object) => Buffer.from(JSON.stringify(value));
+  const app = { scripts: { dev: "vite" }, dependencies: { react: "19.0.0", "react-dom": "19.0.0" }, devDependencies: { vite: "7.0.0" } };
+  const locked = (name: string) => ({ version: "1.0.0", resolved: `https://registry.npmjs.org/${name}/-/${name}-1.0.0.tgz`, integrity: "sha512-" + "A".repeat(86) + "==" });
+  const packages = { "": {}, "node_modules/react": locked("react"), "node_modules/react-dom": locked("react-dom"), "node_modules/vite": locked("vite") };
+  const files = (pkg: object, lock: Record<string, Buffer> = { "package-lock.json": json({ lockfileVersion: 3, packages }) }) => ({ "package.json": json(pkg), ...lock });
+  const lock = (value: object) => files(app, { "package-lock.json": json(value) });
+  const linked = pack();
+  linked.entry({ name: "shop/package.json" }, JSON.stringify(app));
+  linked.entry({ name: "shop/README.md", type: "symlink", linkname: "docs/README.md" });
+  linked.finalize();
+
+  assert.equal(prepareEditor(files(app), "").framework, "vite", "The app that each case changes one thing about");
+  const seen = new Map<string, string>();
+  for (const [why, open] of Object.entries({
+    "no app": () => prepareEditor({}, ""),
+    "a package from git": () => prepareEditor(files({ ...app, dependencies: { ...app.dependencies, tea: "github:owner/tea" } }), ""),
+    "another start command": () => prepareEditor(files({ ...app, scripts: { dev: "concurrently \"vite\" \"node secret_token.js\"" } }), ""),
+    "no Vite": () => prepareEditor(files({ ...app, devDependencies: {} }), ""),
+    "its own script": () => prepareEditor(files({ ...app, scripts: { dev: "vite", predev: "make secret_token" } }), ""),
+    "no lockfile": () => prepareEditor(files(app, {}), ""),
+    pnpm: () => prepareEditor(files(app, { "pnpm-lock.yaml": Buffer.from("lockfileVersion: 9") }), ""),
+    Yarn: () => prepareEditor(files(app, { "yarn.lock": Buffer.from("# yarn") }), ""),
+    Bun: () => prepareEditor(files(app, { "bun.lock": Buffer.from("{}") }), ""),
+    "an older lockfile": () => prepareEditor(lock({ lockfileVersion: 2, packages }), ""),
+    "a broken lockfile": () => prepareEditor(files(app, { "package-lock.json": Buffer.from("<<<<<<< secret_token") }), ""),
+    "another folder": () => prepareEditor(lock({ lockfileVersion: 3, packages: { ...packages, "node_modules/ui": { link: true, resolved: "../ui" } } }), ""),
+    "an unchecked package": () => prepareEditor(lock({ lockfileVersion: 3, packages: { ...packages, "node_modules/tea": { ...locked("tea"), resolved: "https://secret_token.example/tea.tgz" } } }), ""),
+    "a file that is a link": () => unpackEditor(linked.pipe(createGzip()), ""),
+  })) {
+    const error = await (async () => open())().then(() => assert.fail(why + " opens"), error => error);
+    assert(error instanceof CloudError, why + ": " + error);
+    assert.equal(error.status, 422, why + " can’t be helped by trying again");
+    context.mock.method(globalThis, "fetch", async () => Response.json({ error: error.message }, { status: error.status }));
+    const { message } = await ownerRequest({ action: "catalog" }, "test").then(() => assert.fail(why), error => error);
+    context.mock.restoreAll();
+    assert.doesNotMatch(message, /component|secret_token|lockfile|re-sync/i, why);
+    assert(!seen.has(message), `${why} reads like ${seen.get(message)}: ${message}`);
+    seen.set(message, why);
+  }
+});
 
 test("Preserve sign-in and edit conflict signals exactly", async context => {
   for (const [status, message] of [[401, signIn], [409, HAND_CHANGED], [409, SOURCE_CHANGED], [409, TARGET_CHANGED]] as const) {

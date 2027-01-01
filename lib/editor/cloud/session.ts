@@ -10,7 +10,8 @@ import { component } from "../component";
 import { fileOf, knowing, linesOf, partsNamed, type EditorDoc, type Facts } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
 import { editorPath } from "./link";
-import { COMPONENT_ONLY, pageFor, savedRoute } from "./pages";
+import { fromServer } from "./owner-errors";
+import { COMPONENT_ONLY, pageFor, savedPageFor, savedRoute } from "./pages";
 import { targets } from "./search";
 import { packedPage } from "./store";
 import { DesignError, designRequest, designSession, pageRequest, propValues, refreshed, type DesignRecord, type DesignRequest, type DrawnPlace } from "../session";
@@ -37,16 +38,19 @@ const ownerInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("screens"), projectId }).strict(),
   z.object({ action: z.literal("newer"), projectId, designId: pageRequest.shape.designId }).strict(),
   z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default(""), route: z.string().max(2000).optional() }).strict(),
-  z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64),
-    props: propValues.default({}), fresh: z.boolean().optional() }).strict(),
+  // The import card has the button that says yes, and the page opens only after it.
+  z.object({ action: z.literal("allow"), projectId, runs: confirmation }).strict(),
+  // A page by its path, or a component. `runs` is what the owner says yes to, and `props` is there once they have seen which values it needs.
+  z.object({ action: z.literal("build"), projectId, entry: entry.optional(), route: z.string().max(2000).optional(), runs: confirmation.optional(),
+    props: propValues.optional(), fresh: z.boolean().optional() }).strict().refine(it => !it.entry !== (it.route === undefined), "Choose a page or a component"),
   pageRequest.omit({ page: true, later: true, about: true }).extend({ projectId, again: z.literal(true), at: z.literal(0).default(0),
-    without: confirmation.optional(), shared: confirmation.optional() }),
+    without: confirmation.optional(), runs: confirmation.optional() }),
 ]);
 export const hostedRequest = z.union([ownerInput, designRequest]);
 type Input = z.infer<typeof hostedRequest>;
 type Entry = z.infer<typeof entry>;
-/** `props` are the values it asks for, so the owner can fill them in before it runs. */
-export type Candidate = Entry & { label?: string; pin: string; props: Prop[]; problem?: string;
+/** `id` tells it apart from the others in the app. `props` are the values it asks for, so the owner can fill them in before it runs. */
+export type Candidate = Entry & { label?: string; id: string; props: Prop[]; problem?: string;
   /** The path this page answers. A part of a page has none. */
   route?: string;
   /** What is missing from a page that does open, because it comes from a sign-in or data service. */
@@ -57,14 +61,26 @@ export type Candidate = Entry & { label?: string; pin: string; props: Prop[]; pr
 export type Screen = { route: string; image: string };
 export type Recent = Awaited<ReturnType<CloudDesignStore["recent"]>>[number];
 type Drawing = Entry & { props?: Record<string, unknown> };
-export type Catalog = {
-  repo: string; root: string; commit: string; candidates: Candidate[];
-  /** The pin for the requested path, or null when its page cannot be opened. */
-  requestedPage?: string | null;
+/** Everything Studio runs and copies to open this app. The owner agrees to it once for a project. */
+export type Runs = {
+  /** Changes with the commands and the scripts they run, and with nothing else. */
+  key: string;
+  /** Whether the owner said yes to it. "changed" is when that was to something else. */
+  allowed: "yes" | "no" | "changed";
+  repo: string; root: string; commit: string;
   /** The app's own scripts, which run before the build. */
   prepare: string[];
-  install: string; workspaces: string[]; sharedFiles: string[]; omitted: string[]; next: boolean; more: boolean;
+  install: string; workspaces: string[]; sharedFiles: string[]; omitted: string[]; next: boolean;
 };
+export type Catalog = Runs & {
+  candidates: Candidate[];
+  /** The id of the requested page, or null when it cannot be opened. */
+  requestedPage?: string | null;
+  more: boolean;
+};
+
+/** The design to show, with its page when that was just built. Or the list, when the owner has something to see or decide before anything runs. */
+export type Opened = { designId: string; initial?: object; conflict?: ReopenConflict } | { catalog: Catalog };
 
 type Files = RenderInput["files"];
 type Plan = ReturnType<typeof editorInput>["plan"];
@@ -149,10 +165,18 @@ function recentPages(items: Recent[]) {
 const rank = ({ route, file, name }: { route?: string; file: string; name: string }) =>
   route !== undefined ? 0 : /(?:^|\/)(?:layout|template|loading|error|global-error|not-found|default|_app|_document)\.[jt]sx$/.test(file) || /Icon$/.test(name) ? 2 : 1;
 
+function runsOf(plan: Plan, link: CloudLink, agreed: (string | null | undefined)[]): Runs {
+  const key = digest([link.repoId ?? link.repoKey, link.rootPath, plan.commands]);
+  return { key, allowed: agreed.includes(key) ? "yes" : agreed.some(Boolean) ? "changed" : "no",
+    repo: link.repoKey, root: link.rootPath, commit: link.baseSha,
+    prepare: plan.generators, install: plan.install, workspaces: plan.workspaces, sharedFiles: plan.sharedFiles,
+    omitted: plan.omitted, next: plan.framework === "next" };
+}
+
 // The owner alone can enumerate a private repo. Search is static. No npm, Vite,
 // sandbox or source transfer to a connected chat happens at this point.
-function catalog(plan: Plan, link: CloudLink, words: string, exact?: Entry, route?: string): Catalog {
-  const { rootPath: root, repoKey: repo, baseSha: commit } = link;
+function catalog({ plan, link, runs }: Today, words: string, exact?: Entry, route?: string): Catalog {
+  const { rootPath: root } = link;
   const { prefix, sources } = plan;
   const candidates: Omit<Candidate, "props">[] = [];
   const { routes, routeOf, components } = pagesIn(plan);
@@ -169,8 +193,7 @@ function catalog(plan: Plan, link: CloudLink, words: string, exact?: Entry, rout
       const label = name === "default" ? defaultLabel : undefined;
       if (!targets({ file, name, label }, words)) continue;
       const route = routeOf({ file, name });
-      const pin = digest([repo, link.repoId, link.installationId, link.branch, root, commit, plan.pin, file, name]);
-      candidates.push({ file, name, pin, ...(label ? { label } : {}), ...(route ? { route } : {}) });
+      candidates.push({ file, name, id: file + "#" + name, ...(label ? { label } : {}), ...(route ? { route } : {}) });
     }
   }
   // A page that waits for a server can still be edited piece by piece.
@@ -193,29 +216,27 @@ function catalog(plan: Plan, link: CloudLink, words: string, exact?: Entry, rout
     if (!page.route) continue;
     if (plan.framework !== "next" || !inspect(page).issue) {
       const note = quiet && quietNote([page.file, ...drawnIn(page.file).map(it => it.file)].map(read));
-      if (note) notes.set(page.pin, note);
+      if (note) notes.set(page.id, note);
       continue;
     }
     const used = drawnIn(page.file);
-    pieces.set(page.pin, candidates.filter(it => !it.route && used.some(own => own.file === it.file && own.name === it.name) &&
-      !inspect(it).issue).slice(0, 8).map(it => it.pin));
+    pieces.set(page.id, candidates.filter(it => !it.route && used.some(own => own.file === it.file && own.name === it.name) &&
+      !inspect(it).issue).slice(0, 8).map(it => it.id));
   }
   const near = new Set([...pieces.values()].flat());
-  candidates.sort((a, b) => rank(a) - rank(b) || Number(near.has(b.pin)) - Number(near.has(a.pin)) || (a.route ?? a.file).length - (b.route ?? b.file).length || a.file.localeCompare(b.file));
+  candidates.sort((a, b) => rank(a) - rank(b) || Number(near.has(b.id)) - Number(near.has(a.id)) || (a.route ?? a.file).length - (b.route ?? b.file).length || a.file.localeCompare(b.file));
   // The page someone asked for is listed with its parts, however many others there are.
   const asked = matched ? candidates.find(it => it.route === matched.route) : route ? pageFor(candidates, route) : undefined;
-  const wanted = new Set(asked && [asked.pin, ...pieces.get(asked.pin) ?? []]);
+  const wanted = new Set(asked && [asked.id, ...pieces.get(asked.id) ?? []]);
   const problem = (it: (typeof candidates)[number], issue?: Issue) => plan.framework !== "next" ? undefined
     : it.route && sendsOn(read(it.file)) ? "It only sends people on to another page."
-    : issue && (it.route ? "Its content comes from your server." : issues[issue]);
-  const listed = candidates.filter((it, i) => i < 60 || wanted.has(it.pin)).map(it => {
+    : issue && (it.route ? fromServer : issues[issue]);
+  const listed = candidates.filter((it, i) => i < 60 || wanted.has(it.id)).map(it => {
     const { props, issue } = inspect(it);
     return { ...it, props, ...(problem(it, issue) ? { problem: problem(it, issue) } : {}),
-      ...(notes.has(it.pin) ? { note: notes.get(it.pin) } : {}), ...(pieces.get(it.pin)?.length ? { parts: pieces.get(it.pin) } : {}) };
+      ...(notes.has(it.id) ? { note: notes.get(it.id) } : {}), ...(pieces.get(it.id)?.length ? { parts: pieces.get(it.id) } : {}) };
   });
-  return { repo, root, commit, candidates: listed, ...(matched && { requestedPage: asked?.pin ?? null }),
-    more: candidates.length > listed.length, install: plan.install, sharedFiles: plan.sharedFiles,
-    prepare: plan.generators, workspaces: plan.workspaces, omitted: plan.omitted, next: plan.framework === "next" };
+  return { ...runs, candidates: listed, ...(matched && { requestedPage: asked?.id ?? null }), more: candidates.length > listed.length };
 }
 
 /** The app as it is on GitHub now. Opening a page asks for it, and never the work done on one since. */
@@ -223,6 +244,17 @@ async function newest({ store, head }: WorkshopServices): Promise<CloudLink> {
   const link = await store.link();
   return { ...link, baseSha: await head(link) };
 }
+
+/** That code, and whether the owner lets Studio run what it takes. Pressing the button that names it says so. */
+async function today(services: WorkshopServices, yes?: string) {
+  const { store } = services;
+  const [link, before] = await Promise.all([newest(services), store.allowed()]);
+  const { files, plan } = await ownerSource(services, link);
+  const runs = runsOf(plan, link, [yes, before]);
+  if (yes === runs.key && yes !== before) await store.allow(yes);
+  return { link, files, plan, runs };
+}
+type Today = Awaited<ReturnType<typeof today>>;
 
 /** The app at the commit a design was opened from. A hosted build always has one. */
 const openedAt = async ({ store }: WorkshopServices, { source }: EditorDoc): Promise<CloudLink> =>
@@ -352,14 +384,6 @@ function missingEdits(record: DesignRecord, next: EditorDoc, link: CloudLink, me
   };
 }
 
-/** Exact revision and scope the owner reviews before running newer code. */
-export type SharedConsent = Pick<Catalog, "repo" | "commit" | "workspaces" | "prepare" | "install" | "next"> &
-  { files: string[]; folder: string; confirmation: string };
-const sharedConsent = (designId: string, link: CloudLink, plan: Plan): SharedConsent => ({
-  repo: link.repoKey, commit: link.baseSha, prepare: plan.generators, workspaces: plan.workspaces,
-  install: plan.install, next: plan.framework === "next", files: plan.sharedFiles, folder: link.rootPath, confirmation: digest([designId, link, plan.pin]),
-});
-
 /** Builds a saved component from the project's commit now, and puts the edits made so far on it. */
 async function reopen(services: WorkshopServices, designId: string, link: CloudLink, built: HostedBuilt, without?: string) {
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -481,6 +505,41 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
 
 /** A reply has to fit through the host the site runs on, or through a chat app. */
 const MOST_LATER = { owner: 3_500_000, agent: 100_000 };
+/** One request from the press to the page: the work saved on it, or a fresh build.
+ *  When the owner has something to see or decide first, nothing runs and the list comes back instead. */
+async function open(services: WorkshopServices, { entry, route, fresh, props, runs }: Extract<Input, { action: "build" }>): Promise<Opened> {
+  const { store } = services;
+  const pages = route === undefined || fresh ? [] : recentPages(await store.recent());
+  const same = route !== undefined && savedPageFor(pages.map(it => ({ ...it, route: savedRoute(it) ?? COMPONENT_ONLY })), route);
+  if (same) return { designId: same.designId };
+  const now = await today(services, runs);
+  const { link, files, plan } = now;
+  const list = catalog(now, "", entry, route);
+  const chosen = entry ? list.candidates[0] : list.candidates.find(it => it.id === list.requestedPage);
+  if (entry && !chosen) throw new DesignError("The component changed. Choose it again.", 409);
+  if (entry && chosen?.problem) throw new DesignError(chosen.problem, 422);
+  const saved = chosen && pages.find(it => it.file === chosen.file && it.name === chosen.name);
+  if (saved) return { designId: saved.designId };
+  if (!chosen || chosen.problem || now.runs.allowed !== "yes" || (!props && chosen.props.some(it => it.required))) return { catalog: list };
+  const wanted = { file: chosen.file, name: chosen.name };
+  // The same component keeps the work already done on it, as it does on a computer.
+  const before = fresh ? undefined : await store.latest({ ...wanted, props: props ?? {} });
+  const record = before ? await store.read(before) : undefined;
+  if (record) {
+    const { designId, doc } = record, { source } = component.parse(doc);
+    // Nothing moved, so there is nothing to build. Nor does a push elsewhere throw a kept draft away.
+    if (source.commit === link.baseSha || (await store.draft(designId) && !await moved(services, designId, source, { files, plan }))) return { designId };
+  }
+  const built = await build(services, link, files, { ...wanted, ...(props && Object.keys(props).length ? { props } : {}) },
+    { ...plan, route: routeToSave(chosen, chosen.route) });
+  // Reuse the exact bytes just committed instead of fetching them again.
+  if (!before) {
+    const { designId, initial } = await store.create(built, link, !fresh);
+    return { designId, initial };
+  }
+  return { designId: before, ...await reopen(services, before, link, built) };
+}
+
 const NO_FACTS: Facts = { parts: {}, files: {}, classes: {} };
 
 export async function hostedSession(services: WorkshopServices, input: Input) {
@@ -488,40 +547,19 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
   const { projectId } = input;
   if (input.action === "approve" || input.action === "write" || input.action === "undo")
     throw new DesignError("Hosted component changes are drafts only.", 403);
-  if (input.action === "recent" || input.action === "screens" || input.action === "newer" || input.action === "build" || input.action === "catalog" || input.action === "keep" || input.action === "reach" || input.action === "draw") {
+  if (input.action === "recent" || input.action === "screens" || input.action === "newer" || input.action === "allow" || input.action === "build" || input.action === "catalog" || input.action === "keep" || input.action === "reach" || input.action === "draw") {
     if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
     if (input.action === "recent") return { recent: recentPages(await store.recent()) };
     if (input.action === "screens") return { screens: await store.screens() };
     if (input.action === "newer") return { newer: await isBehind(services, input.designId) };
+    if (input.action === "allow") {
+      await store.allow(input.runs);
+      return {};
+    }
     if (input.action === "keep") return keep(services, input);
     if (input.action === "reach" || input.action === "draw") return elsewhere(services, input);
-    const link = await newest(services);
-    const { files, plan } = await ownerSource(services, link);
-    if (input.action === "catalog") return catalog(plan, link, input.words, undefined, input.route);
-    const today = catalog(plan, link, "", input.entry);
-    const [selected] = today.candidates;
-    if (!selected) throw new DesignError("The component changed. Choose it again.", 409);
-    if (selected.problem) throw new DesignError(selected.problem, 422);
-    // Someone pushed since the owner saw what runs. Show it again instead of running something else.
-    if (selected.pin !== input.pin) return { moved: today };
-    // The same component keeps the work already done on it, as it does on a computer.
-    const before = input.fresh ? undefined : await store.latest({ ...input.entry, props: input.props });
-    const saved = before ? await store.read(before) : undefined;
-    if (saved) {
-      const { designId, doc } = saved, { source } = component.parse(doc);
-      // Nothing moved, so there is nothing to build. Nor does a push elsewhere throw a kept draft away.
-      if (source.commit === link.baseSha || (await store.draft(designId) && !await moved(services, designId, source, { files, plan }))) return { designId };
-    }
-    const wanted = { ...input.entry, ...(Object.keys(input.props).length ? { props: input.props } : {}) };
-    const built = await build(services, link, files, wanted, { ...plan, route: routeToSave(selected, selected.route) });
-    // Reuse the exact bytes just committed instead of fetching them again.
-    if (!before) {
-      const { designId, initial } = await store.create(built, link, !input.fresh);
-      return { designId, initial };
-    }
-    // If edits no longer fit, the picker already obtained consent to this exact build.
-    const result = await reopen(services, before, link, built);
-    return { designId: before, ...result, ...(result.conflict && { shared: sharedConsent(before, link, plan).confirmation }) };
+    if (input.action === "catalog") return catalog(await today(services), input.words, undefined, input.route);
+    return open(services, input);
   }
   if (input.action === "page") {
     if ("later" in input && input.later) return store.later(input.designId, input.page, input.later, MOST_LATER[role]);
@@ -530,21 +568,15 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
       const record = await store.read(input.designId);
       if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
-      const link = await newest(services);
-      const { files, plan } = await ownerSource(services, link);
-      const { omitted } = plan;
+      const { link, files, plan, runs } = await today(services, "runs" in input ? input.runs : undefined);
       const saved = component.parse(record.doc);
-      // Consent for the old commit cannot authorize new scripts, workspace sources or styles.
-      if (saved.source.commit !== link.baseSha) {
-        const consent = sharedConsent(input.designId, link, plan);
-        if (!("shared" in input) || input.shared !== consent.confirmation) return { consent, omitted };
-      }
+      if (runs.allowed !== "yes") return { consent: runs };
       const wanted = drawing(saved);
       const route = routeToSave(wanted, pagesIn(plan).routeOf(wanted));
       const built = await build(services, link, files, wanted, { ...plan, route });
       const { conflict, initial } = await reopen(services, input.designId, link, built,
         "without" in input ? input.without : undefined);
-      return conflict ? { conflict, omitted } : { ...initial, omitted };
+      return conflict ? { conflict } : { ...initial };
     }
     if (role === "owner" && !input.page && !input.at) return ownerPage(store, input.designId);
     return store.page(input.designId, input.page, input.at);

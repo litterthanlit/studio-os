@@ -166,9 +166,10 @@ test("nested Vite config and predev read only the named styles after network iso
   assert.deepEqual(plan.generators, ["scripts/sync.mjs"]);
   assert.doesNotMatch(JSON.stringify(plan.metadata), /design|--space|--ink/);
   assert(shared.every(path => !editable(path, "web")));
-  const pin = (path: string) => prepareEditor({ ...nested, [path]: Buffer.from("changed") }, "web").pin;
-  assert.equal(pin("design/assets/unused.css"), plan.pin);
-  for (const path of shared) assert.notEqual(pin(path), plan.pin);
+  const commands = (path: string, text: string) => prepareEditor({ ...nested, [path]: Buffer.from(text) }, "web").commands;
+  for (const path of [...shared, "design/assets/unused.css"]) assert.equal(commands(path, "changed"), plan.commands, "Styles are read, never run");
+  const script = nested["web/scripts/sync.mjs"] + "\nconsole.log('more');";
+  assert.notEqual(commands("web/scripts/sync.mjs", script), plan.commands);
 
   const commit = "b".repeat(40), repo = "test/nested";
   const { auth, project, projectId } = await testStore(commit, repo, "web");
@@ -185,11 +186,11 @@ test("nested Vite config and predev read only the named styles after network iso
   const catalog = await hostedSession(services, { action: "catalog", projectId, words: "Checkout" }) as Catalog;
   assert.deepEqual(catalog.sharedFiles, shared);
   assert.doesNotMatch(catalog.install, /#|\.css/, "The npm command stays exactly what runs");
-  const { name, file, pin: consent } = catalog.candidates[0];
-  const request = hostedRequest.parse({ action: "build", projectId, entry: { name, file }, pin: consent });
-  source = { ...nested, [shared[0]]: Buffer.from("changed") };
-  const { moved } = await hostedSession(services, request) as { moved: Catalog };
-  assert.notEqual(moved.candidates[0].pin, consent, "Changed styles are shown again before anything runs");
+  const { name, file } = catalog.candidates[0];
+  const request = hostedRequest.parse({ action: "build", projectId, entry: { name, file }, runs: catalog.key });
+  source = { ...nested, "web/scripts/sync.mjs": Buffer.from(script) };
+  const asked = (await hostedSession(services, request) as { catalog: Catalog }).catalog;
+  assert(asked.allowed === "changed" && asked.key !== catalog.key, "Another script is shown before anything runs");
   assert.equal(await services.store.latest(), undefined);
   source = nested;
   process.env.STUDIO_CLOUD_RUNNER = "vercel";
@@ -236,7 +237,7 @@ test("extra styles use the editor secret filter and cannot expand into other fil
   assert.deepEqual(Object.keys(snapshot).filter(p => !p.startsWith("web/")).sort(), shared);
   assert.deepEqual(prepareEditor(files, "web").omitted, omitted);
   assert.deepEqual(prepareEditor(snapshot, "web", omitted).omitted, omitted);
-  assert.equal(prepareEditor(files, "web").pin, prepareEditor(snapshot, "web", omitted).pin);
+  assert.deepEqual(prepareEditor(files, "web"), prepareEditor(snapshot, "web", omitted));
 });
 
 test("top-level config reads resolve from the config, predev reads from the app or script", () => {
@@ -306,8 +307,7 @@ test("a real failed import names the omitted file without disclosing its content
   const result = await hostedSession(services, hostedRequest.parse({ action: "catalog", projectId, words: "Panel" })) as Catalog;
   assert.equal(result.candidates.length, 1);
   assert.deepEqual(result.omitted, ["config/secrets.json"]);
-  const { pin, name } = result.candidates[0];
-  const body = hostedRequest.parse({ projectId, action: "build", entry: { file, name }, pin });
+  const body = hostedRequest.parse({ projectId, action: "build", entry: { file, name: result.candidates[0].name }, runs: result.key });
   await assert.rejects(hostedSession(services, body), (e: Error) => {
     assert.match(e.message, /config\/secrets\.json/);
     assert.doesNotMatch(e.message, /Fictitious-|\.studio-|node_modules|\/tmp\//);

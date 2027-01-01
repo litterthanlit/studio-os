@@ -55,10 +55,10 @@ async function main() {
     const single = await hostedSession({ ...services, store: owner, source: async () => ({ ...source, [root + "/src/main.jsx"]: main, [root + "/src/Theme.jsx"]: Buffer.from("export function Theme({ children }) { return <div>{children}</div>; }") }) },
       hostedRequest.parse({ projectId, action: "catalog", route: "/" })) as Catalog;
     assert.deepEqual(single.candidates.map(c => [c.file, c.route]), [["src/Checkout.jsx", "/"], ["src/Theme.jsx", undefined]]);
-    const build = { action: "build", entry, pin: catalog.candidates[0].pin };
+    const build = { action: "build", entry, runs: catalog.key };
     await assert.rejects(send({ action: "catalog" }, "agent"), /signed-in owner/);
     await assert.rejects(send(build, "agent"), /signed-in owner/);
-    assert((await send({ ...build, pin: "0".repeat(64) }) as { moved?: Catalog }).moved, "Only what was shown can run");
+    assert.notEqual((await send({ ...build, runs: "0".repeat(64) }) as { catalog: Catalog }).catalog.allowed, "yes", "Only what was shown can run");
     assert.equal(builds, 0);
     const { html, js } = await ownerPage();
     // Keep the artboard from gliding between measuring a part and clicking it.
@@ -99,51 +99,55 @@ async function main() {
     // Explicitly beginning a new design must still work when Recent is down.
     let recent = 0;
     inject = action => {
-      if (action === "catalog") return single;
+      if (action === "build") return { catalog: single };
       if (action === "recent") { recent++; throw new Error("Service unavailable"); }
     };
     await visitPicker({ fresh: "1", route: "/" });
-    await button("Run and open").or(page.getByRole("heading", { name: "What do you want to edit?" })).waitFor();
-    if (recent || !await button("Run and open").isVisible()) failures.push("New design blocked by unavailable saved work");
+    await button("Open my app").or(page.getByRole("heading", { name: "What do you want to edit?" })).waitFor();
+    if (recent || !await button("Open my app").isVisible()) failures.push("New design blocked by unavailable saved work");
 
     // The part a closed page pointed to may no longer be in today's catalog.
-    inject = action => action === "catalog" ? { ...single, candidates: [
+    inject = action => action === "build" ? { catalog: { ...single, more: true, candidates: [
       { ...single.candidates[0], problem: "Its content comes from your server.", parts: ["removed"] },
-    ] } : undefined;
+    ] } } : undefined;
     await visitPicker({ route: "/" });
     await alert.waitFor();
-    if (!/choose another/i.test(await alert.innerText()) || await page.getByRole("button", { name: /Home/ }).count())
+    if (!/choose another/i.test(await alert.innerText()) || await page.getByRole("button", { name: /Home/, disabled: false }).count())
       failures.push("Server page offered missing parts");
     inject = undefined;
-    await page.getByRole("searchbox").or(page.getByLabel("Find a component by name or file path")).fill("checkout");
+    await page.getByLabel("Find a page or component").fill("checkout");
     await button("Find").click();
     await page.getByRole("button", { name: /Checkout/ }).waitFor();
     if (await alert.isVisible()) failures.push("The previous page’s error survived a new search");
 
-    // Never submit the stale permission again or run the replacement automatically.
+    // A part that is gone by the time they press Open is chosen again, never tried again.
     await visitPicker({ words: "checkout" });
-    await button("Run and open").waitFor();
+    await button("Open").waitFor();
     const original = source[root + "/" + file];
     delete source[root + "/" + file];
-    await button("Run and open").click();
+    await button("Open").click();
     await alert.waitFor();
     source[root + "/" + file] = original;
-    if (!await button("Refresh components").isVisible()) failures.push("Changed component offered a stale build retry");
+    if (await button("Try again").count() || !await button("Choose it again").isVisible()) failures.push("Changed component offered a stale build retry");
     else {
-      await button("Refresh components").click();
-      await page.getByRole("button", { name: /Checkout/ }).click();
-      await button("Run and open").waitFor();
+      await button("Choose it again").click();
+      await page.getByRole("button", { name: /Checkout/ }).waitFor();
     }
-    // Someone pushes while the permission is on screen. It comes back for the newer code.
+    // Someone pushes another script while the question is on screen. It is asked again, and names the newer code.
+    await db.run(ctx => ctx.db.patch(projectId, { editorRuns: undefined }));
+    await visitPicker({ words: "checkout" });
+    await button("Open").waitFor();
     tip = "b".repeat(40);
-    await button("Run and open").click();
-    await page.getByText("This project has newer code.", { exact: false }).waitFor();
-    if (!await page.getByText("bbbbbbbb", { exact: false }).isVisible()) failures.push("The newer permission named the older commit");
+    source[root + "/vite.config.mjs"] = Buffer.from("export default {};");
+    await button("Open").click();
+    await page.getByRole("heading", { name: "What runs has changed" }).waitFor();
+    if (!await page.getByText("bbbbbbbb", { exact: false }).isVisible()) failures.push("The question named the older commit");
     if (evidence) await page.screenshot({ path: join(evidence, "workshop-newer-permission.png") });
+    delete source[root + "/vite.config.mjs"];
     tip = commit;
     assert.equal(builds, 0);
     assert.deepEqual(failures, []);
-    console.log("PASS private errors, new designs with no Recent list, missing parts, fresh selection and renewed consent");
+    console.log("PASS private errors, new designs with no Recent list, missing parts, fresh selection and a second question for another script");
     // The error boundary replaces the whole page, including its canvas bridge.
     await page.setContent('<iframe src="/cloud/editor?projectId=' + projectId + '#editor-error"></iframe>');
     const failed = page.frames().find(frame => frame.parentFrame() === page.mainFrame())!;
@@ -154,11 +158,11 @@ async function main() {
     await page.waitForURL(origin + "/home");
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, words: "checkout" }));
     await page.addScriptTag({ content: js });
-    await button("Run and open").waitFor();
-    const signedOut = page.getByText("Pages behind sign-in open signed out.", { exact: false });
-    assert.ok(await signedOut.isVisible(), "Explain sign-in limits before anyone runs the app");
+    await button("Open").waitFor();
+    await page.getByText("What runs", { exact: true }).click();
+    assert.ok(await page.getByText("Pages behind sign-in open signed out.", { exact: false }).isVisible(), "The limits are there to read before anyone runs the app");
     assert.equal(builds, 0, "Opening the owner link cannot start the sandbox");
-    await button("Run and open").click();
+    await button("Open").click();
     const title = page.frameLocator(".object iframe").locator("h1");
     await title.waitFor();
     const restored = page.getByText("Your saved edits are here. Use Keep to review the code.", { exact: true });
@@ -239,7 +243,7 @@ async function main() {
     const newer = "e".repeat(40);
     push(newer);
     source[root + "/" + file] = Buffer.from(before.replace("Bright, delicate", "Mellow, delicate").replace("export default", "// Moved\nexport default"));
-    // The newer code also reads a stylesheet above the app, which nobody has agreed to yet.
+    // The newer code also runs a Vite config, which nobody has agreed to yet.
     const theme = "design/tokens.css";
     source[theme] = Buffer.from(":root { --ink: black }");
     source[root + "/vite.config.mjs"] = Buffer.from('import { readFileSync } from "node:fs";\nconst tokens = readFileSync("../design/tokens.css", "utf8");\nexport default {};');
@@ -264,7 +268,7 @@ async function main() {
     assert.equal(await restored.count(), 0, "A fast Keep must dismiss the opening hint, even when the code has moved");
     if (evidence) await page.screenshot({ path: join(evidence, "workshop-moved.png") });
     const sent = builds;
-    const consent = page.getByRole("dialog", { name: "Review the newer code" });
+    const consent = page.getByRole("dialog", { name: "What runs has changed" });
     await button("Open it again").click();
     await consent.getByText(theme, { exact: true }).waitFor();
     if (evidence) {
@@ -279,14 +283,14 @@ async function main() {
     assert.equal(builds, sent, "Nothing is sent before the owner agrees");
     await button("Retry opening").click();
     await consent.waitFor();
-    // The branch moves on while the list is open. The answer was for the older list.
-    source[theme] = Buffer.from(":root { --ink: navy }");
-    const answered = consent.getByRole("button", { name: "Run & share newer code" });
+    // The config changes again while the question is open. The answer was for the older one.
+    source[root + "/vite.config.mjs"] = Buffer.concat([source[root + "/vite.config.mjs"], Buffer.from("\n// Again\n")]);
+    const answered = consent.getByRole("button", { name: "Update" });
     const old = await answered.elementHandle();
     await answered.click();
     await page.waitForFunction(el => !el!.isConnected, old);
     await consent.waitFor();
-    assert.equal(builds, sent, "Changed styles need another answer");
+    assert.equal(builds, sent, "Another config needs another answer");
     await answered.click();
     await page.frameLocator(".object iframe").getByText("Mellow, delicate", { exact: false }).waitFor();
     assert.equal(builds, sent + 1);
@@ -322,10 +326,10 @@ async function main() {
 }
 `);
     const link = await send({ action: "open", component: { ...badge, props: { confidence: 0.5 } } }, "agent") as { sessionUrl: string };
-    const visit = async (url: string) => { await page.goto(url); await page.addScriptTag({ content: js }); await button("Run and open").waitFor().catch(async () => assert.fail(await page.locator("body").innerText())); };
+    const visit = async (url: string) => { await page.goto(url); await page.addScriptTag({ content: js }); await button("Open").waitFor().catch(async () => assert.fail(await page.locator("body").innerText())); };
     await visit(link.sessionUrl);
-    assert(await page.getByText("Shared styles from outside the web folder · " + theme, { exact: true }).isVisible(), "Listed before anything runs, with nothing to open");
-    if (evidence) await page.screenshot({ path: join(evidence, "shared-styles-picker.png") });
+    assert.equal(await page.getByText("What runs", { exact: false }).count(), 0, "They said yes to this already, so only the value is left to check");
+    if (evidence) await page.screenshot({ path: join(evidence, "suggested-value.png") });
     delete source[theme];
     delete source[root + "/vite.config.mjs"];
     await visit(link.sessionUrl);
@@ -333,7 +337,7 @@ async function main() {
     assert.equal(await value.inputValue(), "0.5");
     const ran = builds;
     await value.fill("");
-    await button("Run and open").click();
+    await button("Open").click();
     assert.equal(await value.evaluate(el => (el as HTMLInputElement).validity.valueMissing && el === document.activeElement), true);
     assert.equal(builds, ran, "Nothing runs until the value is there");
     await value.fill("0.85");
@@ -348,7 +352,7 @@ async function main() {
       await page.screenshot({ path: join(evidence, "values-phone.png") });
       await page.setViewportSize({ width: 1440, height: 900 });
     }
-    await button("Run and open").click();
+    await button("Open").click();
     const pill = page.frameLocator(".object iframe").locator(".confidence-badge");
     await pill.waitFor();
     assert.equal(await pill.innerText(), "85%");
@@ -368,8 +372,7 @@ async function main() {
     assert.match((await owner.draft(badgeId))!.change.diff, /fontSize: 40/);
 
     // Running it again with the same value goes on with the same design. Another value, or a fresh start, does not.
-    const again = (await send({ action: "catalog", words: "ConfidenceBadge" }) as Catalog).candidates[0];
-    const rerun = async (props: object, more = {}) => (await send({ action: "build", entry: badge, pin: again.pin, props, ...more }) as { designId: string }).designId;
+    const rerun = async (props: object, more = {}) => (await send({ action: "build", entry: badge, props, ...more }) as { designId: string }).designId;
     const sofar = builds;
     assert.equal(await rerun({ confidence: 0.85 }), badgeId);
     assert.equal(builds, sofar, "Nothing moved, so nothing runs");
@@ -396,15 +399,14 @@ async function main() {
       await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId }));
       await page.addScriptTag({ content: js });
       const all = page.getByRole("region", { name: "All components" });
-      assert.ok(await signedOut.isVisible(), "Explain sign-in limits before choosing a screen");
       await all.getByRole("button", { name: /ConfidenceBadge/ }).click();
       await value.fill("0.85");
     };
     await chooseBadge();
-    assert.ok(await page.getByText("node prepare.mjs", { exact: false }).isVisible(), "Show scripts before consent");
+    assert.ok(await page.getByText("node prepare.mjs", { exact: false }).isVisible(), "Another script is shown before it runs");
     // The untouched copy made with `fresh` is the latest, so go back to the edited one.
     await db.run(async ctx => { for (const row of await ctx.db.query("editorDesigns").collect()) if (row.designId === badgeId) await ctx.db.patch(row._id, { updatedAt: Date.now() + 1000 }); });
-    await button("Run and open").click();
+    await button("Open").click();
     await page.getByText("no longer have a place in it", { exact: false }).waitFor();
     assert.equal(new URL(page.url()).searchParams.get("designId"), badgeId);
     const savedBadge = (await owner.read(badgeId))!.doc;
@@ -435,7 +437,7 @@ async function main() {
     await button("Keep editing").click();
     assert.equal(await shown("40px"), "40px", "An incompatible reopen retains the working preview");
     await chooseBadge();
-    await button("Run and open").click();
+    await button("Open").click();
     await drop.waitFor();
     assert.equal(await lostValues.inputValue(), lost, "The picker offers the same choice when opening the design again");
     assert.deepEqual((await owner.read(badgeId))!.doc, savedBadge);
@@ -543,7 +545,7 @@ export function Leaves() {
 }
 `);
     await visit(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file: "src/Leaves.jsx" }));
-    await button("Run and open").click();
+    await button("Open").click();
     await page.locator(".object iframe").waitFor();
     await page.frameLocator(".object iframe").getByText("Still here").waitFor();
     await page.waitForTimeout(2000);

@@ -84,11 +84,16 @@ async function proof() {
     "packages/colors/token.css", "packages/ui/index.ts", "packages/ui/package.json",
   ]);
   assert.deepEqual(Object.keys(snapshot).sort(), [...Object.keys(plan.sources), "package.json", "package-lock.json"].sort());
-  assert.equal(prepareEditor(files, root).pin, prepareEditor(structuredClone(snapshot), root).pin);
-  assert.equal(prepareEditor(files, root).pin, plan.pin);
-  assert.equal(prepareEditor({ ...files, [root + "/package-lock.json"]: secret }, root).pin, plan.pin);
-  assert.equal(prepareEditor({ ...files, "apps/other/index.ts": secret }, root).pin, plan.pin);
-  assert.notEqual(prepareEditor({ ...files, "packages/ui/index.ts": secret }, root).pin, plan.pin);
+  /** What the machine would get. The list of files left out stays with the owner. */
+  const sent = (app: Record<string, Uint8Array>) => {
+    const { omitted: _, sources, ...rest } = prepareEditor(app, root);
+    return { ...rest, sources: Object.fromEntries(Object.entries(sources).map(([path, bytes]) => [path, Buffer.from(bytes).toString()])) };
+  };
+  for (const same of [files, structuredClone(snapshot), { ...files, [root + "/package-lock.json"]: secret }, { ...files, "apps/other/index.ts": secret }])
+    assert.deepEqual(sent(same), sent(snapshot));
+  const linked = sent({ ...files, "packages/ui/index.ts": secret });
+  assert.notDeepEqual(linked, sent(files));
+  assert.equal(linked.commands, plan.commands, "A change to a linked package is an ordinary commit");
   const objectList = prepareEditor({ ...files, "package.json": json({ workspaces: { packages: workspaces } }) }, root);
   assert.deepEqual(objectList.workspaces, plan.workspaces);
   const online = JSON.stringify(plan.metadata);

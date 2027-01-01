@@ -45,14 +45,14 @@ export async function unpack(body: Readable, root: string, omitted?: string[]) {
       !["file", "directory"].includes(header.type ?? "") ||
       (path && !validPath(path.replace(/\/$/, "")))
     ) {
-      archive.destroy(new CloudError("Unsupported repository entry."));
+      archive.destroy(new CloudError("Unsupported repository entry.", 422));
       return;
     }
     const candidate =
       header.type === "file" &&
       !/(^|\/)(?:\.git(?:hub)?|\.next|node_modules|\.vercel)(?:\/|$)/i.test(path);
     if (candidate && (!path || seen.has(path))) {
-      archive.destroy(new CloudError("Invalid archive path."));
+      archive.destroy(new CloudError("Invalid archive path.", 422));
       return;
     }
     if (candidate) seen.add(path);

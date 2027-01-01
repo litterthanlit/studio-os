@@ -19,6 +19,8 @@ export function launchBrowser() {
 // Chromium may report unscaled child coordinates across a sandboxed frame.
 // Aim at the first line (a wrapped heading can have separately editable children).
 export async function selectInArtboard(page: Page, element: Locator, clickCount = 1, root: FrameLocator | Page = page) {
+  // The page can be there before people see it, and nobody clicks what is still covered.
+  await root.getByText(/^(Opening|Still opening) /).waitFor({ state: "hidden" });
   const box = (await root.locator(".object iframe").boundingBox())!;
   const point = await element.evaluate(el => {
     const rect = el.getBoundingClientRect();

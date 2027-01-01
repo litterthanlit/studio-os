@@ -1,108 +1,42 @@
 "use client";
 
-import { SendFeedback } from "@/components/modals/send-feedback";
-
-import { navigateEditor, reportEditor } from "./CanvasBridge";
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, Component } from "lucide-react";
+import { reportEditor } from "./CanvasBridge";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { chatHost, type SyncReply } from "@/lib/editor/chat";
 import { chatCodeHost, type ChatCodeHost } from "@/lib/editor/chat-code";
 import { activeOf, knowing, type EditorDoc, type Facts } from "@/lib/editor/document";
 import type { EditorLoad } from "@/lib/editor/host";
 import { ownerDraft, type DraftWarning } from "@/lib/editor/cloud/draft";
 import { hostedDocument } from "@/lib/editor/cloud/known";
-import { projectAnchor } from "@/lib/editor/cloud/link";
-import type { ReopenConflict, Screen, SharedConsent } from "@/lib/editor/cloud/session";
+import type { ReopenConflict, Runs, Screen } from "@/lib/editor/cloud/session";
 import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
-import { OmittedFiles, Picker } from "./Picker";
+import { endWait, Opening, Top } from "./Opening";
+import { Opener, type Choice, type Listed } from "./Opener";
+import { Picker } from "./Picker";
 import type { Pictures } from "./Pages";
-import { SharedStyles } from "./SharedStyles";
-import { ownerReason, OwnerRequestError, signIn } from "./request";
-import { canvasPath, hasStopped, noteStopped, pathFrom, visitIn, type Visit } from "./visit";
+import { ownerReason, OwnerRequestError } from "./request";
+import { BackupNotice, ProjectNav, Status, type Notice } from "./Shell";
+import type { Given } from "./Values";
+import { hasStopped, noteStopped, pathFrom, visitIn, visitTo, wantedIn, type Visit, type Wanted } from "./visit";
+import { AskAgain } from "./WhatRuns";
 import styles from "./workshop.module.css";
 
+export { Status };
 export type Post = (input: { action: string; [key: string]: unknown }, signal?: AbortSignal) => Promise<object>;
-type DesignInfo = { designId: string; shared?: string; conflict?: ReopenConflict; omitted?: string[]; /** Its page was just built. */ fresh?: boolean };
-export type Built = DesignInfo & { initial?: object };
-type Props = { ownerId: string; visit: Visit; post: Post };
-type Session = { onOpened?(): void; notice?: "signin" | "account" | "retry"; checking?: boolean };
+type DesignInfo = { designId: string; conflict?: ReopenConflict; /** Its page was just built. */ fresh?: boolean };
+type Session = { onOpened?(): void; notice?: Notice; checking?: boolean };
 /** How long an open page goes before coming back to it asks GitHub about newer code again. */
 const LOOK_AGAIN = 300_000;
+/** A page that hasn't said it drew is shown anyway after this, so the person can see how far it got. */
+const SHOW_ANYWAY = 8_000;
 const loadParts = () => import("@/prototypes/matter-editor/parts");
 const loadInspector = async () => (await import("@/prototypes/matter-editor/FullInspector")).FullInspector;
 
-export function Status({ children, alert }: { children: ReactNode; alert?: boolean }) {
-  return <main className={styles.stage}>
-    <div className={styles.status} role={alert ? "alert" : "status"}>{children}</div>
-  </main>;
-}
-
-function BackupNotice({ warning }: { warning: DraftWarning }) {
-  return <div>
-    {warning.message}
-    {warning.pending && <details><summary>Unsaved values</summary><pre tabIndex={0}>{warning.pending}</pre></details>}
-  </div>;
-}
-
-function ProjectNav({ visit, host, notice, problem, conflict, warning, checking, noBackup }: {
-  visit: Visit; host?: ChatCodeHost; notice?: Session["notice"]; problem?: string;
-  conflict?: boolean; warning?: DraftWarning; checking?: boolean; noBackup?: boolean;
+function Design({ ownerId, query, visit, designId, title, image, post, conflict, initial, fresh = false, onOpened, notice, checking }: DesignInfo & Session & {
+  ownerId: string; query: string; visit: Visit; post: Post; initial: RefObject<object | undefined>;
+  /** What stands in for the page until it draws. */
+  title?: string; image?: string;
 }) {
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  useEffect(() => host?.onStatus(status => {
-    if (status === "saved") setError("");
-  }), [host]);
-  async function save(target?: string) {
-    if (!host || saving) return;
-    setSaving(true);
-    setError("");
-    try {
-      if (target) {
-        const doc = host.current();
-        // A confirmed edit is safe to leave even if the network has just
-        // dropped. Keep and Write still check the latest revision.
-        if (doc && host.hasUnsavedEdits()) await host.settle(doc);
-        navigateEditor(target);
-      } else await host.retry();
-    } catch {
-      setError("Your edits haven’t saved yet. Check your connection and try again.");
-    } finally { setSaving(false); }
-  }
-  function leave(event: MouseEvent<HTMLAnchorElement>) {
-    if (!host || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    void save(event.currentTarget.href);
-  }
-  const back = visit.canvas ? "Back to canvas" : "Back to project";
-  return <nav className={styles.nav} aria-label="Studio">
-    <a href={visit.canvas ? canvasPath(visit) : "/home#" + projectAnchor(visit.projectId)} title={back} onClick={leave}><ArrowLeft size={16} aria-hidden /><span>{back}</span></a>
-    {host && <a href={pathFrom(visit)} title="Components" onClick={leave}><Component size={16} aria-hidden /><span>Components</span></a>}
-    <SendFeedback screen="editor" compact={!!host} />
-    {saving && <span role="status">Saving…</span>}
-    {notice === "signin" || problem === signIn ? <span role="alert" className={styles.notice}>
-      Keep this tab open while you sign in.
-      <a href="/auth/login?next=/home" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Sign in</a>
-    </span> : conflict && checking ? <span role="status">Checking your account…</span> :
-    conflict ? <div role="alert" className={styles.notice}>
-      <div>
-        {noBackup ? "Studio couldn’t save this edit. Copy your changes before leaving this tab." : host?.saved()}
-        {warning && <BackupNotice warning={warning} />}
-      </div>
-      {!noBackup && <button onClick={() => location.reload()}>Reload to review</button>}
-    </div> :
-    (notice === "retry" || error || problem) && <div role="alert" className={styles.notice}>
-      <div>
-        {error || (notice === "retry" ? "Studio couldn’t confirm access." : "Not saved yet. " + problem)}
-        {warning && <BackupNotice warning={warning} />}
-      </div>
-      <button disabled={saving} onClick={() => void save()}>{notice === "retry" ? "Try again" : "Retry saving"}</button>
-    </div>}
-  </nav>;
-}
-
-function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, initial, fresh = false, omitted = [], onOpened, notice, checking }:
-  Props & DesignInfo & Session & { initial: RefObject<object | undefined> }) {
   const { projectId } = visit;
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> & { conflict?: ReopenConflict; reviewHint?: string } }>();
@@ -112,7 +46,7 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
   const [warning, warn] = useState<DraftWarning>();
   const [saveConflict, setSaveConflict] = useState(false);
   useEffect(() => view?.host.onStatus(status => setSaveConflict(status === "conflict")), [view]);
-  const [paths, exclude] = useState(omitted);
+  const [drawn, reveal] = useState(false);
   /** The commit on screen, once GitHub has newer code for this page. */
   const [behind, outdate] = useState<string>();
   const newest = useRef(fresh);
@@ -123,10 +57,16 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
     if (!worth) noteStopped(designId);
     return worth;
   };
-  const [asking, ask] = useState<SharedConsent & { omitted?: string[]; answer(agreed: boolean): void }>();
+  const [asking, ask] = useState<{ runs: Runs; answer(yes: boolean): void }>();
   const [recovery, showRecovery] = useState<{ answer(restore: boolean): void }>();
   const question = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (recovery) question.current?.focus(); }, [recovery]);
+  useEffect(() => {
+    if (!view) return;
+    if (drawn) return endWait();
+    const timer = setTimeout(() => reveal(true), SHOW_ANYWAY);
+    return () => clearTimeout(timer);
+  }, [view, drawn]);
   useEffect(() => {
     let closed = false;
     let openedByOwner = onOpened;
@@ -145,36 +85,31 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       controller.signal.addEventListener("abort", stop);
       showRecovery({ answer });
     });
-    // Kept for this tab, so a second choice about lost edits doesn't ask about the same files again.
-    let shared = agreedPlan;
-    const agree = (consent: SharedConsent, omitted?: string[]) => new Promise<boolean>(resolve => {
-      const answer = (agreed: boolean) => {
+    const agree = (runs: Runs) => new Promise<boolean>(resolve => {
+      const answer = (yes: boolean) => {
         controller.signal.removeEventListener("abort", stop);
         ask(undefined);
-        resolve(agreed);
+        resolve(yes);
       };
       const stop = () => answer(false);
       controller.signal.addEventListener("abort", stop);
-      ask({ ...consent, omitted, answer });
+      ask({ runs, answer });
     });
     const call = async (action: string, args: object) => {
       try {
-        const send = () => post({ ...args, ...("again" in args && shared && { shared }), projectId, designId, action }, controller.signal)
+        const send = (runs?: string) => post({ ...args, ...(runs && { runs }), projectId, designId, action }, controller.signal)
           .catch(error => {
             if (controller.signal.aborted || error instanceof OwnerRequestError) throw error;
             throw new OwnerRequestError(0, ownerReason(error, action));
           });
         let reply = await send();
-        // The code can move again while the list is open. Show each new list.
+        // The commands can change again while the question is open.
         while (!closed && action === "page" && "consent" in reply) {
-          const consent = reply.consent as SharedConsent;
-          const omitted = "omitted" in reply && Array.isArray(reply.omitted) ? reply.omitted : undefined;
-          if (!await agree(consent, omitted)) throw new Error("Studio didn’t open the newer code. Your design and edits are unchanged.");
-          shared = consent.confirmation;
-          reply = await send();
+          const runs = reply.consent as Runs;
+          if (!await agree(runs)) throw new Error("Studio didn’t open the newer code. Your design and edits are unchanged.");
+          reply = await send(runs.key);
         }
         if (!closed && action === "sync") report("");
-        if (!closed && "omitted" in reply && Array.isArray(reply.omitted)) exclude(reply.omitted);
         if (action === "page" && "conflict" in reply) {
           const issue = reply.conflict as ReopenConflict;
           throw Object.assign(new Error(issue.message), { conflict: issue });
@@ -249,18 +184,18 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       controller.abort();
       if (!closed) {
         initial.current = undefined;
+        endWait();
         setError(ownerReason(err, "page"));
       }
     });
     return () => { closed = true; controller.abort(); host.close(); };
-  }, [ownerId, projectId, designId, post, conflict, agreedPlan, initial, fresh, onOpened, attempt]);
+  }, [ownerId, projectId, designId, post, conflict, initial, fresh, onOpened, attempt]);
 
-  if (error) return <Status alert>
+  if (error) return <Status alert visit={visit}>
     <h1>Couldn’t open this design</h1>
     <p>{error}</p>
     <button onClick={() => { setError(""); retry(n => n + 1); }}>Retry opening</button>
     <a href={pathFrom(visit)}>Choose a component</a>
-    <ProjectNav visit={visit} />
   </Status>;
   if (recovery) return <Status>
     <h1 ref={question} tabIndex={-1}>Restore edits from this tab?</h1>
@@ -269,29 +204,25 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
     <button onClick={() => recovery.answer(false)}>Use saved version</button>{" "}
     <button onClick={() => recovery.answer(true)}>Restore edits</button>
   </Status>;
-  if (!view) return <Status>Opening your saved design…<ProjectNav visit={visit} /></Status>;
+  const cover = <Opening query={query} title={title} image={image} done={drawn} />;
+  if (!view) return cover;
   return <div className={styles.editor}>
     {/* Owner supplies a separate sign-in screen while the editor is private. */}
     <div className={styles.frame} data-component-editor="" hidden={notice === "account"}>
       {/* A rejected sign-in can hide the private backup values. It cannot
           make a reload safe if the live editor still holds the only copy. */}
       <div id="app" ref={setRoot}>
-        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend} behind={behind}
+        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend} behind={behind} onDrawn={() => reveal(true)}
           nav={notice === "account" ? undefined : <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem}
             conflict={saveConflict} checking={checking} noBackup={warning?.unavailable}
             warning={!checking && !notice ? warning : undefined} />} />}
       </div>
     </div>
-    {!checking && !notice && !problem && !saveConflict && (warning ? <div role="alert" className={styles.warning}>
+    {!checking && !notice && !problem && !saveConflict && warning && <div role="alert" className={styles.warning}>
       <BackupNotice warning={warning} />
-    </div> : !!paths.length && <div className={styles.warning} role="status">
-      <details>
-        <summary>Left out of the copy ({paths.length})</summary>
-        <OmittedFiles paths={paths} />
-        <button onClick={() => exclude([])}>Dismiss</button>
-      </details>
-    </div>)}
-    {asking && !checking && notice !== "account" && <SharedStyles key={asking.confirmation} {...asking} />}
+    </div>}
+    {asking && !checking && notice !== "account" && <AskAgain key={asking.runs.key} {...asking} />}
+    {cover}
   </div>;
 }
 
@@ -314,27 +245,50 @@ function usePictures(projectId: string, post: Post, wanted: boolean) {
   return pictures;
 }
 
+/** The values in an agent's link. */
+function suggested(text: string | null): Given {
+  try {
+    const it: unknown = JSON.parse(text ?? "{}");
+    return it && typeof it === "object" && !Array.isArray(it) ? it as Given : {};
+  } catch { return {}; }
+}
+
+type Place = { is: "design"; design: DesignInfo; title?: string; image?: string } |
+  { is: "opening"; wanted: Wanted; chosen?: Choice; given: Given } | { is: "list"; listed?: Listed; from?: string };
+
 export function Workshop({ ownerId, query, post, ...session }: { ownerId: string; query: string; post: Post } & Session) {
   const params = new URLSearchParams(query);
   const [visit, go] = useState(() => visitIn(params));
-  const { projectId } = visit;
-  const designId = params.get("designId");
-  const [design, open] = useState<DesignInfo | undefined>(designId ? { designId } : undefined);
+  const [place, show] = useState<Place>(() => {
+    const designId = params.get("designId"), wanted = wantedIn(params);
+    return designId ? { is: "design", design: { designId } } : wanted ? { is: "opening", wanted, given: suggested(params.get("props")) } : { is: "list" };
+  });
+  const [words, search] = useState(() => params.get("words") ?? params.get("file")?.slice(0, 200) ?? "");
   const initial = useRef<object | undefined>(undefined);
-  const pictures = usePictures(projectId, post, !design);
-  if (design) return <Design {...design} {...session} {...{ ownerId, visit, post, initial }} />;
-  return <main className={styles.stage}>
-    <div className={styles.picker}>
-      <ProjectNav visit={visit} />
-      <Picker {...{ ownerId, projectId, post, params, pictures }} onBuilt={({ initial: saved, ...built }, from) => {
-        // Replace the consent link so reload always returns to the saved design.
-        window.history.replaceState(null, "", pathFrom(from, { designId: built.designId }));
+  const pictures = usePictures(visit.projectId, post, place.is !== "design");
+  if (place.is === "design") return <Design {...place} {...place.design} {...session} {...{ ownerId, query, visit, post, initial }} />;
+  if (place.is === "opening") {
+    const { wanted, chosen, given } = place;
+    const route = "route" in wanted ? wanted.route : undefined;
+    const image = route && pictures.get(route);
+    return <Opener key={JSON.stringify(wanted)} {...{ query, visit, post, wanted, chosen, given, image }} fresh={params.has("fresh")}
+      onList={listed => show({ is: "list", listed, from: chosen?.it.id ?? "" })}
+      onOpened={({ initial: page, ...design }, title) => {
+        const from = visitTo(visit, route === params.get("route") ? undefined : route);
+        // Replace the link that opened it, so reload always returns to the saved design.
+        window.history.replaceState(null, "", pathFrom(from, { designId: design.designId }));
         reportEditor();
         go(from);
-        initial.current = saved;
+        initial.current = page;
         // Without its page, this is the design they saved earlier.
-        open({ ...built, fresh: !!saved });
-      }} />
+        show({ is: "design", design: { ...design, fresh: !!page }, title, image });
+      }} />;
+  }
+  return <main className={styles.stage}>
+    <Top visit={visit} />
+    <div className={styles.picker}>
+      <Picker {...{ visit, params, post, pictures, words, search }} listed={place.listed} from={place.from}
+        onOpen={(wanted, chosen) => show({ is: "opening", wanted, chosen, given: "file" in wanted && wanted.file === params.get("file") ? suggested(params.get("props")) : {} })} />
     </div>
   </main>;
 }

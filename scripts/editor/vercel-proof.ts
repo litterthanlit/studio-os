@@ -115,10 +115,9 @@ async function prove({ checkout, example, framework, mark }: Case): Promise<Reco
       finally { record.timings[stage] = Math.round(performance.now() - from); }
     };
     const entry = { file, name: component };
-    const { candidates } = await send<Catalog>({ action: "catalog", words: component === "default" ? file : component });
-    const chosen = candidates.find(it => it.file === file && it.name === component);
-    assert(chosen, "The component must be listed");
-    const { designId } = await send<{ designId: string }>({ action: "build", entry, pin: chosen.pin, props });
+    const { candidates, key } = await send<Catalog>({ action: "catalog", words: component === "default" ? file : component });
+    assert(candidates.some(it => it.file === file && it.name === component), "The component must be listed");
+    const { designId } = await send<{ designId: string }>({ action: "build", entry, runs: key, props });
     record.reached.push(stage);
 
     stage = "edit";

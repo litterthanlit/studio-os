@@ -172,12 +172,15 @@ function reads(bytes: Uint8Array, file: string, root: string, predev: boolean) {
   return found;
 }
 
+/** The settings Vite loads, in the order it looks for them. */
+export const viteConfig = (files: Files, prefix: string) =>
+  ["js", "mjs", "ts", "cjs", "mts", "cts"].map(ext => prefix + "vite.config." + ext).find(path => Object.hasOwn(files, path));
+
 /** Inspect only Vite's first config and the exact scripts accepted by preparation().
  * A read never adds a directory, a package, or a second executable. */
 export function editorStyles(files: Files, root: string, framework: string, generators: string[], skipped: string[]) {
   const prefix = root + "/";
-  const config = framework === "vite" && ["js", "mjs", "ts", "cjs", "mts", "cts"].map(ext => prefix + "vite.config." + ext)
-    .find(path => Object.hasOwn(files, path));
+  const config = framework === "vite" && viteConfig(files, prefix);
   const candidates = new Set(config ? reads(files[config], config, root, false) : []);
   for (const script of generators) {
     const file = prefix + script;

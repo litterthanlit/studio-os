@@ -32,8 +32,8 @@ async function studio() {
   const owner = cloudStore(auth as never, project);
   const services: WorkshopServices = { store: owner, origin, role: "owner", head: async () => commit, source: async () => files, build };
   const send = (body: object) => hostedSession(services, hostedRequest.parse({ projectId, ...body }));
-  const { candidates } = await send({ action: "catalog" }) as Catalog;
-  const { designId } = await send({ action: "build", entry, pin: candidates.find(it => it.file === entry.file)!.pin }) as { designId: string };
+  const { key } = await send({ action: "catalog" }) as Catalog;
+  const { designId } = await send({ action: "build", entry, runs: key }) as { designId: string };
   const page = await (await (browser ??= launchBrowser())).newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
   const asked: string[] = [];
   const wire: { answer?: (body: Body) => unknown } = {};

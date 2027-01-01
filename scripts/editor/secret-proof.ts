@@ -131,7 +131,7 @@ async function proof() {
   assert(paths.every(path => extracted.includes(path)));
   const plan = prepareEditor(files, root);
   assert.deepEqual(plan.omitted, paths);
-  assert.equal(plan.pin, prepareEditor(snapshot, root).pin);
+  assert.deepEqual(prepareEditor(snapshot, root), { ...plan, omitted: [] });
   assert(!JSON.stringify(plan.metadata).includes(marker));
   for (const [path, bytes] of Object.entries(plan.sources)) {
     assert(safe.includes(path), path);

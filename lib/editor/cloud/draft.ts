@@ -277,7 +277,9 @@ export function ownerDraft(
           // A duplicate may have a temporary copy from before a later Undo.
           // Don't apply uncertain changes. Keep the actual field history so
           // a save still in flight can't undo the owner's return to baseline.
-          const review = temporary?.includes(entry) && current && (useSaved || current.revision > (entry.revision ?? 1));
+          // An explicit choice of the saved version applies to every
+          // abandoned tab, including any independently backed-up edits.
+          const review = useSaved || (temporary?.includes(entry) && current && current.revision > (entry.revision ?? 1));
           const history = current?.hand ?? (current ? [{ path: [], revision: current.revision }] : []);
           const next = replay(local, doc, entry, history, review);
           if (next) {

@@ -15,7 +15,7 @@ import { STARTER_CANVAS_PROJECT_ID } from "../../lib/canvas/starter-canvas";
 import {
   createCodeItem, createEmptyCanvas, loadUnifiedCanvas, clearLocalCanvasCache, saveUnifiedCanvas, type ReferenceItem,
 } from "../../lib/canvas/unified-canvas-state";
-import { LOCAL_PROJECT_SAVE_ERROR } from "../../lib/project-store";
+import { LOCAL_PROJECT_SAVE_ERROR, SESSION_CLEARED_KEY } from "../../lib/project-store";
 import { server, session } from "./canvas-provider-convex";
 
 // This script runs once in a disposable browser page. React.act drains effects
@@ -75,7 +75,7 @@ let current: ReturnType<typeof useCanvas>;
 function Probe() {
   const value = useCanvas();
   useEffect(() => { current = value; }, [value]);
-  return null;
+  return <span data-canvas-probe>{value.state.items[0]?.x}</span>;
 }
 
 async function publish(doc: RemoteCanvasDocument | null | undefined) {
@@ -142,6 +142,25 @@ function otherTabSaves(revision: number) {
   saveUnifiedCanvas(slug, canvas(80), { touchSyncMeta: false });
   saveCanvasSyncMetadata(slug, { revision, source: "remote", savedAt: 100 });
   server.doc = remote(80, revision);
+}
+
+// Another tab has removed the copies, but its storage event can arrive
+// after this tab's pagehide or a save acknowledgement.
+function otherTabSignsOut() {
+  clearLocalCanvasCache(slug);
+  const marker = crypto.randomUUID();
+  localStorage.setItem(SESSION_CLEARED_KEY, marker);
+  return () => act(async () => {
+    window.dispatchEvent(new StorageEvent("storage", { key: SESSION_CLEARED_KEY, newValue: marker }));
+  });
+}
+
+function visitorCache() {
+  const state = canvas(75);
+  saveUnifiedCanvas(slug, state, { touchSyncMeta: false });
+  saveCanvasSyncMetadata(slug, {
+    revision: 1, savedAt: now, cloudId: "visitor-project", source: "local", contentHash: hashCanvasPersistState(state),
+  });
 }
 
 /** False when the page asks before closing. */
@@ -446,6 +465,113 @@ const cases: Record<string, () => Promise<void>> = {
     await advance(debounce);
     equal(current.state.items[0].x, 60, "The other project's canvas");
     saved();
+  },
+  async "an explicit sign-out hides a cloud canvas before the account subscription catches up"() {
+    await openEditor(slug, withIdeas(2));
+    equal(ideasShown(), 2, "The owner's canvas starts open");
+    const notify = otherTabSignsOut();
+    await notify();
+    equal(ideasShown(), 0, "Sign-out hides the private canvas");
+    equal(!!document.querySelector('a[href="/home"]'), true, "The old tab offers a safe exit");
+    server.signedIn = false;
+    session.token = null;
+    await openEditor(slug, undefined);
+    await advance(debounce);
+    equal(ideasShown(), 0, "The private canvas stays hidden");
+    equal(localStorage.getItem(`studio-os:canvas-v3:${slug}`), null, "Sign-out left no browser copy");
+  },
+  async "pagehide and unmount cannot restore signed-out cloud drafts before the storage event"() {
+    await publish(remote(40));
+    await move(14);
+    otherTabSignsOut();
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    await act(async () => root.render(null));
+    equal(localStorage.getItem(`studio-os:canvas-v3:${slug}`) === null, true, "The old tab repopulated the cache");
+    equal(loadCanvasSyncMetadata(slug), null, "The old tab repopulated sync metadata");
+    equal(server.writes.length, 0, "The old tab sent an edit after sign-out");
+  },
+  async "a delayed save reply cannot restore signed-out work or send the next edit"() {
+    const release = await startHeldSave();
+    await move(16);
+    otherTabSignsOut();
+    await release();
+    await advance(debounce);
+    equal(localStorage.getItem(`studio-os:canvas-v3:${slug}`) === null, true, "The acknowledgement repopulated the cache");
+    equal(server.writes.length, 1, "Only the original save was sent");
+  },
+  async "a different account cannot see an open canvas while the project lookup changes"() {
+    await publish(remote(40));
+    equal(document.querySelector("[data-canvas-probe]")?.textContent, "40", "The owner sees their work");
+    server.ownerId = "visitor";
+    session.token = "second";
+    await publish(server.doc);
+    equal(!!document.querySelector("[data-canvas-probe]"), false, "Even a stale project lookup must hide the old view");
+    server.projectId = "";
+    await publish(undefined);
+    equal(!!document.querySelector("[data-canvas-probe]"), false, "Losing the lookup cannot turn it into a guest canvas");
+  },
+  async "a different account's project with the same slug keeps its own draft and revision"() {
+    await publish(remote(40));
+    await move(14);
+    visitorCache();
+    server.ownerId = "visitor";
+    session.token = "second";
+    server.projectId = "visitor-project";
+    await publish(remote(70, 1));
+    await advance(debounce);
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    await act(async () => root.render(null));
+    equal(server.writes.map(write => write.projectId), [], "No part of the old canvas may be saved after account replacement");
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 75, "The visitor's draft survived");
+    equal(loadCanvasSyncMetadata(slug)?.cloudId, "visitor-project", "The visitor's cache retained its project");
+  },
+  async "a sleeping tab's last write respects another project's new cache under the same slug"() {
+    await publish(remote(40));
+    await move(14);
+    visitorCache();
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    await act(async () => root.render(null));
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 75, "The old tab replaced a different project's cache");
+    equal(loadCanvasSyncMetadata(slug)?.cloudId, "visitor-project", "The visitor's binding survived");
+  },
+  async "opening a different project by the same slug never displays or seeds it from the previous account"() {
+    await publish(remote(40));
+    await act(async () => root.render(null));
+    server.ownerId = "visitor";
+    session.token = "second";
+    server.projectId = "visitor-project";
+    await publish(undefined);
+    const displayed = document.querySelector("[data-canvas-probe]")?.textContent === "40";
+    await publish(null);
+    await advance(debounce);
+    const uploaded = server.writes.some(write => write.state.items.some(item => item.x === 40));
+    equal({ displayed, uploaded }, { displayed: false, uploaded: false }, "The previous account's item");
+  },
+  async "a missing lookup in another account cannot turn the previous cloud canvas into a guest canvas"() {
+    await publish(remote(40));
+    await act(async () => root.render(null));
+    server.ownerId = "visitor";
+    session.token = "second";
+    server.projectId = "";
+    await publish(undefined);
+    equal(document.querySelector("[data-canvas-probe]")?.textContent === "40", false, "The previous account's cache was visible");
+  },
+  async "an expired session without a sign-out marker keeps the owner's unsaved changes"() {
+    await publish(remote(40));
+    await move(14);
+    server.failure = "offline";
+    server.signedIn = false;
+    session.token = null;
+    await publish(undefined);
+    await advance(600);
+    equal(loadUnifiedCanvas(slug).items[0].x, 14, "The local draft survived the temporary expiry");
+    server.failure = "";
+    server.signedIn = true;
+    session.token = "renewed";
+    await publish(remote(40));
+    await advance(debounce);
+    equal(current.state.items[0].x, 14, "The owner returned to the edit");
+    equal(server.writes.at(-1)?.state.items[0].x, 14, "The owner's edit reached the cloud");
   },
   async "closing the tab straight after an offline edit marks it for upload"() {
     saveCanvasSyncMetadata(slug, {
@@ -1043,6 +1169,7 @@ export async function run() {
     server.failure = "";
     server.readProblem = "";
     server.signedIn = true;
+    server.ownerId = "user";
     session.token = "first";
     server.projectId = "project";
     server.hold = null;

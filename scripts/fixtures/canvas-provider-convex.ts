@@ -6,12 +6,13 @@ import type { UnifiedCanvasState } from "../../lib/canvas/unified-canvas-state";
 import { useQueriesHelper } from "../../node_modules/convex/dist/esm/react/use_queries.js";
 
 type Ref = Parameters<typeof getFunctionName>[0];
-type Save = { state: UnifiedCanvasState; expectedRevision?: number };
+type Save = { projectId: string; state: UnifiedCanvasState; expectedRevision?: number };
 
 type DocumentResult = RemoteCanvasDocument | null | undefined;
 
 export const server = {
   signedIn: true,
+  ownerId: "user",
   /** Empty for a project that is only in this browser. */
   projectId: "project",
   // A mutation can finish before the reactive query delivers that revision.
@@ -28,7 +29,7 @@ export function useQuery(query: Ref, args: unknown) {
   if (args === "skip") return undefined;
   switch (getFunctionName(query)) {
     case "canvasPresence:getForProject": return null;
-    case "users:current": return server.signedIn ? { _id: "user" } : null;
+    case "users:current": return server.signedIn ? { _id: server.ownerId } : null;
     case "projects:getBySlug": return server.projectId ? { _id: server.projectId } : null;
     case "projects:listMine": return [];
     case "projects:loadCanvas": return server.published;
@@ -42,10 +43,10 @@ export function useQuery(query: Ref, args: unknown) {
   }
 }
 
-async function save(input: { state: string; expectedRevision?: number }) {
+async function save(input: { projectId: string; state: string; expectedRevision?: number }) {
   const state = decodeStoredCanvasState(input.state);
   if (!isValidRemoteCanvasState(state)) throw new Error("INVALID_CANVAS_STATE");
-  server.writes.push({ state, expectedRevision: input.expectedRevision, at: Date.now() });
+  server.writes.push({ projectId: input.projectId, state, expectedRevision: input.expectedRevision, at: Date.now() });
   const revision = server.doc?.revision ?? 0;
   if ((input.expectedRevision ?? 0) !== revision) {
     throw new Error("CANVAS_REVISION_CONFLICT");

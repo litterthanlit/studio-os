@@ -287,44 +287,60 @@ async function delayedSave() {
       } finally { finish.resolve(); host.close(); await delayed; }
     }
     console.log("PASS a timed-out save cannot reverse Undo after a poll or reload");
-    // The browser has only a temporary backup. A reload overtakes A's first
-    // request, while B changes only the gap. Recover the Undo without replaying
-    // any uncertain values and let the delayed request reach the store last.
-    const { designId } = await store.create({ doc, html: "<h1>Title</h1>" }, pin);
-    const saveId = crypto.randomUUID();
-    const delayed = { action: "sync" as const, designId, projectId, revision: 1, saveId,
-      steps: diff(doc as unknown as Json, changed as unknown as Json) };
-    const before = ownerDraft(ownerId, projectId, designId, () => {});
-    const previous = new AbortController();
-    await before.reserve(previous.signal);
-    before.save(doc, doc, 1, changed, saveId);
-    previous.abort();
-    const gap = applyOps(doc, { op: "style", part: "title", set: { gap: 20 } }).doc;
-    await designSession(store, { action: "sync", designId, projectId, revision: 1,
-      steps: diff(doc as unknown as Json, gap as unknown as Json) });
-    const draft = ownerDraft(ownerId, projectId, designId, () => {});
-    const reload = new AbortController();
-    await draft.reserve(reload.signal);
-    const requests: string[] = [];
-    const recovered = chatCodeHost(chatHost<EditorDoc>({
-      document: { designId, title: "Card", strip: d => d, fill: tidied, property: component.property, changes: component.changes, hasEditTargets },
-      draft,
-      link: {
-        tell() {}, ask: async () => false,
-        async sync(args) {
-          if (args.steps?.length || args.fence?.length) requests.push(args.steps?.length ? "edit" : "protect Undo");
-          return designSession(store, designRequest.parse({ action: "sync", designId, projectId, ...args })) as Promise<SyncReply>;
+    for (const arrivedFirst of [false, true]) {
+      // The browser has only a temporary backup. A reload overtakes A's first
+      // request, while B changes only the gap. Recover the Undo without replaying
+      // any uncertain values. Exercise both orders of arrival at the store.
+      const { designId } = await store.create({ doc, html: "<h1>Title</h1>" }, pin);
+      const saveId = crypto.randomUUID();
+      const delayed = { action: "sync" as const, designId, projectId, revision: 1, saveId,
+        steps: diff(doc as unknown as Json, changed as unknown as Json) };
+      const before = ownerDraft(ownerId, projectId, designId, () => {});
+      const previous = new AbortController();
+      await before.reserve(previous.signal);
+      before.save(doc, doc, 1, changed, saveId);
+      previous.abort();
+      const gap = applyOps(doc, { op: "style", part: "title", set: { gap: 20 } }).doc;
+      await designSession(store, { action: "sync", designId, projectId, revision: 1,
+        steps: diff(doc as unknown as Json, gap as unknown as Json) });
+      let warning: DraftWarning | undefined;
+      const draft = ownerDraft(ownerId, projectId, designId, issue => { warning = issue; });
+      const reload = new AbortController();
+      await draft.reserve(reload.signal);
+      const requests: string[] = [];
+      const recovered = chatCodeHost(chatHost<EditorDoc>({
+        document: { designId, title: "Card", strip: d => d, fill: tidied, property: component.property, changes: component.changes, hasEditTargets },
+        draft,
+        link: {
+          tell() {}, ask: async () => false,
+          async sync(args) {
+            if (args.steps?.length || args.fence?.length) requests.push(args.steps?.length ? "edit" : "protect Undo");
+            return designSession(store, designRequest.parse({ action: "sync", designId, projectId, ...args })) as Promise<SyncReply>;
+          },
         },
-      },
-    }), async () => store.page(designId), { reviewOnly: true });
-    try {
-      await recovered.load();
-      await recovered.retry();
-      assert.deepEqual(recovered.current(), gap);
-      await assert.rejects(designSession(store, delayed), { message: HAND_CHANGED });
-      assert.deepEqual(requests, ["protect Undo"]);
-      assert.deepEqual((await store.read(designId))!.doc, gap, "The late size edit cannot reverse Undo or touch the other tab's gap");
-    } finally { recovered.close(); reload.abort(); }
+      }), async () => store.page(designId), { reviewOnly: true });
+      try {
+        recovered.onRemote(update => recovered.commit(update.onto(recovered.current()!)));
+        await recovered.load();
+        if (arrivedFirst) await designSession(store, delayed);
+        await recovered.retry();
+        if (arrivedFirst) {
+          // The temporary copy may be a duplicate whose Undo is older than
+          // the original owner's decision to save. Never reverse a landed edit.
+          await recovered.settle(recovered.current()!);
+          const newer = applyOps(gap, { op: "style", part: "title", set: { fontSize: 41 } }).doc;
+          assert.deepEqual((await store.read(designId))!.doc, newer, "The duplicate cannot reverse a newer save");
+          assert.deepEqual(recovered.current(), newer);
+          assert.match(warning?.pending ?? "", /fontSize/);
+          assert.deepEqual(requests, ["protect Undo"]);
+          continue;
+        }
+        assert.deepEqual(recovered.current(), gap);
+        await assert.rejects(designSession(store, delayed), { message: HAND_CHANGED });
+        assert.deepEqual(requests, ["protect Undo"]);
+        assert.deepEqual((await store.read(designId))!.doc, gap, "The late size edit cannot reverse Undo or touch the other tab's gap");
+      } finally { recovered.close(); reload.abort(); }
+    }
     console.log("PASS Undo still blocks a late save after an unrelated edit and a temporary-only restore");
   } finally {
     if (original) Object.defineProperty(globalThis, "sessionStorage", original);

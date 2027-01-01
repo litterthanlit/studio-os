@@ -331,6 +331,27 @@ test("a temporary Undo blocks its in-flight request after another tab saves an i
   assert.deepEqual(waiting, [[original, saveId]], "Keep just the undone size request for the safety check");
 });
 
+test("a version awaiting review cannot drop protection for an independent Undo", async t => {
+  const { open, local } = fixture(t);
+  local.full();
+  const first = await open();
+  const duplicate = structuredClone(doc);
+  duplicate.variants.push({ ...duplicate.variants[0], id: "b", name: "Version B" });
+  duplicate.active = "b";
+  first.draft.save(doc, duplicate, 1, size(41), saveId);
+  await first.close();
+  const other = structuredClone(doc);
+  other.variants[0].edits.title = { style: { opacity: 0.6 } };
+  const hand = [{ path: [...fontPath.slice(0, -1), "opacity"], revision: 2 }];
+  const restored = await open(first.session);
+  const waiting: unknown[] = [];
+  assert.deepEqual(restored.draft.restore(other, 1, (sent, id) => waiting.push([sent, id]), { revision: 2, hand }), other);
+  assert.match(restored.warning()?.pending ?? "", /Version B/);
+  const fence = size(41);
+  fence.variants[0].edits.title.style.opacity = 0.6;
+  assert.deepEqual(waiting, [[fence, saveId]], "Keep an undone field protected even when the version cannot be applied");
+});
+
 test("an uncertain session copy never blocks independent edits from a durable journal", async t => {
   const { open, local } = fixture(t);
   local.full();

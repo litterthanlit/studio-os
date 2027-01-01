@@ -544,9 +544,12 @@ async function removeProject(ctx: MutationCtx, project: Doc<"projects">) {
     ctx,
     project._id,
     PROJECT_PURGE_BATCH_LIMIT,
+    // Unpublished imports have no card from which the owner can retry.
+    // Release the name now and retain failed storage IDs for the next batch.
+    project.preparingImport ? "scheduled" : "initial",
   );
   if (creds.hasMore || children.hasMore) {
-    await ctx.scheduler.runAfter(0, internal.projects.purgeDeletedProjectBatch, {
+    await ctx.scheduler.runAfter(children.retryAfter ?? 0, internal.projects.purgeDeletedProjectBatch, {
       projectId: project._id,
     });
   } else {

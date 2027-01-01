@@ -29,16 +29,22 @@ const runtime = buildSync({
   entryPoints: ["lib/editor/page/runtime.ts"], bundle: true, globalName: "StudioEditable",
   format: "iife", write: false, minify: true,
 }).outputFiles[0].text + ";StudioEditable.start(true)";
-type Layout = "collapsed" | "long";
+type Layout = "collapsed" | "long" | "visibility:hidden" | "opacity:0 ancestor";
 const screen = (heading: "Orders" | "Tea plans", faded = false, layout?: Layout) => writePage({
   html: "", body: "", scripts: [], styles: ["h1{font-size:32px}" + (faded ? "main{opacity:0.8}" : "")], runtime,
   main: `
     const root = document.querySelector("#root");
     const items = '<span data-studio-part="${file}#Card.span.1"></span>'.repeat(${layout === "long" ? 1499 : 0});
-    const open = () => root.innerHTML='<main data-studio-part="${card}">'+items+'<h1 data-studio-part="${headingId}">${heading}</h1></main>';
+    const title = '<h1 data-studio-part="${headingId}">${heading}</h1>';
+    const open = () => root.innerHTML='<main data-studio-part="${card}">'+items+title+'</main>';
     if (${layout === "collapsed"}) {
       root.innerHTML='<main data-studio-part="${card}"><button>Open orders</button></main>';
       root.querySelector("button").onclick = open;
+    } else if (${layout === "visibility:hidden" || layout === "opacity:0 ancestor"}) {
+      root.innerHTML='<main data-studio-part="${card}"><button>Open orders</button><section>'+title+'</section></main>';
+      const hidden = root.querySelector("${layout === "visibility:hidden" ? "h1" : "section"}");
+      hidden.style.cssText = "${layout === "visibility:hidden" ? "visibility:hidden" : "opacity:0"}";
+      root.querySelector("button").onclick = () => hidden.removeAttribute("style");
     } else open();`,
 });
 const html = screen("Orders");
@@ -116,7 +122,7 @@ async function savedScreen(page: Page, options: {
   };
   const owner = await serveOwner(page, bundle, post);
   await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, designId }));
-  if (options.layout === "collapsed") {
+  if (options.layout && options.layout !== "long") {
     await owner.button("Use the app (I)").click();
     await page.frameLocator(".object iframe").getByRole("button", { name: "Open orders" }).click();
     await owner.button("Edit (E)").click();
@@ -319,7 +325,7 @@ test("Keep identifies the scan limit when a visible text-only edit falls beyond 
   check();
 });
 
-for (const layout of ["collapsed", "long", undefined] as const) {
+for (const layout of ["collapsed", "visibility:hidden", "opacity:0 ancestor", "long", undefined] as const) {
   test("a visible opacity change cannot mask a missing text comparison, " + (layout ?? "both visible"), async t => {
     const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
     t.after(() => page.close());

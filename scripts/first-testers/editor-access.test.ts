@@ -147,6 +147,66 @@ async function savedScreen(page: Page, options: {
   return { ...owner, post, read: async () => (await store.read(designId))! };
 }
 
+for (const restore of [false, true]) {
+  test("a temporary tab copy needs a decision before replaying an undone edit, restore " + restore, async t => {
+    const context = await browser.newContext({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+    t.after(() => context.close());
+    const original = await context.newPage();
+    let offline = false;
+    const { read, post, title, button, check } = await savedScreen(original, { offline: () => offline });
+    const url = original.url();
+    const { revision } = await read();
+    await original.getByRole("treeitem").last().click();
+    const words = original.getByRole("textbox", { name: "Words", exact: true });
+    await original.evaluate(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (this === localStorage && key.startsWith("studio:unsaved:")) throw new DOMException("Full", "QuotaExceededError");
+        set.call(this, key, value);
+      };
+    });
+    offline = true;
+    await words.fill("Tea plans");
+    await title.filter({ hasText: "Tea plans" }).waitFor();
+    // Opening a tab with an opener clones sessionStorage. Hold the copy at
+    // about:blank until the original has undone the preview and closed.
+    const opened = original.waitForEvent("popup");
+    await original.evaluate(() => { window.open("about:blank", "_blank"); });
+    const copy = await opened;
+    assert.match(await copy.evaluate(() => JSON.stringify(sessionStorage)), /Tea plans/);
+    await words.press("Tab");
+    await button("Undo (⌘Z)").click();
+    await title.filter({ hasText: "Orders" }).waitFor();
+    assert.equal((await read()).revision, revision);
+    check();
+    await original.close();
+    offline = false;
+
+    await copy.setViewportSize({ width: 390, height: 844 });
+    const returned = await serveOwner(copy, bundle, post);
+    await copy.goto(url);
+    const question = copy.getByRole("heading", { name: "Restore edits from this tab?" });
+    await question.or(copy.locator(".object iframe")).first().waitFor();
+    assert(await question.isVisible(), "A copied preview must never silently undo Undo");
+    assert.equal((await read()).revision, revision);
+    assert.equal(await copy.evaluate(() => document.dispatchEvent(new Event("studio:check-close", { cancelable: true }))), false);
+    await tabTo(copy, returned.button(restore ? "Restore edits" : "Use saved version"));
+    await copy.keyboard.press("Enter");
+    const heading = returned.title.filter({ hasText: restore ? "Tea plans" : "Orders" });
+    await heading.waitFor();
+    if (restore) {
+      await copy.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith("studio:pending:")));
+    } else {
+      await copy.getByText("Unsaved values", { exact: true }).click();
+      assert.match(await copy.locator("details pre").innerText(), /Tea plans/);
+    }
+    await copy.reload();
+    await heading.waitFor();
+    assert.equal((await read()).revision, revision + Number(restore));
+    returned.check();
+  });
+}
+
 for (const leave of ["reload", "browser Back", "Escape"]) {
   test("an offline screen with full storage protects edits on " + leave, async t => {
     const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });

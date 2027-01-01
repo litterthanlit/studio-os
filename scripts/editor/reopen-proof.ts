@@ -212,7 +212,7 @@ test("legacy Next.js designs without a saved route still identify the page and e
   assert.equal(savedRoute({ file: "app/(shop)/orders/page.tsx", name: "default" }), "/orders");
 });
 
-async function viteHome(folder: string, appFile = "src/App.tsx") {
+async function viteHome(folder: string, appFile = "src/App.tsx", beforeBuild?: () => Promise<void>) {
   const { auth, project, projectId } = await testStore(first, source.repo);
   const store = cloudStore(auth as never, project);
   const app = { file: appFile, name: "default" };
@@ -231,7 +231,10 @@ async function viteHome(folder: string, appFile = "src/App.tsx") {
   let reads = 0;
   const services: WorkshopServices = {
     store, origin: "https://studio.invalid", role: "owner", head: async link => link.baseSha,
-    source: async () => { reads++; return archive; }, build: async ({ wanted }) => drawn(wanted),
+    source: async () => { reads++; return archive; }, build: async ({ wanted }) => {
+      await beforeBuild?.();
+      return drawn(wanted);
+    },
   };
   const send = (args: object) => hostedSession(services, hostedRequest.parse({ projectId, ...args }));
   const catalog = (words = "") => send({ action: "catalog", route: "/", words }) as Promise<Catalog>;
@@ -252,6 +255,36 @@ async function viteHome(folder: string, appFile = "src/App.tsx") {
   const previous = async (entry: typeof app) => (await store.create({ ...drawn(entry), route: "/" }, await store.link())).designId;
   return { app, body, store, send, catalog, open, edit, recent, previous };
 }
+
+test("A slower first build in another tab cannot hide a saved edit or open its unedited build", async () => {
+  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  let builds = 0;
+  const { app, catalog, store, edit, send, recent } = await viteHome("pages", undefined, async () => {
+    if (++builds === 1) {
+      started.resolve();
+      await finish.promise;
+    }
+  });
+  const { requestedPage } = await catalog();
+  const build = { action: "build", entry: app, pin: requestedPage };
+  const slower = send(build);
+  await Promise.race([started.promise, slower.then(() => assert.fail("Expected a first build"))]);
+  const first = await send(build) as { designId: string; initial?: unknown };
+  assert(first.initial);
+  await edit(first.designId);
+  finish.resolve();
+  const later = await slower as { designId: string; initial?: unknown };
+  assert.equal(later.designId, first.designId, "Both tabs should open the same saved design");
+  assert.equal(later.initial, undefined, "A discarded build must never supply the starting page");
+  assert.deepEqual((await recent()).map(it => [it.designId, it.edited]), [[first.designId, true]]);
+  const record = await store.read(later.designId);
+  assert.equal(record?.revision, 2);
+  assert.equal((record.doc as unknown as EditorDoc).variants[0].edits.title.style.fontSize, 45);
+  const separate = await send({ ...build, fresh: true }) as { designId: string; initial?: unknown };
+  assert.notEqual(separate.designId, first.designId, "An explicit fresh start must still be independent");
+  assert(separate.initial);
+  assert.equal((await recent()).length, 2);
+});
 
 for (const folder of ["routes", "pages"]) {
   test("Vite Home keeps the whole app after opening its " + folder + "/index body separately", async () => {

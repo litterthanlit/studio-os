@@ -66,6 +66,16 @@ test("390 px inspector lets a finger scroll across a padding slider without edit
   const slider = page.getByRole("slider", { name: "Top, bottom", exact: true });
   const tray = page.locator(".tune .matter-tray").filter({ has: slider });
   const panel = page.locator(".inspector .inspectscroll");
+  const words = panel.getByRole("textbox", { name: "Words", exact: true });
+  const scope = panel.getByText(/Size changes apply .*preview.*phones/i);
+  const hint = await scope.innerText();
+  for (const control of [slider, field, panel.getByRole("slider", { name: "Type size" }), owner.field]) {
+    const description = await control.evaluate(el => el.getAttribute("aria-describedby")?.split(" ")
+      .map(id => document.getElementById(id)?.innerText).join(" "));
+    assert(description?.includes(hint), "A keyboard user needs the cross-device scope on both the dial and its number");
+  }
+  assert((await words.boundingBox())!.y < (await scope.boundingBox())!.y,
+    "Keep the size guidance with the dials, below the text input");
   const start = () => panel.evaluate(el => el.scrollTo({ top: 0, behavior: "instant" }));
   await start();
   const { x, y, width, height } = (await tray.boundingBox())!;

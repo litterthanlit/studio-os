@@ -190,7 +190,7 @@ test("owner account checks", async suite => {
     assert.deepEqual(await posts(frame), ["Bearer initial", "Bearer renewed"]);
   });
 
-  for (const event of ["storage", "pageshow", "refresh in progress"]) {
+  for (const event of ["storage", "pageshow", "refresh in progress", "canvas closed first"]) {
     await suite.test("an explicit sign-out hides a live draft until the owner returns • " + event, async t => {
       const { page, frame } = await open();
       t.after(() => page.close());
@@ -199,7 +199,11 @@ test("owner account checks", async suite => {
         await frame.evaluate("window.expired = true; window.save()");
         await frame.locator("body[data-refresh]").waitFor();
       }
-      if (event === "pageshow") {
+      if (event === "canvas closed first") {
+        // The parent may have seen an account change before the child.
+        assert(await frame.evaluate(() =>
+          !document.dispatchEvent(new Event("studio:lock-draft", { cancelable: true }))), "Owner acknowledged the lock");
+      } else if (event === "pageshow") {
         await frame.evaluate(() => {
           localStorage.setItem("studio:session-cleared", "closed");
           window.dispatchEvent(new Event("pageshow"));

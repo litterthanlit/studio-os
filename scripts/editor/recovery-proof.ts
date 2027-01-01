@@ -337,7 +337,16 @@ async function journey(browser: Browser) {
     });
     await button("Retry Keep").click();
     const steps = await page.evaluate(() => history.length);
+    const beforeConsent = builds;
     await button("Open it again").click();
+    const consent = page.getByRole("dialog", { name: "Review the newer code" });
+    await consent.waitFor();
+    assert.deepEqual(await consent.getByRole("list", { name: "Files left out" }).getByRole("listitem").allTextContents(),
+      ["config/secrets.json", "new/service-account.json", "public/renamed.json"],
+      "Review the newer revision’s excluded files before giving permission");
+    assert.match(await consent.innerText(), /check.*secrets/i);
+    assert.doesNotMatch(await consent.innerText(), /fixture-secret-bytes/);
+    assert.equal(builds, beforeConsent, "Reading the list must not start a build");
     await button("Run & share newer code").click();
     await page.frameLocator(".object iframe").getByText("New copy").waitFor({ timeout: 100_000 });
     await expectSize(title, 39);
@@ -393,6 +402,9 @@ async function journey(browser: Browser) {
     });
     await button("Studio OS · Project menu").click();
     await button("Open the code again").click();
+    await consent.waitFor();
+    assert.deepEqual(await consent.getByRole("list", { name: "Files left out" }).getByRole("listitem").allTextContents(),
+      ["config/secrets.json", "public/renamed.json"], "The previous revision’s warning must not carry over");
     await button("Run & share newer code").click();
     await button("Retry opening").waitFor({ timeout: 100_000 });
     const values = page.getByLabel("Edits that no longer fit");

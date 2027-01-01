@@ -75,7 +75,7 @@ export const cases: Record<string, () => Case> = {
     return {
       framework: "next", mark: heading,
       checkout: { files: next, root: "", repo: "test/fresh-next", commit: "b".repeat(40), folders: [], forbidden,
-        newer: newer(next, "app/page.tsx", "To get started, edit the", "To see newer code, open the", "To see newer code, open the page.tsx file.") },
+        newer: newer(next, "app/page.tsx", "Looking for a starting point", "Looking for newer code", "Looking for newer code or more instructions?") },
       example: { name: "next-starter", file: "app/page.tsx", component: "default", selector: "h1", text: "To get started, edit the page.tsx file.",
         font: "Geist", size: 30, edit: 36, change: { before: heading, after: heading.slice(0, -1) + " style={{ fontSize: 36 }}>" } },
     };

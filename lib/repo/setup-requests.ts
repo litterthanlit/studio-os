@@ -34,6 +34,7 @@ export type Analyzed = {
 
 /** The canvas opens when capture finishes or after this long, whichever comes first. */
 export const CAPTURE_WAIT_MS = 25_000;
+const PICTURE_WAIT_MS = 20_000;
 /** The capture server replies by then with what it has, leaving time for the response. */
 export const CAPTURE_SERVER_DEADLINE_MS = CAPTURE_WAIT_MS - 3_000;
 /** Local only (no Convex storage): captures become small data URLs, at most this many characters in all. */
@@ -356,7 +357,9 @@ export async function uploadCaptures(
 
 /**
  * Uploads captured screenshots and builds both the positioned screenshot references and any
- * editable page artboards derived from the captured pages.
+ * editable page artboards derived from the captured pages. For both import and
+ * Re-sync, a slow upload costs only the unfinished pictures. Cancelling the
+ * project stops the entire save, including the prepared artboards.
  */
 export async function uploadCapturesAndArtboards(
   pages: CapturedPage[],
@@ -365,6 +368,14 @@ export async function uploadCapturesAndArtboards(
   projectId: Id<"projects"> | null,
   signal: AbortSignal,
 ): Promise<{ references: ReferenceItem[]; artboards: ArtboardItem[] }> {
-  const references = await uploadCaptures(pages, baseUrl, convex, projectId, signal);
-  return buildCaptureArtboards(pages, references);
+  signal.throwIfAborted();
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), PICTURE_WAIT_MS);
+  try {
+    const references = await uploadCaptures(pages, baseUrl, convex, projectId, AbortSignal.any([signal, deadline.signal]));
+    signal.throwIfAborted();
+    return buildCaptureArtboards(pages, references);
+  } finally {
+    clearTimeout(timer);
+  }
 }

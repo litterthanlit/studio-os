@@ -710,10 +710,13 @@ async function runResync(
 
     // The repo can sync successfully while none of its screens could be refreshed.
     const warnings = [...resyncWarnings];
+    const pictures = captured.filter(page => page.ok).length;
     if (!result.previewUrl) {
       warnings.push("No deployment found. Link a public site in the GitHub repo or paste a screenshot.");
     } else if (captured.length && captured.every((page) => !page.ok && page.reason === "login_wall")) {
       warnings.push("These pages require sign-in. Paste a screenshot of the signed-in view.");
+    } else if (pictures > references.length) {
+      warnings.unshift(`Studio saved ${references.length} of ${pictures} page pictures. Check your connection and try again.`);
     } else if (!references.length && !artboards.length) {
       warnings.push("No screens refreshed. Check that the deployed pages load publicly and try again.");
     }

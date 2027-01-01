@@ -41,7 +41,6 @@ export type SetupTarget = RepoPickTarget | { kind: "folder"; payload: FolderPayl
 export type SetupPhase = "choose" | "progress" | "error";
 
 const SAVE_WAIT_MS = 30_000;
-const PICTURE_WAIT_MS = 20_000;
 
 /** A queued write may reach the server after a reconnect. Only start a
  * fresh import if the first one stopped before submitting a project. */
@@ -75,25 +74,6 @@ function watchSave(controller: AbortController, setError: (error: SetupError | n
     onSubmitting: () => { submitted = true; },
     get late() { return late; },
   };
-}
-
-/** The picture deadline keeps completed pages. Cancelling the import instead
- * stops the entire save, including any artboards prepared for the canvas. */
-async function savePictures(
-  caller: AbortSignal,
-  upload: (signal: AbortSignal) => ReturnType<typeof uploadCapturesAndArtboards>,
-) {
-  caller.throwIfAborted();
-  const deadline = new AbortController();
-  const signal = AbortSignal.any([caller, deadline.signal]);
-  const timer = window.setTimeout(() => deadline.abort(), PICTURE_WAIT_MS);
-  try {
-    const pictures = await upload(signal);
-    caller.throwIfAborted();
-    return pictures;
-  } finally {
-    window.clearTimeout(timer);
-  }
 }
 
 function showSavedPictures(state: SetupState, saved: ReadonlySet<string | undefined>, outOfSpace: boolean): SetupState {
@@ -249,8 +229,7 @@ export function useRepoSetup({
         failIfRepoExists: !allowDuplicate && next.kind !== "folder",
         capturedItems: previewUrl && captured.some((p) => p.ok)
           ? async (convexProjectId) => {
-              const pictures = await savePictures(signal, uploadSignal =>
-                uploadCapturesAndArtboards(captured, previewUrl, db, convexProjectId, uploadSignal));
+              const pictures = await uploadCapturesAndArtboards(captured, previewUrl, db, convexProjectId, signal);
               preparedPictures = pictures.references.length;
               return pictures;
             }

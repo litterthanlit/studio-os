@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { build } from "esbuild";
-import { api } from "../../convex/_generated/api";
+import { api, internal } from "../../convex/_generated/api";
 import type { MutationCtx } from "../../convex/_generated/server";
 import type { Id } from "../../convex/_generated/dataModel";
-import { deleteProject, purgeDeletedProjectBatch } from "../../convex/projects";
+import { deleteProject, expireUnfinishedImport, purgeDeletedProjectBatch } from "../../convex/projects";
 import {
   deleteProject as deleteBrowserProject,
   LOCAL_PROJECT_SAVE_ERROR,
@@ -141,6 +141,42 @@ test("a failed file deletion cannot leave a public file behind and report succes
   assert(await db.run(ctx => ctx.db.get(asset)), "The storage link survives for retry");
   assert.deepEqual(await auth.mutation(api.projects.deleteProject, { projectId }), { deleted: true });
   assert.equal(await db.run(ctx => ctx.db.get(asset)), null);
+});
+
+test("an abandoned import releases the name and retries the first file after a storage outage", async () => {
+  const { db, auth, projectId, ownerId } = await testStore("0".repeat(40));
+  const linkedRepoKey = "github.com/test/flora";
+  const { assetId, storageId, linkedRepo } = await db.run(async ctx => {
+    await ctx.db.patch(projectId, { preparingImport: true, linkedRepoKey });
+    const storageId = await ctx.storage.store(new Blob(["private work"]));
+    const assetId = await ctx.db.insert("assets", { ownerId, projectId, storageId, url: "https://studio.invalid/image",
+      hash: "a".repeat(64), mime: "image/png", byteSize: 12, source: "upload", createdAt: 1 });
+    return { assetId, storageId, linkedRepo: (await ctx.db.get(projectId))!.linkedRepo };
+  });
+  const retry = { name: "Retry", slug: "flora", linkedRepo, linkedRepoKey, failIfRepoExists: true, failIfExists: true };
+  await assert.rejects(auth.mutation(api.projects.upsertBySlug, retry), /PROJECT_REPO_EXISTS/);
+  const queue: number[] = [];
+  const expire = (expireUnfinishedImport as unknown as {
+    _handler(ctx: MutationCtx, args: { projectId: Id<"projects"> }): Promise<null>;
+  })._handler;
+  await db.run(ctx => expire({
+    ...ctx,
+    storage: { ...ctx.storage, delete: async () => { throw new Error("storage unavailable"); } },
+    scheduler: { ...ctx.scheduler, runAfter: async (delay, _, ...args) => {
+      assert.deepEqual(args[0], { projectId });
+      queue.push(delay);
+      return "fixture" as Id<"_scheduled_functions">;
+    } },
+  }, { projectId }));
+  assert(queue.length === 1 && queue[0] >= 1000, "Retry without a tight loop");
+  assert.equal((await db.run(ctx => ctx.db.get(projectId)))?.status, "deleted");
+  assert(await db.run(ctx => ctx.db.get(assetId)), "Keep the file ID until cleanup succeeds");
+  const replacement = await auth.mutation(api.projects.upsertBySlug, retry);
+  assert.notEqual(replacement, projectId);
+  await db.mutation(internal.projects.purgeDeletedProjectBatch, { projectId });
+  assert.equal(await db.run(ctx => ctx.storage.get(storageId)), null);
+  assert.equal(await db.run(ctx => ctx.db.get(projectId)), null);
+  assert.equal((await db.run(ctx => ctx.db.get(replacement)))?.status, "active");
 });
 
 test("the 61st file survives a failed cleanup batch and is retried in the background", async () => {

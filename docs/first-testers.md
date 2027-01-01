@@ -13,7 +13,7 @@
 | Import, edit, recover, Keep and Undo | [Six real apps](../scripts/editor/journey.md) passed, including five mapped pages and a component from a hash-routed app. GitHub and sandbox services were simulated. The shorter CI test also writes and restores a real local file. |
 | Two changes without help | Two independent rounds passed on desktop and at 390 px. In the [second trial](#second-trial), each reviewer copied two separate drafts and reopened their changes. The reviewers were agents using browser screenshots with no walkthrough. |
 | Lost work, blocked controls and misleading status | Cancel can only remove an unpublished import. Delete checks the original project identity. A private offline draft needs matching owner and revision records before Studio allows an unguarded exit. If the browser refuses storage, forcing the tab closed despite the warning can still lose the only copy. |
-| CI and production build | [4db3f63b](https://github.com/litterthanlit/studio-os/actions/runs/53079320032) passed all six jobs. [b53cb593](https://github.com/litterthanlit/studio-os/actions/runs/53082272716) passed 28/28 local production checks. [21b58b9d](https://github.com/litterthanlit/studio-os/actions/runs/53085804208) is running seven CI jobs after separating the hosted suite. |
+| CI and production build | [4db3f63b](https://github.com/litterthanlit/studio-os/actions/runs/53079320032) passed all six jobs. Local production passed 28/28 at 85221e38. [21b58b9d](https://github.com/litterthanlit/studio-os/actions/runs/53085804208) passed six of seven after separating the hosted suite. The app check started another navigation during Back. A rerun with f088f863 is due. |
 
 <details>
 <summary>Changes by stage and review round</summary>
@@ -75,8 +75,8 @@
 </details>
 
 ## Next
-1. Monitor the split CI jobs on 21b58b9d. Verify the signed-in production build and update the pictures for 85221e38.
-2. Repeat the six public projects and check the revised wording with fresh reviewers. Resolve any remaining review findings.
+1. Verify the signed-in production build with the full-storage sign-out case. Resolve the duplicated tab and competing Vite Home pages found in the latest review. Push the fixes and check all seven jobs.
+2. Repeat the six public projects, update the pictures and check the revised wording with fresh reviewers. Resolve any remaining review findings.
 3. Full CI and independent Astra review on the final SHA. Keep the PR a draft.
 
 ## Decisions
@@ -94,6 +94,8 @@
 - Cancel outstanding reads when a person leaves. Once a canvas write starts, keep a single save in progress and let anyone who comes back see its outcome.
 - Count repeated instances on the selected screen separately from other pages and components. Preserve the source app’s layout even when it extends past the phone viewport.
 - Run the existing hosted suite in a separate CI job. Chromium keeps the short journey, strict browser proofs and the isolated HTML import. The checks, permissions and timeouts are unchanged.
+- Closing a canvas after sign-out stops writes and removes its content. A screen with no safe backup stays locked in the original tab until the account that opened it returns. A screen with a safe backup can close.
+- If a comparison reaches its limit before the last element, report what was left unchecked. A difference that was measured still counts.
 
 ## Evidence
 
@@ -205,6 +207,14 @@ The fresh reviewers used production Studio at b53cb593 in separate Chromium prof
 - [21b58b9d](https://github.com/litterthanlit/studio-os/actions/runs/53085804208) pushed to #279. The six input branches and main were unchanged when checked at 04:01 UTC. GitHub access, 36 connection checks, four session checks, 15 repository checks and all 76 first-tester checks passed locally. Astra cleared the CI split, comparison controls and phone selection, and found that Keep could say zero changes when the first repeated button already had the new width. The new browser case failed at 523511eb.
 - GitHub verify passed at 21b58b9d, including the bundle check. Local Chromium and route tests passed 96/96 for GitHub and 50/50 for deletion and Home. The deletion tests cover same-clock replacements, failed cleanup, retries and different accounts. All seven TypeScript projects passed in the local run during this update.
 - At c1cd032d the browser compared widths of 180, 140 and 140 px with 180, 180 and 180 px. Keep reported the two changed copies and the correct old width. The same test passed for all seven Size properties. Conflicting CSS triggered a warning without claiming an unverified count. Astra confirmed the fix. At 85221e38 both embedded builds matched on a second run. The editor measured 2,096,772 bytes raw and 611,613 compressed.
+
+### Follow-up review
+
+- [The app job on 21b58b9d](https://github.com/litterthanlit/studio-os/actions/runs/53085804208/job/164387373489) failed when a cold load interrupted Back. The screen card remains mounted under the editor. At f088f863 the test waits for both the canvas address and removal of the dialog before a fresh navigation. Verify, cloud, the hosted editor, Chromium, Firefox and WebKit passed on that run.
+- A Vite design missing its route failed to refresh its canvas picture at f1e901e5. At 352f4d1a all 19 page and reopen checks passed. An old saved design without a route needs a confirmed rebuild to learn it. Astra found another case where the mounted app and an index component could claim the same Home.
+- A screen with 1,501 buttons passed comparison even though the last button was 20 px in the editor and 16 px in the rebuild. The red cases at 44aa132f passed after dcb49dba, including a complete scan of exactly 1,500, partial previews and local changes. Five related browser checks passed. The updated embedded editor at 6634a755 is 2,097,035 bytes and 611,675 compressed.
+- At f03bb473 a full tab store no longer prevented the second backup. The 12 storage checks now run in CI. All 88 checks in the first-tester proof passed, including 16 failed or cancelled imports. Astra found that an offline duplicate could still mistake its inherited backup for a later version.
+- The signed-in build at 85221e38 passed the existing 28 steps, then failed the new 37 px check at f0905134. Another tab signed out while offline saves and both storage writes failed. The only copy disappeared. This also failed at 3fae68a2 in the canvas test and e0135e85 in the owner test. After f23b9c4b all 108 canvas and 18 account checks passed along with four browser checks covering reload, Back, Escape and saving. The production rerun is in progress.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

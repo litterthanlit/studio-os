@@ -228,11 +228,13 @@ type Token = { name: string; start: number; end: number; word: Words };
 /** The class that says something now gives way to the one that says it instead. The rest stay where they are. */
 function putClasses(part: ReadPart, source: string, css: Declarations, states: [keyof typeof STATES, Declarations][], look: Look, lost: string[], no: Refuse, note: (n: string) => void): Put[] {
   if (!Object.keys(css).length && !states.length) return [];
-  if (part.classes.how === "code") {
-    for (const property of Object.keys(css)) no(property, "The code puts this element's classes together while the app runs. Ask your agent to change it there.");
-    for (const [state, values] of states) for (const property of Object.keys(values)) no(`${property} on ${state}`, "The code puts this element's classes together while the app runs.");
+  const unavailable = (styles: Declarations) => {
+    const why = "The app sets this style elsewhere. Studio can’t safely change it here.";
+    for (const property of Object.keys(styles)) no(property, why);
+    for (const [state, values] of states) for (const property of Object.keys(values)) no(`${property} on ${state}`, why);
     return [];
-  }
+  };
+  if (part.classes.how === "code") return unavailable(css);
   const words = part.classes.how === "written" ? part.classes.words : [];
   const tokens: Token[] = words.flatMap((word) => [...word.text.matchAll(/\S+/g)].map((m) => ({ name: m[0], start: word.start + m.index, end: word.start + m.index + m[0].length, word })));
   const gone = new Set<Token>();
@@ -275,7 +277,7 @@ function putClasses(part: ReadPart, source: string, css: Declarations, states: [
   const puts: Put[] = [];
   const first = [...gone].sort((a, b) => a.start - b.start)[0];
   const home = first?.word ?? words.find((w) => !w.maybe && w.text.trim()) ?? words.find((w) => !w.maybe);
-  if (!home) return Object.keys(want).forEach((p) => no(p, "This element's classes are all in another file.")), [];
+  if (!home) return unavailable(want);
   // A quote that would end the string can't be in it.
   const ends = source[home.start - 1];
   const joined = now.join(" ").replaceAll(ends === "'" ? "'" : '"', ends === "'" ? '"' : "'");

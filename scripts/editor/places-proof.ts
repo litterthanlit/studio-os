@@ -331,6 +331,12 @@ assert.deepEqual(afterWrite(reviewed, reviewed, order.change.unresolved.map(u =>
   .variants[0].edits[buyPart.id], { style: { states } });
 assert.equal(designPart(buyPart, true).made, true, "Warn before changing the state");
 assert(!designPart(buyPart, false).made, "A plain CSS Module still has its own editable rule");
+const mixedClasses = { ...buy, "A.jsx": buy["A.jsx"].replace("s.box", 'cn(s.box, "inline")') };
+const mixedOrder = kept(mixedClasses, Object.keys(mixedClasses), edits);
+assert(!designPart(readFile(mixedClasses["A.jsx"], "A.jsx").parts[0], true).made);
+assert.deepEqual(mixedOrder.change.unresolved, []);
+for (const token of ["hover:opacity-60", "focus-visible:opacity-90", "active:bg-[#DCEACD]"])
+  assert(mixedOrder.after["A.jsx"].includes(token), mixedOrder.after["A.jsx"]);
 
 // The pricing cards use the background shorthand for a single color.
 // Check the actual applied code, including the order of overlapping JSX properties.

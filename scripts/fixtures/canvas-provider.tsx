@@ -165,6 +165,9 @@ async function competingDraft(storageFull = false) {
   if (storageFull) {
     equal(/before (leaving|closing)/i.test(document.body.innerText), true, "Warn that the draft needs saving now");
     equal(await closeTab(), false, "Ask before closing the only copy");
+    await click("Dismiss");
+    equal(!!findButton("Download draft"), false, "The reminder can be dismissed");
+    equal(await closeTab(), false, "Dismissing a reminder never discards the only copy");
   } else {
     equal(!!localStorage.getItem(key), true, "A disputed draft has a browser backup");
     await act(async () => root.render(null));

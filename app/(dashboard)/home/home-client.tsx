@@ -759,7 +759,7 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
                 />
               </button>
               <p className="mt-6 text-[14px] text-shell-secondary">
-                Try the sample project without connecting GitHub. It stays in this browser.
+                Try the sample project without GitHub. Signing out clears it from this browser.
               </p>
               <div className="mt-1 flex flex-wrap items-center gap-2">
                 <button
@@ -1053,7 +1053,7 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
                 : cloudRemoved
                 ? `Studio removed “${projectPendingDelete?.name}” from your projects. Try again to clear its remaining data from this browser.`
                 : projectPendingDelete?.convexProjectId
-                ? `You and connected agents will lose access to “${projectPendingDelete.name}” immediately, including unsaved edits in other tabs. Studio deletes its canvas, designs, previews and files in the background. Your GitHub repository stays unchanged. You can’t undo this.`
+                ? `Once Studio confirms deletion, you and connected agents lose access to “${projectPendingDelete.name}”, including unsaved edits in other tabs. Studio deletes its canvas, designs, previews and files in the background. Your GitHub repository stays unchanged. You can’t undo this.`
                 : `This permanently deletes “${projectPendingDelete?.name ?? "this project"}” and its data from this browser. You can’t undo this.`}
             </DialogDescription>
           </DialogHeader>

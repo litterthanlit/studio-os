@@ -213,7 +213,7 @@ async function proof() {
     assert.deepEqual(split?.reads, [rootPath + "/" + file, "other/Checkout.jsx", rootPath + "/src/made.js"]);
     const opened = await run();
     assert(opened && !opened.later);
-    assert(opened.reads?.includes(rootPath + "/" + file) && !opened.reads.some(it => it.includes("node_modules")));
+    assert(opened.reads?.includes(rootPath + "/" + file) && opened.reads.some(it => it.endsWith("/node_modules/react")), "The page names its own code and the packages it uses");
     assert.deepEqual(opened.doc.variants[0].edits, {});
     assert.equal(opened.doc.source.commit, input.commit);
     assert.equal(opened.doc.source.root, rootPath);

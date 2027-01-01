@@ -224,7 +224,8 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
     ...(css ? { css } : {}), ...(esbuild ? { esbuild } : {}), ...(oxc ? { oxc } : {}),
     build: {
       write: false, target: "es2022", modulePreload: false, cssCodeSplit: false, cssMinify: false, assetsInlineLimit: 100_000_000, reportCompressedSize: false,
-      rollupOptions: { input: { [START]: START }, output },
+      // A file that only holds a constant would vanish into the code that uses it, and nobody could tell it was read.
+      rollupOptions: { input: { [START]: START }, output, ...(vite.rolldownVersion ? { optimization: { inlineConst: false } } : {}) },
     },
   });
   let inPieces = true;
@@ -277,11 +278,19 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
 
 const STYLE = /\.(?:css|pcss|postcss|scss|sass|less|styl)$/;
 const SETTINGS = ["index.html", ...["tailwind", "postcss"].flatMap((it) => ["js", "cjs", "mjs", "ts"].map((end) => `${it}.config.${end}`))];
-/** The ones of these files that are the app's own, with the files its styles name. */
+const PACKAGE = /^.*\/node_modules\/(?:@[^/]+\/)?[^/]+/;
+/** A style can name anything, even a whole picture written out, which is longer than a path may be. */
+function isFile(path: string) {
+  try { return !!statSync(path, { throwIfNoEntry: false })?.isFile(); } catch { return false; }
+}
+/** The ones of these files that are the app's own, with the files its styles name, and the folders of the packages the rest are in. */
 function madeOf(folder: string, files: Iterable<string>) {
   const own = new Set<string>();
   const add = (path: string) => {
-    if (own.has(path) || !isAbsolute(path) || path.includes("/node_modules/") || !statSync(path, { throwIfNoEntry: false })?.isFile()) return;
+    if (own.has(path) || !isAbsolute(path)) return;
+    const [inside] = PACKAGE.exec(path) ?? [];
+    if (inside) return void own.add(inside);
+    if (!isFile(path)) return;
     own.add(path);
     if (STYLE.test(path)) for (const [, rule, url] of readFileSync(path, "utf8").matchAll(/@(?:import|config|plugin|reference|use|forward)\s+(?:url\(\s*)?["']?([^"')\s;]+)|\burl\(\s*["']?([^"')]+)/g))
       add(resolve(dirname(path), rule ?? url));

@@ -32,6 +32,12 @@ const app = {
 };
 /** Written by the step above, so it isn't in the repo. */
 const written = "src/theme.css";
+/** The app with one installed package at another version, as an update to it writes the lockfile. */
+const updated = (name: string) => {
+  const lock = JSON.parse(config["package-lock.json"]);
+  Object.assign(lock.packages["node_modules/" + name], { version: "99.0.0", resolved: `https://registry.npmjs.org/${name}/-/${name}-99.0.0.tgz`, integrity: "sha512-" + "B".repeat(86) + "==" });
+  return { "package-lock.json": JSON.stringify(lock) };
+};
 
 type Files = Record<string, string | undefined>;
 type Piece = { name: string; text: string };
@@ -72,7 +78,7 @@ async function project(extra: LaterCode[] = []) {
       const start = facts(wanted.file);
       const doc = newDoc({ repo, commit, root: rootPath, entry: { file: wanted.file, name: wanted.name },
         files: start.files, look: NO_LOOK }, start.parts);
-      return { doc, html: start.text, reads: [...screens, "src/prices.js", written],
+      return { doc, html: start.text, reads: [...screens, "src/prices.js", written, "node_modules/react"],
         later: [...screens.filter(file => file !== wanted.file).map(file => {
           const { text: script, ...rest } = facts(file);
           return { name: file.slice(4, -1), script, ...rest };
@@ -214,8 +220,10 @@ test("a push to anything the page is made of is noticed, and nothing else", asyn
   const { open, push, send, resize, keep, owner, built } = await project();
   const designId = await open();
   const newer = async () => (await send<{ newer: boolean }>({ action: "newer", designId })).newer;
-  push(second, { "README.md": "A better app" });
-  assert.equal(await newer(), false);
+  for (const changes of [{ "README.md": "A better app" }, updated("vite")]) {
+    push(second, { ...app, ...changes });
+    assert.equal(await newer(), false, Object.keys(changes)[0]);
+  }
   await resize(designId, title, 44);
   assert((await keep(designId)).kept.ok);
   const draft = (await owner.draft(designId))?.change.id;
@@ -224,7 +232,7 @@ test("a push to anything the page is made of is noticed, and nothing else", asyn
   assert.equal((await owner.draft(designId))?.change.id, draft, "A push elsewhere leaves the kept change");
 
   for (const changes of [{ "src/prices.js": "export const price = 6;" }, { "src/Help.jsx": screen("Help", 41) },
-    { "design/theme.css": ":root { --ink: #222 }" }, { "scripts/sync.mjs": "" }]) {
+    { "design/theme.css": ":root { --ink: #222 }" }, { "scripts/sync.mjs": "" }, updated("react")]) {
     push(third, { ...app, ...changes });
     assert.equal(await newer(), true, Object.keys(changes)[0]);
   }

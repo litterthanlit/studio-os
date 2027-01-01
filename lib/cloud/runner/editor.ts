@@ -83,7 +83,6 @@ function checked(input: EditorBuildInput, entry: { file: string; name: string },
     return parts;
   };
   const parts = reread(source.files, Object.keys(doc.parts));
-  if (!Object.keys(parts).length && !later.some(it => it.parts.length)) throw mismatch();
   if (new Set(later.map(it => it.name)).size !== later.length) throw mismatch();
   const design = newDoc({ repo, commit, root, entry, files: source.files, look: source.look,
     // As the owner asked for it. What the VM says it drew is never stored.
@@ -95,6 +94,7 @@ function checked(input: EditorBuildInput, entry: { file: string; name: string },
     const script = laterScript(it);
     return script ? [{ ...it, script, parts: reread(it.files, it.parts) }] : [];
   });
+  if (!Object.keys(parts).length && !scripts.some(it => it.parts.length)) throw mismatch();
   return {
     doc: design,
     html: safePage(page, scripts),

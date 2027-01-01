@@ -235,22 +235,35 @@ async function isBehind(services: WorkshopServices, designId: string) {
   const { source } = component.parse(record.doc);
   const link = await newest(services);
   if (link.baseSha === source.commit) return false;
-  return moved(services, designId, source, (await ownerSource(services, link)).files);
+  return moved(services, designId, source, await ownerSource(services, link));
 }
 
-/** Half a hash tells two versions of a file apart. */
-const stampOf = (bytes: Uint8Array) => hashOf(bytes).slice(0, 32);
-async function moved({ store }: WorkshopServices, designId: string, { root, files }: EditorDoc["source"], now: Files) {
+type Code = { files: Files; plan: Pick<Plan, "metadata" | "workspaces" | "prefix"> };
+const inPackage = (path: string) => /(?:^|\/)node_modules\//.test(path);
+/** Tells two versions of a file apart, or of a package by what the lockfile installs in its folder. Half a hash is enough for that. */
+function stamps({ files, plan: { metadata, workspaces, prefix } }: Code) {
+  const home = workspaces.length ? "" : prefix;
+  const { packages } = metadata[home + "package-lock.json"] as { packages: Record<string, { version?: string; integrity?: string }> };
+  return (path: string) => {
+    if (!inPackage(path)) return Object.hasOwn(files, path) ? hashOf(files[path]).slice(0, 32) : undefined;
+    const key = path.slice(home.length);
+    if (!path.startsWith(home) || !Object.hasOwn(packages, key)) return;
+    return hashOf(JSON.stringify([packages[key].version, packages[key].integrity])).slice(0, 32);
+  };
+}
+async function moved({ store }: WorkshopServices, designId: string, { root, files }: EditorDoc["source"], now: Code) {
   // An older design only knows the files it can edit.
   const made = await store.made(designId) ?? Object.fromEntries(Object.entries(files).map(([file, hash]) => [pathIn(root, file), hash.slice(0, 32)]));
-  return Object.entries(made).some(([path, stamp]) => !Object.hasOwn(now, path) || stampOf(now[path]) !== stamp);
+  const stamp = stamps(now);
+  return Object.entries(made).some(([path, was]) => stamp(path) !== was);
 }
 
-/** The files of the repo a page was made of. A step that runs before the build can write some of what it reads, such as
- *  styles copied from elsewhere in the repo. Then the files that step names in its own code count too. */
-function madeOf(files: Files, reads: string[], steps: string[]) {
-  const made = new Set(reads.filter(path => Object.hasOwn(files, path)));
-  if (made.size < reads.length) {
+/** The files of the repo and the packages a page was made of. A step that runs before the build can write some of what it
+ *  reads, such as styles copied from elsewhere in the repo. Then the files that step names in its own code count too. */
+function madeOf(code: Code, reads: string[], steps: string[]) {
+  const { files } = code, own = reads.filter(path => !inPackage(path));
+  const made = new Set(own.filter(path => Object.hasOwn(files, path)));
+  if (made.size < own.length) {
     const named = new Set<string>();
     for (const step of steps.filter(path => Object.hasOwn(files, path))) {
       made.add(step);
@@ -258,17 +271,21 @@ function madeOf(files: Files, reads: string[], steps: string[]) {
     }
     for (const path of Object.keys(files)) if (named.has(path.slice(path.lastIndexOf("/") + 1))) made.add(path);
   }
-  return Object.fromEntries([...made].sort().map(path => [path, stampOf(files[path])]));
+  const stamp = stamps(code);
+  return Object.fromEntries([...made, ...reads.filter(inPackage)].sort().flatMap(path => {
+    const now = stamp(path);
+    return now ? [[path, now]] : [];
+  }));
 }
 
-type How = Pick<Plan, "omitted" | "generators"> & {
+type How = Pick<Plan, "omitted" | "generators" | "metadata" | "workspaces" | "prefix"> & {
   keep?: KeepAttempt;
   /** The path it answers, when it is opened as a page. */
   route?: string;
   /** One file, for a page nobody can send the rest to. */
   alone?: boolean;
 };
-async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, { omitted, generators, keep, route, alone }: How): Promise<HostedBuilt> {
+async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, { omitted, generators, keep, route, alone, ...plan }: How): Promise<HostedBuilt> {
   const { store, signal } = services;
   signal?.throwIfAborted();
   await store.start(link, keep);
@@ -291,7 +308,7 @@ async function build(services: WorkshopServices, link: CloudLink, files: Files, 
   if (route === undefined) delete source.route;
   else source.route = route;
   return { doc, html: built.html, ...(built.later ? { later: built.later } : {}),
-    ...(built.reads ? { made: madeOf(files, built.reads, generators.map(step => pathIn(link.rootPath, step))) } : {}) };
+    ...(built.reads ? { made: madeOf({ files, plan }, built.reads, generators.map(step => pathIn(link.rootPath, step))) } : {}) };
 }
 
 const drawing = ({ source }: EditorDoc): Drawing => ({ ...entry.parse(source.entry), ...(source.drawn?.props ? { props: source.drawn.props } : {}) });
@@ -493,7 +510,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     if (saved) {
       const { designId, doc } = saved, { source } = component.parse(doc);
       // Nothing moved, so there is nothing to build. Nor does a push elsewhere throw a kept draft away.
-      if (source.commit === link.baseSha || (await store.draft(designId) && !await moved(services, designId, source, files))) return { designId };
+      if (source.commit === link.baseSha || (await store.draft(designId) && !await moved(services, designId, source, { files, plan }))) return { designId };
     }
     const wanted = { ...input.entry, ...(Object.keys(input.props).length ? { props: input.props } : {}) };
     const built = await build(services, link, files, wanted, { ...plan, route: routeToSave(selected, selected.route) });

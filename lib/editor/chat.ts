@@ -424,7 +424,7 @@ export function chatHost<Doc>(
       revision = at;
       base = kind.strip(doc);
       const next = local ? (local.length ? patch(doc, local) : doc)
-        : draft?.restore(doc, sourceRevision, (sent, id) => { unconfirmed = sent; saveId = id; }, { revision: at, hand }) ?? doc;
+        : draft?.restore(doc, sourceRevision, (sent, id) => { unconfirmed = kind.strip(sent); saveId = id; }, { revision: at, hand }) ?? doc;
       mine = kind.fill(next, mine);
       held = undefined;
       seen = new Set(kind.changes(base));

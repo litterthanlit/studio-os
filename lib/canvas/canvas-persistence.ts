@@ -216,7 +216,15 @@ export function loadCanvasSyncMetadata(projectId: string): CanvasSyncMetadata | 
   let hasLocalCanvasBody = false;
   try {
     localMeta = parseCanvasSyncMetadata(window.localStorage.getItem(key));
-    hasLocalCanvasBody = window.localStorage.getItem(`${CANVAS_V3_BODY_PREFIX}${projectId}`) !== null;
+    const body = window.localStorage.getItem(`${CANVAS_V3_BODY_PREFIX}${projectId}`);
+    hasLocalCanvasBody = body !== null;
+    if (!localMeta?.guest && body?.includes('"browserGuest"')) {
+      try {
+        if (JSON.parse(body)?.browserGuest === true) {
+          localMeta = { revision: 0, savedAt: 0, source: "local", guest: true };
+        }
+      } catch { /* A damaged body cannot revoke a valid project binding. */ }
+    }
   } catch {
     localMeta = null;
   }
@@ -255,6 +263,31 @@ export function loadCanvasSyncMetadata(projectId: string): CanvasSyncMetadata | 
   }
 
   return sessionMeta ?? localMeta;
+}
+
+// Keep the guest flag on the body when the separate shared marker doesn't
+// fit. Omit a transient null reset on load so an existing full store need
+// not grow. The browser reader removes the flag before returning the state.
+export function serializeGuestCanvas(state: UnifiedCanvasState) {
+  return JSON.stringify({ ...state, masterEditSession: state.masterEditSession ?? undefined, browserGuest: true });
+}
+
+export function markUnlistedGuestCanvas(projectId: string, contentHash: string): boolean {
+  if (tryWriteLocalSyncMetadata(`${CANVAS_V3_SYNC_PREFIX}${projectId}`, {
+    revision: 0, savedAt: Date.now(), source: "local", contentHash, guest: true,
+  })) return true;
+  const key = `${CANVAS_V3_BODY_PREFIX}${projectId}`;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return false;
+    const marked = serializeGuestCanvas(JSON.parse(raw));
+    if (window.localStorage.getItem(key) !== raw) return false;
+    window.localStorage.setItem(key, marked);
+    return true;
+  } catch {
+    // Never clear the original. Other tabs also check for blocked storage.
+    return false;
+  }
 }
 
 export function saveCanvasSyncMetadata(

@@ -42,6 +42,7 @@ import { runAutoToHugMigration } from "./design-node-migration";
 import {
   clearCanvasSyncMetadata,
   saveCanvasSyncMetadata,
+  serializeGuestCanvas,
   stripCanvasForPersistence,
   touchLocalCanvasSyncMetadata,
   type CanvasDraftBase,
@@ -950,6 +951,7 @@ export function migrateToV3(projectId: string): UnifiedCanvasState {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && (parsed.schemaVersion === 3 || parsed.schemaVersion === 4) && Array.isArray(parsed.items)) {
+        delete parsed.browserGuest;
         const migrated = parsed as UnifiedCanvasState;
         migrated.activeBreakpoint ??= "desktop";
         const { variables, ...migratedWithoutVariables } = migrated;
@@ -1185,12 +1187,13 @@ export function saveUnifiedCanvas(
   if (typeof window === "undefined") return false;
 
   const toSave = stripCanvasForPersistence(state);
+  const serialize = options?.draftBase?.guest ? serializeGuestCanvas : JSON.stringify;
 
   let savedPayload: UnifiedCanvasState | null = null;
   try {
     window.localStorage.setItem(
       `${CANVAS_V3_PREFIX}${projectId}`,
-      JSON.stringify(toSave)
+      serialize(toSave)
     );
     savedPayload = toSave;
   } catch {
@@ -1204,7 +1207,7 @@ export function saveUnifiedCanvas(
       };
       window.localStorage.setItem(
         `${CANVAS_V3_PREFIX}${projectId}`,
-        JSON.stringify(fallback)
+        serialize(fallback)
       );
       savedPayload = fallback;
     } catch {
@@ -1309,6 +1312,7 @@ export function loadSavedUnifiedCanvas(projectId: string): UnifiedCanvasState | 
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && (parsed.schemaVersion === 3 || parsed.schemaVersion === 4) && Array.isArray(parsed.items)) {
+        delete parsed.browserGuest;
         const loadedState = parsed as UnifiedCanvasState;
         loadedState.components ??= [];
         const { agentDirections, variables, ...loadedWithoutDirections } = loadedState;

@@ -71,7 +71,7 @@ import {
   type RemoteCanvasDocument,
 } from "./canvas-convex-sync";
 import { prepareCanvasDocumentSave } from "./canvas-document";
-import { hasSharedCanvasDraft, touchLocalCanvasSyncMetadata } from "./canvas-persistence";
+import { hasSharedCanvasDraft, markUnlistedGuestCanvas } from "./canvas-persistence";
 import {
   conflictBackupEntry,
   createGestureHold,
@@ -608,12 +608,13 @@ function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: 
   // before choosing between the editor and an account prompt.
   const inBrowser = React.useSyncExternalStore(subscribeNoop, () => true, () => false);
   const [marker] = useState(signOutMarker);
-  const [cached] = useState(() => {
+  const [cached, setCached] = useState(() => {
     const copy = readCanvasCache(projectId);
-    const hasCopy = !!(copy.cloudId || copy.localOnly || copy.meta || (!cloudId && loadSavedUnifiedCanvas(projectId)));
+    const hasCopy = !!(copy.cloudId || copy.localOnly || copy.meta || loadSavedUnifiedCanvas(projectId));
     // A later sign-in cannot claim an unlisted canvas that was already here.
     const localOnly = copy.localOnly || (hasCopy && !copy.cloudId && !ownerId);
-    return { ...copy, hasCopy, localOnly };
+    const checkStorage = hasCopy && !copy.cloudId && !copy.meta && !localOnly;
+    return { ...copy, hasCopy, localOnly, checkStorage };
   });
   const [opened, setOpened] = useState({ ownerId, cloudId });
   const [openedLocally, setOpenedLocally] = useState(false);
@@ -634,6 +635,25 @@ function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: 
   useLayoutEffect(() => {
     if (!sessionEnded()) protectNewCanvas(marker);
   }, [marker, sessionEnded]);
+
+  // An unlisted legacy canvas can seed its verified project. If the browser
+  // cannot record any ownership, the missing guest marker is inconclusive.
+  useEffect(() => {
+    if (!cached.checkStorage || !cloudId || sessionEnded()) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (!active || sessionEnded()) return;
+      let localOnly = true;
+      try {
+        const key = `studio-os:canvas-check:${crypto.randomUUID()}`;
+        window.localStorage.setItem(key, "1");
+        window.localStorage.removeItem(key);
+        localOnly = false;
+      } catch { /* Leave the unlisted body alone. */ }
+      setCached({ ...cached, localOnly, checkStorage: false });
+    });
+    return () => { active = false; };
+  }, [cached, cloudId, sessionEnded]);
 
   useLayoutEffect(() => {
     const check = () => {
@@ -699,7 +719,7 @@ function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: 
     (currentUser === undefined || (!ownerId && !!authToken) || lookup.isLoading);
   // An unbound copy could be a brand new import or a browser-only card with
   // the same name. Don't let a drag change either until the lookup resolves.
-  if (checking && cached.hasCopy) return <CheckingCanvasAccount />;
+  if ((checking && cached.hasCopy) || (cloudId && cached.checkStorage)) return <CheckingCanvasAccount />;
   if (needsIdentity && !checking) {
     // An untouched blank canvas has no private content. Allow a new,
     // independent browser canvas without inheriting the old cloud ID.
@@ -748,6 +768,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   );
   const [externalUpdateVisible, setExternalUpdateVisible] = useState(false);
   const [saveFailure, setSaveFailure] = useState<"visible" | "dismissed" | null>(null);
+  const [unprotectedGuest, setUnprotectedGuest] = useState<{ retry: () => boolean; dismissed: boolean } | null>(null);
   /** The newest edit that neither the browser nor the cloud has saved. */
   const [localSaveFailure, setLocalSaveFailure] = useState<{ edit: number; dismissed: boolean } | null>(null);
   const masterEditActive = reducerState.masterEditSession != null;
@@ -876,7 +897,22 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     const { meta, cloudId, localOnly } = readCanvasCache(projectId);
     if (cloudId || localOnly || meta?.guest) return;
     const hash = getSavedUnifiedCanvasHash(projectId);
-    if (hash) touchLocalCanvasSyncMetadata(projectId, hash, { revision: 0, guest: true });
+    if (!hash || markUnlistedGuestCanvas(projectId, hash)) return;
+    // If even a smaller replacement failed, retry only on departure and
+    // only while this is still the exact same unlisted copy.
+    const retry = () => {
+      if (wasDeleted()) return true;
+      const current = readCanvasCache(projectId);
+      if (current.cloudId || current.localOnly || current.meta?.guest ||
+          getSavedUnifiedCanvasHash(projectId) !== hash) return true;
+      return markUnlistedGuestCanvas(projectId, hash);
+    };
+    let active = true;
+    queueMicrotask(() => { if (active) setUnprotectedGuest({ retry, dismissed: false }); });
+    return () => {
+      active = false;
+      retry();
+    };
   }, [preserveLocal, projectId, wasDeleted]);
   const [askingAgain, setAskingAgain] = useState(false);
   const [askedAgainFor, setAskedAgainFor] = useState<string | null>(null);
@@ -2065,10 +2101,11 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   useEffect(() => {
     const handlePageHide = () => {
       flushLocalAndConvexNow();
+      if (unprotectedGuest?.retry()) setUnprotectedGuest(null);
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
-        flushLocalAndConvexNow();
+        handlePageHide();
       }
     };
     window.addEventListener("pagehide", handlePageHide);
@@ -2077,13 +2114,17 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       window.removeEventListener("pagehide", handlePageHide);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [flushLocalAndConvexNow]);
+  }, [flushLocalAndConvexNow, unprotectedGuest]);
 
   // Both the Home link and the browser must ask before closing the only
   // copy of an edit. A download request may still be cancelled.
   const onlyCopy = recovery && !recovery.stored ? recovery : null;
   const flushLocalDraft = useCallback(() => {
     if (wasDeleted()) return true;
+    const guestSafe = !unprotectedGuest || unprotectedGuest.retry();
+    if (unprotectedGuest && (guestSafe || unprotectedGuest.dismissed)) {
+      setUnprotectedGuest(guestSafe ? null : { ...unprotectedGuest, dismissed: false });
+    }
     if (onlyCopy?.dismissed) setRecovery({ ...onlyCopy, dismissed: false });
     if (hasUnstoredEdit()) {
       flushLocalAndConvexNow(true);
@@ -2092,8 +2133,8 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
         return false;
       }
     }
-    return !onlyCopy;
-  }, [flushLocalAndConvexNow, hasUnstoredEdit, onlyCopy, wasDeleted]);
+    return guestSafe && !onlyCopy;
+  }, [flushLocalAndConvexNow, hasUnstoredEdit, onlyCopy, unprotectedGuest, wasDeleted]);
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -2369,6 +2410,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
         authorship.lastWriter ?? (presencePreview === "toast" ? "agent" : null),
       );
   const toastVisible = showMergeConflicts || externalUpdateVisible || presencePreview === "toast";
+  const warnGuest = unprotectedGuest?.dismissed === false && localSaveFailure?.dismissed !== false;
 
   useEffect(() => {
     if (!presence.visible) return;
@@ -2523,7 +2565,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
         {recovery && recovery.ownerId === ownerId && recovery.cloudId === convexProjectId && (
           <ExternalCanvasUpdateToast
             visible={!recovery.dismissed && !toastVisible && saveFailure !== "visible" &&
-              localSaveFailure?.dismissed !== false && !failedPicks.length}
+              localSaveFailure?.dismissed !== false && !warnGuest && !failedPicks.length}
             message={recovery.requested
               ? "Check that the draft file was saved before leaving. If you cancelled, download it again."
               : recovery.stored
@@ -2545,13 +2587,18 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
           />
         )}
         <ExternalCanvasUpdateToast
-          visible={localSaveFailure?.dismissed === false && !toastVisible && saveFailure !== "visible" && failedPicks.length === 0}
-          message={checking
+          visible={(localSaveFailure?.dismissed === false || warnGuest) && !toastVisible && saveFailure !== "visible" && failedPicks.length === 0}
+          message={warnGuest
+            ? "This browser couldn’t protect an older local copy. Allow site data or free up storage, then retry before leaving."
+            : checking
             ? "Your latest changes aren’t saved. Wait for Studio to check this project before leaving."
             : "Your latest changes aren’t saved. Allow site data or free up storage, then retry before leaving."}
           actionLabel="Retry"
           onReload={() => flushLocalDraft()}
-          onDismiss={() => setLocalSaveFailure((prev) => prev && { ...prev, dismissed: true })}
+          onDismiss={() => {
+            if (warnGuest) setUnprotectedGuest({ ...unprotectedGuest, dismissed: true });
+            else setLocalSaveFailure((prev) => prev && { ...prev, dismissed: true });
+          }}
         />
         <ExternalCanvasUpdateToast
           visible={saveFailure === "visible" && !toastVisible && failedPicks.length === 0}

@@ -210,6 +210,71 @@ test("an inherited fallback cannot reapply an edit after another tab's save and 
   assert.deepEqual((await open()).draft.restore(doc), doc);
 });
 
+const fontPath = ["variants", "a", "edits", "title", "style", "fontSize"];
+const saveId = "10ed7381-0e91-43bd-af34-22aeeca84a96";
+const receipt = { revision: 2, hand: [{ path: fontPath, revision: 2, saveId }] };
+
+test("a duplicate can't resend an edit that the first tab fenced off with Undo using the same save ID", async t => {
+  const { open, local, journals } = fixture(t);
+  local.full();
+  const first = await open();
+  first.draft.save(doc, size(41), 1, size(41), saveId);
+  const duplicate = storage();
+  Object.assign(duplicate.values, first.session.values);
+  first.draft.save(doc, doc, 2);
+  assert.deepEqual(journals(), []);
+  await first.close();
+  local.allow();
+  const stale = await open(duplicate);
+  let retries = 0;
+  const retry = () => { retries++; };
+  assert.deepEqual(stale.draft.restore(doc, 1, retry, receipt), doc, "Keep the original tab’s Undo");
+  assert.equal(retries, 0, "The original save can no longer land");
+  assert.match(stale.warning()?.pending ?? "", /"value": 41/);
+  await stale.close();
+  const next = await open();
+  assert.deepEqual(next.draft.restore(doc, 1, retry, receipt), doc);
+  assert.equal(retries, 0);
+  assert.match(next.warning()?.pending ?? "", /"value": 41/);
+});
+
+for (const [action, current] of [["unchanged", size(41)], ["Undo", doc], ["further edit", size(47)]] as const) {
+  test("recovering a saved edit after a lost reply and reload • " + action, async t => {
+    const { open, journals } = fixture(t);
+    const first = await open();
+    first.draft.save(doc, current, 1, size(41), saveId);
+    await first.close();
+    const recovered = await open();
+    let retries = 0;
+    const retry = () => { retries++; };
+    assert.deepEqual(recovered.draft.restore(size(41), 1, retry, receipt), current);
+    assert.equal(retries, 0, "No retry of the original request is needed");
+    assert.equal(recovered.warning(), undefined);
+    assert.equal(journals().length, action === "unchanged" ? 0 : 1);
+    recovered.draft.save(current, current, 3);
+    assert.deepEqual(journals(), []);
+  });
+}
+
+test("a shared receipt only permits Undo on fields whose values actually landed", async t => {
+  const { open } = fixture(t);
+  const sent = size(41);
+  sent.variants[0].edits.title.style.gap = 8;
+  const mine = structuredClone(doc);
+  mine.variants[0].edits.title = { style: { gap: 8 } };
+  const first = await open();
+  first.draft.save(doc, mine, 1, sent, saveId);
+  await first.close();
+  const recovered = await open();
+  const hand = [{ path: fontPath.slice(0, -1), revision: 2, saveId }];
+  let retries = 0;
+  const retry = () => { retries++; };
+  assert.deepEqual(recovered.draft.restore(size(41), 1, retry, { revision: 2, hand }), doc);
+  assert.equal(retries, 0, "The missing gap value is already fenced off");
+  assert.match(recovered.warning()?.pending ?? "", /gap[\s\S]*"value": 8/);
+  assert.doesNotMatch(recovered.warning()?.pending ?? "", /fontSize/);
+});
+
 test("two abandoned edits to the same field stay reviewable when session writes fail", async t => {
   const { open, local, journals } = fixture(t);
   const first = await open();

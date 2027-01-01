@@ -334,14 +334,17 @@ function replay(doc: EditorDoc, server: EditorDoc, entry: Pending, history: Hand
   // acknowledgement (already equal) and unrelated edits are safe.
   const expected = entry.before ? patch(current, entry.before) : current;
   const changed = diff(current, patch(expected, landed));
-  // A second tab can restore a field to exactly the original value. The
-  // values alone then hide its Undo. Only this journal's acknowledged
-  // write can be undone locally without reviewing a newer hand edit first.
-  const newer = history.filter(hand => hand.revision > (entry.revision ?? 1) &&
-    !(entry.saveId && hand.saveId === entry.saveId));
+  // Undo can fence off a lost request with its original save ID, leaving the
+  // field unchanged. Trust that ID only for fields still carrying the sent
+  // value. A single history path can cover several independent fields.
+  const newer = history.filter(hand => hand.revision > (entry.revision ?? 1));
+  const confirmed = (step: Step, hand: HandHistory[number]) =>
+    entry.saveId && hand.saveId === entry.saveId &&
+    landed.some(saved => saved.path.length <= step.path.length && touches(saved.path, step.path));
   const requested = [...entry.steps, ...undo];
   const conflicts = diff(current, patch(current, requested)).filter(step =>
-    changed.some(other => touches(step.path, other.path)) || newer.some(hand => touches(step.path, hand.path)));
+    changed.some(other => touches(step.path, other.path)) ||
+    newer.some(hand => touches(step.path, hand.path) && !confirmed(step, hand)));
   // Keep version creation, selection, groups and ordering atomic. Independent
   // element values from the same journal can still be recovered one by one.
   if (conflicts.length && requested.some(({ path }) => path[2] !== "edits" || !["style", "text"].includes(path[4]))) return;

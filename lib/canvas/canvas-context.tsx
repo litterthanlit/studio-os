@@ -751,7 +751,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   const { projectId: convexProjectId, isResolved: projectLookedUp } = lookup;
   // The account lookup can take long enough for a different tab to have
   // replaced this slug's cache. Read its binding again at hydration.
-  const [{ localMeta, foreignCache, replaced, blank, preserveLocal }] = useState(() => {
+  const [{ localMeta, foreignCache, replaced, blank, preserveLocal, migratingGuest }] = useState(() => {
     const { meta, cloudId, localOnly } = readCanvasCache(projectId);
     // A name alone cannot authorize migrating an older browser workspace.
     const legacy = hasLegacyCanvasInput(projectId) && !loadSavedUnifiedCanvas(projectId);
@@ -759,6 +759,9 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     const foreignCache = preserveLocal || Boolean((cloudId && cloudId !== convexProjectId) || (meta?.guest && ownerId));
     return {
       localMeta: foreignCache ? null : meta,
+      // The first save of an old browser workspace can be an automatic
+      // migration, before any gesture has marked it as guest work.
+      migratingGuest: legacy && !foreignCache && !cloudId && !localOnly,
       foreignCache,
       preserveLocal,
       replaced: foreignCache && cloudId !== cached.cloudId,
@@ -815,7 +818,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   const initialLocalStateRef = useRef<UnifiedCanvasState | null>(null);
   const initialLocalMetaRef = useRef<CanvasSyncMetadata | null>(null);
   const knownDraft = useRef(localMeta);
-  const guestEdit = useRef(!!localMeta?.guest);
+  const guestEdit = useRef(migratingGuest || !!localMeta?.guest);
   /** Convex project this tab's revision belongs to. Kept after the session ends. */
   const cloudIdRef = useRef<string | undefined>(undefined);
   const initialLocalHashRef = useRef<string | null>(null);

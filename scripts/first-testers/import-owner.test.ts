@@ -91,13 +91,16 @@ async function modal(local = false) {
     "next/dynamic": "export default () => () => null;",
     "@/app/canvas-v1/components/AgentConnectPanel": "export const AgentConnectPanel = () => null;",
     "@/components/navigation/logo-mark": "export const LogoMark = () => null;",
-    "@/hooks/use-studio-projects": "export const useStudioProjects = () => ({projects:[], loading:window.mode === 'lookup'});",
     "@/lib/repo/analyze-repo": "export const capExtractedCssVars = x => x, analyzeRepoFiles = () => { throw Error('folder') };",
     "@/convex/_generated/api": `export const api = new Proxy({}, {get: (_, table) =>
       new Proxy({}, {get: (_, name) => table + ':' + name})});`,
     "convex/react": `
       export const useConvex = () => window.db;
-      export const useQuery = (_, args) => args === "skip" ? undefined : window.user;
+      export const useQuery = (name, args) => {
+        if (args === "skip") return undefined;
+        if (name === "projects:listMine") return window.mode === "lookup" ? undefined : window.projects ?? [];
+        return window.user;
+      };
       export const useMutation = name => args => window.db.mutation(name, args);
     `,
   };
@@ -125,6 +128,7 @@ async function modal(local = false) {
             const row = { slug:args.slug, _id:"project-a", ownerId:window.user._id, name:"Renamed project", brief:"Updated brief" };
             if (window.check === "deleted") return Promise.resolve(null);
             if (window.check === "replaced") return Promise.resolve({...row, _id:"project-b"});
+            if (window.check === "other owner") return Promise.resolve({...row, ownerId:"B"});
             if (window.check === "wait") return new Promise(resolve => { window.completeOpen = () => resolve(row); });
             return Promise.resolve(row);
           }
@@ -469,6 +473,83 @@ test("A dropped import reply never starts a second project or a surprise navigat
       await button("Exit").click();
     }
     assert.equal(await page.evaluate('window.calls("projects:upsertBySlug")'), 1);
+  });
+});
+
+test("Open from an already connected repo stays with the project the person picked", async suite => {
+  async function connected(local = false) {
+    const { page, button } = await open(local ? "local" : "saving");
+    await page.evaluate(({ local, fullName }) => {
+      const card = { name: "Original shop", linkedRepoKey: fullName, createdAt: new Date().toISOString() };
+      if (local) {
+        localStorage.setItem("studio-os:projects", JSON.stringify([{ ...card, id: "shop", localId: "card-a" }]));
+        window.dispatchEvent(new StorageEvent("storage", { key: "studio-os:projects" }));
+      } else {
+        Object.assign(window, { projects: [{ ...card, slug: "shop", _id: "project-a", ownerId: "A" }] });
+      }
+    }, { local, fullName });
+    if (!local) await page.evaluate('window.show("A")');
+    await page.getByText("Connected", { exact: true }).waitFor();
+    await button("Continue").click();
+    await page.getByRole("heading", { name: "This repo is already connected" }).waitFor();
+    return { page, button, row: page.getByRole("button", { name: /Original shop/ }) };
+  }
+
+  for (const local of [false, true]) {
+    for (const change of ["replaced", "deleted", "renamed", ...(local ? [] : ["other owner"])]) {
+      await suite.test((local ? "browser" : "cloud") + " project " + change, async t => {
+        const { page, row } = await connected(local);
+        t.after(() => page.close());
+        if (local) {
+          await page.evaluate(change => {
+            const key = "studio-os:projects";
+            const [card] = JSON.parse(localStorage.getItem(key)!);
+            // Same slug and clock reading, different browser card.
+            if (change === "replaced") card.localId = "card-b";
+            if (change === "renamed") card.name = "Renamed shop";
+            localStorage.setItem(key, JSON.stringify(change === "deleted" ? [] : [card]));
+            window.dispatchEvent(new StorageEvent("storage", { key }));
+          }, change);
+        } else {
+          await page.evaluate(change => { Object.assign(window, { check: change }); }, change);
+        }
+        const before = await page.evaluate(() => JSON.stringify(localStorage));
+        await row.click();
+        await page.clock.runFor(250);
+        assert.deepEqual(await page.evaluate("window.opened"), change === "renamed" ? ["/canvas?project=shop"] : []);
+        assert.equal(await page.evaluate("window.openChecks"), local ? 0 : 1);
+        assert.deepEqual(await page.evaluate("window.writes"), []);
+        assert.deepEqual(await page.evaluate("window.analyzed"), []);
+        assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), before);
+        if (change !== "renamed") assert.match(await page.getByRole("alert").innerText(), /no longer available.*exit/i);
+      });
+    }
+  }
+
+  for (const leave of ["Back to repos", "Exit", "switch", "timeout"]) await suite.test("late check after " + leave, async t => {
+    const { page, button, row } = await connected();
+    t.after(() => page.close());
+    await page.evaluate('window.check = "wait"');
+    await row.click();
+    assert.deepEqual(await page.evaluate("window.opened"), []);
+    assert(await row.isDisabled());
+    if (leave === "switch") await page.evaluate('window.show("B")');
+    else if (leave === "timeout") {
+      await page.clock.fastForward(16_000);
+      assert.match(await page.getByRole("alert").innerText(), /check your connection and try again/i);
+      assert(await row.isEnabled());
+    } else if (leave === "Exit") await button("Exit").click();
+    else await page.getByRole("button", { name: /Back to repos/ }).click();
+    await page.evaluate("window.completeOpen()");
+    await page.clock.runFor(250);
+    assert.deepEqual(await page.evaluate("window.opened"), []);
+    if (leave === "timeout") {
+      await page.evaluate('window.check = "current"');
+      await row.click();
+      await page.waitForFunction("window.opened.length === 1");
+      assert.equal(await page.evaluate("window.openChecks"), 2);
+    }
+    assert.deepEqual(await page.evaluate("window.writes"), []);
   });
 });
 

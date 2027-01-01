@@ -171,8 +171,42 @@ async function hosted(browser: Browser) {
   assert.equal(await row.getAttribute("data-state"), "changes");
   assert.match(await row.innerText(), /Built from the changed code/);
   assert.equal(await button("Approve").count() + await button("Write to my files").count(), 0, "Here it stays a draft");
-  assert.match((await owner.draft(designId))!.change.diff, /borderRadius: 16/);
+  const { diff } = (await owner.draft(designId))!.change;
+  assert.match(diff, /borderRadius: 16/);
   if (evidence) await page.screenshot({ path: join(evidence, "hosted-review.png") });
+  // Both the draft and the comparison width belong to this Keep, even after
+  // a resize. A long review shouldn't put that information below the fold.
+  const dialog = page.getByRole("dialog");
+  const width = await dialog.frameLocator(".pair iframe").first().locator("button").evaluate(() => innerWidth);
+  const status = () => dialog.evaluate((review, width) => {
+    const note = Array.from(review.querySelectorAll("p")).find(p => /draft saved in studio/i.test(p.innerText));
+    if (!note || !/repository unchanged/i.test(note.innerText) || !note.innerText.includes(width + " px")) return false;
+    const rect = note.getBoundingClientRect();
+    return rect.height > 0 && rect.top >= review.getBoundingClientRect().top &&
+      rect.bottom <= review.querySelector(".foot")!.getBoundingClientRect().top;
+  }, width);
+  const desktop = await status();
+  const code = page.getByRole("region", { name: "Code changes" });
+  const wraps = () => code.evaluate(pre => pre.scrollWidth <= pre.clientWidth);
+  await button("View code").click();
+  const desktopCode = await wraps();
+  await button("Summary").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator(".quiet.widths").waitFor({ state: "detached" });
+  const phone = await status();
+  if (evidence) await page.screenshot({ path: join(evidence, "hosted-review-phone.png") });
+  await button("View code").click();
+  const phoneCode = await wraps();
+  await code.scrollIntoViewIfNeeded();
+  if (evidence) await page.screenshot({ path: join(evidence, "hosted-code-phone.png") });
+  // The wrapping is visual only. Copy exactly the generated patch.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText(text: string) { document.body.dataset.patch = text; } } });
+  });
+  await button("Copy for your coding agent").click();
+  assert.equal(await page.locator("body").getAttribute("data-patch"), diff);
+  assert.deepEqual({ desktop, phone, desktopCode, phoneCode }, { desktop: true, phone: true, desktopCode: true, phoneCode: true },
+    "Show where Keep saved the draft and its preview width, and fit long code lines without sideways scrolling");
   await assert.rejects(send({ action: "draw", designId, change: "not-kept", places: [{ file: "src/Help.jsx", name: "default" }] }), /Keep this version again/);
   assert.deepEqual(errors, []);
   await page.close();

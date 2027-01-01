@@ -574,6 +574,38 @@ test("Settings and canvas GitHub status", async suite => {
   });
 });
 
+test("Disconnect ends on time and keeps a late response out of another account", async suite => {
+  const { open, account } = await connectionFixture(suite);
+  for (const stage of ["stalled", "signed out"]) await suite.test(stage, async t => {
+    const { page, button, request, refresh, alert, sync } = await open("settings");
+    t.after(() => page.close());
+    await request(0, "status", account);
+    await button("Disconnect").click();
+    await request(1, "disconnect");
+    assert(await sync.isDisabled());
+    assert(await refresh.isDisabled());
+    if (stage === "signed out") {
+      await page.evaluate('window.show("second")');
+      await request(2, "status", disconnected);
+    } else {
+      await page.clock.fastForward(21_000);
+      assert(await refresh.isEnabled(), "A lost reply cannot block a fresh GitHub check");
+      assert.match(await alert.innerText(), /couldn’t confirm.*refresh/i);
+      assert.doesNotMatch(await page.locator("main").innerText(), /garden|Disconnecting|Connected/);
+      assert(await sync.isDisabled(), "First confirm which GitHub account is connected");
+      await refresh.click();
+      await request(2, "status", disconnected);
+    }
+    assert(await page.evaluate("window.requests[1].signal?.aborted"));
+    await button("Connect GitHub").waitFor();
+    await page.evaluate("window.requests[1].reply({ ok: true })");
+    await page.clock.runFor(250);
+    assert.equal(await page.evaluate("window.requests.length"), 3, "The late response must not start another lookup");
+    assert.equal(await alert.count(), 0);
+    assert.doesNotMatch(await page.locator("main").innerText(), /garden|Disconnecting/);
+  });
+});
+
 test("Re-sync after a project replacement", async suite => {
   const { open, account } = await connectionFixture(suite);
   const replacements = [

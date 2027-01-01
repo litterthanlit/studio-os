@@ -44,23 +44,50 @@ test("a tester can recover from a sign-in problem without provider jargon", asyn
   const code = await login();
   const browser = await launchBrowser();
   try {
-    async function open(reason = "", stall = false, available = true, reducedMotion: "reduce" | "no-preference" = "reduce") {
+    async function open(reason = "", stall = false, available = true, reducedMotion: "reduce" | "no-preference" = "reduce", methods = "all") {
       const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion });
       page.setDefaultTimeout(7_000);
       await page.clock.install();
       await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: '<div id="app"></div>' }));
       await page.goto("https://studio.invalid/auth/login?next=/home");
       await page.evaluate(opts => Object.assign(window, opts) && true, { reason, stall, available, providers: {
-        github: true, google: true, resend: true, anonymous: false,
+        github: methods === "all", google: methods === "all", resend: methods === "all", anonymous: false,
       } });
       await page.addScriptTag({ content: code });
       const button = (name: string) => page.getByRole("button", { name, exact: true });
-      if (available) {
+      if (available && methods === "all") {
         await button("Continue with GitHub").waitFor();
         await page.getByLabel("Email", { exact: true }).fill("tester@example.test");
       }
       return { page, button };
     }
+    const css = await postcss([tailwind({ optimize: false })]).process(
+      '@import "tailwindcss" source(none); @source "./auth/login/page.tsx"; @source "../components/send-feedback.tsx";',
+      { from: resolve("app/globals.css") });
+    for (const methods of ["password only", "all"]) await suite.test("Create account explains what to fill in first · " + methods, async t => {
+      const { page, button } = await open("", false, true, "reduce", methods);
+      t.after(() => page.close());
+      await page.addStyleTag({ content: css.css });
+      const email = page.getByLabel("Email", { exact: true });
+      const instruction = page.getByText(/enter your email.*password.*create account/i);
+      if (methods === "all") {
+        await email.clear();
+        assert.equal(await instruction.isVisible(), false);
+        await button("Use a password instead").click();
+      }
+      const create = button("Create account");
+      await create.waitFor();
+      assert(await create.isDisabled());
+      assert(await instruction.isVisible(), "Explain how to create an account before either field is filled");
+      await email.fill("tester@example.test");
+      const password = page.getByLabel("Password", { exact: true });
+      await password.fill("short");
+      assert(await create.isDisabled());
+      await password.fill("sample-password");
+      assert(await create.isEnabled());
+      await create.click();
+      assert.deepEqual(await page.evaluate("window.calls"), [["password", "signUp"]]);
+    });
     const privateText = /PRIVATE|AUTH_|NEXT_PUBLIC|Convex|deployment|stack trace/i;
     for (const [label, reason] of [
       ["Continue with GitHub", "GitHub auth PRIVATE"],
@@ -98,9 +125,6 @@ test("a tester can recover from a sign-in problem without provider jargon", asyn
     await suite.test("Sign in stays under the pointer as the Create account error appears", async t => {
       const { page, button } = await open("Account already@example.test already exists", false, true, "no-preference");
       t.after(() => page.close());
-      const css = await postcss([tailwind({ optimize: false })]).process(
-        '@import "tailwindcss" source(none); @source "./auth/login/page.tsx"; @source "../components/send-feedback.tsx";',
-        { from: resolve("app/globals.css") });
       await page.addStyleTag({ content: css.css });
       await button("Use a password instead").click();
       await page.getByLabel("Password", { exact: true }).fill("sample-password");

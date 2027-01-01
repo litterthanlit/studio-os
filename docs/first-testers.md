@@ -1,12 +1,23 @@
 # First testers
 
-[Draft #279](https://github.com/litterthanlit/studio-os/pull/279) · [Decisions](#decisions) · [Evidence](#evidence) · [Needs Nick](#needs-nick)
+[Draft #279](https://github.com/litterthanlit/studio-os/pull/279) · [Next](#next) · [Decisions](#decisions) · [Evidence](#evidence) · [Needs Nick](#needs-nick)
 
 **What testers can try.** Sign in, connect a personal GitHub repository, choose an app and open a screen. Edit over the canvas, compare with Original, review the exact file changes in Keep and copy a draft. Return to the same project and make a second change. Hosted Keep never writes to GitHub. On a local checkout, a separate approval and Write can change files. The first-run sample is an editable canvas that stays in the browser.
 
 **What can’t open.** Use a Next.js or Vite React app with a supported dev script and public npm v3 lockfile. A public URL or folder alone gives a canvas. Organization, suspended and other people’s installations are excluded. Pages open signed out. A live backend, private package registry, secret, remote asset, middleware or server-only data dependency can prevent a complete preview. Try an exported JSX or TSX component with sample data. Hash-only routes may need a component selected by name. [Full limits](chat-editor.md#open-a-linked-component)
 
 ## Done
+
+| Release check | Evidence so far |
+| --- | --- |
+| Import, edit, recover, Keep and Undo | [Six real apps](../scripts/editor/journey.md) passed, including five mapped pages and a component from a hash-routed app. GitHub and sandbox services were simulated. The shorter CI test also writes and restores a real local file. |
+| Two changes without help | Fresh desktop and 390 px reviewers completed the first trial. The reviewers were agents using browser screenshots with no walkthrough. A second pair is trying the updated build. |
+| Lost work, blocked controls and misleading status | Cancel can only remove an unpublished import. Delete checks the original project identity. A private offline draft needs matching owner and revision records before Studio allows an unguarded exit. If the browser refuses storage, forcing the tab closed despite the warning can still lose the only copy. |
+| CI and production build | [4db3f63b](https://github.com/litterthanlit/studio-os/actions/runs/53079320032) passed all six jobs. [b53cb593](https://github.com/litterthanlit/studio-os/actions/runs/53082272716) passed all 28 local production checks. Its GitHub jobs are running. |
+
+<details>
+<summary>Changes by stage and review round</summary>
+
 - Read live GitHub heads and guides. Started release/first-testers at #277 79fd0850. Verified #274 a312868f → #276 5dd3a5ab → #277 with git merge-base --is-ancestor.
 - Merged main 06b0459c, #275 3d4b50ef and #273 f135462c in order. All five PRs open. No attached patch found.
 - Found the earlier safety work in #278 (247bacf0) and merged it at aa6ff921. Rebuilt the generated editor from both branches. [Draft PR #279](https://github.com/litterthanlit/studio-os/pull/279) targets main.
@@ -58,10 +69,14 @@
 - The screen editor checks for unsaved work before closing with Escape, browser Back or reload. Cancelling leaves the document in place. The Back to canvas link works offline after a confirmed save.
 - Studio can recover from a stalled GitHub status check or repository lookup. A partial response no longer removes a connected project’s editing access. Re-sync follows the selected project, even when the name is reused. Leaving during a save cannot start a second copy of the same write.
 - A browser that can store the canvas but cannot record its owner no longer stores a private draft without that owner. This covers older drafts, delayed replies and viewport changes.
+- On a partial GitHub read, Studio explains that pages may be missing before opening the canvas. A delayed or failed picture upload keeps the completed pictures and reports how many were saved. Re-sync names signed-out and slow pages.
+- Settings, Play and the canvas distinguish a slow save from an active page capture. Another project can start its own capture while a save waits. The current save can be checked without submitting it again. A new project never inherits the previous card’s success or error.
+
+</details>
 
 ## Next
-1. Recheck the latest GitHub recovery and canvas ownership fixes with Astra, type checking and lint. Push the release branch and repeat the signed-in production test.
-2. Repeat independent desktop and phone trials with the fixes and run all six real projects. Complete the picture comparison.
+1. Finish the second independent desktop and phone trials on b53cb593, capture comparisons, and monitor its CI.
+2. Verify GitHub disconnect recovery, recheck changes with Astra, and repeat the six public projects and production build.
 3. Full CI on the final SHA. Keep this PR a draft.
 
 ## Decisions
@@ -79,6 +94,10 @@
 - Cancel outstanding reads when a person leaves. Once a canvas write starts, keep a single save in progress and let anyone who comes back see its outcome.
 
 ## Evidence
+
+<details>
+<summary>Earlier builds, test failures and fixes</summary>
+
 - Node 22 and system Chromium, disposable files. Short journey passed local Write, failed rebuild, reload, exact Undo and two-tab handoff. Hosted fixture passed disconnected tab close, reload, double Keep, changed source, reopen and Undo. Real app sources inside Linux isolation passed the initial journey for simple-portfolio, demo-spa-react-vite, turborepo and React-Weather-App. The stronger run below supersedes this first pass. See [journey scope](../scripts/editor/journey.md).
 - New late-poll and long-history cases failed before fixes and passed in session and cloud-store proofs. No hosted deployment used.
 - Local backend version lookup blocked here. Pinned the official GitHub Convex local binary precompiled-2026-12-21-26984c6 after verifying its published checksum. Browser CDNs also blocked. Using Debian packages locally.
@@ -87,7 +106,7 @@
 - Public rerun at 18:58 UTC with e5ba1ac0 and 1cbb45e5 passed 6/6 in one isolated Chromium job. Weather forecast (30→43 px), nkitch (16→43), simple-portfolio (60→43), demo-spa (32→43), turborepo (13.6→43) and React-Weather-App (30→43). All ran pinned real source through project creation, edit, offline recovery, reload, Keep, git apply/reverse, changed source, reopen and Undo. Demo SPA used its view component because hash routes are outside the map. Local Convex handlers, synthetic personal installation, sandbox adapter and injected failures. No live GitHub write.
 - Cloud-store proof passed all 11 groups. Hosted Chromium workshop and recovery passed with simulated services. Browser Back, Forward and stale project checks passed in an isolated harness. CI at ad4c518c passed verify, cloud, Chromium, Firefox and WebKit. Its app job caught the inspector overlap. Local sign-up succeeded with reduced concurrent load.
 - Baseline aa6ff921 passed local sign-up and the full signed-in smoke test with 21 pictures after reducing load. At 996bc455 GitHub verify passed. The app job and local Chromium found that Back leaves focus on the document. Firefox and WebKit caught a component search retry opening the wrong list. Fixed the latter in 57ef9585, then the unchanged nine Chromium recovery checks passed. Explicit page retry, early picture and new search passed separately.
-- All 33 saved-source reopening tests passed. Simulated picture read failures now offer a retry. The owner read test went from four sequential reads of a chunked saved page to one, still rejecting a different owner. Production timing comparisons pending.
+- All 33 saved-source reopening tests passed. Simulated picture read failures now offer a retry. The owner read test went from four sequential reads of a chunked saved page to one, still rejecting a different owner.
 - Signed-in Back passed in the rebuilt local app at 950cbb26. The selected screen, focus and exact canvas position survived. Reopened the edited page with the 80 px heading and no new build.
 - In the red test, dragging one value across 20 steps with 60 earlier styles read those styles 2,400 times. The same test now reads them 60 times. A 200-row sealed flex preview went from 201 document queries per animation frame to about 2 (two runs). These counts measure work, not frame rate. A delayed preview test checks one build, useful progress after 15 seconds, a way back and retry on timeout. All eight account checks passed in 390 px Chromium using a stubbed identity provider and clock.
 
@@ -157,6 +176,16 @@
 - At c637e87e the signed-in production timing ran three times again. Median Edit to consent took 1,398 ms, Run to page 820 ms, Edit to visible change 2,910 ms and reopen 1,462 ms. Drag delivered 37 fps with 50 ms between frames at the 95th percentile. The first change ranged from 2,746 to 4,568 ms. These are local results with a simulated runner. The baseline above used the same setup.
 - At 42a2db57, 85f2f77d and caf89b9a the new checks caught missing ownership on the first write, stale replies and a clean pan. After cc49efd3 all 102 canvas checks and 27 sync checks passed. GitHub status failed 24 of 26 new Settings and canvas checks at 83b0c5e2. The whole file passed 42/42 at 1e3d9ea0, including stalled response bodies, retry and changing account.
 - The new stalled GitHub reads failed at 12a676a9 and passed at 7299c684. Four more cases failed at 889e3066 for a second project of the same name. All passed after 3fb02c3d. Astra then identified two recovery issues. Six incomplete GitHub lookups failed at 677e3d09 and all 16 reader checks passed after dd4c3a0b. Three cancellation cases failed at 0636b59f and all 10 focused checks passed at f58f4557. The onboarding proof passed with browser screenshots disabled. Rebuilding the embedded canvas and editor produced no diff.
+
+
+</details>
+
+### Latest checks
+
+- At b53cb593 the signed-in production check passed 28/28, including sign-up, a new browser, a denied save, recovery after sign-out, permission on updated code, the 390 px swipe and returning to the changed page. Changed-file lint and the seven TypeScript projects passed. The generated canvas and editor matched the committed files.
+- Astra cleared both Re-sync findings at f58f4557. The follow-up exposed four cases where only the open tab could read the offline edit at 321adcd4. They passed at 40d35daa. A same-tab reload then lost the warning at 2875f708. After 6a203fbf, Chromium passed 107/107 canvas cases and mock sync passed 27/27.
+- Reproduced nine replacement status failures at 8d034a60. All 11 checks passed at d0fa6519. At 2ce25df8 a second view missed a pending save and its warning. The 11 focused tests passed at 088ec836. At 54ce16b2 a slow save blocked the next project and Settings hid a missing picture. All eight delayed-save checks passed at 82671e53.
+- A stalled picture upload and a silently missing picture failed at 9a94497c, then passed at 26bb5138. An incomplete file list opened the canvas without explanation in both Chromium cases at ef3d332c. All 80 import checks passed after e14b2558. Two missing-page cases at 970df9ef produced no warning. At d57be93a all 22 project reader checks passed.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

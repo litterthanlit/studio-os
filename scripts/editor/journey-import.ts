@@ -11,6 +11,18 @@ import { filterAllowlistedPaths } from "../../lib/repo/repo-file-filter";
 import { withTestExpiry } from "../cloud/test-store";
 import type { ScreenCase } from "./journey-apps";
 
+// convex-test starts transactions against a process-wide database. Keep it
+// alive for earlier imports' expiry jobs, with a fresh owner and grant per app.
+const db = convexTest(schema, {
+  "/convex/_generated/api.ts": () => import("../../convex/_generated/api"),
+  "/convex/editorDesigns.ts": () => import("../../convex/editorDesigns"),
+  "/convex/githubRepos.ts": () => import("../../convex/githubRepos"),
+  "/convex/projects.ts": () => import("../../convex/projects"),
+  "/convex/users.ts": () => import("../../convex/users"),
+});
+const serviceSecret = (process.env.CONVEX_INTERNAL_API_SECRET = crypto.randomUUID());
+let nextGithubId = 1;
+
 /** Only identity and the GitHub App grant are fixtures. Import from the pinned
  * archive through the file selector, analyzer, project bootstrap and canvas save. */
 export async function importProject(
@@ -18,17 +30,9 @@ export async function importProject(
   files: RenderInput["files"],
   capture: () => Promise<ReferenceItem[]>,
 ) {
-  const db = convexTest(schema, {
-    "/convex/_generated/api.ts": () => import("../../convex/_generated/api"),
-    "/convex/editorDesigns.ts": () => import("../../convex/editorDesigns"),
-    "/convex/githubRepos.ts": () => import("../../convex/githubRepos"),
-    "/convex/projects.ts": () => import("../../convex/projects"),
-    "/convex/users.ts": () => import("../../convex/users"),
-  });
-  const serviceSecret = (process.env.CONVEX_INTERNAL_API_SECRET = crypto.randomUUID());
   const userId = await db.run(ctx => ctx.db.insert("users", { status: "active" }));
   const auth = db.withIdentity({ subject: userId });
-  const installationId = 17;
+  const installationId = nextGithubId++, githubRepoId = nextGithubId++;
   await auth.mutation(api.githubRepos.upsertInstallationForServer, {
     serviceSecret, userId, installationId, accountLogin: repo.split("/")[0], accountType: "User",
     ownAccount: true, repositorySelection: "selected", permissionsSnapshot: { contents: "read", metadata: "read" },
@@ -39,7 +43,7 @@ export async function importProject(
     const { selected } = filterAllowlistedPaths(allPaths, root);
     return analyzeRepoFiles({
       source: "github", fullName: repo, defaultBranch: "main", rootPath: root, ref,
-      githubRepoId: 20, installationId, allPaths,
+      githubRepoId, installationId, allPaths,
       files: selected.map(path => ({ path, content: Buffer.from(snapshot[path]).toString("utf8") })),
     });
   }

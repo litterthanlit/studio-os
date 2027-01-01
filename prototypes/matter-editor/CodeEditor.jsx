@@ -1269,6 +1269,9 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   }, []);
   const keys = useStable({
     down: (e) => {
+      // The owner keeps this draft mounted while checking a different login.
+      // Document shortcuts must leave the hidden draft alone.
+      if (!root.isConnected || root.closest("[hidden], [inert]")) return;
       const k = e.key.toLowerCase();
       if (k === "escape") {
         // A picker opened from Studio's own inspector closes itself.

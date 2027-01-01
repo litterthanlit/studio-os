@@ -5,9 +5,10 @@ import { useQuery } from "convex/react";
 import { Check, GitBranch, Lock, RefreshCw, Unlink } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { readWithin } from "@/lib/repo/setup-requests";
 import { BlockedInstallationNotes } from "@/components/github/BlockedInstallationNotes";
 import { useGithubStatus } from "@/components/github/useGithubStatus";
-import { useGithubConnect } from "@/components/github/useGithubConnect";
+import { GITHUB_WAIT_MS, useGithubConnect } from "@/components/github/useGithubConnect";
 import { resyncKey, syncedLabel, useRepoResync } from "@/components/github/useRepoResync";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 
@@ -59,11 +60,13 @@ export function GitHubConnectionSection() {
 }
 
 function GitHubAccount() {
-  const { status: visibleStatus, installations = [], error: statusError, refresh } = useGithubStatus("import");
-  const loading = !visibleStatus && !statusError;
+  const { status: visibleStatus, installations = [], error: statusError, refresh, dismiss } = useGithubStatus("import");
   const [disconnecting, setDisconnecting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [justConnected, setJustConnected] = React.useState(false);
+  const loading = !visibleStatus && !statusError && !error;
+  const disconnect = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => disconnect.current?.abort(), []);
 
   function fetchStatus() {
     setError(null);
@@ -101,25 +104,37 @@ function GitHubAccount() {
   const { projects } = useStudioProjects();
   const linkedProjects = projects.filter((project) => project.linkedRepo?.source === "github");
   const { statusFor, resync, checkSave, now, ready } = useRepoResync(visibleStatus, linkedProjects);
-  const resyncReady = ready && !!visibleStatus && !disconnecting;
+  const resyncReady = ready && !!visibleStatus && !disconnecting && !error;
 
   async function handleDisconnect() {
-    if (disconnecting) return;
+    if (disconnect.current) return;
+    const caller = new AbortController();
+    disconnect.current = caller;
     setDisconnecting(true);
     setError(null);
     setJustConnected(false);
     try {
-      const res = await fetch("/api/integrations/github/disconnect", { method: "POST" });
-      if (!res.ok) throw new Error();
+      const res = await readWithin(caller.signal, GITHUB_WAIT_MS, signal =>
+        fetch("/api/integrations/github/disconnect", { method: "POST", signal }));
+      if (caller.signal.aborted) return;
+      if (!res.ok) {
+        setError("Studio couldn’t disconnect GitHub. Try again or refresh to check your connection.");
+        return;
+      }
       await fetchStatus();
     } catch {
+      if (caller.signal.aborted) return;
+      // The server might already have disconnected. Drop the old account
+      // list and let the person check before making another change.
+      dismiss();
       setError("Studio couldn’t confirm that GitHub disconnected. Refresh to check, then try again.");
     } finally {
-      setDisconnecting(false);
+      disconnect.current = null;
+      if (!caller.signal.aborted) setDisconnecting(false);
     }
   }
 
-  const statusLabel = loading ? "Checking GitHub…" : !visibleStatus?.configured ? "Unavailable"
+  const statusLabel = loading ? "Checking GitHub…" : error ? "Check connection" : !visibleStatus?.configured ? "Unavailable"
     : visibleStatus.connected ? "Connected" : "Not connected";
 
   return (

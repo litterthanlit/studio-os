@@ -320,6 +320,7 @@ async function delayedSave() {
         },
       }), async () => {
         const page = await store.page(designId);
+        assert.equal(page.revision, otherEdit ? 2 : 1, "The page read must precede the delayed save");
         await draft.confirmRecovery(page.doc as EditorDoc, page.revision, async () => assert.fail("No preview to restore"));
         return page;
       }, { reviewOnly: true });

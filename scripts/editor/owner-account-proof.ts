@@ -63,6 +63,7 @@ async function bundle() {
   };
   const result = await build({
     stdin: { contents: `
+      import { flushSync } from "react-dom";
       import { createRoot } from "react-dom/client";
       import { Owner } from "./app/cloud/editor/Owner";
       import { CanvasBridge } from "./app/cloud/editor/CanvasBridge";
@@ -76,7 +77,8 @@ async function bundle() {
       const root = createRoot(document.querySelector("#app"));
       window.update = patch => {
         Object.assign(window, patch);
-        root.render(<><CanvasBridge /><Owner query={location.search.slice(1)} /></>);
+        // A renewal changes nothing on screen, so a test has nothing to wait for.
+        flushSync(() => root.render(<><CanvasBridge /><Owner query={location.search.slice(1)} /></>));
       };
       window.update({});
     `, resolveDir: process.cwd(), loader: "tsx" },

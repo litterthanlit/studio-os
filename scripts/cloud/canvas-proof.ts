@@ -114,7 +114,10 @@ async function proof() {
       export const useRepoResync=()=>({ready:true,statuses:{},resync});`,
     "next/navigation": `export const useRouter=()=>({}), notFound=()=>{throw Error("Not found")},
       redirect=url=>{throw Error("Redirect "+url)};`,
-    "@convex-dev/auth/react": 'export const useAuthToken=()=>"test-only";',
+    "@convex-dev/auth/react": `
+      import {useSyncExternalStore} from "react";
+      const listen=fn=>{addEventListener("renew",fn);return ()=>removeEventListener("renew",fn)};
+      export const useAuthToken=()=>useSyncExternalStore(listen,()=>window.sessionToken??"test-only");`,
     "@/lib/repo/use-repo-snapshot":
       'export const useRepoSnapshot=id=>({snapshot:{projectId:id, routes:["/pay","/(store)/pay","/shop","/invoice/:id","/docs/*"].map(path=>({path}))}});',
     "@/hooks/use-studio-projects":
@@ -206,6 +209,7 @@ async function proof() {
     let arranging = false;
     let refusal = "";
     let checks = 0;
+    let expectedToken = "test-only";
     let landing: "first" | "resume" | "saved" = "saved";
     const options = ["Blue", "Green", "Gold"].map((id) => ({
       id,
@@ -282,7 +286,7 @@ async function proof() {
           body: "<style>body{margin:0}" + css + '</style><div id="root"></div><script>' + js + "</script>",
         });
       if (url.pathname !== "/api/cloud") return r.abort();
-      assert.equal(r.request().headers().authorization, "Bearer test-only");
+      assert.equal(r.request().headers().authorization, "Bearer " + expectedToken);
       const body = r.request().postDataJSON() as CloudRequest;
       if (body.action === "check") {
         checks++;
@@ -485,22 +489,28 @@ async function proof() {
     assert.equal(await page.evaluate("window.reads"), 2, "A failed picture retries only on request");
     // Both the cold read and the return from Edit are still in flight
     // when another refresh fails. Neither old response can clear the error.
-    await page.goto(origin + "&editor&returning");
-    await page.waitForFunction("!!window.releaseOld");
-    await page.evaluate(id => dispatchEvent(new CustomEvent("studio:refresh-pages", { detail: id })), item.id);
-    await page.waitForFunction("!!window.releaseReturn");
-    const checking = page.getByText("Checking saved edits…", { exact: true });
-    assert(await checking.isVisible());
-    await refresh();
-    await retryPictures.waitFor();
-    await page.evaluate("window.releaseOld();window.releaseReturn()");
-    const unavailable = page.getByText("Picture unavailable", { exact: true });
-    assert(await unavailable.isVisible(), "A failed lookup cannot uncover the old picture as the current version");
-    assert.equal(await checking.count(), 0);
-    await retryPictures.click();
-    await page.waitForFunction(() => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes("saved-4"));
-    assert.equal(await unavailable.count() + await checking.count() + await retryPictures.count(), 0,
-      "A successful retry with no active edits uncovers the original");
+    for (const renew of [false, true]) {
+      await page.goto(origin + "&editor&returning");
+      await page.waitForFunction("!!window.releaseOld");
+      await page.evaluate(id => dispatchEvent(new CustomEvent("studio:refresh-pages", { detail: id })), item.id);
+      await page.waitForFunction("!!window.releaseReturn");
+      const checking = page.getByText("Checking saved edits…", { exact: true });
+      assert(await checking.isVisible());
+      if (renew) {
+        expectedToken = "renewed";
+        await page.evaluate('window.sessionToken="renewed";dispatchEvent(new Event("renew"))');
+      } else await refresh();
+      await retryPictures.waitFor();
+      await page.evaluate("window.releaseOld();window.releaseReturn()");
+      const unavailable = page.getByText("Picture unavailable", { exact: true });
+      assert(await unavailable.isVisible(), "A failed lookup cannot uncover the old picture as the current version");
+      assert.equal(await checking.count(), 0);
+      await retryPictures.click();
+      await page.waitForFunction(() => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes("saved-4"));
+      assert.equal(await unavailable.count() + await checking.count() + await retryPictures.count(), 0,
+        "A successful retry with no active edits uncovers the original");
+    }
+    expectedToken = "test-only";
     console.log("PASS stale reads cannot replace the last edit, failed picture refresh can be retried");
     for (const mode of ["first", "resume"] as const) {
       landing = mode;

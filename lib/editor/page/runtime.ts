@@ -11,7 +11,8 @@ const FORCE = "data-studio-force";
 /** What a scan compares. Enough to see any edit, and anything an edit pushes around. */
 const LOOKS = ["display", "flex-direction", "flex-wrap", "align-items", "justify-content", "row-gap", "column-gap", "grid-template-columns", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "text-transform", "text-decoration-line", "color", "background-color", "background-image", "opacity", "box-shadow", "filter", "transform", "mix-blend-mode", "overflow-x", "overflow-y", "object-fit", "outline-width", "outline-color",
   ...["top", "right", "bottom", "left"].flatMap((side) => [`padding-${side}`, `margin-${side}`, `border-${side}-width`, `border-${side}-color`]),
-  ...["top-left", "top-right", "bottom-right", "bottom-left"].map((corner) => `border-${corner}-radius`)];
+  ...["top-left", "top-right", "bottom-right", "bottom-left"].map((corner) => `border-${corner}-radius`),
+  "width", "height", "min-width", "min-height", "max-width", "max-height", "aspect-ratio", "flex-grow", "flex-shrink"];
 const MOST = 1500;
 const PSEUDO = { hover: ":hover", active: ":active", focus: ":focus-visible" };
 

@@ -60,7 +60,10 @@ export async function checkChange(doc: EditorDoc, change: Change, before: string
 
 /** What one edited line was before, as a person reads it. Undefined when nobody could look. */
 export function before(checked: Checked | null | undefined, part: PartId, property: string): string | undefined {
-  const was = checked?.before[part];
+  return previousValue(checked?.before[part], property);
+}
+
+function previousValue(was: Checked["before"][PartId] | undefined, property: string) {
   if (property === "words") return was?.text;
   const values = longhands(property).map((p) => was?.css[p]).filter((v) => v !== undefined);
   if (!values.length) return;
@@ -116,7 +119,7 @@ export type Verdict = {
   state: "changes" | "same" | "differs" | "unchecked";
   words: string;
   /** Copies changed per property of a repeated part, from this screen's comparison. */
-  repeated?: Record<PartId, Record<string, number>>;
+  repeated?: Record<PartId, Record<string, { count: number; old?: string }>>;
 };
 export const EMPTY = "It drew nothing here. It may need a sign-in, data or a value.";
 
@@ -128,19 +131,22 @@ function repeatedEdits(shown: Shown[], before: Scan, after: Scan) {
     const was = before.marks.filter(m => m.part === part);
     const now = after.marks.filter(m => m.part === part);
     if (was.length === 1 && now.length === 1) continue;
-    const counts: Record<string, number> = {};
+    const counts: NonNullable<Verdict["repeated"]>[PartId] = {};
     repeated[part] = counts;
     // Missing, reordered or older marks don't give us a reliable total.
     if (!was.length || was.length !== now.length || was.some((m, i) => m.copy !== i || now[i].copy !== i ||
       m.visible === undefined || now[i].visible === undefined)) continue;
-    const changed = (differs: (i: number) => boolean) =>
-      was.filter((m, i) => (m.visible || now[i].visible) && differs(i)).length;
+    const changed = (name: string, differs: (i: number) => boolean) => {
+      const copies = was.filter((m, i) => (m.visible || now[i].visible) && differs(i));
+      const values = new Set(copies.map(m => previousValue(m, name)));
+      counts[name] = { count: copies.length, old: values.size > 1 ? "Mixed" : values.values().next().value };
+    };
     for (const property of Object.keys(css)) {
       const fields = longhands(property);
       if (was.some((m, i) => fields.some(p => m.css[p] === undefined || now[i].css[p] === undefined))) continue;
-      counts[property] = changed(i => fields.some(p => was[i].css[p] !== now[i].css[p]));
+      changed(property, i => fields.some(p => was[i].css[p] !== now[i].css[p]));
     }
-    if (text !== undefined) counts.words = changed(i => was[i].text !== now[i].text);
+    if (text !== undefined) changed("words", i => was[i].text !== now[i].text);
   }
   return repeated;
 }

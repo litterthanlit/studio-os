@@ -410,6 +410,30 @@ async function repeatedSize(browser: Browser, html: string) {
   await at.close();
 }
 
+/** A matching first copy must never stand in for the changed code on the remaining buttons. */
+async function repeatedSizeConflict(browser: Browser, html: string) {
+  const file = "app/plans/page.jsx";
+  const it = project({
+    [file]: screen("Plans", `<div>{["Taster", "Monthly", "Yearly"].map(plan =>
+      <button key={plan} className="primary">{plan}</button>)}</div>`),
+    "app/globals.css": app["app/globals.css"] + "button { width: 140px; } button:first-child { width: 180px; }",
+  });
+  const at = await open(browser, html, it, file);
+  await at.pick("Monthly");
+  await at.button("All properties").click();
+  const field = at.page.locator(".editor-inspector").getByLabel("Width", { exact: true });
+  await field.fill("180");
+  await field.blur();
+  const review = await at.review();
+  await at.shot("repeated-width-conflict");
+  assert.match(await review.innerText(), /1 change in 1 file/);
+  assert.match(await review.locator(".else-wrong").innerText(), /isn’t what you saw/);
+  assert.doesNotMatch(await review.innerText(), /copies on this screen/);
+  assert.equal(await at.button("Approve anyway").count(), 1);
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
 /** A truncated usage response must not make a local Write claim that zero places matched. */
 async function afterFailedRead(browser: Browser, html: string) {
   const it = project();
@@ -547,7 +571,7 @@ async function main() {
   try {
     const html = await editorPage({ entry: "code.jsx", title: "Reach", connect: "'self'" });
     const only = process.argv[2];
-    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, repeated, repeatedSize, sharedWords, afterFailedRead, afterFailedDraw, afterHiddenWords })) {
+    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, repeated, repeatedSize, repeatedSizeConflict, sharedWords, afterFailedRead, afterFailedDraw, afterHiddenWords })) {
       if (only && only !== name) continue;
       await run(browser, html);
       console.log("ok", name);

@@ -2172,11 +2172,14 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
       .map((l) => {
         const [name, ...value] = l.split(": ");
         const now = value.join(": ");
-        const copies = here?.repeated?.[id]?.[name];
-        return { id, name, copies, old: was(checked, id, name), now: name === "words" ? JSON.parse(now) : now };
+        const repeated = here?.repeated?.[id];
+        const measured = repeated?.[name];
+        const old = measured?.old ?? was(checked, id, name);
+        const unknown = !here?.repeated || (repeated && !measured);
+        return { id, name, copies: measured?.count, old, unknown, now: name === "words" ? JSON.parse(now) : now };
       })
-      // One half of a gap may be unchanged. The first copy can also be the only one already at this value.
-      .filter(({ old, now, copies }) => old !== now || copies),
+      // Only omit an unchanged value (such as half a gap) once we know it held for every copy.
+      .filter(({ old, now, copies, unknown }) => old !== now || copies || unknown),
   );
   return (
     <>

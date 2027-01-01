@@ -5,6 +5,7 @@ export type PasswordFlow = "signIn" | "signUp";
 export type PasswordErrorCode =
   | "PASSWORD_ACCOUNT_EXISTS"
   | "PASSWORD_MISMATCH"
+  | "PASSWORD_SERVICE_TIMEOUT"
   | "PASSWORD_TOO_MANY_ATTEMPTS"
   | "PASSWORD_TOO_SHORT";
 
@@ -15,6 +16,7 @@ export type SignInProblem = { title: string; detail?: string };
  * one code, so neither the page nor the network response says which emails have accounts on Sign in.
  */
 export function passwordErrorCode(message: string): PasswordErrorCode | null {
+  if (/Function execution timed out/i.test(message)) return "PASSWORD_SERVICE_TIMEOUT";
   if (/too ?many ?failed ?attempts/i.test(message)) return "PASSWORD_TOO_MANY_ATTEMPTS";
   if (/InvalidSecret|InvalidAccountId|Invalid credentials/.test(message)) return "PASSWORD_MISMATCH";
   if (/Account .+ already exists/.test(message)) return "PASSWORD_ACCOUNT_EXISTS";
@@ -22,7 +24,12 @@ export function passwordErrorCode(message: string): PasswordErrorCode | null {
   return null;
 }
 
+const retry = "Try again in a minute. If this keeps happening, choose Send feedback.";
 const PROBLEMS: Record<PasswordErrorCode, SignInProblem> = {
+  PASSWORD_SERVICE_TIMEOUT: {
+    title: "Studio took too long to respond.",
+    detail: retry,
+  },
   // Create account with an existing email signs in when the password is right, so this always means it was wrong.
   PASSWORD_ACCOUNT_EXISTS: {
     title: "Wrong password. This email already has an account.",
@@ -47,6 +54,6 @@ export function describePasswordError(error: unknown, flow: PasswordFlow): SignI
   if (known) return PROBLEMS[known];
   return {
     title: flow === "signUp" ? "Couldn’t create your account." : "Couldn’t sign you in.",
-    detail: "Check the email and password, then try again in a minute.",
+    detail: retry,
   };
 }

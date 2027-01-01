@@ -1,6 +1,6 @@
 # The first two changes
 
-These are unretouched Chromium screenshots. The first column uses the combined branches at [aa6ff921](https://github.com/litterthanlit/studio-os/commit/aa6ff921). The second uses [the release build](https://github.com/litterthanlit/studio-os/commit/c637e87e). Both versions ran locally. Studio built the screens from the Flora Tea example using disposable accounts, a simulated GitHub installation and a local preview runner. Open any picture to inspect it at full size.
+These are unretouched Chromium screenshots. The first three comparisons show the combined branches at [aa6ff921](https://github.com/litterthanlit/studio-os/commit/aa6ff921) and [the release build](https://github.com/litterthanlit/studio-os/commit/c637e87e). Both versions ran locally. Studio built the screens using disposable accounts, a simulated GitHub installation and a local preview runner. Open any picture to inspect it at full size.
 
 ## Getting in at 390 px
 
@@ -28,6 +28,15 @@ The saved checkout came from the same signed-in smoke test. The browser went off
 | Before | After |
 | --- | --- |
 | ![Checkout reopened before](before/reopened-phone.png) | ![Checkout reopened after](after/reopened-phone.png) |
+
+## Checking a shared button on a 390 px phone
+
+The [third trial](../first-testers.md#third-trial) exposed uncertainty about saving and long code lines. These pictures use a separate [hosted review test](../../scripts/editor/reach-hosts-proof.ts) before the fix and after [2b17082a](https://github.com/litterthanlit/studio-os/commit/2b17082a). The person chose Keep at 816 px and returned to the comparison at 390 px. The draft stays at the width they checked. “Gifts” uses the same button. The new view shows both corner shapes and the exact code change from 8 to 16. The text wraps on screen and copies unchanged.
+
+| Step | Before | After |
+| --- | --- | --- |
+| Check that the draft saved and see the shared button | ![Before, clipped shared comparison and no visible status](before/keep-phone.png) | ![After, draft saved in Studio and both Gifts buttons visible](after/keep-phone.png) |
+| Check the changed values | ![Before, both values offscreen](before/diff-phone.png) | ![After, both values on screen](after/diff-phone.png) |
 
 ## Reviewing the generated change
 

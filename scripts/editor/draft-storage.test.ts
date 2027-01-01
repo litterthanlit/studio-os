@@ -310,6 +310,27 @@ test("a temporary request can only resume against its original server revision",
   assert.match(uncertain.warning()?.pending ?? "", /"value": 47/);
 });
 
+test("a temporary Undo blocks its in-flight request after another tab saves an independent field", async t => {
+  const { open, local } = fixture(t);
+  local.full();
+  const first = await open();
+  const pendingGap = structuredClone(doc);
+  pendingGap.variants[0].edits.title = { style: { gap: 8 } };
+  first.draft.save(doc, pendingGap, 1, size(41), saveId);
+  await first.close();
+  const other = structuredClone(doc);
+  other.variants[0].edits.title = { style: { opacity: 0.6 } };
+  const hand = [{ path: [...fontPath.slice(0, -1), "opacity"], revision: 2 }];
+  const restored = await open(first.session);
+  const waiting: unknown[] = [];
+  const value = restored.draft.restore(other, 1, (sent, id) => waiting.push([sent, id]), { revision: 2, hand });
+  assert.deepEqual(value, other, "Do not replay the unconfirmed gap edit");
+  assert.match(restored.warning()?.pending ?? "", /"gap"/);
+  const original = size(41);
+  original.variants[0].edits.title.style.opacity = 0.6;
+  assert.deepEqual(waiting, [[original, saveId]], "Keep just the undone size request for the safety check");
+});
+
 test("an uncertain session copy never blocks independent edits from a durable journal", async t => {
   const { open, local } = fixture(t);
   local.full();

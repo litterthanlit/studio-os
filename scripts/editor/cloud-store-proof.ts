@@ -9,6 +9,7 @@ import { ownerDraft, type DraftWarning } from "../../lib/editor/cloud/draft";
 import { cloudStore, designStore } from "../../lib/editor/cloud/store";
 import { applyOps, newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
 import { accept, group, rename, tidied, ungroup } from "../../lib/editor/groups";
+import { HAND_CHANGED } from "../../lib/editor/host";
 import { designRequest, designSession, refreshed, type DesignStore } from "../../lib/editor/session";
 import { unpack, PIECE } from "../../lib/editor/workshop";
 import type { Change } from "../../lib/editor/source/change";
@@ -286,6 +287,45 @@ async function delayedSave() {
       } finally { finish.resolve(); host.close(); await delayed; }
     }
     console.log("PASS a timed-out save cannot reverse Undo after a poll or reload");
+    // The browser has only a temporary backup. A reload overtakes A's first
+    // request, while B changes only the gap. Recover the Undo without replaying
+    // any uncertain values and let the delayed request reach the store last.
+    const { designId } = await store.create({ doc, html: "<h1>Title</h1>" }, pin);
+    const saveId = crypto.randomUUID();
+    const delayed = { action: "sync" as const, designId, projectId, revision: 1, saveId,
+      steps: diff(doc as unknown as Json, changed as unknown as Json) };
+    const before = ownerDraft(ownerId, projectId, designId, () => {});
+    const previous = new AbortController();
+    await before.reserve(previous.signal);
+    before.save(doc, doc, 1, changed, saveId);
+    previous.abort();
+    const gap = applyOps(doc, { op: "style", part: "title", set: { gap: 20 } }).doc;
+    await designSession(store, { action: "sync", designId, projectId, revision: 1,
+      steps: diff(doc as unknown as Json, gap as unknown as Json) });
+    const draft = ownerDraft(ownerId, projectId, designId, () => {});
+    const reload = new AbortController();
+    await draft.reserve(reload.signal);
+    const requests: string[] = [];
+    const recovered = chatCodeHost(chatHost<EditorDoc>({
+      document: { designId, title: "Card", strip: d => d, fill: tidied, property: component.property, changes: component.changes, hasEditTargets },
+      draft,
+      link: {
+        tell() {}, ask: async () => false,
+        async sync(args) {
+          if (args.steps?.length || args.fence?.length) requests.push(args.steps?.length ? "edit" : "protect Undo");
+          return designSession(store, designRequest.parse({ action: "sync", designId, projectId, ...args })) as Promise<SyncReply>;
+        },
+      },
+    }), async () => store.page(designId), { reviewOnly: true });
+    try {
+      await recovered.load();
+      await recovered.retry();
+      assert.deepEqual(recovered.current(), gap);
+      await assert.rejects(designSession(store, delayed), { message: HAND_CHANGED });
+      assert.deepEqual(requests, ["protect Undo"]);
+      assert.deepEqual((await store.read(designId))!.doc, gap, "The late size edit cannot reverse Undo or touch the other tab's gap");
+    } finally { recovered.close(); reload.abort(); }
+    console.log("PASS Undo still blocks a late save after an unrelated edit and a temporary-only restore");
   } finally {
     if (original) Object.defineProperty(globalThis, "sessionStorage", original);
     else Reflect.deleteProperty(globalThis, "sessionStorage");

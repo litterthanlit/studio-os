@@ -99,10 +99,14 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
 
   return <div className={styles.box + " " + styles.confirm}>
     <button className={styles.back} onClick={() => back(changed)} disabled={busy}><ChevronLeft size={16} aria-hidden />Components</button>
-    {route && <Picture route={route} pictures={pictures} className={busy ? styles.working : undefined} />}
-    <h1 tabIndex={-1} ref={focus}>{title(selected)}</h1>
-    <p className={styles.file}>{file}</p>
-    <p className={styles.repo}>{catalog.repo}{catalog.root && " / " + catalog.root} · {catalog.commit.slice(0, 8)}</p>
+    <div className={route ? styles.pageIntro : undefined}>
+      {route && <Picture route={route} pictures={pictures} className={busy ? styles.working : undefined} />}
+      <div>
+        <h1 tabIndex={-1} ref={focus}>{title(selected)}</h1>
+        <p className={styles.file}>{file}</p>
+        <p className={styles.repo}>{catalog.repo}{catalog.root && " / " + catalog.root} · {catalog.commit.slice(0, 8)}</p>
+      </div>
+    </div>
     <form ref={form} onSubmit={event => { event.preventDefault(); void run(); }}>
       <Values props={props} given={given} disabled={busy} />
       <p>Studio runs a private copy of this app. Agents connected to this project can see {route ? "this page" : "this component"}, its code and your edits.</p>

@@ -297,7 +297,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const [steps, step] = React.useReducer((n) => n + 1, 0);
   const [orig, hold] = state(false);
   const [popup, pop] = state(null);
-  const [notice, announce] = state(opened.note ?? "");
+  const openingNote = opened.note ?? opened.reviewHint;
+  const [notice, announce] = state(openingNote ?? "");
   const [modal, show] = state(opened.conflict ? "moved" : "");
   const [full, setFull] = state(false);
   const [FullInspector, setInspector] = state(null);
@@ -404,9 +405,9 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     timer.current = setTimeout(() => announce(""), 3600);
   };
   effect(() => {
-    if (opened.note) note(opened.note);
+    if (openingNote) note(openingNote);
     return () => clearTimeout(timer.current);
-  }, [opened.note]);
+  }, [openingNote]);
 
   /* The document and its history */
 
@@ -925,6 +926,10 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
 
   const keep = async () => {
     if (busy || keeping.current || opening.current) return;
+    if (notice && notice === opened.reviewHint) {
+      clearTimeout(timer.current);
+      announce("");
+    }
     finish();
     if (host.continueInStudio) {
       keeping.current = {};

@@ -104,7 +104,7 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
   Props & DesignInfo & Session & { initial: RefObject<object | undefined> }) {
   const { projectId } = visit;
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> & { conflict?: ReopenConflict } }>();
+  const [view, setView] = useState<{ host: ChatCodeHost; opened: EditorLoad<EditorDoc> & { conflict?: ReopenConflict; reviewHint?: string } }>();
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
   const [problem, report] = useState("");
@@ -218,8 +218,8 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       // The edits survive a reload. Review needs a fresh check of the
       // source, so the button goes back to Keep until that check succeeds.
       const restored = !conflict && !host.hasUnsavedEdits() && Object.keys(activeOf(opened.doc).edits).length > 0;
-      const note = opened.note ?? (restored ? "Your saved edits are here. Use Keep to review the code." : undefined);
-      setView({ host, opened: { ...opened, note, conflict } });
+      const reviewHint = restored ? "Your saved edits are here. Use Keep to review the code." : undefined;
+      setView({ host, opened: { ...opened, reviewHint, conflict } });
     }).catch(err => {
       host.close();
       controller.abort();

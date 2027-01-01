@@ -79,6 +79,31 @@ for (const stage of ["request", "response body", "cancel"] as const) {
   });
 }
 
+for (const stage of ["request", "body", "unavailable", "invalid list", "partial list", "missing access"]) {
+  test("Re-sync keeps the installed link when GitHub cannot verify access · " + stage, async () => {
+    const resolve = (fetchImpl: typeof fetch) => resolveResyncTarget({
+      source: "github", fullName: target.repo.fullName, installationId: 7,
+    }, { signal: new AbortController().signal, github: { connected: true, configured: true },
+      ignoreStoredInstallationId: true, fetchImpl });
+    await assert.rejects(resolve(async () => {
+      if (stage === "request") throw new Error(diagnostics);
+      if (stage === "body") return new Response("{");
+      if (stage === "unavailable") return Response.json({ error: diagnostics }, { status: 502 });
+      if (stage === "invalid list") return Response.json({});
+      if (stage === "missing access") return Response.json({ repos: [{ fullName: target.repo.fullName }] });
+      return Response.json({ repos: [], warnings: [{ code: "installation_incomplete" }] });
+    }), error => {
+      const issue = setupErrorFrom(error);
+      assert.equal(issue.action, "retry");
+      assert.match(issue.message, /GitHub.*try again/i);
+      assert.doesNotMatch(issue.message, /PRIVATE/);
+      return true;
+    });
+    const complete = await resolve(async () => Response.json({ repos: [] }));
+    assert.equal(complete.kind, "public", "A complete, empty list still allows the existing public fallback");
+  });
+}
+
 test("a hung picture response releases setup with no invented capture", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let network: AbortSignal | undefined;

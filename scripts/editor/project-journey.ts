@@ -300,6 +300,11 @@ export async function projectJourney(page: Page, base: string, projectId: string
   assert(await original.evaluate(el => el.isConnected), "Recover in the same editor");
   await heading.waitFor();
   await expectSize(heading, 37);
+  await editor.getByRole("link", { name: "Back to canvas" }).click();
+  await page.waitForURL(base + "/canvas?project=tea-shop");
+  await layer.waitFor({ state: "detached" });
+  await page.locator(".editor-shell").waitFor();
+  assert.equal(await page.getByText("This canvas is closed").count(), 0, "Back reopened the verified owner's canvas");
   await page.goto(saved);
   await expectSize(title, 37);
   console.log("ok  an unprotected edit stays private over a closed canvas and saves when its owner returns");

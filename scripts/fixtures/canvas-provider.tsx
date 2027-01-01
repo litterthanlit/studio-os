@@ -668,6 +668,46 @@ function resync(name: string): CanvasAction[] {
   ];
 }
 
+async function returnAfterSignOut(change: "none" | "owner" | "project" | "unverified") {
+  const url = location.href;
+  const render = () => act(async () => root.render(
+    <ScreenEditorHost canvas={slug}>
+      <CanvasProvider projectId={slug}><ScreenEditor projectId="project" /><Probe /></CanvasProvider>
+    </ScreenEditorHost>,
+  ));
+  try {
+    const edit = new URLSearchParams({ canvas: slug, projectId: "project", designId: "design" });
+    history.replaceState(null, "", "?" + new URLSearchParams({ edit: edit.toString() }));
+    server.doc = server.published = remote(40);
+    await render();
+    const frame = document.querySelector<HTMLIFrameElement>("dialog[open] iframe")!;
+    if (frame.contentDocument?.URL === "about:blank")
+      await new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+    const doc = frame.contentDocument!;
+    const hold = (event: Event) => event.preventDefault();
+    doc.addEventListener("studio:check-close", hold);
+    doc.addEventListener("studio:lock-draft", hold);
+    await otherTabSignsOut()();
+    equal(frame.isConnected, true, "The only copy is still open");
+    session.token = "renewed";
+    if (change === "owner") server.ownerId = "visitor";
+    if (change === "project") server.projectId = "replacement";
+    if (change !== "unverified") doc.addEventListener("studio:check-owner", hold);
+    server.doc = server.published = remote(65, 3);
+    await render();
+    equal(!!document.querySelector("[data-canvas-probe]"), false, "A new token alone cannot resume a closed canvas");
+    doc.removeEventListener("studio:check-close", hold);
+    await act(async () => {
+      history.replaceState(null, "", url);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    equal(frame.isConnected, false, "Back closed the protected editor");
+    equal(document.querySelector("[data-canvas-probe]")?.textContent, change === "none" ? "65" : undefined,
+      "Only the verified original owner can return to the same project, loaded fresh");
+    equal(server.writes.length, 0, "Never restore the signed-out canvas over the new one");
+  } finally { history.replaceState(null, "", url); }
+}
+
 const cases: Record<string, () => Promise<void>> = {
   "image analysis restarts when a re-sync swaps the image": () => withTagger(async () => {
     await dispatch(...resync("new"));
@@ -1207,6 +1247,10 @@ const cases: Record<string, () => Promise<void>> = {
     await advance(debounce);
     equal(server.writes.some(write => write.state.items.some(item => item.x === 40)), false, "Never seed the new project from the old copy");
   },
+  "after recovering a locked edit Back reopens the original canvas": () => returnAfterSignOut("none"),
+  "after sign-out Back waits for the editor to verify its owner": () => returnAfterSignOut("unverified"),
+  "after sign-out Back never opens a replacement project with the same slug": () => returnAfterSignOut("project"),
+  "after sign-out Back never opens a new owner's canvas": () => returnAfterSignOut("owner"),
   async "closing the signed-out canvas protects an embedded edit with no backup"() {
     const url = location.href;
     try {

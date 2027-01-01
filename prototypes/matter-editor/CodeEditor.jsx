@@ -1767,8 +1767,6 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                     className="field code-words"
                     aria-label="Words"
                     ref={(el) => {
-                      // Undo changes the words from outside.
-                      if (el && el !== document.activeElement) el.value = mine?.text ?? seen.text;
                       // Two clicks on words are how people start typing over them.
                       if (!el || !typing.current) return;
                       typing.current = false;
@@ -1776,7 +1774,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                       el.select();
                     }}
                     key={spot.part + spot.copy}
-                    defaultValue={mine?.text ?? seen.text}
+                    value={mine?.text ?? seen.text}
                     onChange={(e) => change({ op: "text", part: spot.part, text: e.target.value }, "drag")}
                     onBlur={finish}
                     onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}

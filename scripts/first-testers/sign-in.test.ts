@@ -257,6 +257,37 @@ test("signing out with browser-only work", async suite => {
     assert.equal(await settings.evaluate("window.calls"), 0);
   });
 
+  await suite.test("blocked site data stops sign-out until browser cleanup can be retried", async t => {
+    const { context, settings, button, confirm, saved } = await open();
+    t.after(() => context.close());
+    const before = await saved();
+    await button.click();
+    await settings.evaluate(`
+      window.originalStorage = Object.getOwnPropertyDescriptor(window, "localStorage");
+      Object.defineProperty(window, "localStorage", {
+        configurable: true, get() { throw new DOMException("PRIVATE", "SecurityError") },
+      });
+    `);
+    await confirm();
+    assert.equal(await settings.evaluate("window.calls"), 0, "A new account must not inherit these edits");
+    const alert = await settings.getByRole("alert").innerText();
+    assert.match(alert, /sign.?out|sign you out/i);
+    assert.match(alert, /site data|browser storage/i);
+    assert.match(alert, /try again|retry/i);
+    assert.doesNotMatch(alert, /PRIVATE|SecurityError/);
+    await settings.evaluate('Object.defineProperty(window, "localStorage", window.originalStorage); true');
+    assert.equal(await saved(), before);
+    await button.click();
+    await confirm();
+    assert.equal(await settings.evaluate("window.calls"), 1);
+    assert.equal(await saved(), null);
+    // A write from another tab can land while the provider finishes.
+    await settings.evaluate(key => localStorage.setItem(key, "late browser copy"), body);
+    await settings.evaluate("window.finish(true)");
+    await settings.getByText("Not signed in", { exact: true }).waitFor();
+    assert.equal(await saved(), null);
+  });
+
   for (const direct of [false, true]) {
     await suite.test("an obsolete sample tab cannot restore private edits after sign-out " +
       (direct ? "from a direct link" : "from Home"), async t => {

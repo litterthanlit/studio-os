@@ -58,7 +58,12 @@ export async function ownerRequest(body: object, token: string | null | undefine
     });
     rememberResponse("editor", response);
     if (response.status === 401) throw new OwnerRequestError(401, signIn);
-    const data = await response.json().catch(() => null);
+    const data = await response.json().catch(error => {
+      // Headers can arrive before the connection breaks. A failed read
+      // cannot confirm a successful request or undo an explicit refusal.
+      if (response.ok) throw error;
+      return null;
+    });
     request.throwIfAborted();
     if (!response.ok || !data || typeof data !== "object" || Array.isArray(data))
       throw new OwnerRequestError(response.status, ownerMessage(data?.error, response.status, action));

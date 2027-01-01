@@ -51,9 +51,12 @@
 - The editor chooses the requested page before looking up prior designs or permission. Keep now leaves invisible words unchecked, even on a shared screen. A saved preview made before visibility was recorded needs a new build to verify word changes.
 - Review keeps the width it compared, even if the window or device changes. Local Write and Undo check at the same width. An editor hidden during account checks ignores keyboard shortcuts.
 - The canvas no longer guesses a dynamic match for a thumbnail, Edited badge or Back on an incomplete route list. Settings explains delayed sign-in or sign-out and gives a way to check again.
+- The size dial and typed value both announce that the change also affects phones. Keep checks for fully clipped words and incomplete scans of shared screens. Local Write and Undo compare word visibility again from the saved code.
+- The canvas waits for the account and project before opening cached online work. After a reload, a later edit or Undo survives a missing reply when the server confirms the exact save that was in progress.
+- Settings and the data page distinguish canvas drafts erased on sign-out from pending screen edits that can be recovered in the same account and browser.
 
 ## Next
-1. Recheck canvas account changes, Review at different widths and signed-in recovery. Rebuild and compare the embedded editor. Push the fixes to #279 and monitor all six jobs.
+1. Recheck the fixes on #279. Protect pending canvas work from a clean second tab, a cancelled download when storage is full and a same-name online project opened after a guest edit.
 2. Repeat independent desktop and phone trials with the fixes, the six real projects and signed-in timing. Capture the updated pictures.
 3. Full CI on the final SHA. Keep this PR a draft.
 
@@ -67,6 +70,7 @@
 - Keep the existing budget rules. Edit and Play together permit 20 starts per account per hour. AI providers have separate hourly budgets, with extra daily limits for generation and Claude.
 - During import, reserve the name for five minutes. A closed tab cannot leave an empty card behind. If the save response goes missing, confirm the original project ID before offering Open. If Studio cannot confirm, direct the owner to Projects before importing another copy.
 - At 100 saved routes, a complete summary is indistinguishable from a truncated one. Prefer exact saved matches at the limit and when GitHub reports a partial file tree. Edit checks all available routes in the selected app, including workspaces.
+- A conflicting revision stays online. Keep a disputed draft in the existing browser backup list for the same project and owner. Download draft saves a local JSON file. Studio has no automatic import for that file.
 
 ## Evidence
 - Node 22 and system Chromium, disposable files. Short journey passed local Write, failed rebuild, reload, exact Undo and two-tab handoff. Hosted fixture passed disconnected tab close, reload, double Keep, changed source, reopen and Undo. Real app sources inside Linux isolation passed the initial journey for simple-portfolio, demo-spa-react-vite, turborepo and React-Weather-App. The stronger run below supersedes this first pass. See [journey scope](../scripts/editor/journey.md).
@@ -133,6 +137,11 @@
 - All 42 Home and deletion checks passed after a65c1390 and 1ba02c17. At 9585dd49, a local production build passed. An initial phone sign-up timed out. The same build then passed the full signed-in smoke, including its 38 px offline edit through explicit sign-out and return. Preserved all timeouts and assertions. These checks use a local account service.
 - Astra’s review of 9585dd49 identified keyboard shortcuts reaching the hidden design, cleanup continuing after leaving Settings, a shared heading past the scan limit, a fully clipped heading and a hidden heading after a local Write. The account regressions failed before e88a16d6 and the three unavailable or stalled Settings checks failed before 47e20f26. All 25 account tests then passed.
 - All 26 picker checks, seven page checks and ten route, Back and mapping checks passed at 6ec67967. Real catalog and local GitHub and sandbox stand-ins. Root, nested, shared CSS and Next.js workspace variations covered.
+- [9236a008 CI on retry](https://github.com/litterthanlit/studio-os/actions/runs/53072530547/attempts/2) passed all six jobs including [app](https://github.com/litterthanlit/studio-os/actions/runs/53072530547/job/164348030130) and [cloud](https://github.com/litterthanlit/studio-os/actions/runs/53072530547/job/164348030116). Verify passed all 139 proofs. The other jobs were Chromium, WebKit and Firefox.
+- At f926af7f a shortcut changed the hidden design to 35 px and Duplicate opened Version B. The nine hosted recovery checks passed after f2287913. For visibility, 11 Keep cases, four local Write cases and 25 sealed preview checks passed after 930b5053. The clipping check covers rectangular overflow, with scrollable content still reachable. It does not detect every overlay or mask.
+- The 390 px dial test failed before d3cfc673. The passing test covers spoken guidance, a vertical swipe without editing, taps, horizontal drag, mouse and keyboard.
+- At 17a2fe4f Astra identified an unconfirmed save followed by another edit and a reload. Both the later 16 px position and Undo disappeared in a709f362. Both passed after 5d87162c. A competing third revision then reproduced a loss in f7cf1327. At 75cb129e all 83 canvas checks, 27 sync checks and 27 deletion checks passed. The offline test verifies the owner before disconnecting. A separate cold-start test prevents access to an unverified online canvas.
+- Two sign-out copy checks failed at dc6e3ac6. All 29 account, data and feedback checks then passed. Astra confirmed the revised wording and the same-owner refresh fix. The next review found the three canvas follow-ups above. At 644a639b two generated editor builds matched at 2,095,264 bytes raw and 611,113 compressed.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

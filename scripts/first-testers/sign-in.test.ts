@@ -165,13 +165,13 @@ function settingsScreen() {
     };
     window.show(location.search === "?visitor" ? "visitor" : "owner");
   `, {
-    "@/lib/convex/is-configured": "export const isConvexConfigured = () => true",
+    "@/lib/convex/is-configured": "export const isConvexConfigured = () => window.configured !== false",
     "@/convex/_generated/api": "export const api = {users: {current: 'user'}, projects: {listMine: 'list'}, canvasPresence: {}}",
     "@convex-dev/auth/react": `
       export const useAuthToken = () => window.account;
       export const useAuthActions = () => ({signOut: window.signOut});`,
     "convex/react": `
-      export const useConvexAuth = () => ({isLoading: false, isAuthenticated: !!window.account});
+      export const useConvexAuth = () => ({isLoading: window.checking, isAuthenticated: !!window.account});
       export const useQuery = key => key === "user" && window.account ? {_id: window.account, name: window.account}
         : key === "list" ? [] : null;
       export const useQueries = () => ({});
@@ -235,6 +235,44 @@ describe("signing out with browser-only work", () => {
     assert.equal(await saved(), before);
     assert.equal(await settings.evaluate("window.calls"), 0);
   });
+
+  test("unavailable sign-in in Settings offers a way back in plain language", async t => {
+    const { context, settings, button } = await open();
+    t.after(() => context.close());
+    await settings.evaluate('window.configured = false; window.show("owner")');
+    await button.waitFor({ state: "hidden" });
+    const copy = await settings.locator("body").innerText();
+    assert.doesNotMatch(copy, /convex|deployment|environment variable|NEXT_PUBLIC|cloud auth/i);
+    assert.match(copy, /sign.in.*unavailable/i);
+    assert.equal(await settings.getByRole("link", { name: /projects/i }).getAttribute("href"), "/home");
+  });
+
+  for (const waiting of ["account check", "sign-out"]) {
+    test("a stalled " + waiting + " in Settings gives a safe way to check again", async t => {
+      const { context, settings, button, confirm } = await open();
+      t.after(() => context.close());
+      await settings.clock.install();
+      if (waiting === "account check") {
+        await settings.evaluate('window.checking = true; window.show("owner")');
+        await settings.getByRole("status").waitFor();
+      } else {
+        await button.click();
+        await confirm();
+        await settings.getByRole("button", { name: /signing out/i }).waitFor();
+      }
+      await settings.clock.fastForward(21_000);
+      const alert = settings.getByRole("alert");
+      assert.equal(await alert.count(), 1);
+      assert.match(await alert.innerText(), /connection/i);
+      if (waiting === "sign-out") assert.match(await alert.innerText(), /device/i);
+      const reload = alert.getByRole("button", { name: /reload/i });
+      await reload.focus();
+      assert.equal(await settings.evaluate("window.calls"), waiting === "sign-out" ? 1 : 0);
+      await reload.press("Enter");
+      await button.waitFor();
+      assert.equal(await alert.count(), 0);
+    });
+  }
 
   test("a failed sign-out explains the loss, protects private work and allows retry", async t => {
     const { context, settings, button, confirm, saved } = await open();

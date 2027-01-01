@@ -2,6 +2,7 @@ import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { AppRouterContext, type AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { HomeClient } from "../../app/(dashboard)/home/home-client";
+import { ScreenEditor } from "../../app/canvas-v1/components/ScreenEditor";
 import { UnifiedCanvasView } from "../../app/canvas-v1/components/UnifiedCanvasView";
 import { NewProjectModalProvider } from "../../components/new-project-modal";
 import { useReferenceExtractor } from "../../app/canvas-v1/hooks/useReferenceExtractor";
@@ -15,7 +16,9 @@ import { STARTER_CANVAS_PROJECT_ID } from "../../lib/canvas/starter-canvas";
 import {
   createCodeItem, createEmptyCanvas, loadUnifiedCanvas, clearLocalCanvasCache, saveUnifiedCanvas, type ReferenceItem,
 } from "../../lib/canvas/unified-canvas-state";
-import { LOCAL_PROJECT_SAVE_ERROR, SESSION_CLEARED_KEY } from "../../lib/project-store";
+import { ownerDraft } from "../../lib/editor/cloud/draft";
+import { newDoc, NO_LOOK } from "../../lib/editor/document";
+import { clearUserSessionStorage, LOCAL_PROJECT_SAVE_ERROR, SESSION_CLEARED_KEY } from "../../lib/project-store";
 import { server, session } from "./canvas-provider-convex";
 
 // This script runs once in a disposable browser page. React.act drains effects
@@ -163,6 +166,31 @@ function visitorCache() {
   });
 }
 
+async function openDuringSignOut(cloud: boolean) {
+  await publish(remote(40));
+  await act(async () => root.render(null));
+  const marker = clearUserSessionStorage();
+  if (!marker) throw new Error("The first sign-out pass did not clear the session");
+  server.signedIn = cloud;
+  server.ownerId = "visitor";
+  session.token = cloud ? "second" : null;
+  server.projectId = cloud ? "visitor-project" : "";
+  await publish(cloud ? remote(70, 1) : undefined);
+  if (cloud) await move(75);
+  else await dispatch({ type: "ADD_ITEM", item: createCodeItem({ id: "item", x: 75, y: 0 }) });
+  await advance(550);
+  equal(loadUnifiedCanvas(slug).items[0]?.x, 75, "The new visit cached a change");
+  const metadata = loadCanvasSyncMetadata(slug);
+  equal(metadata?.cloudId, cloud ? "visitor-project" : undefined, "The new visit has the right binding");
+  await act(async () => { clearUserSessionStorage(marker); });
+  equal(localStorage.getItem(SESSION_CLEARED_KEY), marker, "The late cleanup did not close the new visit");
+  equal(loadUnifiedCanvas(slug).items[0]?.x, 75, "The new visit kept its change");
+  equal(loadCanvasSyncMetadata(slug), metadata, "The new visit kept its binding and revision");
+  await move(76);
+  await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+  equal(loadUnifiedCanvas(slug).items[0]?.x, 76, "The new visit can still save");
+}
+
 /** False when the page asks before closing. */
 async function closeTab() {
   let allowed = true;
@@ -173,6 +201,9 @@ async function closeTab() {
 /** Move the item in a synced canvas that opened without reaching the cloud, then leave. */
 async function editWithoutCloud({ signedIn = true, contentHash = hashCanvasPersistState(loadUnifiedCanvas(slug)) } = {}) {
   saveCanvasSyncMetadata(slug, { revision: 2, source: "remote", savedAt: 100, contentHash, cloudId: "project" });
+  // Expiry can interrupt a verified project before the document arrives.
+  // A cold visit with a token alone must never get an editor for this cache.
+  if (!signedIn) await publish(undefined);
   server.signedIn = signedIn;
   await publish(undefined);
   await move(12);
@@ -480,6 +511,8 @@ const cases: Record<string, () => Promise<void>> = {
     equal(ideasShown(), 0, "The private canvas stays hidden");
     equal(localStorage.getItem(`studio-os:canvas-v3:${slug}`), null, "Sign-out left no browser copy");
   },
+  "a new account's direct cloud canvas survives the previous account's late cleanup": () => openDuringSignOut(true),
+  "a new guest's direct local canvas survives the previous account's late cleanup": () => openDuringSignOut(false),
   async "pagehide and unmount cannot restore signed-out cloud drafts before the storage event"() {
     await publish(remote(40));
     await move(14);
@@ -547,6 +580,23 @@ const cases: Record<string, () => Promise<void>> = {
     const uploaded = server.writes.some(write => write.state.items.some(item => item.x === 40));
     equal({ displayed, uploaded }, { displayed: false, uploaded: false }, "The previous account's item");
   },
+  async "an edit before the first cloud read is private to the verified project on a later visit"() {
+    localStorage.clear();
+    await publish(undefined);
+    await dispatch({ type: "ADD_ITEM", item: createCodeItem({ id: "private", x: 41, y: 0 }) });
+    await advance(550);
+    await act(async () => root.render(null));
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 41, "The owner's early edit is stored");
+    server.ownerId = "visitor";
+    session.token = "second";
+    server.projectId = "visitor-project";
+    await publish(undefined);
+    const displayed = document.querySelector("[data-canvas-probe]")?.textContent === "41";
+    await publish(null);
+    await advance(debounce);
+    const uploaded = server.writes.some(write => write.state.items.some(item => item.x === 41));
+    equal({ displayed, uploaded }, { displayed: false, uploaded: false }, "The original edit is private");
+  },
   async "a missing lookup in another account cannot turn the previous cloud canvas into a guest canvas"() {
     await publish(remote(40));
     await act(async () => root.render(null));
@@ -568,9 +618,29 @@ const cases: Record<string, () => Promise<void>> = {
     session.token = "renewed";
     await publish(remote());
     equal(current.state.items[0].x, 12, "The owner recovered the draft");
+    await advance(debounce);
+    saved(12);
     await move(16);
     await advance(debounce);
-    saved(16);
+    saved(12, 16);
+    equal(server.writes.map(write => write.expectedRevision), [2, 3], "Recovered draft and next edit use the right revisions");
+  },
+  async "a stale lookup cannot read another project's new cache or send its content to the previous account"() {
+    await publish(remote(40));
+    await act(async () => root.render(null));
+    server.waitingForProject = true;
+    await publish(undefined);
+    visitorCache();
+    server.waitingForProject = false;
+    await publish(undefined);
+    const displayed = document.querySelector("[data-canvas-probe]")?.textContent === "75";
+    await publish(null);
+    await advance(debounce);
+    await act(async () => root.render(null));
+    const uploaded = server.writes.some(write => write.state.items.some(item => item.x === 75));
+    equal({ displayed, uploaded }, { displayed: false, uploaded: false }, "The new owner's private item");
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 75, "The new owner's draft survived the stale lookup");
+    equal(loadCanvasSyncMetadata(slug)?.cloudId, "visitor-project", "The binding survived the stale lookup");
   },
   async "a stalled project lookup offers a way out without displaying or sending a private copy"() {
     await publish(remote(40));
@@ -589,24 +659,49 @@ const cases: Record<string, () => Promise<void>> = {
     equal(server.writes.some(write => write.state.items.some(item => item.x === 40)), false, "Never seed the new project from the old copy");
   },
   async "sign-out cancels an offline retry and leaves the owner's hosted recovery journal alone"() {
-    const journal = 'studio:unsaved:["user","project","design"]:tab';
-    const pending = 'studio:pending:["user","project","design"]';
-    localStorage.setItem(journal, "private change");
-    sessionStorage.setItem(pending, "private change");
-    await publish(remote(40));
-    server.failure = "offline";
-    await move(16);
-    await advance(debounce);
-    equal(server.writes.length, 1, "Save failed offline");
-    await otherTabSignsOut()();
-    visitorCache();
-    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
-    await act(async () => root.render(null));
-    await advance(90_000);
-    equal(server.writes.length, 1, "No retry on unmount or later");
-    equal(loadUnifiedCanvas(slug).items[0]?.x, 75, "The new owner's cache survived");
-    equal(localStorage.getItem(journal), "private change", "Hosted recovery journal");
-    equal(sessionStorage.getItem(pending), "private change", "Pending hosted change");
+    const url = location.href;
+    const controller = new AbortController();
+    try {
+      // The iframe receives an empty, intercepted fixture page. Use its real
+      // account-scoped draft API here, with a local document and no project code.
+      const edit = new URLSearchParams({ canvas: slug, projectId: "project", designId: "design" });
+      history.replaceState(null, "", "?" + new URLSearchParams({ edit: edit.toString() }));
+      server.doc = server.published = remote(40);
+      await act(async () => root.render(
+        <CanvasProvider projectId={slug}>
+          <ScreenEditor canvas={slug} projectId="project"><Probe /></ScreenEditor>
+        </CanvasProvider>,
+      ));
+      equal(!!document.querySelector("dialog[open] iframe"), true, "The screen editor is open");
+      const doc = newDoc({
+        repo: null, commit: "a", root: "", entry: { file: "page.tsx", name: "Page" }, files: {}, look: NO_LOOK,
+      }, { title: { name: "Title", tag: "h1", file: "page.tsx", line: 1, parent: null, words: true } });
+      const draft = (owner: string) => ownerDraft(owner, "project", "design", () => {});
+      const owner = draft("user");
+      await owner.reserve(controller.signal);
+      owner.save(doc, { ...doc, variants: [{ ...doc.variants[0], edits: { title: { style: {}, text: "private change" } } }] }, 1);
+      server.failure = "offline";
+      await move(16);
+      await advance(debounce);
+      equal(server.writes.length, 1, "Save failed offline");
+      await act(async () => { clearUserSessionStorage(); });
+      equal(!!document.querySelector("dialog, iframe"), false, "Sign-out closes the overlay");
+      controller.abort();
+      visitorCache();
+      await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+      await act(async () => root.render(null));
+      await advance(90_000);
+      equal(server.writes.length, 1, "No retry on unmount or later");
+      equal(loadUnifiedCanvas(slug).items[0]?.x, 75, "The new owner's cache survived");
+      const journal = Object.keys(localStorage).find(key => key.startsWith('studio:unsaved:["user","project","design"]:'));
+      equal(!!journal && localStorage.getItem(journal)?.includes("private change"), true, "Hosted recovery journal");
+      equal(sessionStorage.getItem('studio:pending:["user","project","design"]')?.includes("private change"), true, "Pending hosted change");
+      equal(draft("visitor").restore(doc).variants[0].edits.title, undefined, "The visitor cannot restore the change");
+      equal(draft("user").restore(doc).variants[0].edits.title?.text, "private change", "The owner can restore the change");
+    } finally {
+      controller.abort();
+      history.replaceState(null, "", url);
+    }
   },
   async "an expired session without a sign-out marker keeps the owner's unsaved changes"() {
     await publish(remote(40));

@@ -8,6 +8,7 @@ import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
 import { GET as status } from "../../app/api/integrations/github/status/route";
 import { GET as repos } from "../../app/api/integrations/github/repos/route";
+import { POST as disconnect } from "../../app/api/integrations/github/disconnect/route";
 import { tracePattern } from "../../lib/feedback";
 import { launchBrowser } from "../editor/browser";
 
@@ -15,7 +16,7 @@ const origin = "https://studio.invalid";
 const trace = "err_11111111-1234-4123-9123-111111111111";
 const privateText = "PRIVATE source, token and address";
 
-test("both GitHub endpoints trace rejected requests and never return provider errors", async t => {
+test("GitHub endpoints trace rejected requests and never return provider errors", async t => {
   const env = process.env;
   t.after(() => { process.env = env; });
   process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://db.invalid", CONVEX_INTERNAL_API_SECRET: "test",
@@ -29,11 +30,13 @@ test("both GitHub endpoints trace rejected requests and never return provider er
     const ok = (value: object) => Response.json({ status: "success", value });
     if (path === "users:current") return ok({ _id: "test-user" });
     if (path === "providerSecurity:consumeServerRoute") return ok({ allowed: !limit, retryAfterMs: 65000, remaining: 0 });
-    if (path === "githubRepos:listInstallations") throw Error(privateText);
+    if (path === "githubRepos:listInstallations" || path === "githubRepos:disconnectGithub") throw Error(privateText);
     assert.fail("Unexpected service");
   });
-  for (const get of [status, repos]) for (limit of [true, false]) {
-    const response = await get(new NextRequest(origin, { headers: { authorization: "Bearer fixture" } }));
+  for (const operation of [status, repos, disconnect]) for (limit of [true, false]) {
+    const response = await operation(new NextRequest(origin, {
+      method: operation === disconnect ? "POST" : "GET", headers: { origin, authorization: "Bearer fixture" },
+    }));
     assert.equal(response.status, limit ? 429 : 502);
     if (limit) assert.equal(response.headers.get("retry-after"), "65");
     const id = response.headers.get("x-studio-error-id")!;

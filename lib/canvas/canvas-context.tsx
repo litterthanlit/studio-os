@@ -628,9 +628,14 @@ function CanvasSession({ projectId, children }: CanvasProps) {
 
   // Let the anonymous editor flush its last local edit on unmount, but
   // never bind its state to a newly authenticated project with this slug.
-  if (guestVisit && ownerId) return <ClosedCanvas />;
+  // The token may arrive first and the account query can disappear again.
+  // Once sign-in starts, this guest visit must stay closed.
+  if (guestVisit && (ownerId || authToken)) {
+    setClosed(true);
+    return <ClosedCanvas />;
+  }
   const signedOut = currentUser === null && !authToken;
-  if (cached?.guest && !ownerId && configured) {
+  if (cached?.guest && !opened.ownerId && !ownerId && configured) {
     if (!signedOut && !guestVisit) return <CheckingCanvasAccount />;
     if (!guestVisit) setGuestVisit(true);
   }

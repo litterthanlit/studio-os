@@ -222,7 +222,7 @@ export function Picker(props: Props) {
         if (signal.aborted) return;
         show(result);
         // Keep agent handoffs intact. Entering from the project always starts with the list.
-        if (request.fromLink && initial) {
+        if (request.fromLink && initial && !request.route) {
           const exact = result.candidates.filter(c => !file || (c.file === file && (!name || name === c.name)));
           if (exact.length === 1 && !exact[0].problem) choose(exact[0]);
         }
@@ -283,7 +283,13 @@ export function Picker(props: Props) {
   const partsOf = (page?: Candidate) => catalog?.candidates.filter(c => !c.problem && page?.parts?.includes(c.pin)) ?? [];
   const arrive = useEffectEvent(() => {
     if (!route || !catalog || (!fresh && !recent.items)) return;
-    const page = pageFor(pages, route);
+    // The full index can know about a closer page than the visible list does.
+    const pin = route === request.route ? catalog.requestedPage : undefined;
+    if (pin === null) {
+      miss("Studio can’t open " + pagePath(route) + " here yet. Choose another page or component.");
+      return wanted(null);
+    }
+    const page = pin === undefined ? pageFor(pages, route) : pages.find(page => page.pin === pin);
     if (!page || page.problem) {
       explain(route, page);
       return wanted(null);

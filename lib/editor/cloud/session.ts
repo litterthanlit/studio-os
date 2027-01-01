@@ -14,7 +14,7 @@ import { pageFor, pageRoute } from "./pages";
 import { targets } from "./search";
 import { packedPage } from "./store";
 import { DesignError, designRequest, designSession, pageRequest, propValues, refreshed, type DesignRecord, type DesignRequest, type DrawnPlace } from "../session";
-import { componentsIn, passedOn, sendsOn } from "../source/exports";
+import { componentExports, sendsOn } from "../source/exports";
 import { rootOf } from "../source/root";
 import { inspectComponents, type Prop } from "../source/props";
 import { issues, type Issue } from "../source/issues";
@@ -58,6 +58,8 @@ export type Recent = Awaited<ReturnType<CloudDesignStore["recent"]>>[number];
 type Drawing = Entry & { props?: Record<string, unknown> };
 export type Catalog = {
   repo: string; root: string; commit: string; candidates: Candidate[];
+  /** The pin for the requested path, or null when its page cannot be opened. */
+  requestedPage?: string | null;
   /** The app's own scripts, which run before the build. */
   prepare: string[];
   install: string; workspaces: string[]; sharedFiles: string[]; omitted: string[]; next: boolean; more: boolean;
@@ -79,13 +81,6 @@ function ownerLink(origin: string, projectId: string, params: Record<string, str
   return new URL(editorPath(projectId, params), origin).href;
 }
 
-// app/page.tsx can export Home. This is only a search label. The pin and the
-// build still use "default", and anonymous exports still use the filename.
-function defaultLabel(source: string) {
-  return /^export\s+default\s+(?:async\s+)?(?:function|class)\s+([A-Z]\w{0,79})\b/m.exec(source)?.[1]
-    ?? /^export\s+default\s+([A-Z]\w{0,79})[ \t]*(?:;|$)/m.exec(source)?.[1];
-}
-
 // GitHub returns a filtered snapshot and the owner-only list of skipped paths.
 // Enforce the same boundary for an adapter that supplies a raw checkout.
 async function ownerSource(services: WorkshopServices, link: CloudLink) {
@@ -98,7 +93,7 @@ async function ownerSource(services: WorkshopServices, link: CloudLink) {
 function pagesIn(files: string[], next: boolean) {
   // A Next.js app can keep ordinary components in a folder called pages. Only the router's own folder has paths.
   const paths = next ? files.filter(file => /^(?:src\/)?(?:app|pages)\//.test(file)) : files;
-  return new Map(extractRoutesFromPaths(paths, "", next ? "nextjs-app" : "unknown").map(page => [page.filePath, page.path]));
+  return new Map(extractRoutesFromPaths(paths, "", next ? "nextjs-app" : "unknown", paths.length).map(page => [page.filePath, page.path]));
 }
 
 /** Pages first, "/" before the rest. Then the parts, with the files that only wrap or decorate a page last. */
@@ -111,19 +106,22 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
   const { rootPath: root, repoKey: repo, baseSha: commit } = link;
   const { prefix, sources } = plan;
   const candidates: Omit<Candidate, "props">[] = [];
-  const routes = pagesIn(Object.keys(sources).filter(path => path.startsWith(prefix)).map(path => path.slice(prefix.length)), plan.framework === "next");
+  // Resolve the path before filtering by extension, exports, search or list size.
+  // Omitted files still reserve their routes. Their contents remain unavailable.
+  const paths = [...Object.keys(sources), ...plan.omitted].filter(path => path.startsWith(prefix)).map(path => path.slice(prefix.length));
+  const routes = pagesIn(paths, plan.framework === "next");
+  const matched = route && pageFor([...routes.values()].map(route => ({ route })), route);
   const main = plan.framework === "next" ? undefined : rootOf(file => sources[prefix + file] && Buffer.from(sources[prefix + file]).toString());
   for (const [path, bytes] of Object.entries(sources)) {
     if (!path.startsWith(prefix) || bytes.length > 1_000_000) continue;
     const file = path.slice(prefix.length);
     if ((exact && file !== exact.file) || !validFile(file) ||
         /(?:^|\/)(?:dist|coverage|public|out|build)\/|\.(?:stories|test|spec)\./.test(file)) continue;
-    const source = Buffer.from(bytes).toString();
-    const names = componentsIn(source);
-    if (routes.has(file) && passedOn(source)) names.unshift("default");
+    const { names, label: defaultLabel, passed } = componentExports(Buffer.from(bytes).toString());
+    if (routes.has(file) && passed) names.unshift("default");
     for (const name of names) {
       if ((exact && name !== exact.name) || !entry.safeParse({ file, name }).success) continue;
-      const label = name === "default" ? defaultLabel(source) : undefined;
+      const label = name === "default" ? defaultLabel : undefined;
       if (!targets({ file, name, label }, words)) continue;
       const route = file === main?.file && name === main.name ? "/" : name === "default" ? routes.get(file) : undefined;
       const pin = digest([repo, link.repoId, link.installationId, link.branch, root, commit, plan.pin, file, name]);
@@ -160,7 +158,7 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
   const near = new Set([...pieces.values()].flat());
   candidates.sort((a, b) => rank(a) - rank(b) || Number(near.has(b.pin)) - Number(near.has(a.pin)) || (a.route ?? a.file).length - (b.route ?? b.file).length || a.file.localeCompare(b.file));
   // The page someone asked for is listed with its parts, however many others there are.
-  const asked = route ? pageFor(candidates, route) : undefined;
+  const asked = matched ? candidates.find(it => it.route === matched.route) : route ? pageFor(candidates, route) : undefined;
   const wanted = new Set(asked && [asked.pin, ...pieces.get(asked.pin) ?? []]);
   const problem = (it: (typeof candidates)[number], issue?: Issue) => plan.framework !== "next" ? undefined
     : it.route && sendsOn(read(it.file)) ? "It only sends people on to another page."
@@ -170,7 +168,8 @@ function catalog(plan: ReturnType<typeof editorInput>["plan"], link: CloudLink, 
     return { ...it, props, ...(problem(it, issue) ? { problem: problem(it, issue) } : {}),
       ...(notes.has(it.pin) ? { note: notes.get(it.pin) } : {}), ...(pieces.get(it.pin)?.length ? { parts: pieces.get(it.pin) } : {}) };
   });
-  return { repo, root, commit, candidates: listed, more: candidates.length > listed.length, install: plan.install, sharedFiles: plan.sharedFiles,
+  return { repo, root, commit, candidates: listed, ...(matched && { requestedPage: asked?.pin ?? null }),
+    more: candidates.length > listed.length, install: plan.install, sharedFiles: plan.sharedFiles,
     prepare: plan.generators, workspaces: plan.workspaces, omitted: plan.omitted, next: plan.framework === "next" };
 }
 

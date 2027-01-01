@@ -1270,8 +1270,10 @@ export function extractRoutesFromPaths(
   paths: string[],
   normRoot: string,
   framework: RepoFramework = "unknown",
+  limit = 100,
 ): RepoRouteSummary[] {
   const byRoute = new Map<string, RepoRouteSummary>();
+  const next = framework === "nextjs-app" || framework === "nextjs-pages";
   let fallbackIndexHtml: string | null = null;
 
   for (const raw of paths) {
@@ -1284,8 +1286,9 @@ export function extractRoutesFromPaths(
       fallbackIndexHtml = clean;
     }
 
-    // Next.js App Router: app/**/page.{tsx,jsx,mdx}
-    const appPageMatch = rel.match(/^(?:src\/)?app\/(?:(.*)\/)?page\.(?:tsx|jsx|mdx)$/);
+    // Next.js can route to a page even when the editor cannot draw its file type.
+    if (!next && /\.[jt]s$/i.test(rel)) continue;
+    const appPageMatch = rel.match(/^(?:src\/)?app\/(?:(.*)\/)?page\.(?:[jt]sx?|mdx)$/);
     if (appPageMatch) {
       const rawSegs = (appPageMatch[1] ?? "").split("/").filter(Boolean);
       // Parallel-route slots (@modal) and intercepting routes ((.)photo) are not standalone pages.
@@ -1304,10 +1307,10 @@ export function extractRoutesFromPaths(
     //   pages/**/*.{tsx,jsx,mdx,astro}, routes/**/*.{tsx,jsx,mdx} (keep numbered segments verbatim)
     //   src/<feature>/pages/**/*.{tsx,jsx,mdx} (custom gallery convention: strip ordering prefixes like 00-flat -> /flat)
     const pagesMatch = rel.match(
-      /^(?:src\/)?(?:(?:([a-z0-9_-]+)\/)?pages|routes)\/(.+)\.(?:tsx|jsx|mdx|astro)$/i,
+      /^(?:src\/)?(?:(?:([a-z0-9_-]+)\/)?pages|routes)\/(.+)\.(?:[jt]sx?|mdx|astro)$/i,
     );
     if (pagesMatch) {
-      if (/\.(?:test|spec|stories)\.(?:tsx|jsx|mdx|astro)$/i.test(rel)) continue;
+      if (/\.(?:test|spec|stories)\.(?:[jt]sx?|mdx|astro)$/i.test(rel)) continue;
       const featurePrefix = pagesMatch[1];
       const inner = pagesMatch[2]!;
       const segs = inner.split("/").filter(Boolean);
@@ -1317,8 +1320,7 @@ export function extractRoutesFromPaths(
       const isCustomGalleryConvention =
         Boolean(featurePrefix) &&
         !/\.astro$/i.test(rel) &&
-        framework !== "nextjs-app" &&
-        framework !== "nextjs-pages" &&
+        !next &&
         framework !== "astro";
       const routeSegs = isCustomGalleryConvention
         ? segs.map((seg) => seg.replace(/^\d+-/, "") || seg)
@@ -1341,7 +1343,7 @@ export function extractRoutesFromPaths(
       if (b.path === "/") return 1;
       return a.path.localeCompare(b.path);
     })
-    .slice(0, 100);
+    .slice(0, limit);
 }
 
 // ─── Component Extraction ────────────────────────────────────────────────────

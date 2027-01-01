@@ -107,7 +107,11 @@ function buildLoginSubtitle(providers: {
   github: boolean;
   google: boolean;
   resend: boolean;
+  password: boolean;
 }): string {
+  if (providers.password) {
+    return "New here? Enter your email and a password, then choose Create account.";
+  }
   const parts: string[] = [];
   if (providers.github) parts.push("GitHub");
   if (providers.google) parts.push("Google");
@@ -355,6 +359,7 @@ function LoginContent() {
                     github: showGitHub,
                     google: showGoogle,
                     resend: resendEnabled,
+                    password: showPassword,
                   })}
                 </p>
               </div>

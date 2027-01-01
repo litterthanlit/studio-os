@@ -75,7 +75,7 @@
 </details>
 
 ## Next
-1. Finish the temporary backup checks for delayed tab duplicates. Push the fixes, monitor all seven jobs and repeat the signed-in build with Back after recovery.
+1. Monitor the next seven-job run on #279 and repeat the signed-in build with Back after recovery.
 2. Repeat the six public projects, update the pictures and check the revised wording with fresh reviewers. Resolve any remaining review findings.
 3. Full CI and independent Astra review on the final SHA. Keep the PR a draft.
 
@@ -219,6 +219,8 @@ The fresh reviewers used production Studio at b53cb593 in separate Chromium prof
 - The cases at 5375b494 and c2248c18 reproduced competing Vite Home pages in new and previously saved projects. At 8d567069 and 80a6c97c the mounted app owns Home and the body is available as a component. For old pairs, prefer the one with active edits. If tied, use the mounted app. All 27 route, rebuild and consent checks passed. Local Convex regenerated the same bindings.
 - Astra cleared the sign-out loss and found that Back after recovery could leave the owner looking at a closed canvas. The red checks at d56dc3d7 and 12db45d6 passed at 684df1ec. A slow lock can now be retried in the same frame at 2756edf7. Three delayed project lookups failed at ffd72a18. At 27dc4ee0 all 116 canvas checks passed. This includes a verified return, replacement with the same name and another sign-out before the answer. Only a verified match starts a fresh canvas visit.
 - Rechecked GitHub at 04:29 UTC. All six input heads, main at 06b0459c and the draft status of #279 were unchanged. The regenerated embedded files matched a clean build.
+
+- A duplicate could restore a discarded 47 px edit on top of a confirmed 41 px save when the browser could keep only a temporary copy. At 4360621c temporary values without proof of freshness stay available for review on a newer server revision. The same revision and matching durable versions still recover automatically. All 28 storage checks, 12 cloud-store proof groups and four offline navigation cases passed.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

@@ -157,6 +157,44 @@ async function lateHandEdit() {
   console.log("PASS a late poll cannot hide a concurrent hand edit, matching values still converge");
 }
 
+/** The embedded editor has no browser draft. Keep its disputed value on
+ * screen and stop instead of promoting a queued Undo past another save. */
+async function lateMatchingSave() {
+  for (const other of ["size", "gap"]) {
+    const doc = { size: 32, gap: 8 };
+    const reply = Promise.withResolvers<SyncReply>();
+    let writes = 0;
+    const host = chatHost({
+      start: { doc, revision: 1 },
+      document: { designId: "test", title: "Test", strip: d => d, fill: d => d, changes: () => [], property: path => path },
+      link: {
+        tell() {}, ask: async () => false,
+        async sync(args) {
+          if (args.steps) writes++;
+          return args.revision === 1 ? reply.promise : { revision: args.revision + (args.steps ? 1 : 0) };
+        },
+      },
+    });
+    try {
+      host.onRemote(update => host.commit(update.onto(host.current()!)));
+      host.commit({ ...doc, size: 41 });
+      const request = host.retry();
+      host.commit(doc);
+      reply.resolve({ revision: other === "size" ? 2 : 3, doc: { ...doc, size: 41 }, hand: [[other]] });
+      await request;
+      if (other === "size") {
+        await assert.rejects(host.settle(host.current()!), /another tab/i);
+        assert.equal(writes, 1, "The Undo must not erase the matching value from the other tab");
+      } else {
+        await host.settle(host.current()!);
+        assert.equal(writes, 2, "A different property must not block Undo");
+      }
+      assert.deepEqual(host.current(), doc);
+    } finally { host.close(); }
+  }
+  console.log("PASS a queued Undo cannot silently replace an identical edit from another panel");
+}
+
 async function missingTarget() {
   const reason = "The code or version changed. Reload to review your unsaved edits.";
   const local = { size: 31 };
@@ -351,6 +389,7 @@ async function main() {
   patches();
   resetEdits();
   await lateHandEdit();
+  await lateMatchingSave();
   await missingTarget();
   await lostReplyAfterDeletion();
   await largeReset();

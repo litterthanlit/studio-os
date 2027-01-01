@@ -35,8 +35,11 @@ async function recoveryAfterUndo() {
   try {
     const unsafe: string[] = [];
     for (const scenario of ["Undo in B", "independent edits", "same save", "not sent", "Undo in A", "same value in B", "back to 41 in B",
-      "live same value", "partial live", "partial reload"]) {
+      "live same value", "partial live", "partial reload", "late Undo", "late value", "late mixed", "late reload",
+      "late disjoint", "late retry", "late match"]) {
       storage.clear();
+      const late = scenario.startsWith("late");
+      const arrived = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
       const base = scenario === "live same value" ? styled({ fontSize: 52 }) : doc;
       const { designId } = await store.create({ doc: base, html: "<h1>Title</h1>" }, pin);
       let lost = true, writes = 0;
@@ -50,6 +53,11 @@ async function recoveryAfterUndo() {
             async sync(args) {
               const input = designRequest.parse({ action: "sync", designId, projectId, ...args });
               if (args.steps?.length) writes++;
+              if (late && args.steps?.length && writes === (scenario === "late retry" ? 2 : 1)) {
+                lost = false;
+                arrived.resolve();
+                await release.promise;
+              }
               if (lost && args.steps?.length) {
                 lost = false;
                 if (!["not sent", "same value in B", "live same value"].includes(scenario)) await designSession(store, input);
@@ -70,6 +78,40 @@ async function recoveryAfterUndo() {
       };
       let host = await open();
       try {
+        if (late) {
+          // A normal successful request can arrive after B saves the same
+          // value. Its reply must not authorize a queued change to B's work.
+          const mixed = scenario === "late mixed" || scenario === "late reload";
+          const retry = scenario === "late retry";
+          const disjoint = scenario === "late disjoint";
+          const match = scenario === "late match";
+          host.commit(mixed ? styled({ fontSize: 41, gap: 8 }) : changed);
+          if (retry) await host.retry(); // A's first save landed but its reply was lost.
+          const saving = host.retry();
+          await arrived.promise;
+          if (!match) host.commit(scenario === "late value" ? styled({ fontSize: 49 }) : doc);
+          if (!retry) await inB(disjoint ? styled({ gap: 20 }) : changed);
+          if (scenario === "late reload") host.close();
+          release.resolve();
+          await saving;
+          if (scenario === "late reload") host = await open();
+          await host.settle(host.current()!);
+          const after = (await store.read(designId))!;
+          const wanted = retry ? doc : disjoint ? styled({ gap: 20 }) : changed;
+          const disputed = !retry && !disjoint && !match;
+          const why = warnings.at(-1)?.pending ?? "";
+          if (diff(after.doc, wanted as unknown as Json).length) unsafe.push(scenario + " overwrote another tab");
+          if (diff(host.current()! as unknown as Json, wanted as unknown as Json).length) unsafe.push(scenario + " showed the wrong value");
+          if (after.revision !== (mixed || disjoint ? 4 : retry ? 3 : 2)) unsafe.push(scenario + " wrote an extra revision");
+          if (writes !== (retry ? 3 : mixed || disjoint ? 2 : 1)) unsafe.push(scenario + " sent " + writes + " writes");
+          if (disputed ? !why.includes("fontSize") || why.includes("gap") || (scenario === "late value" && !why.includes("49"))
+            : why || storage.size) unsafe.push(scenario + " did not retain only the disputed edit for review");
+          host.close();
+          host = await open();
+          if (diff(host.current()! as unknown as Json, wanted as unknown as Json).length ||
+            (warnings.at(-1)?.pending ?? "") !== why) unsafe.push(scenario + " changed after reload");
+          continue;
+        }
         if (scenario === "live same value" || scenario.startsWith("partial")) {
           const mixed = scenario.startsWith("partial");
           host.commit(styled(mixed ? { fontSize: 41, gap: 8 } : { fontSize: 43 }));
@@ -130,9 +172,10 @@ async function recoveryAfterUndo() {
           assert(!warnings.at(-1));
         }
         assert(!("handHistory" in await agent.page(designId)), "Keep recovery history in the owner’s page only");
-      } finally { host.close(); }
+      } finally { release.resolve(); host.close(); }
     }
     assert.deepEqual(unsafe, []);
+    console.log("PASS a delayed success protects another tab’s matching edit and leaves only disputed values for review");
     console.log("PASS a lost reply cannot reverse another tab’s Undo, including equal values and partial receipts live and after reload");
   } finally {
     if (original) Object.defineProperty(globalThis, "sessionStorage", original);

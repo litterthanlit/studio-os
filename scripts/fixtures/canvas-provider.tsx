@@ -252,6 +252,61 @@ function otherTabDraft(sent?: ReturnType<typeof canvas>) {
   return loadCanvasSyncMetadata(slug);
 }
 
+async function twoEditingTabs(backupFull: boolean) {
+  await publish(remote());
+  const sent = canvas(10);
+  const metadata = otherTabDraft(sent);
+  await publish({ ...remote(10, 3), state: sent });
+  await advance(debounce);
+  equal(loadCanvasSyncMetadata(slug), metadata, "The first tab's edit is still pending");
+  equal(await closeTab(), true, "A clean tab is free to leave");
+  equal(current.flushLocalDraft?.(), true, "A clean tab is free to navigate");
+  equal(!!findButton("Retry"), false, "A clean tab has no failed save");
+
+  const key = `studio-os:canvas-conflict-backup:${slug}`;
+  const setItem = Storage.prototype.setItem;
+  let release!: () => void;
+  server.hold = new Promise<void>(resolve => { release = resolve; });
+  try {
+    if (backupFull) Storage.prototype.setItem = function (name, value) {
+      if (name === key) throw new DOMException("Full", "QuotaExceededError");
+      setItem.call(this, name, value);
+    };
+    await move(22);
+    await advance(debounce);
+    equal(server.writes.map(write => write.state.items[0]?.x), [22], "The second tab sent its first edit");
+    await move(33);
+    if (backupFull) {
+      await advance(550);
+      equal(!!findButton("Retry"), true, "Explain that the newer edit still needs saving");
+      equal(await closeTab(), false, "Warn before losing this tab's only copy");
+      await click("Dismiss");
+      await act(async () => equal(current.flushLocalDraft?.(), false, "Home asks too"));
+      equal(loadCanvasSyncMetadata(slug), metadata, "Leave the first draft intact if it cannot be backed up");
+      equal(loadUnifiedCanvas(slug).items[0]?.x, 16, "The first tab's draft is safe");
+    }
+  } finally {
+    Storage.prototype.setItem = setItem;
+  }
+  if (backupFull) {
+    await click("Retry");
+    equal(await closeTab(), true, "Leaving is safe once both drafts are stored");
+  }
+  await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+  await act(async () => root.render(null));
+  equal(server.writes.length, 1, "The first save is still in flight");
+  server.hold = null;
+  await publish({ ...remote(22, 4), state: server.writes[0].state });
+  equal(current.state.items[0]?.x, 33, "The second tab's edit survived reload");
+  equal(!!findButton("Download draft"), true, "The owner can still download the first draft");
+  const entries = JSON.parse(localStorage.getItem(key) ?? "[]");
+  equal(entries.at(-1)?.draft?.items[0]?.x, 16, "The earlier draft is intact");
+  await advance(debounce);
+  await act(async () => release());
+  saved(22, 33);
+  equal(server.writes.map(write => write.expectedRevision), [3, 4], "Each new edit follows its own base");
+}
+
 async function guestBecomesVisitor(doc: RemoteCanvasDocument | null, reloadFirst = false) {
   localStorage.clear();
   await publish(null);
@@ -813,6 +868,31 @@ const cases: Record<string, () => Promise<void>> = {
     await publish(prior);
     await advance(debounce);
     saved(16);
+  },
+  "when the second tab also edits, reloading during a save keeps both drafts": () => twoEditingTabs(false),
+  "when the first draft cannot be backed up, warn before leaving the new edit": () => twoEditingTabs(true),
+  async "an online edit that cannot be cached warns until the cloud saves it"() {
+    await publish(remote());
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === `studio-os:canvas-v3:${slug}`) throw new DOMException("Full", "QuotaExceededError");
+      setItem.call(this, name, value);
+    };
+    try {
+      let release!: () => void;
+      server.hold = new Promise<void>(resolve => { release = resolve; });
+      await move(44);
+      await advance(debounce);
+      equal(!!findButton("Retry"), true, "Explain that the edit is unsaved");
+      equal(await closeTab(), false, "Ask while there is no stored copy");
+      await act(async () => equal(current.flushLocalDraft?.(), false, "Ask before in-app navigation"));
+      await act(async () => release());
+      equal(!!findButton("Retry"), false, "A confirmed cloud save clears the warning");
+      equal(await closeTab(), true, "Cloud confirmation makes leaving safe");
+      equal(hashCanvasPersistState(server.doc?.state), hashCanvasPersistState(current.state), "The edit reached the cloud");
+    } finally {
+      Storage.prototype.setItem = setItem;
+    }
   },
   async "a competing subscription in a clean tab preserves the other tab's recoverable draft"() {
     await publish(remote());

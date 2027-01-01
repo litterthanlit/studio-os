@@ -553,8 +553,10 @@ export function clearCachedCopies(): number {
 }
 
 export function clearUserSessionStorage() {
-  const storage = getStorage();
-  if (!storage) return;
+  if (typeof window === "undefined") return;
+  // Sign-out must see a blocked storage getter so it can stop before the
+  // browser changes accounts with the previous user's private copies intact.
+  const storage = window.localStorage;
 
   const keysToRemove = new Set<string>();
   for (let i = 0; i < storage.length; i += 1) {

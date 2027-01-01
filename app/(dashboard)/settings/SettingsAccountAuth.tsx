@@ -130,7 +130,7 @@ function SignOut() {
         clearUserSessionStorage();
       }
     } catch {
-      setProblem("Studio couldn’t clear all browser copies. Allow site data and try again before leaving this device.");
+      setProblem("Studio couldn’t clear all browser copies for sign-out. Allow site data and try again before leaving this device.");
     } finally {
       setBusy(false);
     }

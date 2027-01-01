@@ -33,7 +33,7 @@ const sections: LegalSection[] = [
     body: <>
       <p>Studio saves your canvas, images, preview, source needed for editing and draft changes with your project. Keep checks a copy and shows the code change. Your GitHub repository stays unchanged.</p>
       <p>Connected agents can read and change the designs you share with them, and read the code and edits in those projects.</p>
-      <p>When image analysis is enabled, Studio can send canvas images, including page pictures, to Anthropic to identify colors, fonts and tags automatically. The privacy policy lists <Link href="/privacy#ai" className={inlineLink}>every AI provider Studio uses</Link>.</p>
+      <p>When image analysis is enabled, Studio can send canvas images, including page pictures, to Anthropic to identify colors, fonts and tags automatically. The privacy policy lists <Link href="/privacy#ai" className={inlineLink}>all the AI providers Studio uses</Link>.</p>
       <p>Signing out erases projects saved only in this browser, including starter canvas edits. It also erases conflict copies and unsynced canvas edits even in online projects. Wait for the canvas to sync before signing out.</p>
       <p>The screen editor can keep a separate recovery copy of online edits waiting to save. Sign back in with the same account in this browser to recover them.</p>
     </>,

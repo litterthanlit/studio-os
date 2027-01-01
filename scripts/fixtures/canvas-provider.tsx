@@ -142,6 +142,17 @@ async function unlistedCopyAtQuota(block: "marker" | "growth" | "all" | "recover
       await advance(debounce);
       const uploaded = server.writes.some(write => write.state.items.length > 0);
       equal({ displayed, uploaded }, { displayed: false, uploaded: false }, "An unwritable unlisted copy stays private");
+      const warned = /protect an older local copy/i.test(document.body.innerText);
+      const canClose = await closeTab();
+      equal({ warned, canClose }, { warned: true, canClose: false }, "Warn before leaving a copy with no durable protection");
+      await click("Dismiss");
+      equal(await closeTab(), false, "Dismissing the warning cannot remove the exit guard");
+      await act(async () => equal(current.flushLocalDraft?.(), false, "Home also protects the older copy"));
+      Storage.prototype.setItem = setItem;
+      await click("Retry");
+      equal(!!findButton("Retry"), false, "Durable protection clears the warning");
+      equal(loadCanvasSyncMetadata(slug)?.guest, true, "The older copy is protected from a fresh visit");
+      equal(await closeTab(), true, "It is safe to leave after protection succeeds");
     } else {
       await signInOverLocalCopy(false, () => {
         if (block !== "all") Storage.prototype.setItem = setItem;

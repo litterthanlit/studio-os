@@ -31,7 +31,7 @@
     "proof:canvas-multi-select": "npx tsx scripts/canvas-multi-select-proof.ts",
     "proof:convex-auth-path": "npx tsx scripts/convex-auth-path-proof.ts",
     "proof:auth-policy": "npx tsx scripts/auth-policy-proof.ts",
-    "proof:first-testers": "node --import tsx --test scripts/first-testers.test.ts scripts/editor/owner-errors.test.ts && tsx --conditions=import scripts/first-testers/feedback.test.ts && tsx --conditions=import scripts/first-testers/limits.test.ts && tsx --conditions=import scripts/first-testers/setup-reader.test.ts && tsx --conditions=import scripts/first-testers/import-rollback.test.ts",
+    "proof:first-testers": "node --import tsx --test scripts/first-testers.test.ts scripts/editor/owner-errors.test.ts && tsx --conditions=import scripts/editor/draft-storage.test.ts && tsx --conditions=import scripts/first-testers/feedback.test.ts && tsx --conditions=import scripts/first-testers/limits.test.ts && tsx --conditions=import scripts/first-testers/setup-reader.test.ts && tsx --conditions=import scripts/first-testers/import-rollback.test.ts",
     "proof:password-sign-in": "npx tsx --conditions=import scripts/password-sign-in-proof.ts",
     "proof:claude-plugin": "npx tsx scripts/claude-plugin-proof.ts",
     "proof:antigravity-plugin": "npx tsx scripts/antigravity-plugin-proof.ts",

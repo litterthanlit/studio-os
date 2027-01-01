@@ -11,9 +11,9 @@
 | Release check | Evidence so far |
 | --- | --- |
 | Import, edit, recover, Keep and Undo | [Six real apps](../scripts/editor/journey.md) passed, including five mapped pages and a component from a hash-routed app. GitHub and sandbox services were simulated. The shorter CI test also writes and restores a real local file. |
-| Two changes without help | Fresh desktop and 390 px reviewers completed the first trial. The reviewers were agents using browser screenshots with no walkthrough. A second pair is trying the updated build. |
+| Two changes without help | Two independent rounds passed on desktop and at 390 px. In the [second trial](#second-trial), each reviewer copied two separate drafts and reopened their changes. The reviewers were agents using browser screenshots with no walkthrough. |
 | Lost work, blocked controls and misleading status | Cancel can only remove an unpublished import. Delete checks the original project identity. A private offline draft needs matching owner and revision records before Studio allows an unguarded exit. If the browser refuses storage, forcing the tab closed despite the warning can still lose the only copy. |
-| CI and production build | [4db3f63b](https://github.com/litterthanlit/studio-os/actions/runs/53079320032) passed all six jobs. [b53cb593](https://github.com/litterthanlit/studio-os/actions/runs/53082272716) passed all 28 local production checks. Its GitHub jobs are running. |
+| CI and production build | [4db3f63b](https://github.com/litterthanlit/studio-os/actions/runs/53079320032) passed all six jobs. [b53cb593](https://github.com/litterthanlit/studio-os/actions/runs/53082272716) passed 28/28 local production checks. On GitHub, Chromium reached its job limit during the last proof. The other five jobs passed. |
 
 <details>
 <summary>Changes by stage and review round</summary>
@@ -75,9 +75,9 @@
 </details>
 
 ## Next
-1. Finish the second independent desktop and phone trials on b53cb593, capture comparisons, and monitor its CI.
-2. Verify GitHub disconnect recovery, recheck changes with Astra, and repeat the six public projects and production build.
-3. Full CI on the final SHA. Keep this PR a draft.
+1. Finish checking the phone selection edges and the GitHub Settings follow-up. Regenerate the embedded editor and verify the split CI jobs.
+2. Have Astra recheck the changes. Repeat the six public projects, production build and pictures.
+3. Full CI and independent Astra review on the final SHA. Keep the PR a draft.
 
 ## Decisions
 - Preserve the selective installer and its npm fallback. Workspace Play and Edit install from the project root.
@@ -92,6 +92,8 @@
 - A conflicting revision stays online. Keep a disputed draft in the existing browser backup list for the same project and owner. Download draft saves a local JSON file. Studio has no automatic import for that file.
 - Stop waiting for the GitHub status or installation list after 20 seconds. Re-sync may use the public version after a complete lookup confirms no matching installation. A timeout, malformed list or partial list is inconclusive. Keep the existing connection and offer a retry.
 - Cancel outstanding reads when a person leaves. Once a canvas write starts, keep a single save in progress and let anyone who comes back see its outcome.
+- Count repeated instances on the selected screen separately from other pages and components. Preserve the source app’s layout even when it extends past the phone viewport.
+- Run the existing hosted suite in a separate CI job. Chromium keeps the short journey, strict browser proofs and the isolated HTML import. The checks, permissions and timeouts are unchanged.
 
 ## Evidence
 
@@ -180,12 +182,24 @@
 
 </details>
 
+### Second trial
+
+The fresh reviewers used production Studio at b53cb593 in separate Chromium profiles. They could only see screenshots and interact with the browser. Each created a disposable account, imported Flora Tea and decided what to change. The sign-up, local Convex storage, generated code and comparisons were real. The GitHub installation, public page pictures and sandbox service were fixtures. Nothing was sent to an agent or GitHub.
+
+- At 1366 × 850, the reviewer changed three Pricing descriptions from 16 to 20 px, returned to Projects, reloaded and changed the Wholesale heading to “Tea for cafés.” First review at 2m35s, second review at 4m14s. Both canvas cards showed edits and Pricing reopened at 20 px. Total 4m50s including verification. The reviewer used Reset to compare after interpreting Original as a toggle. Selection outlines extended beyond the phone preview.
+- At 390 × 844, the reviewer changed Home from 96 to 48 px, reloaded, undid a padding experiment and changed the Pricing buttons from 999 to 9 px corner radius. The review contained just the corner edit. After reload, another button showed 9 px with the original 24 px padding. Home reopened at 48 px. Total 4m17s including verification. The reviewer spotted conflicting information about repeated buttons. The example app itself clips its third pricing card on phones.
+- Both found the repository choice unclear before Continue. Both reached two separate rebuilt comparisons, copied each draft and understood that the repository was unchanged. These were agent trials. The designer return rate in AGENTS.md is still unmeasured.
+
 ### Latest checks
 
 - At b53cb593 the signed-in production check passed 28/28, including sign-up, a new browser, a denied save, recovery after sign-out, permission on updated code, the 390 px swipe and returning to the changed page. Changed-file lint and the seven TypeScript projects passed. The generated canvas and editor matched the committed files.
 - Astra cleared both Re-sync findings at f58f4557. The follow-up exposed four cases where only the open tab could read the offline edit at 321adcd4. They passed at 40d35daa. A same-tab reload then lost the warning at 2875f708. After 6a203fbf, Chromium passed 107/107 canvas cases and mock sync passed 27/27.
 - Reproduced nine replacement status failures at 8d034a60. All 11 checks passed at d0fa6519. At 2ce25df8 a second view missed a pending save and its warning. The 11 focused tests passed at 088ec836. At 54ce16b2 a slow save blocked the next project and Settings hid a missing picture. All eight delayed-save checks passed at 82671e53.
 - A stalled picture upload and a silently missing picture failed at 9a94497c, then passed at 26bb5138. An incomplete file list opened the canvas without explanation in both Chromium cases at ef3d332c. All 80 import checks passed after e14b2558. Two missing-page cases at 970df9ef produced no warning. At d57be93a all 22 project reader checks passed.
+- All six stalled Play access checks passed at 9d88d712. Astra cleared the replacement and offline findings and found a picture warning hiding both incomplete files and signed-out pages. Two browser checks and all 23 reader cases passed at 52e8a1d5. Astra confirmed the combined warnings.
+- At 8ab74fac the 81 GitHub cases passed, including stalled Disconnect, safe feedback, recovery guidance and a plain-language explanation of the website lookup permission. Astra found that Enter could choose a different repository than the checkmark, and that two failed Settings actions could leave stale status or feedback. The Enter regression failed at 843f661c and all 15 phone picker checks passed at 098ff3b2.
+- At c833041d, 11 reach checks and 13 focused browser cases passed with the copy counts for each edit. The visible instruction to hold Original failed at 3f16340d. The keyboard test then found that holding Space and tabbing could hide the edits indefinitely. After 45f002d6 the style visibly switched from 20 to 16 px and back on release and on focus change.
+- [Chromium at b53cb593](https://github.com/litterthanlit/studio-os/actions/runs/53082272716/job/164376636972) passed the short journey, the hosted suite and the first strict browser group. GitHub cancelled it at 20 minutes during the last HTML import. At 68eacd6a, a comparison of the parsed workflows confirmed identical setup and all five Chromium steps across two jobs. The three CI selection checks passed on Node 22.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

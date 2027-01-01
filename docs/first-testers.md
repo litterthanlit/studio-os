@@ -54,9 +54,11 @@
 - The size dial and typed value both announce that the change also affects phones. Keep checks for fully clipped words and incomplete scans of shared screens. Local Write and Undo compare word visibility again from the saved code.
 - The canvas waits for the account and project before opening cached online work. After a reload, a later edit or Undo survives a missing reply when the server confirms the exact save that was in progress.
 - Settings and the data page distinguish canvas drafts erased on sign-out from pending screen edits that can be recovered in the same account and browser.
+- A second editing tab preserves the first tab’s unsent canvas version before saving its own work. If the browser can’t keep a backup, a cancelled download still leaves the file available. Guest edits stay separate from a project of the same name after sign-in.
+- The screen editor checks for unsaved work before closing with Escape, browser Back or reload. Cancelling leaves the document in place. The Back to canvas link works offline after a confirmed save.
 
 ## Next
-1. Recheck pending work when both tabs keep editing. Check browser Back and closing with both the network and browser storage unavailable. Monitor [4db3f63b CI](https://github.com/litterthanlit/studio-os/actions/runs/53079320032).
+1. Monitor [4db3f63b CI](https://github.com/litterthanlit/studio-os/actions/runs/53079320032), confirm the local production build at c637e87e and check failure to write canvas metadata.
 2. Repeat independent desktop and phone trials with the fixes, the six real projects and signed-in timing. Capture the updated pictures.
 3. Full CI on the final SHA. Keep this PR a draft.
 
@@ -143,6 +145,10 @@
 - At 17a2fe4f Astra identified an unconfirmed save followed by another edit and a reload. Both the later 16 px position and Undo disappeared in a709f362. Both passed after 5d87162c. A competing third revision then reproduced a loss in f7cf1327. At 75cb129e all 83 canvas checks, 27 sync checks and 27 deletion checks passed. The offline test verifies the owner before disconnecting. A separate cold-start test prevents access to an unverified online canvas.
 - Two sign-out copy checks failed at dc6e3ac6. All 29 account, data and feedback checks then passed. Astra confirmed the revised wording and the same-owner refresh fix. The next review found the three canvas follow-ups above. At 644a639b two generated editor builds matched at 2,095,264 bytes raw and 611,113 compressed.
 - At 4db3f63b local type checking, changed-file lint and the production build passed. GitHub verify passed. At 83227d49 seven cases failed. A clean tab overwrote another tab’s work on change or pan, signing in could upload guest content to a same-name project and cancelling a download lost the only copy when storage was full. After f00a5d47 the canvas checks passed 89/89 and sync passed 27/27. Astra verified those fixes and identified the remaining case where the second tab starts editing too.
+- At 4db3f63b the complete production test passed all 28 steps, including the phone sample, a saved note in a second browser, the suspended sign-out with a 38 px change and Back to the correct page. It captured 21 pictures. GitHub app, cloud, Firefox and WebKit passed.
+- Three additional guest and account transitions failed in 62a97900. At cc29f9d5 the canvas checks passed 92/92. At 06f55898 the second editing tab reopened at 22 instead of 33. Neither Home nor closing the tab warned about the loss. All 95 checks passed at d4c2fdf2. The other tab’s 16 px version remained available.
+- The screen editor lost an offline edit in three tests with a full browser store (6d18ea85). At 565bf0d4 all three passed. At 472551c2 Chromium showed its real reload question. Cancel kept the text and retry saved it. With a saved screen, fd1b31b4 reproduced the extra request on Back. All four passed after a0d2370f. Astra cleared both the competing-tab and Back cases.
+- Rechecked main and #273 through #279 at 03:12 UTC. The input heads were unchanged. The regenerated editor at c637e87e matched on a second build at 2,095,340 bytes raw and 611,141 compressed.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

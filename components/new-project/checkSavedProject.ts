@@ -6,8 +6,9 @@ import { getProjectById, sameLocalProject } from "@/lib/project-store";
 import type { StudioProjectListItem } from "@/lib/studio-projects";
 
 type SavedProject = Pick<Doc<"projects">, "_id" | "ownerId" | "name" | "brief" | "color">;
+export type ActiveProjects = () => StudioProjectListItem[] | undefined;
 type Check = { ok: true; project: SavedProject } | { ok: false; retry: boolean; message: string };
-const UNAVAILABLE = {
+export const UNAVAILABLE = {
   ok: false,
   retry: false,
   message: "This project is no longer available. Choose Exit and check your projects.",
@@ -18,14 +19,40 @@ const CHECK_FAILED = {
   message: "Studio couldn’t check this project. Check your connection and try again.",
 } as const;
 
+/** A new save can arrive before its first list update. A different card or
+ * the disappearance of a card we already saw supersedes the older reply. */
+export function stillAvailable(
+  ownerId: string | undefined, slug: string, id: string, activeProjects: ActiveProjects, wasListed = false,
+) {
+  if (!ownerId || !id || projectRemoved(ownerId, id)) return false;
+  const active = activeProjects();
+  if (!active) return true;
+  const card = active.find(p => p.id === slug);
+  return card ? card.convexProjectId === id && (!card.ownerId || card.ownerId === ownerId) : !wasListed;
+}
+
+export function checkLocalProject(slug: string, original: Pick<StudioProjectListItem, "createdAt" | "localId">) {
+  try {
+    const current = getProjectById(slug);
+    if (!current || !sameLocalProject(current, original)) return UNAVAILABLE;
+    return { ok: true } as const;
+  } catch {
+    return { ok: false, retry: true, message: "Studio couldn’t check this project. Allow site data and try again." } as const;
+  }
+}
+
 /** A slug can be reused while a saved project waits for an explicit Open. */
 export async function checkSavedProject(
   convex: ConvexReactClient,
   slug: string,
-  expectedId: string | null,
+  expectedId: string,
   signal: AbortSignal,
+  ownerId: string | undefined,
+  activeProjects: ActiveProjects,
+  existing = false,
 ): Promise<Check> {
   if (signal.aborted) return CHECK_FAILED;
+  const wasListed = existing || activeProjects()?.some(p => p.convexProjectId === expectedId);
   const { promise: stopped, resolve } = Promise.withResolvers<undefined>();
   const stop = () => resolve(undefined);
   signal.addEventListener("abort", stop);
@@ -33,7 +60,8 @@ export async function checkSavedProject(
   try {
     const project = await Promise.race([convex.query(api.projects.getBySlug, { slug }), stopped]);
     if (project === undefined) return CHECK_FAILED;
-    if (!project || project._id !== expectedId) return UNAVAILABLE;
+    if (!project || project._id !== expectedId || project.ownerId !== ownerId ||
+        !stillAvailable(ownerId, slug, expectedId, activeProjects, wasListed)) return UNAVAILABLE;
     return { ok: true, project };
   } catch {
     return CHECK_FAILED;
@@ -49,24 +77,12 @@ export async function checkExistingProject(
   project: StudioProjectListItem,
   ownerId: string | undefined,
   signal: AbortSignal,
-  activeProjects: () => StudioProjectListItem[] | undefined,
+  activeProjects: ActiveProjects,
 ) {
   if (project.source === "local") {
     if (ownerId || project.convexProjectId) return UNAVAILABLE;
-    try {
-      const current = getProjectById(project.id);
-      if (!current || !sameLocalProject(current, project)) return UNAVAILABLE;
-      return { ok: true } as const;
-    } catch {
-      return { ok: false, retry: true, message: "Studio couldn’t check this project. Allow site data and try again." } as const;
-    }
+    return checkLocalProject(project.id, project);
   }
   if (!ownerId || !project.convexProjectId || (project.ownerId && project.ownerId !== ownerId)) return UNAVAILABLE;
-  const result = await checkSavedProject(convex, project.id, project.convexProjectId, signal);
-  if (!result.ok || signal.aborted) return result;
-  // A deletion or a newer list can arrive while the one-shot read is in flight.
-  if (result.project.ownerId !== ownerId || projectRemoved(ownerId, project.convexProjectId)) return UNAVAILABLE;
-  const active = activeProjects();
-  if (active && !active.some(p => p.id === project.id && p.convexProjectId === project.convexProjectId)) return UNAVAILABLE;
-  return result;
+  return checkSavedProject(convex, project.id, project.convexProjectId, signal, ownerId, activeProjects, true);
 }

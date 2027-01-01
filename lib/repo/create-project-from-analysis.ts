@@ -134,8 +134,9 @@ export async function createProjectFromAnalysis(
     onSubmitting?: () => void;
     /** Report only the pictures retained by the authoritative canvas. */
     onCanvasSaved?: (references: ReferenceItem[]) => void;
-    /** A delayed Open must be checked against this exact project. */
-    onPublished?: (id: Id<"projects">) => void;
+    /** Check the published ID before caching a possibly delayed save reply. */
+    onPublished?: (id: Id<"projects">, slug: string) => void;
+    onLocalPublished?: (card: Pick<StoredProject, "createdAt" | "localId">) => void;
     /** A lost receipt was confirmed. Wait for an explicit Open. */
     onRecovered?: () => void;
     signal?: AbortSignal;
@@ -319,6 +320,7 @@ export async function createProjectFromAnalysis(
       });
       createdConvexProject = false;
       await throwIfAborted();
+      opts.onPublished?.(convexProjectId, id);
       const saved = new Set(merged.items.map(item => item.id));
       savedReferences = references.filter(item => saved.has(item.id));
     }
@@ -394,9 +396,10 @@ export async function createProjectFromAnalysis(
     }
     if (signal?.aborted) throw createAbortError();
     if (existing?._id !== convexProjectId) throw err;
+    opts.onPublished?.(convexProjectId, id);
     opts.onRecovered?.();
   }
-  if (convexProjectId) opts.onPublished?.(convexProjectId);
+  if (!convexProjectId) opts.onLocalPublished?.({ localId: project.localId, createdAt: project.createdAt });
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("projects-updated"));
   }

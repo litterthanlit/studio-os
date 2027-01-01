@@ -4,7 +4,8 @@ import * as React from "react";
 import type { ConvexReactClient } from "convex/react";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { RepoPickTarget } from "@/components/new-project/RepoPicker";
-import { checkSavedProject } from "./checkSavedProject";
+import { checkLocalProject, checkSavedProject, stillAvailable, UNAVAILABLE, type ActiveProjects } from "./checkSavedProject";
+import type { StoredProject } from "@/lib/project-store";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { splitCaptureCandidates } from "@/lib/repo/capture-paths";
 import {
@@ -40,6 +41,7 @@ import {
 export { CAPTURE_WAIT_MS, type SetupError } from "@/lib/repo/setup-requests";
 export type SetupTarget = RepoPickTarget | { kind: "folder"; payload: FolderPayload; rootPath: string };
 export type SetupPhase = "choose" | "progress" | "error";
+type PublishedProject = { cloudId: Id<"projects"> } | { local: Pick<StoredProject, "createdAt" | "localId"> };
 
 const SAVE_WAIT_MS = 30_000;
 
@@ -108,12 +110,14 @@ export function useRepoSetup({
   convex,
   convexReady,
   currentUser,
+  activeProjects,
   openCanvas,
   onRepoAlreadyExists,
 }: {
   convex: ConvexReactClient;
   convexReady: boolean;
   currentUser: { _id: Id<"users"> } | null | undefined;
+  activeProjects: ActiveProjects;
   openCanvas: (projectId: string) => void;
   onRepoAlreadyExists?: (existing: ExistingRepoProjectConflict, target: SetupTarget) => void;
 }) {
@@ -127,7 +131,7 @@ export function useRepoSetup({
   // While the connect-an-agent sheet is open the canvas waits; the designer opens it from the sheet.
   const [readyProjectId, setReadyProjectId] = React.useState<string | null>(null);
   const [checkingOpen, setCheckingOpen] = React.useState(false);
-  const publishedId = React.useRef<Id<"projects"> | null>(null);
+  const published = React.useRef<PublishedProject | null>(null);
   const opening = React.useRef<AbortSignal | null>(null);
   const holdRef = React.useRef(false);
   const allowDuplicateRef = React.useRef(false);
@@ -139,7 +143,7 @@ export function useRepoSetup({
     abortRef.current?.abort();
     abortRef.current = null;
     saving.current = null;
-    publishedId.current = null;
+    published.current = null;
     opening.current = null;
     setCheckingOpen(false);
   }
@@ -151,7 +155,7 @@ export function useRepoSetup({
     holdRef.current = false;
     setReadyProjectId(null);
     saving.current = null;
-    publishedId.current = null;
+    published.current = null;
     opening.current = null;
     setCheckingOpen(false);
   }
@@ -223,7 +227,14 @@ export function useRepoSetup({
         convex: db,
         expectedOwnerId,
         onSubmitting: save.onSubmitting,
-        onPublished: id => { if (!signal.aborted) publishedId.current = id; },
+        onPublished: (id, slug) => {
+          signal.throwIfAborted();
+          if (!stillAvailable(expectedOwnerId, slug, id, activeProjects)) {
+            throw Object.assign(new ProjectSetupError(UNAVAILABLE.message), { action: null });
+          }
+          published.current = { cloudId: id };
+        },
+        onLocalPublished: local => { if (!signal.aborted) published.current = { local }; },
         onRecovered: () => { if (!signal.aborted) holdRef.current = true; },
         signal,
         treeTruncated: result.treeTruncated,
@@ -284,11 +295,13 @@ export function useRepoSetup({
   async function openReadyProject() {
     const signal = abortRef.current?.signal;
     if (!readyProjectId || !signal || signal.aborted || opening.current === signal) return;
-    if (!convexReady) return openCanvas(readyProjectId);
     opening.current = signal;
     setCheckingOpen(true);
     setError(null);
-    const result = await checkSavedProject(convex, readyProjectId, publishedId.current, signal);
+    const saved = published.current;
+    const result = !saved ? UNAVAILABLE
+      : "local" in saved ? checkLocalProject(readyProjectId, saved.local)
+        : await checkSavedProject(convex, readyProjectId, saved.cloudId, signal, currentUser?._id, activeProjects);
     if (signal.aborted) return;
     if (result.ok) return openCanvas(readyProjectId);
     opening.current = null;

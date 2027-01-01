@@ -7,7 +7,7 @@ import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { isConvexErrorCode } from "@/lib/convex/convex-error";
 import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
 import type { createBlankProjectWithUniqueSlug } from "./ExistingRepoView";
-import { checkSavedProject } from "./checkSavedProject";
+import { checkSavedProject, stillAvailable, UNAVAILABLE, type ActiveProjects } from "./checkSavedProject";
 
 type Upsert = Parameters<typeof createBlankProjectWithUniqueSlug>[0]["upsert"];
 type SavedBlank = {
@@ -26,7 +26,7 @@ function createError(error: unknown) {
 }
 
 /** Each slug attempt must have the same owner, even if the live client reauthenticates. */
-export function useBlankProject(ownerId?: Id<"users">) {
+export function useBlankProject(ownerId: Id<"users"> | undefined, activeProjects: ActiveProjects) {
   const convex = useConvex();
   const storeCurrent = useMutation(api.users.storeCurrent);
   const writeProject = useMutation(api.projects.upsertBySlug);
@@ -86,6 +86,10 @@ export function useBlankProject(ownerId?: Id<"users">) {
         return writeProject({ ...args, expectedOwnerId: ownerId });
       });
       if (signal.aborted) return;
+      if (!stillAvailable(ownerId, slug, convexProjectId, activeProjects)) {
+        setFormError(UNAVAILABLE.message);
+        return;
+      }
       if (!late) return open();
       ready = true;
       let checking = false;
@@ -93,7 +97,7 @@ export function useBlankProject(ownerId?: Id<"users">) {
         if (checking || active.current !== request || signal.aborted) return;
         checking = true;
         setStep("checking");
-        const result = await checkSavedProject(convex, slug, convexProjectId, signal);
+        const result = await checkSavedProject(convex, slug, convexProjectId, signal, ownerId, activeProjects);
         if (signal.aborted) return;
         checking = false;
         if (result.ok) {

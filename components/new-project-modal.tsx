@@ -201,6 +201,7 @@ function ProjectForm({
     convex,
     convexReady,
     currentUser,
+    activeProjects: lookup.activeProjects,
     openCanvas: (projectId) => {
       if (!convexReady) onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
       onClose();
@@ -221,7 +222,7 @@ function ProjectForm({
   const [name, setName] = React.useState("");
   const [brief, setBrief] = React.useState("");
   const [color, setColor] = React.useState<string>(ACCENT_COLORS[0]);
-  const blank = useBlankProject(currentUser?._id);
+  const blank = useBlankProject(currentUser?._id, lookup.activeProjects);
   const { creating, formError, setFormError } = blank;
 
   // Folder upload

@@ -91,5 +91,8 @@ export function useRepoLookup({
     onResult(target, mapRemoteRepoMatches(remote));
   }
 
-  return { pick, open, opening, cancel, active: !!lookup, retry: lookup?.failed ? () => void pick(lookup.target) : null };
+  return {
+    pick, open, opening, cancel, activeProjects: () => activeProjects.current,
+    active: !!lookup, retry: lookup?.failed ? () => void pick(lookup.target) : null,
+  };
 }

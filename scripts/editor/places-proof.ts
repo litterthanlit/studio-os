@@ -327,6 +327,16 @@ const newFill = 'background: "#DCEACD"';
 const image = 'background: "linear-gradient(white, black)"';
 const oldColor = 'backgroundColor: "#aaa"';
 const color = 'backgroundColor: "#DCEACD"';
+for (const value of ["var(--hero)", "center", "inherit", "linear-gradient(white, black)", "var(--tile) !important", "#fffdf8"]) {
+  const before = `.box { background: ${value}; }\n`;
+  const files = { ...alone, "a.module.css": before };
+  const sheet = kept(files, Object.keys(files), fill, NO_LOOK).after["a.module.css"];
+  if (value === "#fffdf8") assert.equal(sheet, before.replace(value, "#DCEACD"));
+  else {
+    assert(sheet.includes("background: " + value + ";"), "A Fill edit cannot discard an image or reset unrelated styles");
+    assert(sheet.includes("background-color: #DCEACD" + (value.endsWith("!important") ? " !important;" : ";")));
+  }
+}
 const hiddenColor = painted(oldColor + ", " + image);
 assert.equal(hiddenColor.change.edits.length, 0, "Never append a second backgroundColor key behind a shorthand");
 assert.equal(hiddenColor.change.unresolved[0].field, "background-color");

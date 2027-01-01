@@ -136,7 +136,7 @@ function confirmedOption(state: UnifiedCanvasState, { pick, confirmationId }: Pe
 }
 
 type CanvasContextValue = {
-  /** Saves pending edits of a browser-only canvas now. False when they could not be stored. */
+  /** Flush pending edits. False when leaving would discard the only copy of a draft. */
   flushLocalDraft?: () => boolean;
   queueEmbedPick?: (pick: EmbedOptionPick, onSaved: PendingEmbedPick["onSaved"]) => string | undefined;
   state: UnifiedCanvasState;
@@ -694,7 +694,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   );
   const [externalUpdateVisible, setExternalUpdateVisible] = useState(false);
   const [saveFailure, setSaveFailure] = useState<"visible" | "dismissed" | null>(null);
-  /** The newest edit of a browser-only canvas that localStorage rejected. */
+  /** The newest edit that neither the browser nor the cloud has saved. */
   const [localSaveFailure, setLocalSaveFailure] = useState<{ edit: number; dismissed: boolean } | null>(null);
   const masterEditActive = reducerState.masterEditSession != null;
   // Conflicts where the agent's version replaced a designer edit since the designer last clicked OK.
@@ -815,7 +815,6 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       ? projectRemoved(binding.ownerId, binding.projectId)
       : localRemoval.current?.() ?? false;
   }, [projectId, replaced, sessionEnded]);
-  const localOnly = !convexSyncEnabled || !convexProjectId;
   const [askingAgain, setAskingAgain] = useState(false);
   const [askedAgainFor, setAskedAgainFor] = useState<string | null>(null);
   const readsRemote = convexSyncEnabled && Boolean(convexProjectId) && !askingAgain;
@@ -1038,7 +1037,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     // it. A fresh visit reconciles it against the actual cloud document.
     const known = knownDraft.current;
     if (stored?.source === "local" && stored.cloudId && stored.contentHash &&
-        (known?.contentHash !== stored.contentHash || known.pendingHash !== stored.pendingHash ||
+        (!known || known.contentHash !== stored.contentHash || known.pendingHash !== stored.pendingHash ||
           known.savedAt !== stored.savedAt || known.revision !== stored.revision) &&
         getSavedUnifiedCanvasHash(projectId) === stored.contentHash) return false;
     if (!stored || stored.revision <= revision) return true;
@@ -1296,6 +1295,9 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
         }
       }
       if (canCache) knownDraft.current = loadCanvasSyncMetadata(projectId);
+      if (!isUnmountedRef.current && (!newerDraftState || persistedLocalEditSeqRef.current >= newerDraftEditSeq)) {
+        setLocalSaveFailure(null);
+      }
       settleEmbedPicks(result.revision);
       // The save landed, so nothing is waiting behind it. An undo or redo while it was on the
       // wire may have blocked saving because of this save's own echo; that block is stale now.
@@ -1610,12 +1612,13 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   ]);
 
   /** The newest edit is neither in this browser nor in the cloud. */
-  const hasUnstoredEdit = useCallback(
-    () =>
-      localEditSeqRef.current > persistedLocalEditSeqRef.current &&
-      getCurrentPersistHash() !== lastSavedHashRef.current,
-    [getCurrentPersistHash],
-  );
+  const hasUnstoredEdit = useCallback(() => {
+    if (localEditSeqRef.current <= persistedLocalEditSeqRef.current) return false;
+    const hash = getCurrentPersistHash();
+    const sent = convexSaveInFlightRef.current;
+    // An undo of a request still on the wire also needs a durable copy.
+    return hash !== lastSavedHashRef.current || (!!sent && hash !== sent.contentHash);
+  }, [getCurrentPersistHash]);
 
   const cacheLocalDraft = useCallback((state: UnifiedCanvasState, dirty: boolean) => {
     // Before the first document arrives, bind edits to the verified project,
@@ -1626,13 +1629,33 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     if (earlyEdit) cloudIdRef.current = opened.current?.projectId;
     const sent = convexSaveInFlightRef.current;
     const revision = earlyEdit ? 0 : sent?.revision ?? appliedRemoteRevisionRef.current ?? initialLocalMetaRef.current?.revision ?? 0;
-    if (!canUpdateCache(revision)) return false;
     const cloudId = cloudIdRef.current;
+    const stored = loadCanvasSyncMetadata(projectId);
+    let canWrite = canUpdateCache(revision, stored);
+    const binding = opened.current;
+    // The usual cache belongs to another tab's pending edit. A clean tab
+    // must leave it untouched. If we also edited this same online project,
+    // preserve that draft for its owner before taking over the cache.
+    if (!canWrite && !wasDeleted() && hasUnstoredEdit() && binding && binding.projectId === cloudId &&
+        stored?.source === "local" && !stored.guest && stored.cloudId === cloudId &&
+        stored.revision <= revision && stored.contentHash) {
+      const previous = loadUnifiedCanvas(projectId);
+      if (hashCanvasPersistState(previous) === stored.contentHash) {
+        const backup = recoverDraft(projectId, binding.ownerId, binding.projectId, {
+          state: stripCanvasForPersistence(previous), revision,
+        });
+        if (backup?.stored) {
+          knownDraft.current = stored;
+          canWrite = canUpdateCache(revision);
+          if (!isUnmountedRef.current) setRecovery(prev => prev && !prev.stored ? prev : backup);
+        }
+      }
+    }
     // Undo can return to the last acknowledged state while its opposite
     // is still in flight. Preserve that intent across pagehide and reload.
     const pendingHash = sent?.contentHash ?? (!hasInitialReconciledRef.current ? initialLocalMetaRef.current?.pendingHash : undefined);
     const draft = dirty || earlyEdit || !!sent || guestEdit.current;
-    const saved = saveUnifiedCanvas(projectId, state, {
+    const saved = canWrite && saveUnifiedCanvas(projectId, state, {
       touchSyncMeta: draft, draftBase: { revision, cloudId, pendingHash, guest: guestEdit.current },
     });
     if (saved && draft) knownDraft.current = loadCanvasSyncMetadata(projectId);
@@ -1649,14 +1672,14 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     }
     if (!isUnmountedRef.current) {
       const edit = localEditSeqRef.current;
-      if (saved) setLocalSaveFailure(null);
-      else if (localOnly && hasUnstoredEdit()) {
+      if (saved || !hasUnstoredEdit()) setLocalSaveFailure(null);
+      else {
         // Panning retries the write too. Only a new edit reopens a dismissed warning.
         setLocalSaveFailure((prev) => (prev?.edit === edit ? prev : { edit, dismissed: false }));
       }
     }
     return saved;
-  }, [blank, canUpdateCache, hasUnstoredEdit, localOnly, projectId]);
+  }, [blank, canUpdateCache, hasUnstoredEdit, projectId, wasDeleted]);
 
   // Debounced localStorage cache. Viewport/selection still persist locally without
   // re-hashing during render; dirty detection runs lazily on the debounced write boundary.
@@ -1957,12 +1980,17 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
   const flushLocalDraft = useCallback(() => {
     if (wasDeleted()) return true;
     if (onlyCopy?.dismissed) setRecovery({ ...onlyCopy, dismissed: false });
-    if (localOnly && hasUnstoredEdit()) flushLocalAndConvexNow(true);
-    return !onlyCopy && (!localOnly || !hasUnstoredEdit());
-  }, [flushLocalAndConvexNow, hasUnstoredEdit, localOnly, onlyCopy, wasDeleted]);
+    if (hasUnstoredEdit()) {
+      flushLocalAndConvexNow(true);
+      if (hasUnstoredEdit()) {
+        setLocalSaveFailure({ edit: localEditSeqRef.current, dismissed: false });
+        return false;
+      }
+    }
+    return !onlyCopy;
+  }, [flushLocalAndConvexNow, hasUnstoredEdit, onlyCopy, wasDeleted]);
 
   useEffect(() => {
-    if (!localOnly && !onlyCopy) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       if (flushLocalDraft()) return;
       event.preventDefault();
@@ -1970,7 +1998,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [flushLocalDraft, localOnly, onlyCopy]);
+  }, [flushLocalDraft]);
 
   // A pointer gesture or inline text edit ended, or a release was missed.
   // Apply a remote change that was waiting for it.
@@ -2389,7 +2417,8 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
         />
         {recovery && recovery.ownerId === ownerId && recovery.cloudId === convexProjectId && (
           <ExternalCanvasUpdateToast
-            visible={!recovery.dismissed && !toastVisible && saveFailure !== "visible" && !failedPicks.length}
+            visible={!recovery.dismissed && !toastVisible && saveFailure !== "visible" &&
+              localSaveFailure?.dismissed !== false && !failedPicks.length}
             message={recovery.requested
               ? "Check that the draft file was saved before leaving. If you cancelled, download it again."
               : recovery.stored
@@ -2411,8 +2440,8 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
           />
         )}
         <ExternalCanvasUpdateToast
-          visible={localOnly && localSaveFailure?.dismissed === false && !toastVisible && failedPicks.length === 0}
-          message="Your latest changes aren’t saved. Allow site data or free up storage, then retry."
+          visible={localSaveFailure?.dismissed === false && !toastVisible && saveFailure !== "visible" && failedPicks.length === 0}
+          message="Your latest changes aren’t saved. Allow site data or free up storage, then retry before leaving."
           actionLabel="Retry"
           onReload={() => flushLocalDraft()}
           onDismiss={() => setLocalSaveFailure((prev) => prev && { ...prev, dismissed: true })}

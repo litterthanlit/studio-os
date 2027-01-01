@@ -12,7 +12,7 @@ import type { UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
 import { resyncActions, type ResyncProjectRef } from "@/lib/repo/resync-project";
 import { resolveResyncErrorActions, type SetupError } from "@/lib/repo/setup-requests";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
-import { syncedLabel, useRepoResync } from "@/components/github/useRepoResync";
+import { resyncKey, syncedLabel, useRepoResync } from "@/components/github/useRepoResync";
 
 const PRIMARY_ACTION_BUTTON =
   "inline-flex h-7 cursor-pointer items-center justify-center rounded-[4px] bg-accent px-2.5 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover aria-disabled:cursor-default aria-disabled:opacity-60";
@@ -121,9 +121,7 @@ type LinkedProject = ResyncProjectRef & { linkedRepo: NonNullable<ResyncProjectR
  */
 export function RepoSyncChip({ project }: { project: LinkedProject }) {
   const owner = useQuery(api.users.current, isConvexConfigured() ? {} : "skip");
-  // A new project can have the same slug, even in the same browser.
-  const key = JSON.stringify([owner?._id, project.id, project.convexProjectId, project.localId, project.createdAt]);
-  return <ProjectSync key={key} project={project} />;
+  return <ProjectSync key={resyncKey(project, owner?._id)} project={project} />;
 }
 
 function ProjectSync({ project }: { project: LinkedProject }) {
@@ -142,8 +140,8 @@ function ProjectSync({ project }: { project: LinkedProject }) {
 
   const { status: githubStatus, checking: checkingGithub, error: checkError,
     refresh: loadGithubStatus, dismiss: dismissCheck } = useGithubStatus("canvas");
-  const { statuses, resync, dismiss, now, ready } = useRepoResync(githubStatus);
-  const status = statuses[project.id];
+  const { statusFor, resync, dismiss, now, ready } = useRepoResync(githubStatus, [project]);
+  const status = statusFor(project);
   const repo = project.linkedRepo;
   const syncing = status?.status === "syncing";
 
@@ -242,7 +240,7 @@ function ProjectSync({ project }: { project: LinkedProject }) {
           onConnectGithub={() => void github.connect()}
           onDismiss={() => {
             if (checkError) dismissCheck();
-            dismiss(project.id);
+            dismiss(project);
           }}
         />
       ) : status?.status === "synced" && status.warnings && status.warnings.length > 0 ? (
@@ -253,7 +251,7 @@ function ProjectSync({ project }: { project: LinkedProject }) {
           <span className="min-w-0 flex-1">{status.warnings[0]}</span>
           <button
             type="button"
-            onClick={() => dismiss(project.id)}
+            onClick={() => dismiss(project)}
             aria-label="Dismiss re-sync warning"
             className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--ed-icon)] hover:bg-[var(--ed-group)] hover:text-[var(--text-primary)]"
           >

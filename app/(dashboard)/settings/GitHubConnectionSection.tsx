@@ -8,7 +8,7 @@ import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { BlockedInstallationNotes } from "@/components/github/BlockedInstallationNotes";
 import { useGithubStatus } from "@/components/github/useGithubStatus";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
-import { syncedLabel, useRepoResync } from "@/components/github/useRepoResync";
+import { resyncKey, syncedLabel, useRepoResync } from "@/components/github/useRepoResync";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 
 function GitHubMark({ className }: { className?: string }) {
@@ -100,7 +100,7 @@ function GitHubAccount() {
 
   const { projects } = useStudioProjects();
   const linkedProjects = projects.filter((project) => project.linkedRepo?.source === "github");
-  const { statuses: resyncStatuses, resync, now, ready } = useRepoResync(visibleStatus);
+  const { statusFor, resync, now, ready } = useRepoResync(visibleStatus, linkedProjects);
   const resyncReady = ready && !!visibleStatus && !disconnecting;
 
   async function handleDisconnect() {
@@ -210,11 +210,11 @@ function GitHubAccount() {
           <ul className="divide-y divide-border rounded-[6px] border border-border">
             {linkedProjects.map((project) => {
               const repo = project.linkedRepo!;
-              const state = resyncStatuses[project.id];
+              const state = statusFor(project);
               const syncing = state?.status === "syncing";
               const syncedAt = Math.max(repo.lastAnalyzedAt ?? 0, state?.status === "synced" ? state.at : 0) || undefined;
               return (
-                <li key={project.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+                <li key={resyncKey(project, project.ownerId)} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[13px] text-text-primary">{project.name}</div>
                     <div className="truncate font-mono text-[11px] text-text-secondary">

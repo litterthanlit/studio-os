@@ -13,6 +13,13 @@ export type ResyncStatus =
   | { status: "synced"; at: number; warnings?: string[]; treeTruncated?: boolean }
   | { status: "error"; error: SetupError };
 
+/** A slug can be used again after a project is removed. */
+export function resyncKey(project: ResyncProjectRef, ownerId?: string) {
+  return JSON.stringify([ownerId, project.id, project.convexProjectId, project.localId, project.createdAt]);
+}
+
+type Entry = { ownerId?: string; slug: string; status: ResyncStatus };
+
 /** "synced just now", "synced 3 min ago", "synced 2 h ago", "synced 4 d ago"; null when never. */
 export function syncedLabel(syncedAt: number | undefined, now: number): string | null {
   if (!syncedAt) return null;
@@ -29,24 +36,35 @@ export function syncedLabel(syncedAt: number | undefined, now: number): string |
  * is ignored), and every run aborted when the component unmounts. Runs go one at a time: the
  * capture server takes one capture per user, so a second run alongside would get no new pages.
  */
-export function useRepoResync(github?: ResyncOptions["github"]) {
+export function useRepoResync(github?: ResyncOptions["github"], projects?: readonly ResyncProjectRef[]) {
   const convex = useConvex();
   const convexReady = isConvexConfigured();
   const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
   const ready = !convexReady || currentUser !== undefined;
-  const [statuses, setStatuses] = React.useState<Record<string, ResyncStatus>>({});
+  const ownerId = currentUser?._id;
+  const [entries, setEntries] = React.useState<Record<string, Entry>>({});
   const controllers = React.useRef(new Map<string, AbortController>());
   /** Settles when the run started last has finished; the next run waits for it. */
   const queue = React.useRef<Promise<void>>(Promise.resolve());
   const [now, setNow] = React.useState(() => Date.now());
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     const running = controllers.current;
     return () => {
       for (const controller of running.values()) controller.abort();
       running.clear();
     };
-  }, []);
+  }, [ownerId]);
+
+  React.useLayoutEffect(() => {
+    if (!projects) return;
+    const visible = new Set(projects.map(target => resyncKey(target, ownerId)));
+    for (const [key, controller] of controllers.current) {
+      if (visible.has(key)) continue;
+      controller.abort();
+      controllers.current.delete(key);
+    }
+  }, [ownerId, projects]);
 
   // Keeps "synced N min ago" current.
   React.useEffect(() => {
@@ -54,21 +72,36 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
     return () => window.clearInterval(timer);
   }, []);
 
+  const dismiss = React.useCallback((target: ResyncProjectRef) => {
+    const key = resyncKey(target, ownerId);
+    setEntries(all => {
+      const rest = { ...all };
+      delete rest[key];
+      return rest;
+    });
+  }, [ownerId]);
+
   const resync = React.useCallback(
     async (
-      project: ResyncProjectRef,
+      target: ResyncProjectRef,
       applyCanvas?: ResyncOptions["applyCanvas"],
       githubOverride?: ResyncOptions["github"],
     ) => {
-      // Still finding out who is signed in: wait (the buttons say so), rather than guess local only.
+      const project = { id: resyncKey(target, ownerId), slug: target.id, ownerId };
+      // Wait until the account is known, and only start once per project.
       if (!ready || controllers.current.has(project.id)) return;
       const controller = new AbortController();
       controllers.current.set(project.id, controller);
-      const set = (status: ResyncStatus) => setStatuses((all) => ({ ...all, [project.id]: status }));
+      const set = (status: ResyncStatus) => setEntries(all => ({ ...all, [project.id]: { ...project, status } }));
       set({ status: "syncing" });
       const previous = queue.current;
-      let done = () => {};
-      queue.current = new Promise<void>((resolve) => (done = resolve));
+      const { promise, resolve: done } = Promise.withResolvers<void>();
+      // Removing a queued row must still let the earlier capture finish first.
+      queue.current = previous.then(() => promise);
+      controller.signal.onabort = () => {
+        dismiss(target);
+        done();
+      };
       try {
         await previous;
         if (controller.signal.aborted) return;
@@ -77,7 +110,7 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
         let warnings: string[] = [];
         let treeTruncated = false;
         // As in onboarding: Convex whenever it is configured; its mutations reject a signed-out caller.
-        const outcome = await resyncProject(project, {
+        const outcome = await resyncProject(target, {
           convex: convexReady ? convex : null,
           signal: controller.signal,
           github: githubOverride ?? github,
@@ -90,11 +123,7 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
         if (controller.signal.aborted) return;
         // Joined a run that someone else aborted: nothing was saved, so say nothing changed.
         if (outcome !== "applied") {
-          setStatuses((all) => {
-            const rest = { ...all };
-            delete rest[project.id];
-            return rest;
-          });
+          dismiss(target);
           return;
         }
         const at = Date.now();
@@ -112,16 +141,12 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
         if (controllers.current.get(project.id) === controller) controllers.current.delete(project.id);
       }
     },
-    [convex, convexReady, currentUser, github, ready],
+    [convex, convexReady, currentUser, dismiss, github, ownerId, ready],
   );
 
-  const dismiss = React.useCallback((projectId: string) => {
-    setStatuses((all) => {
-      const rest = { ...all };
-      delete rest[projectId];
-      return rest;
-    });
-  }, []);
-
-  return { statuses, resync, dismiss, now, ready };
+  const statusFor = (target: ResyncProjectRef) => entries[resyncKey(target, ownerId)]?.status;
+  // PlayAccess is already mounted for one project and reads its status by slug.
+  const statuses = Object.fromEntries(Object.values(entries)
+    .filter(entry => entry.ownerId === ownerId).map(entry => [entry.slug, entry.status]));
+  return { statuses, statusFor, resync, dismiss, now, ready };
 }

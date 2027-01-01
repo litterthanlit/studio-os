@@ -18,7 +18,10 @@ async function main() {
   // And each of these tries to leave the function it is in now.
   const closers = ["})();let globalThis;", "})();function Object(){}(function(){", "})();function globalThis(){}(function(){", "})();function globalThis(){}(async function(){", "}(),function(){", "}catch{}let globalThis;try{", "}});let Object;(()=>{{",
     "`})();let Object;`;", "/*", "//", "<!--\n", "\n-->})();let Object;(function(){\n", "if(0){a<!--{\n}\n})();let Object;(function(){{\n", "</script><script>", "return;"];
+  // A piece sent later sits two functions further in.
+  const deeper = closers.filter((s) => s.startsWith("})();")).map((s) => `})()});${s}(function(){__studio.add("x.js",[],function(){(function(){`);
   const cases: [string, Partial<PageParts>, string?][] = [
+    ...deeper.map((s): [string, Partial<PageParts>, string] => ["piece sent later: " + s, {}, s + call]),
     ...[...shadows, ...closers].flatMap((s): [string, Partial<PageParts>, string?][] => [
       ["main: " + s, { main: s + call }], ["main, in a frame of its own: " + s, { main: s + CLONE + call }],
       ["app script: " + s, { scripts: [s + call] }], ["runtime: " + s, { runtime: s + call }], ["piece sent later: " + s, {}, s + call],

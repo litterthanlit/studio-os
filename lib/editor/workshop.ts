@@ -1,10 +1,22 @@
-import type { BuiltDoc, Drawn, EditorDoc, PartId } from "./document";
+import type { BuiltDoc, Drawn, EditorDoc, Look, Part, PartId } from "./document";
 import type { Drawing, Entry, Reach } from "./reach";
 import type { Kept, Lost } from "./source/change";
 
 /** Which component to open, as someone would say it. */
 export type Wanted = Drawn & { file: string; name?: string };
-export type Built = { doc: BuiltDoc; html: string; /** The path it answers, for a page whose file name doesn't say. */ route?: string };
+export type Built = {
+  doc: BuiltDoc; html: string;
+  /** The path it answers, for a page whose file name doesn't say. */
+  route?: string;
+  /** The code of a big app that its page starts without, nearest first. */
+  later?: LaterCode[];
+  /** Every file of the repo the page is made of. */
+  reads?: string[];
+};
+/** What the editor has to know about some of the code: the parts it draws, the files they are in and the classes they use. */
+export type Facts = { parts: Record<PartId, Part>; files: Record<string, string>; classes: Look["classes"] };
+/** A piece of a page's code, by the name the page asks for it. */
+export type LaterCode = Facts & { name: string; script: string };
 export type Found = { file: string; names: string[] };
 export type Done = { ok: true; note: string } | { ok: false; why: string };
 export type Review = { designId: string; revision: number };

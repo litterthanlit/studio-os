@@ -1,6 +1,6 @@
 // Runs one real component from a repo. Vite builds the component and its styles into a single page that
 // needs no server, and every element in that page carries the name of the code that draws it.
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ownFile } from "@/packages/instrument/src/app";
@@ -39,19 +39,25 @@ export type Opening = {
   packages?: string[];
   /** Installed paths of the app's packages that aren't there, relative to the app. The page doesn't seem to need them. */
   left?: string[];
-  /** Pieces of its code the page has asked for before, so it starts with them. */
-  later?: string[];
+  /** Files of its code the page has to start with, such as the ones someone edited a part of. */
+  first?: string[];
 };
 export type Opened = { doc: EditorDoc; html: string };
 /** A piece the page starts without, with what the editor learns from it: the parts it draws and the files they are in. */
 export type LaterPiece = Piece & { parts: PartId[]; files: Record<string, string>; classes: Look["classes"] };
 /** What a build gives back before its page is written. Whoever shows the page writes it. */
-export type OpenedParts = { doc: EditorDoc; page: PageParts; /** Nearest first. Missing when the page has everything. */ later?: LaterPiece[] };
+export type OpenedParts = {
+  doc: EditorDoc; page: PageParts;
+  /** Nearest first. Missing when the page has everything. */
+  later?: LaterPiece[];
+  /** Every file the page is made of, relative to the app. A package isn't listed. */
+  reads: string[];
+};
 
 type Plugin = { name: string; enforce?: "pre"; resolveId?(id: string, importer?: string): string | undefined; load?(id: string): string | undefined; transform?(this: { resolve(from: string, by: string): Promise<{ id: string } | null> }, code: string, id: string): Promise<{ code: string; map: null } | undefined> };
 type Config = Record<string, unknown> & { plugins?: unknown[] };
 type Output = { type: "asset"; fileName: string; source: string | Uint8Array } | ({ type: "chunk" } & Chunk);
-type Vite = { rolldownVersion?: string; build(config: object): Promise<unknown>; loadConfigFromFile(env: object, file: undefined, root: string): Promise<{ config: Config } | null> };
+type Vite = { rolldownVersion?: string; build(config: object): Promise<unknown>; loadConfigFromFile(env: object, file: undefined, root: string): Promise<{ path: string; config: Config; dependencies: string[] } | null> };
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const START = "studio-entry";
@@ -115,7 +121,7 @@ async function build(opening: Opening, runtime: string | undefined, large: boole
   throw first;
 }
 
-async function draw({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "", next, packages, left = [], later: wanted = [] }: Opening, runtime: string | undefined, large: boolean, tried: Tried): Promise<OpenedParts> {
+async function draw({ folder: at, file, name, props = {}, example, repo = null, commit = null, root = "", next, packages, left = [], first: wanted = [] }: Opening, runtime: string | undefined, large: boolean, tried: Tried): Promise<OpenedParts> {
   const folder = realpathSync(at);
   if (ownFile(folder, join(folder, file)) !== file || !/\.[jt]sx$/.test(file) || !existsSync(join(folder, file))) throw new Error(`${file} isn't a component in this app.`);
   const entry = name ?? exportOf(readFileSync(join(folder, file), "utf8"), file);
@@ -127,10 +133,11 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   }
   const adapter = next ? nextApp(folder, packages, { file, draw: tried.way }) : undefined;
   const vite = adapter ? await import("vite") as unknown as Vite : await viteFor(folder);
+  const settings = adapter ? undefined : await vite.loadConfigFromFile({ command: "build", mode: "production" }, undefined, folder);
   const theirs: Config = adapter ? {
     plugins: [adapter.plugin], resolve: { tsconfigPaths: true, dedupe: ["react", "react-dom"] },
     css: { postcss: folder }, oxc: { jsx: { runtime: "automatic" } },
-  } : (await vite.loadConfigFromFile({ command: "build", mode: "production" }, undefined, folder))?.config ?? {};
+  } : settings?.config ?? {};
   const page = adapter?.page ?? pageOf(folder);
   const first = adapter ? undefined : rootOf(it => existsSync(join(folder, it)) ? readFileSync(join(folder, it), "utf8") : undefined);
   const app = first?.file === file && first.name === entry ? first : undefined;
@@ -138,11 +145,14 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
 
   const parts = new Map<string, ReadPart>();
   const files: Record<string, string> = {};
+  /** What the page is made of even though none of it ends up among its code: styles, and files that only pass others on. */
+  const behind = new Set([...(settings ? [settings.path, ...settings.dependencies.map((it) => resolve(folder, it))] : []), ...SETTINGS.map((it) => join(folder, it))]);
   const mark: Plugin = {
     name: "studio-parts",
     enforce: "pre",
     async transform(code, id) {
       const [path, query] = id.split("?");
+      if (STYLE.test(path) || /\bexport\b[^;]*\bfrom\b/.test(code)) behind.add(path);
       const own = query ? undefined : ownFile(folder, path);
       const to = own === file && passed ? (await this.resolve(passed.from, id))?.id.split("?")[0] : undefined;
       if (to && existsSync(to)) {
@@ -236,7 +246,8 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   const drawnBy = new Map(chunks.map(({ fileName, code, moduleIds }) => [fileName,
     moduleIds.flatMap((id) => byFile.get(relative(folder, id.split("?")[0])) ?? []).filter((p) => code.includes(p.id))]));
   const drawn = (pieces: Piece[]) => pieces.flatMap((it) => drawnBy.get(it.name)!);
-  const all = inPieces ? cut(chunks, wanted) : { entry: "", first: chunks.map(({ fileName: name, code }) => ({ name, code, needs: [] })), later: [] };
+  const early = new Set(wanted.map((it) => join(folder, it)));
+  const all = inPieces ? cut(chunks, chunks.flatMap((it) => (it.moduleIds.some((id) => early.has(id.split("?")[0])) ? [it.fileName] : []))) : { entry: "", first: chunks.map(({ fileName: name, code }) => ({ name, code, needs: [] })), later: [] };
   const everything = [...all.first, ...all.later];
   const whole = !large || (everything.reduce((size, it) => size + it.code.length, 0) <= WHOLE.code && drawn(everything).length <= WHOLE.parts);
   const pieces = whole ? everything : all.first;
@@ -258,12 +269,28 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look, ...(example !== undefined ? { drawn: { example } } : Object.keys(props).length ? { drawn: { props } } : {}) }, table);
   const { html, body, scripts } = page;
   return {
+    reads: madeOf(folder, [...behind, ...chunks.flatMap((it) => it.moduleIds.map((id) => id.split("?")[0]))]),
     doc, page: { html, body, scripts, styles: [windowed(adapter ? adapter.css(styles) : styles)], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start(${!!runtime || !!adapter},${!!adapter?.fontFallback});`, main: inPieces ? startOf(all.entry, pieces) : "await " + inPage(pieces[0].code, "async ") },
     ...(whole ? {} : { later: all.later.map((it) => {
       const own = drawnBy.get(it.name)!;
       return { ...it, parts: own.map((p) => p.id), files: Object.fromEntries(own.map((p) => [p.file, files[p.file]])), classes: classesOf(own) };
     }) }),
   };
+}
+
+const STYLE = /\.(?:css|pcss|postcss|scss|sass|less|styl)$/;
+const SETTINGS = ["index.html", ...["tailwind", "postcss"].flatMap((it) => ["js", "cjs", "mjs", "ts"].map((end) => `${it}.config.${end}`))];
+/** The ones of these files that are the app's own, with the files its styles name. */
+function madeOf(folder: string, files: Iterable<string>) {
+  const own = new Set<string>();
+  const add = (path: string) => {
+    if (own.has(path) || !isAbsolute(path) || path.includes("/node_modules/") || !statSync(path, { throwIfNoEntry: false })?.isFile()) return;
+    own.add(path);
+    if (STYLE.test(path)) for (const [, rule, url] of readFileSync(path, "utf8").matchAll(/@(?:import|config|plugin|reference|use|forward)\s+(?:url\(\s*)?["']?([^"')\s;]+)|\burl\(\s*["']?([^"')]+)/g))
+      add(resolve(dirname(path), rule ?? url));
+  };
+  for (const file of files) add(file);
+  return [...own].map((path) => relative(folder, path)).sort();
 }
 
 type Way = { imports: string[]; tree: string };

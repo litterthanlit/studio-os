@@ -70,6 +70,7 @@ import {
   type RemoteCanvasDocument,
 } from "./canvas-convex-sync";
 import { prepareCanvasDocumentSave } from "./canvas-document";
+import { hasSharedCanvasDraft } from "./canvas-persistence";
 import {
   conflictBackupEntry,
   createGestureHold,
@@ -1303,6 +1304,11 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
         }
       }
       if (canCache) knownDraft.current = loadCanvasSyncMetadata(projectId);
+      if (newerDraftHash && !hasSharedCanvasDraft(projectId, {
+        cloudId: convexProjectId, revision: result.revision,
+      }, newerDraftHash)) {
+        persistedLocalEditSeqRef.current = 0;
+      }
       if (!isUnmountedRef.current) {
         if (!newerDraftState || persistedLocalEditSeqRef.current >= newerDraftEditSeq) setLocalSaveFailure(null);
         else setLocalSaveFailure(prev => prev?.edit === newerDraftEditSeq ? prev : { edit: newerDraftEditSeq, dismissed: false });
@@ -1574,10 +1580,9 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
         );
         if (syncedCache) {
           knownDraft.current = loadCanvasSyncMetadata(projectId);
-          persistedLocalEditSeqRef.current = Math.max(
-            persistedLocalEditSeqRef.current,
-            localEditSeqRef.current,
-          );
+          persistedLocalEditSeqRef.current = hasSharedCanvasDraft(projectId, {
+            revision: resolved.meta.revision, cloudId: convexProjectId,
+          }, nextHash) ? localEditSeqRef.current : 0;
         }
       }
     } else {
@@ -1672,13 +1677,18 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     const newBinding = (cloudId || guest) && (cloudId !== stored?.cloudId || guest !== !!stored?.guest);
     // Keep an older body intact if this one doesn't fit. Only clear a
     // newly written body if its ownership cannot be recorded alongside it.
-    const saved = canWrite && saveUnifiedCanvas(projectId, state, {
+    const cached = canWrite && saveUnifiedCanvas(projectId, state, {
       touchSyncMeta: draft && !newBinding, draftBase: { revision, cloudId, pendingHash, guest },
     }) && (!newBinding || syncLocalCanvasCache(projectId, state, {
       revision, cloudId, pendingHash, guest, source: draft ? "local" : "remote",
       savedAt: Math.max(Date.now(), (stored?.savedAt ?? 0) + 1),
     }, { clearOnFailure: true }));
-    if (saved && draft) knownDraft.current = loadCanvasSyncMetadata(projectId);
+    if (cached && draft) knownDraft.current = loadCanvasSyncMetadata(projectId);
+    // Keep the session fallback for a reload in this tab. A fresh visit
+    // can only recover the edit with its exact shared revision and hash.
+    const saved = cached && (!draft || !cloudId || hasSharedCanvasDraft(
+      projectId, { revision, cloudId, pendingHash }, getCurrentPersistHash(),
+    ));
     const syncedHash = lastSavedHashRef.current;
     if (saved && !draft && syncedHash !== null) {
       // An undo can bring back the cloud copy. Say so, or edits made before the cloud answers
@@ -1699,7 +1709,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       }
     }
     return saved;
-  }, [blank, canUpdateCache, hasUnstoredEdit, projectId, wasDeleted]);
+  }, [blank, canUpdateCache, getCurrentPersistHash, hasUnstoredEdit, projectId, wasDeleted]);
 
   // Debounced localStorage cache. Viewport/selection still persist locally without
   // re-hashing during render; dirty detection runs lazily on the debounced write boundary.

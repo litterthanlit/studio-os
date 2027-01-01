@@ -304,6 +304,18 @@ export function clearCanvasSyncMetadata(projectId: string): void {
 /** The cloud save a local draft was made from. */
 export type CanvasDraftBase = Pick<CanvasSyncMetadata, "revision" | "cloudId" | "pendingHash" | "guest">;
 
+/** A new tab has no access to the metadata fallback in sessionStorage. */
+export function hasSharedCanvasDraft(projectId: string, base: CanvasDraftBase, contentHash: string): boolean {
+  try {
+    const shared = parseCanvasSyncMetadata(window.localStorage.getItem(`${CANVAS_V3_SYNC_PREFIX}${projectId}`));
+    return shared?.source === "local" && !shared.guest && shared.cloudId === base.cloudId &&
+      shared.revision === base.revision && shared.contentHash === contentHash &&
+      (shared.pendingHash ?? contentHash) === (base.pendingHash ?? contentHash);
+  } catch {
+    return false;
+  }
+}
+
 export function touchLocalCanvasSyncMetadata(
   projectId: string,
   contentHash?: string,

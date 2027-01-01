@@ -1,5 +1,9 @@
 /** A page chosen by its picture must win over the first 60 search results. */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { hostedSession } from "../../lib/editor/cloud/session";
+import { cloudStore } from "../../lib/editor/cloud/store";
+import { testStore } from "../cloud/test-store";
 import { launchBrowser } from "./browser";
 import { origin, serveOwner } from "./owner-browser";
 import { ownerPage } from "./owner-page";
@@ -15,6 +19,70 @@ async function proof() {
       name: "default", file: "app" + route + "/page.tsx", pin: route, route, props: [],
     });
     const first = [candidate("/orders/[id]"), ...Array.from({ length: 59 }, (_, i) => candidate("/p" + i))];
+    // The catalog comes from the actual in-scope source list. A missing export must never
+    // let the neighboring detail page inherit this click or an earlier permission.
+    const { auth, project, projectId } = await testStore("a".repeat(40));
+    const store = cloudStore(auth as never, project);
+    const fixed = "/orders/new";
+    const dynamicPage = candidate("/orders/[id]");
+    const manifest = Object.fromEntries(["package.json", "package-lock.json"].map(p => [p, readFileSync("scripts/editor/fresh-next/" + p)]));
+    const failures: string[] = [];
+    for (const how of ["saved", "approved", "omitted", "no default", "js", "inline"]) {
+      const files = { ...manifest, [dynamicPage.file]: Buffer.from("export default function Detail() { return <h1>Order</h1> }") };
+      if (how === "inline") files[candidate(fixed).file] = Buffer.from("'use client'; export default function New() { return <h1>New</h1> }");
+      else if (how === "js") files["app/orders/new/page.js"] = Buffer.from("export default function New() { return null }");
+      else if (how === "no default") files[candidate(fixed).file] = Buffer.from("export function New() { return <h1>New</h1> }");
+      else if (how !== "omitted") files["app/orders/new/page.mdx"] = Buffer.from("# New order");
+      const page = await browser.newPage();
+      const denied = async (): Promise<never> => assert.fail("Route discovery cannot run a build");
+      let builds = 0;
+      const { check, button } = await serveOwner(page, bundle, async body => {
+        const { action, route } = body as { action: string; route?: string };
+        if (action === "catalog") return hostedSession({
+          store, origin, role: "owner", head: denied, build: denied,
+          source: async (_, omitted) => {
+            if (how === "omitted") omitted?.push(candidate(fixed).file);
+            return files;
+          },
+        }, { action, projectId, words: "", route });
+        if (action === "screens") return { screens: [{ route: dynamicPage.route, image: "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" }] };
+        if (action === "recent") return { recent: how === "saved" ? [{
+          ...dynamicPage, designId: "orders1234", edited: false, updatedAt: 1,
+        }] : [] };
+        if (action === "build") { builds++; return { designId: "orders1234" }; }
+        if (action === "page") throw new Error("End of route test");
+        assert.fail("Unexpected action " + action);
+      });
+      if (how === "approved") {
+        // A genuine detail path still opens and asks the first time.
+        await page.goto(picker + "&route=/orders/42");
+        await button("Run and open").click();
+        await page.waitForURL(url => url.searchParams.has("designId"));
+        assert.equal(builds, 1);
+        builds = 0;
+      }
+      await page.route(origin + "/canvas", route => route.fulfill({ contentType: "text/html",
+        body: `<iframe data-open-page='${JSON.stringify(["shop", fixed])}' src="${picker}&canvas=demo&item=original&route=${fixed}"></iframe>` }));
+      await page.goto(origin + "/canvas");
+      const editor = page.frameLocator("iframe");
+      if (how === "inline") {
+        await editor.getByRole("button", { name: "Run and open" }).waitFor();
+        const title = await editor.getByRole("heading", { level: 1 }).innerText();
+        if (title !== pageTitle(fixed)) failures.push("Inline page opened " + title);
+      } else {
+        const alert = editor.getByRole("alert");
+        const result = how === "saved" || how === "approved" ? alert : alert.or(editor.getByRole("button", { name: "Run and open" }));
+        const message = await result.first().innerText();
+        if (builds) failures.push("Earlier consent ran the detail page instead of " + fixed);
+        if (page.frames().some(f => f.url().includes("designId="))) failures.push(how + " opened a different screen");
+        if (!message.includes(fixed) || !/choose another page/i.test(message)) failures.push(how + " offered no recovery for " + fixed);
+        if (!await editor.getByRole("link", { name: "Back to canvas" }).isVisible()) failures.push(how + " lost Back to canvas");
+      }
+      check();
+      await page.close();
+    }
+    assert.deepEqual(failures, []);
+    console.log("PASS a static page always outranks a saved or previously approved detail page");
     for (const how of ["retry", "early picture", "new search"]) {
       const page = await browser.newPage();
       const loading = Promise.withResolvers<void>();

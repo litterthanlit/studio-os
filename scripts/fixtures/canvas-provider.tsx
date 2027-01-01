@@ -98,6 +98,21 @@ function move(x: number) {
   return dispatch({ type: "PUSH_HISTORY", description: "Move" }, { type: "MOVE_ITEM", itemId: "item", x, y: 0 });
 }
 
+async function signInOverLocalCopy(withCard: boolean) {
+  if (withCard) projectCard();
+  server.signedIn = false; // The token arrived before its account.
+  await publish(undefined);
+  const displayed = document.querySelector("[data-canvas-probe]")?.textContent === "0";
+  server.signedIn = true;
+  server.ownerId = "visitor";
+  server.projectId = "visitor-project";
+  await publish(null);
+  await advance(debounce);
+  const uploaded = server.writes.some(write => write.state.items.length > 0);
+  equal({ displayed, uploaded }, { displayed: false, uploaded: false }, "The previous canvas stays private");
+  equal(loadUnifiedCanvas(slug).items[0]?.x, 0, "The original browser copy survives");
+}
+
 function saved(...positions: (number | null)[]) {
   equal(server.writes.map(({ state }) => state.items[0]?.x ?? null), positions, "Saved positions");
   const visible = hashCanvasPersistState(current.state);
@@ -1179,6 +1194,26 @@ const cases: Record<string, () => Promise<void>> = {
     equal(loadCanvasSyncMetadata(slug)?.cloudId, "project", "The draft belongs to this project");
     equal(loadUnifiedCanvas(slug).items[0]?.x, 41, "The new edit survived the lookup");
   },
+  "a token arriving before the account cannot expose a browser-only card": () => signInOverLocalCopy(true),
+  "a token arriving before the account cannot expose an unlisted local canvas": () => signInOverLocalCopy(false),
+  async "an edit on a blank canvas cannot be considered saved on a token alone"() {
+    localStorage.clear();
+    server.signedIn = false;
+    await publish(undefined);
+    await dispatch({ type: "ADD_ITEM", item: createCodeItem({ id: "item", x: 41, y: 0 }) });
+    await advance(550);
+    equal(await closeTab(), false, "The browser must protect this edit until the account is known");
+    equal(loadUnifiedCanvas(slug).items.length, 0, "Nothing private was written without an owner");
+    server.signedIn = true;
+    server.waitingForProject = true;
+    await publish(undefined);
+    equal(await closeTab(), false, "An account alone cannot identify the project");
+    server.waitingForProject = false;
+    await publish(undefined);
+    equal(await closeTab(), true, "The checked project can protect the edit");
+    equal(loadCanvasSyncMetadata(slug)?.cloudId, "project", "The draft belongs to this project");
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 41, "The edit survived sign-in");
+  },
   async "an early edit on a legacy unbound cache is private to the verified project"() {
     saveCanvasSyncMetadata(slug, { source: "remote", revision: 2, savedAt: 100 });
     await publish(undefined);
@@ -1700,6 +1735,7 @@ const cases: Record<string, () => Promise<void>> = {
   },
   async "a browser-only edit that cannot be stored warns, asks before leaving and can be retried"() {
     server.signedIn = false;
+    session.token = null;
     await publish(undefined);
     const setItem = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {

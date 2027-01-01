@@ -106,6 +106,7 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
     <form ref={form} onSubmit={event => { event.preventDefault(); void run(); }}>
       <Values props={props} given={given} disabled={busy} />
       <p>Studio runs a private copy of this app. Agents connected to this project can see {route ? "this page" : "this component"}, its code and your edits.</p>
+      <p>Keep rebuilds a copy for review and saves a draft in Studio. Your repository stays unchanged.</p>
       <p>{previewLimits}{" "}<a href="/project-data" target="_blank" rel="noopener noreferrer">What Studio reads, runs and stores</a></p>
       {!!catalog.workspaces.length && <p>Included workspaces · {catalog.workspaces.join(", ")}</p>}
       {!!catalog.sharedFiles?.length && <p>Shared styles from outside the {catalog.root} folder · {catalog.sharedFiles.join(", ")}</p>}
@@ -114,7 +115,7 @@ function Confirm({ selected, catalog, back, post, ownerId, projectId, onBuilt, p
       <details><summary>What runs</summary><code>{catalog.install}</code>
         {catalog.next && <p>Studio installs its own pinned Vite and fonts separately with the same command. {route ? "It builds this page inside the app’s own layouts." : "It builds just this component, inside the app’s own providers."} The Next.js server, other routes and sign-in services stay off.</p>}
         <code>vite build</code>
-        <p>Studio turns off network access before adding the app files and running {catalog.prepare.length ? "the app’s own scripts and Vite" : "Vite"}. Keep rebuilds a copy for review. Your repository stays unchanged.</p>
+        <p>Studio turns off network access before adding the app files and running {catalog.prepare.length ? "the app’s own scripts and Vite" : "Vite"}.</p>
       </details>
       {error && <p role="alert">{error}</p>}
       {busy && <BuildWait page={!!route} canvas={!!params.get("canvas")} />}

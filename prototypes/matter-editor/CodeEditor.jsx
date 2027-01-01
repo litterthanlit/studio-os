@@ -1752,6 +1752,12 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
               {mobile && <B i={ChevronDown} label="Collapse inspector ([)" onClick={() => fold(true)} />}
             </div>
           </div>
+          {look && part.made && (
+            <p className="hint code-style-limit">
+              Keep may leave out style changes here. The app sets these styles elsewhere.
+              {scopes && !isUse(spot.part) && " Try Only here."}
+            </p>
+          )}
           <div className={"inspectscroll" + (full ? " full-scroll" : "")}>
             {scopes && (
               <div className="scope-bar">
@@ -1801,12 +1807,6 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
               </>
             ) : (
               <>
-                {part.made && (
-                  <p className="hint">
-                    The code puts these styles together while it runs, so Keep can’t write most of them.
-                    {scopes && !isUse(spot.part) ? " Change only this one, or ask your agent." : " Your agent can."}
-                  </p>
-                )}
                 {panel && holds && (
                   <panel.LayoutBlock key={spot.part} part={spot.part} look={look} dark={dark} finish={finish} cancel={cancel}
                     write={(set, typing) => change({ op: "style", part: spot.part, set }, typing ? "drag" : "add")} />

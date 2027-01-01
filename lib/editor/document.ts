@@ -21,7 +21,7 @@ export type Part = {
   repeated?: string;
   /** Its words are written out in the code. */
   words?: true;
-  /** Its classes are put together while the app runs, so a style can't be written there. */
+  /** Its classes or inline styles come from an expression the writer cannot replace. */
   made?: true;
 };
 export type PartEdit = { style: Style; text?: string };

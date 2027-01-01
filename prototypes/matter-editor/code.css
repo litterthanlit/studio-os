@@ -147,6 +147,11 @@
 .dark .code-diff [data-line="out"] {
   color: #f0938d;
 }
+.inspector .code-style-limit {
+  margin: 0 18px 12px;
+  line-height: 1.4;
+  text-align: left;
+}
 .code-left {
   background: var(--faint);
   border-radius: 13px;

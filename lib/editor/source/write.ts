@@ -170,7 +170,7 @@ function putInline(part: ReadPart, css: Declarations, no: Refuse): { puts: Put[]
 function addInline(part: ReadPart, css: Declarations, no: Refuse): Put[] {
   const entries = Object.entries(css);
   if (!entries.length) return [];
-  if (part.inline.how === "code") return entries.forEach(([property]) => no(property, "The code works this element's style out while the app runs.")), [];
+  if (part.inline.how === "code") return entries.forEach(([property]) => no(property, "The app sets this style elsewhere. Studio can’t safely change it here.")), [];
   const text = entries.map(([property, value]) => `${camel(property)}: ${literal(value)}`).join(", ");
   if (part.inline.how === "none") return [{ start: part.at, end: part.at, text: ` style={{ ${text} }}` }];
   return [{ start: part.inline.at, end: part.inline.at, text: part.inline.empty ? ` ${text} ` : `, ${text}` }];

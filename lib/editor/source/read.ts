@@ -117,9 +117,10 @@ function identify(nodes: Map<ReadPart, Element>, scopes: Map<ReadPart, Node>) {
 
 /** Local builds and the hosted reread at the pin must save the same evidence. */
 export function designPart(p: ReadPart, tailwind: boolean): Part {
+  const made = tailwind ? p.classes.how === "code" : p.inline.how === "code";
   return { name: p.name, tag: p.tag, file: p.file, line: p.line, parent: p.parent, identity: p.identity,
     ...(p.box ? { box: p.box } : {}), ...(p.repeated ? { repeated: p.repeated } : {}),
-    ...(p.copy ? { words: true } : {}), ...(tailwind && p.classes.how === "code" ? { made: true } : {}) };
+    ...(p.copy ? { words: true } : {}), ...(made ? { made: true } : {}) };
 }
 
 export function readFile(source: string, file: string): ReadFile {

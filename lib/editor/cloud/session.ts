@@ -7,7 +7,7 @@ import { extractRoutesFromPaths } from "@/lib/repo/analyze-repo";
 import type { CloudLink } from "@/lib/cloud/store";
 import type { RenderInput } from "@/lib/cloud/types";
 import { component } from "../component";
-import { fileOf, knowing, linesOf, type EditorDoc } from "../document";
+import { fileOf, knowing, linesOf, partsNamed, type EditorDoc, type Facts } from "../document";
 import { MAX_LINK_PROPS } from "./enabled";
 import { editorPath } from "./link";
 import { COMPONENT_ONLY, pageFor, savedRoute } from "./pages";
@@ -39,7 +39,7 @@ const ownerInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default(""), route: z.string().max(2000).optional() }).strict(),
   z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64),
     props: propValues.default({}), fresh: z.boolean().optional() }).strict(),
-  pageRequest.omit({ page: true, later: true }).extend({ projectId, again: z.literal(true), at: z.literal(0).default(0),
+  pageRequest.omit({ page: true, later: true, about: true }).extend({ projectId, again: z.literal(true), at: z.literal(0).default(0),
     without: confirmation.optional(), shared: confirmation.optional() }),
 ]);
 export const hostedRequest = z.union([ownerInput, designRequest]);
@@ -294,9 +294,7 @@ const touched = ({ variants, captures, groups, suggested }: EditorDoc) => [...ne
 
 /** The design as a request needs it. It is saved with what its page started with, and learns about the rest when someone picks or changes it. */
 function learning(store: CloudDesignStore, input: Input): CloudDesignStore {
-  const named = new Set<string>();
-  const look = (it: unknown) => { if (typeof it === "string" && /^[^#\s]+\.[jt]sx#/.test(it)) named.add(it); };
-  JSON.stringify(input, (key, value) => { look(key); look(value); return value; });
+  const named = partsNamed(input);
   return { ...store, async read(designId) {
     const record = await store.read(designId);
     if (record?.kind !== "component") return record;
@@ -454,6 +452,7 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
 
 /** A reply has to fit through the host the site runs on, or through a chat app. */
 const MOST_LATER = { owner: 3_500_000, agent: 100_000 };
+const NO_FACTS: Facts = { parts: {}, files: {}, classes: {} };
 
 export async function hostedSession(services: WorkshopServices, input: Input) {
   const { role, store, origin } = services;
@@ -498,6 +497,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
   }
   if (input.action === "page") {
     if ("later" in input && input.later) return store.later(input.designId, input.page, input.later, MOST_LATER[role]);
+    if ("about" in input && input.about) return { facts: await store.facts(input.designId, input.about) ?? NO_FACTS };
     if (input.again) {
       if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
       const record = await store.read(input.designId);

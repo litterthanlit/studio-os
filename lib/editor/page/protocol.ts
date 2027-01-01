@@ -39,7 +39,8 @@ export type FromPage =
   | { type: "ready"; protocol: number; watches?: true }
   /** A frame with these edits has been drawn. */
   | { type: "drawn"; seq: number }
-  | { type: "size"; width: number; height: number }
+  /** `waiting` while more of the app is about to show, because it just asked for some of its code. */
+  | { type: "size"; width: number; height: number; waiting?: true }
   /** From the innermost part outwards. A component's use comes right after the element it draws. One is `lent` when the
    *  component drops what it is given where it is used, so only Studio knows the two belong together. `says` marks one
    *  with words of its own. */
@@ -84,7 +85,7 @@ export function fromPage(it: unknown): FromPage | undefined {
   const fine = {
     ready: () => count(it.protocol) && (it.watches === undefined || it.watches === true),
     drawn: () => count(it.seq),
-    size: () => Number.isFinite(it.width) && Number.isFinite(it.height),
+    size: () => Number.isFinite(it.width) && Number.isFinite(it.height) && (it.waiting === undefined || it.waiting === true),
     at: () => count(it.seq) && list(it.path, isSpot),
     read: () => count(it.seq) && table(it.values, (v) => table(v, (value) => short(value))),
     selected: () => short(it.part) && list(it.boxes, isBox) && count(it.copy) && it.copy < it.boxes.length && isLook(it.look) && plain((it.look as Plain).padding)

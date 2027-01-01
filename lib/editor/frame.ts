@@ -35,6 +35,7 @@ export const shownIn = (doc: EditorDoc, cache?: WeakMap<Style, Pick<Shown, "css"
   });
 
 export const SILENT = "Your component didn’t start here. This app may block it, or its code may be waiting for something.";
+export const PARTIAL = "Studio couldn’t load part of this page.";
 
 /**
  * A sandboxed page can still send itself to another address, with whatever it knows in the link. Its own policy
@@ -73,6 +74,7 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   const channel = new MessageChannel();
   const port = channel.port1;
   let ready = false;
+  let closed = false;
   let watches = false;
   let watching: PartId[] = [];
   let seq = 0;
@@ -121,8 +123,12 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
       return;
     } else if (data.type === "later") {
       const { names } = data;
-      // Told that none are coming, the page stops waiting for them.
-      void later(names).catch(() => []).then((scripts) => port.postMessage({ type: "later", names, scripts } satisfies ToPage));
+      void later(names).catch(() => []).then((scripts) => {
+        if (closed) return;
+        // Told that one isn't coming, the page stops waiting for it.
+        port.postMessage({ type: "later", names, scripts } satisfies ToPage);
+        if (scripts.length < names.length) hear({ type: "problem", message: PARTIAL, blank: false });
+      });
       return;
     }
     hear(data);
@@ -169,6 +175,7 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
       if (watches) port.postMessage({ type: "watch", parts } satisfies ToPage);
     },
     close() {
+      closed = true;
       clearTimeout(late);
       clearTimeout(soon);
       view.removeEventListener("message", greet);

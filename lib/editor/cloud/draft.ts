@@ -1,6 +1,6 @@
 import type { ChatDraft } from "../chat";
 import { hasEditTargets } from "../component";
-import { parseDoc, same, type EditorDoc } from "../document";
+import { parseDoc, partsNamed, same, type EditorDoc, type PartId } from "../document";
 import type { HandHistory } from "../host";
 import { diff, patch, touches, type Step } from "../patch";
 import { projectRemoved } from "../../project-deletion";
@@ -101,6 +101,8 @@ export function ownerDraft(
   ownerId: string, projectId: string, designId: string, warn: (warning?: DraftWarning) => void,
 ): ChatDraft<EditorDoc> & {
   reserve(signal: AbortSignal): Promise<void>;
+  /** Every part the backups change. Restoring one needs to know it is still in the code. */
+  parts(): PartId[];
   confirmRecovery(doc: EditorDoc, revision: number, choose: () => Promise<boolean>): Promise<void>;
   atRisk(): boolean;
 } {
@@ -259,12 +261,17 @@ export function ownerDraft(
       browserTab = true;
       journal = await reserveJournal(ownerId, projectId, designId, signal);
     },
+    parts() {
+      if (projectRemoved(ownerId, projectId)) return [];
+      collected ??= readBackups();
+      return partsNamed([...collected?.copies.values() ?? []]);
+    },
     async confirmRecovery(doc, revision, choose) {
       // Duplicating a tab copies its temporary edits, even a preview the
       // original later cancels without changing the saved revision. Ask
       // only where neither the server nor a durable copy settles the choice.
       if (projectRemoved(ownerId, projectId) || (journal && !journal.useSession)) return;
-      collected = readBackups();
+      collected ??= readBackups();
       if (!collected?.session) return;
       const entries = collected.copies.get(collected.session);
       try {

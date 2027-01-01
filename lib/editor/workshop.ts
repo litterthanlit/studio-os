@@ -54,6 +54,22 @@ export const MAX_LATER = 6_000_000;
 /** Code a page asked for by name, as packed as a page. What isn't coming is `missing`. What is in neither list is asked for again. */
 export type LaterReply = { code: { name: string; text: string }[]; missing: string[] };
 
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** Asks for code by name until every name has an answer. What a request fails for three times isn't coming either. */
+export async function bring(names: string[], ask: (names: string[]) => Promise<LaterReply>): Promise<LaterCode[]> {
+  const found: LaterCode[] = [];
+  const left = new Set(names);
+  for (let failed = 0; left.size && failed < 3;) {
+    const before = left.size;
+    const { code, missing } = await ask([...left]).catch((): LaterReply => ({ code: [], missing: [] }));
+    for (const name of missing) left.delete(name);
+    found.push(...await Promise.all(code.filter((it) => left.delete(it.name)).map(async ({ name, text }): Promise<LaterCode> =>
+      ({ ...JSON.parse(await unpack([text])) as Omit<LaterCode, "name">, name }))));
+    if (left.size === before) await pause(400 * 2 ** failed++);
+  }
+  return found;
+}
+
 /** Built pages, ready to send. They can always be built again, so only the last few are held: enough for every place a
  *  change reaches, before and after. */
 export function pages(most = 32) {

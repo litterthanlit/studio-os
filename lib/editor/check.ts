@@ -3,6 +3,7 @@
 import { type EditorDoc, type PartId } from "./document";
 import { differences, sentence, type Difference } from "./differences";
 import { openFrame, shownIn, type Live, type Scan } from "./frame";
+import type { CodeHost } from "./local";
 import type { Shown } from "./page/protocol";
 import { longhands } from "./properties";
 import type { Change, Lost, Unresolved } from "./source/change";
@@ -30,7 +31,7 @@ export function written(doc: EditorDoc, unresolved: Unresolved[]): Shown[] {
 // A style edit can intentionally hide a part. Its words still need a visible copy to compare.
 const visible = (marks: Scan["marks"], part: PartId) => marks.some((m) => m.part === part && m.visible && m.box.w && m.box.h);
 
-export async function checkChange(doc: EditorDoc, change: Change, before: string, after: string, width: number): Promise<Checked> {
+export async function checkChange(doc: EditorDoc, change: Change, before: string, after: string, width: number, later?: CodeHost["later"]): Promise<Checked> {
   const edits = written(doc, change.unresolved);
   const shown = edits.filter((s) => Object.keys(s.css).length);
   const ask = Object.fromEntries(shown.map((s) => [s.part, Object.keys(s.css).flatMap(longhands)]));
@@ -42,8 +43,8 @@ export async function checkChange(doc: EditorDoc, change: Change, before: string
       const marks = worded.length ? (await live.scan([])).marks : [];
       live.show(shown, false);
       return [{ css, marks }, await live.read(ask)] as const;
-    }),
-    onPage(after, width, (live) => live.read(ask)),
+    }, later),
+    onPage(after, width, (live) => live.read(ask), later),
   ]);
   const lost: Checked["lost"] = [];
   const unseen = new Set(worded.filter((part) => !visible(old.marks, part)));
@@ -72,24 +73,31 @@ function previousValue(was: Checked["before"][PartId] | undefined, property: str
 }
 
 const LONG = 15_000;
+/** What an app does as soon as it is on screen, such as asking for more of its code. */
+const FIRST = 100;
 
 /** Runs the page out of sight for as long as it takes to ask it something. */
-async function onPage<T>(html: string, width: number, run: (live: Live) => Promise<T>): Promise<T> {
+async function onPage<T>(html: string, width: number, run: (live: Live) => Promise<T>, later?: CodeHost["later"]): Promise<T> {
   const frame = document.createElement("iframe");
   Object.assign(frame.style, { position: "fixed", left: "0", top: "0", width: `${width}px`, height: "900px", opacity: "0", pointerEvents: "none", zIndex: "-1", border: "0" });
   frame.setAttribute("aria-hidden", "true");
   frame.tabIndex = -1;
   let close = () => {};
-  let started = false;
+  let soon: ReturnType<typeof setTimeout> | undefined;
   try {
     return await new Promise<T>((resolve, reject) => {
       const late = setTimeout(() => reject(new Error("The component took too long to draw.")), LONG);
-      const live = openFrame(frame, html, (m) => {
-        if (m.type !== "size" || !m.height || started) return;
+      let started = false;
+      const start = () => {
         started = true;
         void run(live).then(resolve, reject);
-      });
-      close = () => (clearTimeout(late), live.close());
+      };
+      const live = openFrame(frame, html, (m) => {
+        if (m.type !== "size" || started) return;
+        if (m.height && !m.waiting) soon ??= setTimeout(start, FIRST);
+        else soon = void clearTimeout(soon);
+      }, { later: later && ((names) => later(html, names)) });
+      close = () => (clearTimeout(late), clearTimeout(soon), live.close());
       document.body.append(frame);
     });
   } finally {
@@ -153,15 +161,15 @@ function repeatedEdits(shown: Shown[], before: Scan, after: Scan) {
 }
 
 /** The edits drawn over the page as it is, next to the page built from the changed code. They have to agree, all over. */
-export async function checkPlace({ before, after, shown = [], parts = [], here, width, recheck }: {
-  before: string; after: string; width: number; shown?: Shown[]; parts?: PartId[]; here?: boolean;
+export async function checkPlace({ before, after, shown = [], parts = [], here, width, recheck, later }: {
+  before: string; after: string; width: number; shown?: Shown[]; parts?: PartId[]; here?: boolean; later?: CodeHost["later"];
   /** After Write or Undo, compare the whole approved page without drawing the edits again. */
   recheck?: boolean;
 }): Promise<Verdict> {
   try {
     const [[was, wanted], now] = await Promise.all([
-      onPage(before, width, async (live) => [await still(live), await live.scan(shown)] as const),
-      onPage(after, width, still),
+      onPage(before, width, async (live) => [await still(live), await live.scan(shown)] as const, later),
+      onPage(after, width, still, later),
     ]);
     if (!was.marks.length || !now.marks.length) return { state: "unchecked", words: EMPTY };
     if (recheck && [wanted, now].some((scan) => scan.marks.some((m) => m.visible === undefined)))

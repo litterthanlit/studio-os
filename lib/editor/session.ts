@@ -77,6 +77,7 @@ export const pageRequest = z.object({
   action: z.literal("page"), projectId: z.string(), designId, again: z.boolean().optional().describe("Build from the code as it is now."),
   page: z.string().max(64).optional(), at: z.number().int().nonnegative().default(0),
   later: z.array(z.string().regex(PIECE_NAME)).min(1).max(MOST_PIECES).optional().describe("Code the running page asked for, by name."),
+  about: z.array(z.string().max(MAX_PART)).min(1).max(400).optional().describe("Parts to say what the build knows of."),
 }).strict();
 
 const lost = z.array(z.object({ part: z.string().max(MAX_PART), property: z.string().max(80) }).strict()).max(400);

@@ -9,14 +9,16 @@ import { hostedRequest, hostedSession } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { writePage } from "../../lib/editor/lock";
 import { openParts } from "../../lib/editor/source/open";
-import { testStore } from "../cloud/test-store";
-import { launchBrowser, openChat } from "./browser";
+import { serveFiles, testStore } from "../cloud/test-store";
+import { launchBrowser, openChat, selectInArtboard } from "./browser";
+import { entry, files, laterApp } from "./later-app";
 
 async function main() {
   process.env.STUDIO_EDITOR_ENABLED = process.env.STUDIO_CLOUD_ENABLED = "1";
   process.env.STUDIO_CLOUD_RUNNER = "vercel";
   const { registerStudioOsMcpTools, MCP_TOOL_COUNTS, COMPACT_MCP_MODEL_TOOLS } = await import("../../lib/agent/mcp-tool-registry");
   const { db, auth, project, projectId } = await testStore("a".repeat(40), "test/checkout", "web");
+  serveFiles(db);
   const ownerId = await db.run(async (ctx) => (await ctx.db.get(projectId))!.ownerId);
   const owner = cloudStore(auth as never, project);
   const agent = cloudStore(db as never, { ...project, actingUserId: ownerId });
@@ -42,6 +44,7 @@ async function main() {
   await client.connect(b);
   const browser = await launchBrowser();
   const file = "src/Checkout.jsx", name = "Checkout";
+  const shop = laterApp();
   try {
     const tools = (await client.listTools()).tools;
     assert.equal(tools.length, MCP_TOOL_COUNTS.total);
@@ -191,9 +194,28 @@ async function main() {
     const button = (await phone.view.getByRole("button", { name: "Open in Studio", exact: true }).boundingBox())!;
     assert.ok(button.height >= 44 && button.x >= 0 && button.x + button.width <= 390, JSON.stringify(button));
     assert.deepEqual([phone.errors, phone.requests], [[], []]);
+    await phone.context.close();
+
+    // A big app's page asks the chat for the rest of its code. What came can be edited like any other part.
+    const link = await owner.link();
+    const { designId: big } = await owner.create(await shop.build({ files, repo: link.repoKey, commit: link.baseSha, rootPath: link.rootPath, wanted: entry, large: true }), link);
+    const later = await openChat(browser, studio, { width: 1440, height: 900 });
+    await later.open({ designId: big });
+    await later.view.frameLocator(".chat-card-stage iframe").getByText("Delivery settings").waitFor();
+    await later.view.getByRole("button", { name: "Edit", exact: true }).click();
+    const settings = later.view.frameLocator(".object iframe").getByText("Delivery settings", { exact: true });
+    await settings.waitFor();
+    await later.page.waitForTimeout(500);
+    await selectInArtboard(later.page, settings, 1, later.view);
+    await later.view.getByLabel("Type size value", { exact: true }).fill("30");
+    await later.page.keyboard.press("Enter");
+    await later.heard(/Selected: “Delivery settings” .*font-size: 30px/);
+    await later.shot("cloud-editor-later");
+    assert.match(JSON.stringify((await call("read_open_design", { designId: big })).content), /30px/);
+    assert.deepEqual([later.errors, later.requests], [[], []]);
     assert.ok(actions.every((s) => ["open", "find", "sync", "page", "read"].includes(s)));
     console.log("PASS · hosted MCP editor · consent, real component in chat, saved hand edit, owner handoff, phone resume, no build or approval from chat");
-  } finally { await browser.close(); await client.close(); await server.close(); }
+  } finally { await browser.close(); await client.close(); await server.close(); shop.remove(); }
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

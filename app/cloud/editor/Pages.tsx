@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { pageTitle } from "@/lib/editor/cloud/pages";
+import type { LoadPage } from "@/app/canvas-v1/components/SavedScreen";
 import type { Recent } from "@/lib/editor/cloud/session";
 import type { Post } from "./Workshop";
 import styles from "./workshop.module.css";
@@ -20,8 +21,7 @@ function Latest({ projectId, post, design: { designId } }: Saved) {
     watch.observe(card.current!);
     return () => watch.disconnect();
   }, []);
-  const load = useCallback((signal: AbortSignal) =>
-    post({ action: "page", projectId, designId }, signal) as Promise<{ text: string; doc: unknown }>, [post, projectId, designId]);
+  const load = useCallback<LoadPage>((signal, more) => post({ action: "page", projectId, designId, ...more }, signal), [post, projectId, designId]);
   return <span className={styles.latest} ref={card}>
     {!!width && <SavedScreen width={width} height={width * 10 / 16} load={load} />}
   </span>;

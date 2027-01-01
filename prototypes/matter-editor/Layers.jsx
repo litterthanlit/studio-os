@@ -37,13 +37,13 @@ export function layerName(doc, id) {
 const partsIn = (layer) =>
   layer.kind === "part" ? [layer.id] : layer.layers.map((it) => it.id);
 
-function rowsOf(layers, shut, level = 1, above = []) {
+function rowsOf(layers, folded, level = 1, above = []) {
   return layers.flatMap((layer) => {
     const key = keyOf(layer);
     const row = { layer, key, level, above };
-    return shut.has(key)
+    return folded(key)
       ? [row]
-      : [row, ...rowsOf(layer.layers, shut, level + 1, [...above, key])];
+      : [row, ...rowsOf(layer.layers, folded, level + 1, [...above, key])];
   });
 }
 
@@ -175,8 +175,9 @@ const still = (a, b) =>
   ["parts", "groups", "suggested"].every((k) => a.doc[k] === b.doc[k]) &&
   sameWords(a.doc, b.doc) &&
   a.chosen.join("\n") === b.chosen.join("\n") &&
-  ["held", "naming", "request", "waiting", "canAsk", "inside", "act", "point", "top"].every((k) => a[k] === b[k]);
+  ["learned", "held", "naming", "request", "waiting", "canAsk", "inside", "act", "point", "top"].every((k) => a[k] === b[k]);
 
+/** `learned` changes when the document comes to hold more parts of the code. */
 export const Layers = memo(function Layers({
   doc,
   chosen,
@@ -190,13 +191,14 @@ export const Layers = memo(function Layers({
   point,
   top,
 }) {
-  const [shut, setShut] = state(
-    () => new Set(layersOf(doc).filter((it) => it.kind === "component").map(keyOf)),
-  );
+  // Another component starts folded, also one that comes later. The rest starts open.
+  const [turned, setTurned] = state(() => new Set());
+  const folded = (key) => key.startsWith("component:") !== turned.has(key);
+  const turn = (keys) => setTurned((was) => new Set([...[...was].filter((key) => !keys.includes(key)), ...keys.filter((key) => !was.has(key))]));
   const [at, setAt] = state(null);
   const list = ref(null);
   const tree = layersOf(doc);
-  const rows = rowsOf(tree, shut);
+  const rows = rowsOf(tree, folded);
   const selected = (row) =>
     row.layer.kind === "part" ? chosen.includes(row.layer.id) : row.layer.id === held;
   const current = rows.find((r) => r.key === at) ?? rows.find(selected) ?? rows[0];
@@ -206,22 +208,16 @@ export const Layers = memo(function Layers({
   // What is picked on the page is shown here too, however deep it sits.
   effect(() => {
     if (!main) return;
-    const row = rowsOf(tree, new Set()).find((r) => r.key === main);
+    const row = rowsOf(tree, () => false).find((r) => r.key === main);
     if (!row) return;
     setAt(main);
-    if (row.above.some((key) => shut.has(key)))
-      setShut(new Set([...shut].filter((key) => !row.above.includes(key))));
+    if (row.above.some(folded)) turn(row.above.filter(folded));
   }, [main]);
   effect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [main, shut]);
+  }, [main, turned]);
 
-  const toggle = (key, open = shut.has(key)) => {
-    const next = new Set(shut);
-    if (open) next.delete(key);
-    else next.add(key);
-    setShut(next);
-  };
+  const toggle = (key, open = folded(key)) => open === folded(key) && turn([key]);
   const choose = (row, e) => {
     setAt(row.key);
     const { layer } = row;
@@ -244,7 +240,7 @@ export const Layers = memo(function Layers({
       setAt(next.key);
       list.current.querySelector(`[data-row="${CSS.escape(next.key)}"]`)?.focus();
     };
-    const open = !shut.has(current.key) && current.layer.layers.length > 0;
+    const open = !folded(current.key) && current.layer.layers.length > 0;
     const move = {
       ArrowDown: () => go(rows[i + 1]),
       ArrowUp: () => go(rows[i - 1]),
@@ -294,7 +290,7 @@ export const Layers = memo(function Layers({
               aria-level={level}
               aria-label={layer.kind === "group" ? name + ", group" : name}
               aria-selected={selected(row)}
-              aria-expanded={layer.layers.length ? !shut.has(key) : undefined}
+              aria-expanded={layer.layers.length ? !folded(key) : undefined}
               tabIndex={row === current ? 0 : -1}
               style={{ "--level": Math.min(level, 9) - 1 }}
               onFocus={() => setAt(key)}

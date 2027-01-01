@@ -7,11 +7,10 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefO
 import { ArrowLeft, Component } from "lucide-react";
 import { chatHost, type SyncReply } from "@/lib/editor/chat";
 import { chatCodeHost, type ChatCodeHost } from "@/lib/editor/chat-code";
-import { component, hasEditTargets } from "@/lib/editor/component";
-import { activeOf, type EditorDoc } from "@/lib/editor/document";
-import { tidied } from "@/lib/editor/groups";
+import { activeOf, knowing, type EditorDoc, type Facts } from "@/lib/editor/document";
 import type { EditorLoad } from "@/lib/editor/host";
 import { ownerDraft, type DraftWarning } from "@/lib/editor/cloud/draft";
+import { hostedDocument } from "@/lib/editor/cloud/known";
 import { projectAnchor } from "@/lib/editor/cloud/link";
 import type { ReopenConflict, Screen, SharedConsent } from "@/lib/editor/cloud/session";
 import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
@@ -187,8 +186,9 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       }
     };
     const draft = ownerDraft(ownerId, projectId, designId, issue => { if (!closed) warn(issue); });
+    const design = hostedDocument(designId, "Component");
     const host: ChatCodeHost = chatCodeHost(chatHost<EditorDoc>({
-      document: { designId, title: "Component", changes: component.changes, property: component.property, strip: d => d, fill: tidied, hasEditTargets },
+      document: design,
       draft,
       dark: () => (document.querySelector<HTMLElement>("[data-canvas-theme]")?.dataset.canvasTheme ?? document.documentElement.dataset.theme) === "dark",
       link: {
@@ -198,13 +198,21 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       },
     }), async (tool, args) => {
       const first = tool === "app_load_design" && !host.current() && !Object.keys(args).length;
-      const reply = first && initial.current ? initial.current : await call(tool === "app_load_design" ? "page" : "keep", args);
+      let reply = first && initial.current ? initial.current : await call(tool === "app_load_design" ? "page" : "keep", args);
       if (!closed && first && "doc" in reply && "revision" in reply && typeof reply.revision === "number") {
-        await draft.confirmRecovery(reply.doc as EditorDoc, reply.revision, chooseRecovery);
+        const { revision } = reply;
+        let doc = reply.doc as EditorDoc;
+        // An edit that never reached Studio can be on code this page starts without.
+        const unknown = draft.parts().filter(id => !Object.hasOwn(doc.parts, id)).slice(0, 400);
+        if (unknown.length) {
+          doc = knowing(doc, (await call("page", { about: unknown }) as { facts: Facts }).facts);
+          reply = { ...reply, doc };
+        }
+        await draft.confirmRecovery(doc, revision, chooseRecovery);
         controller.signal.throwIfAborted();
       }
       return reply;
-    }, { reviewOnly: true, around: call });
+    }, { reviewOnly: true, around: call }, design.learn);
 
     let looked = fresh ? Date.now() : 0;
     // It only ever adds an offer to what is on screen, so a failure stays quiet.

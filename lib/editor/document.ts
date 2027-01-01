@@ -242,6 +242,13 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
 
 /** The file a part is written in. */
 export const fileOf = (part: PartId) => part.slice(0, part.indexOf("#"));
+/** Every part a value names, such as a list of edits or a request. */
+export function partsNamed(value: unknown): PartId[] {
+  const named = new Set<PartId>();
+  const look = (it: unknown) => { if (typeof it === "string" && /^[^#\s]+\.[jt]sx#/.test(it)) named.add(it); };
+  JSON.stringify(value, (key, it) => { look(key); look(it); return it; });
+  return [...named];
+}
 /** What a build says about some of the code: the parts it draws, the files they are in and the classes they use. */
 export type Facts = { parts: Record<PartId, Part>; files: Record<string, string>; classes: Look["classes"] };
 /** The same document, knowing more of the code it is about. */

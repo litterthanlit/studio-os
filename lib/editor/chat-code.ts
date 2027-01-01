@@ -1,14 +1,16 @@
 // The editor's host for a real component. Only a local panel gets a key to Keep, Approve and Write.
 // A hosted panel hands off to the signed-in, review-only browser.
 import type { ChatHost } from "./chat";
+import type { Learn } from "./cloud/known";
 import type { EditorDoc } from "./document";
 import type { EditorLoad, HandHistory } from "./host";
 import type { CodeHost } from "./local";
 import type { Entry, Reach } from "./reach";
 import type { DrawnPlace } from "./session";
 import type { Kept } from "./source/change";
-import { unpack, type Done, type PagePiece, type Written } from "./workshop";
+import { bring, unpack, type Done, type LaterReply, type PagePiece, type Written } from "./workshop";
 
+type Built = { html: string; page: string; commit?: string | null };
 type First = PagePiece & { doc: EditorDoc; revision: number; sourceRevision?: number; handHistory?: HandHistory; note?: string };
 export type ChatCodeHost = Omit<ChatHost<EditorDoc>, "keep" | "load"> & CodeHost & {
   continueInStudio?(doc: EditorDoc): Promise<void>;
@@ -18,6 +20,8 @@ export function chatCodeHost(
   host: ChatHost<EditorDoc>,
   call: (tool: "app_load_design" | "app_keep_design", args: Record<string, unknown>) => Promise<object>,
   destination: { key: string } | { openStudio(): Promise<void> } | { reviewOnly: true; around?: (action: "reach" | "draw", args: object) => Promise<object> },
+  /** Given for a hosted design. A big app's page starts with some of its code, and asks for the rest. */
+  learn?: Learn,
 ): ChatCodeHost {
   const whole = async (first: PagePiece) => {
     const pieces = [first.text];
@@ -28,8 +32,12 @@ export function chatCodeHost(
     }
     return unpack(pieces);
   };
-  const codeOf = ({ source }: EditorDoc) => JSON.stringify([source.commit, source.files]);
+  // On GitHub a commit says which code it is. A folder on a computer changes without one.
+  const codeOf = ({ source }: EditorDoc) => JSON.stringify(learn ? source.commit : [source.commit, source.files]);
   let drawn = "";
+  /** The design's own page, and the last one built with a change in it. Only the first is the code of a commit. */
+  let own: Built | undefined;
+  let changed: Built | undefined;
   const open = async (again: boolean, without?: string) => {
     const choice = without && !("openStudio" in destination)
       ? { without, ...("key" in destination ? { key: destination.key } : {}) } : {};
@@ -37,6 +45,7 @@ export function chatCodeHost(
     if ("conflict" in reply) throw Object.assign(new Error("Review unmatched edits."), { conflict: reply.conflict });
     const first = reply as First;
     const html = await whole(first);
+    own = { html, page: first.page, commit: first.doc.source.commit };
     // A newer page is not a newer document. What the person did while it loaded stays, and saves as usual.
     if (again || !drawn) host.restart(first.doc, first.revision, first.sourceRevision, first.handHistory);
     drawn = codeOf(first.doc);
@@ -46,6 +55,14 @@ export function chatCodeHost(
   const shared = {
     ...host,
     stale: () => drawn !== "" && codeOf(host.current()!) !== drawn,
+    ...(learn && { async later(html: string, names: string[]) {
+      const from = own?.html === html ? own : changed?.html === html ? changed : undefined;
+      // A page that is being replaced asks for nothing that matters.
+      if (!from) return new Promise<string[]>(() => {});
+      const code = await bring(names, (left) => call("app_load_design", { page: from.page, later: left }) as Promise<LaterReply>);
+      if (from.commit !== undefined) for (const it of code) learn(from.commit, it);
+      return code.map(({ script }) => script);
+    } }),
     async load(again: boolean | "page" = false, without?: string): Promise<EditorLoad<EditorDoc>> {
       // Edits that are still on their way belong on the code as it is now.
       if (again === true) await host.settle(host.current()!);
@@ -77,7 +94,10 @@ export function chatCodeHost(
         ...("key" in destination ? { key: destination.key, step: "keep" } : {}),
         revision, lost,
       }) as { kept: Kept } & Partial<PagePiece>;
-      return kept.ok && page.page ? { ...kept, html: await whole(page as PagePiece) } : kept;
+      if (!kept.ok || !page.page) return kept;
+      const html = await whole(page as PagePiece);
+      changed = { html, page: page.page };
+      return { ...kept, html };
     },
   };
   const elsewhere = (ask: (action: "reach" | "draw", args: object) => Promise<object>) => ({

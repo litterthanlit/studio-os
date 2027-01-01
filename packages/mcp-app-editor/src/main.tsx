@@ -1,14 +1,16 @@
 import { App } from "@modelcontextprotocol/ext-apps/app-with-deps";
 import { useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
-import { chatHost, type ChatHost, type ChatStatus, type SyncReply } from "../../../lib/editor/chat";
+import { chatHost, type ChatDocument, type ChatHost, type ChatStatus, type SyncReply } from "../../../lib/editor/chat";
 import { chatCodeHost } from "../../../lib/editor/chat-code";
+import { hostedDocument } from "../../../lib/editor/cloud/known";
 import { component } from "../../../lib/editor/component";
 import { activeOf, type Edits, type EditorDoc } from "../../../lib/editor/document";
 import { tidied } from "../../../lib/editor/groups";
 import type { DocumentKind } from "../../../lib/editor/kind";
+import type { CodeHost } from "../../../lib/editor/local";
 import { fill, matter, strip, type MatterDoc } from "../../../lib/editor/matter";
-import { Version as version } from "../../../prototypes/matter-editor/CodeEditor";
+import { Rest, Version as version } from "../../../prototypes/matter-editor/CodeEditor";
 import geist from "../../../prototypes/matter-editor/geist.woff2";
 import { Mini, mount } from "../../../prototypes/matter-editor/studio";
 
@@ -23,7 +25,7 @@ type Consent = { needsConsent: true; sessionUrl: string };
 type Shown = { kind: "matter"; doc: MatterDoc } | { kind: "component"; doc: EditorDoc; html?: string };
 type Doc = Shown["doc"];
 /** What a card and an editor need. A design's kind decides which document it is, and both sides of that agree. */
-type Host = Omit<ChatHost<Doc>, "keep">;
+type Host = Omit<ChatHost<Doc>, "keep"> & Pick<CodeHost, "later">;
 type View = { context: Context; host?: Host; opened?: Opened; status: ChatStatus; error?: string; consent?: string; handoff?: string };
 
 const app = new App(
@@ -75,7 +77,7 @@ app.ontoolresult = (result) => {
     if (reply.isError || !reply.structuredContent) throw new Error(text?.type === "text" ? readable(text.text) : "Studio didn’t answer.");
     return reply.structuredContent;
   };
-  const hosted = <D,>(kind: DocumentKind<D>, more: { strip(doc: D): D; fill(doc: D, mine?: D): D }) => {
+  const hosted = <D,>(kind: DocumentKind<D>, more: Pick<ChatDocument<D>, "strip" | "fill">) => {
     const doc = result._meta?.["studio-os/design"] as D | undefined;
     return chatHost<D>({
       ...(doc ? { start: { doc, revision: opened.revision } } : {}),
@@ -94,9 +96,10 @@ app.ontoolresult = (result) => {
     });
   };
   const url = opened.sessionUrl;
+  const design = url ? hostedDocument(opened.designId, opened.title) : undefined;
   const host = (opened.kind === "component"
-    ? chatCodeHost(hosted(component, { strip: (doc) => doc, fill: tidied }), call,
-      url ? { openStudio: () => openStudio(url) } : { key: String(result._meta?.["studio-os/key"] ?? "") })
+    ? chatCodeHost(hosted(component, design ?? { strip: (doc) => doc, fill: tidied }), call,
+      url ? { openStudio: () => openStudio(url) } : { key: String(result._meta?.["studio-os/key"] ?? "") }, design?.learn)
     : hosted(matter, { strip, fill })) as unknown as Host;
   host.onStatus((status) => set({ status }));
   set({ host, opened, consent: undefined, handoff: undefined, error: undefined });
@@ -176,7 +179,9 @@ function Card({ host, title, kind, sessionUrl }: { host: Host; title: string; ki
   return (
     <main ref={setBox} className={"chat-card" + (context.theme === "dark" ? " dark" : "")}>
       <div className="chat-card-stage" aria-hidden="true">
-        {shown ? <Picture shown={shown} dark={context.theme === "dark"} width={width < 560 ? 390 : 816} /> : <div className="chat-card-wait" />}
+        <Rest.Provider value={host.later}>
+          {shown ? <Picture shown={shown} dark={context.theme === "dark"} width={width < 560 ? 390 : 816} /> : <div className="chat-card-wait" />}
+        </Rest.Provider>
       </div>
       <footer>
         <div>

@@ -505,7 +505,7 @@ export function start(hosted = false, fontFallback = false) {
     const root = document.documentElement;
     // The app's page is often as tall as its window. What it drew says how tall this one has to be.
     const drawn = document.getElementById("root") ?? document.body;
-    const now = { type: "size" as const, width: root.scrollWidth, height: heightOf(drawn) };
+    const now = { type: "size" as const, width: root.scrollWidth, height: heightOf(drawn), ...(code.busy() ? { waiting: true as const } : {}) };
     const dimensions = JSON.stringify(now);
     // A frame that is hidden has no room, so what it measures would cut the page off when it is shown.
     if (window.innerWidth && dimensions !== size) {

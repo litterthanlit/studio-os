@@ -12,6 +12,7 @@ import {
   createEmptyCanvas,
   loadSavedUnifiedCanvas,
   loadUnifiedCanvas,
+  migrateToV3,
   saveUnifiedCanvas,
   type ArtboardItem,
 } from "../lib/canvas/unified-canvas-state";
@@ -66,6 +67,21 @@ function board(id: string, breakpoint: ArtboardItem["breakpoint"]): ArtboardItem
       }],
     },
   };
+}
+
+function checkGuestCanvasMigration() {
+  const key = "studio-os:canvas-v3:guest-copy";
+  const canvas = { ...createEmptyCanvas(), items: [board("guest", "desktop")] };
+  // A local rewrite can move the flag to the end of the JSON object.
+  storage.setItem(key, JSON.stringify({ ...canvas, browserGuest: true }));
+  const migrated = migrateToV3("guest-copy");
+  assert.deepEqual(migrated.items, canvas.items);
+  assert.deepEqual({
+    guest: loadCanvasSyncMetadata("guest-copy")?.guest,
+    loadedFlag: "browserGuest" in loadUnifiedCanvas("guest-copy"),
+    migratedFlag: "browserGuest" in migrated,
+  }, { guest: true, loadedFlag: false, migratedFlag: false });
+  storage.removeItem(key);
 }
 
 function checkScreenSets() {
@@ -932,6 +948,7 @@ Object.defineProperties(globalThis, {
   localStorage: { value: storage },
 });
 checkScreenSets();
+checkGuestCanvasMigration();
 checkLegacyPairAndDeletion();
 checkDemoIsolation();
 checkOnlyCopiesAreRemoved();

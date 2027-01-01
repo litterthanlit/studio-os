@@ -39,13 +39,7 @@ import {
   type ReferenceItem,
 } from "@/lib/canvas/unified-canvas-state";
 import type { ProjectPreviewRect } from "@/lib/canvas/canvas-preview-summary";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
 import { Button } from "@/components/ui/button";
 
@@ -425,6 +419,23 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
   const stage = deletions.find(request => request.project.convexProjectId === projectPendingDelete?.convexProjectId)?.stage;
   const deleting = stage === "waiting";
   const cloudRemoved = stage === "cleanup";
+  const projectHeading = React.useRef<HTMLHeadingElement>(null);
+  const deleteDialog = React.useRef<HTMLDialogElement>(null);
+  const cancelDelete = React.useRef<HTMLButtonElement>(null);
+  const confirmDelete = React.useRef<HTMLButtonElement>(null);
+  React.useLayoutEffect(() => {
+    const dialog = deleteDialog.current;
+    if (!projectPendingDelete || !dialog) return;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      // The card that opened the dialog can disappear after confirmation.
+      if (document.activeElement === document.body) projectHeading.current?.focus({ preventScroll: true });
+    };
+  }, [projectPendingDelete]);
+  React.useLayoutEffect(() => {
+    if (deleting) cancelDelete.current?.focus();
+  }, [deleting]);
   const deleteError = deleteProblem ?? (cloudRemoved
     ? "Studio couldn’t clear all browser copies. Close the project’s other tabs, allow site data and try again."
     : stage === "failed" ? "Studio couldn’t confirm deletion. Check your connection and account, then try again." : null);
@@ -614,7 +625,7 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
         {/* ── Header ── */}
         <div className="mb-8 flex flex-col gap-4 sm:mb-10 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="text-[22px] font-medium leading-tight text-shell-text sm:text-[24px]">Projects</h1>
+            <h1 ref={projectHeading} tabIndex={-1} className="text-[22px] font-medium leading-tight text-shell-text sm:text-[24px]">Projects</h1>
             <p className="mt-1 text-[14px] text-shell-secondary" aria-live="polite">
               {waiting ? "Loading projects…" : countLine}
             </p>
@@ -1012,16 +1023,24 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
       </div>
 
       {/* ── Delete Confirmation Dialog ── */}
-      <Dialog
-        open={projectPendingDelete !== null}
-        onOpenChange={(open) => {
-          if (!open) closeDelete();
+      <dialog
+        ref={deleteDialog}
+        aria-labelledby="delete-title"
+        aria-describedby="delete-about"
+        className="m-auto max-h-[90dvh] w-[calc(100%-32px)] max-w-[520px] rounded-dialog bg-transparent p-0 backdrop:bg-black/40"
+        onCancel={event => { event.preventDefault(); closeDelete(); }}
+        onClick={event => { if (event.target === event.currentTarget) closeDelete(); }}
+        onKeyDown={event => {
+          if (event.key !== "Tab") return;
+          event.preventDefault();
+          const next = event.target === cancelDelete.current ? confirmDelete.current : null;
+          (next ?? cancelDelete.current)?.focus();
         }}
       >
-        <DialogContent data-surface="shell" className="max-w-[520px]">
+        <div data-surface="shell" className="surface-overlay rounded-dialog px-4 py-3 text-text-primary md:px-6 md:py-4">
           <DialogHeader>
-            <DialogTitle>{deleting ? "Waiting for Studio" : cloudRemoved ? "Clear browser copies?" : "Delete project?"}</DialogTitle>
-            <DialogDescription>
+            <DialogTitle id="delete-title">{deleting ? "Waiting for Studio" : cloudRemoved ? "Clear browser copies?" : "Delete project?"}</DialogTitle>
+            <DialogDescription id="delete-about" aria-live="polite">
               {deleting
                 ? `Studio is waiting to confirm deletion of “${projectPendingDelete?.name}”. Check your connection. Closing this window won’t cancel the request.`
                 : cloudRemoved
@@ -1040,6 +1059,7 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
 
           <div className="mt-5 flex items-center justify-end gap-3">
             <Button
+              ref={cancelDelete}
               type="button"
               variant="secondary"
               className="rounded-[4px] border border-border bg-transparent text-text-secondary hover:border-border-hover hover:text-text-primary"
@@ -1048,6 +1068,7 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
               {deleting ? "Back to projects" : cloudRemoved ? "Close" : "Cancel"}
             </Button>
             {!deleting && <Button
+              ref={confirmDelete}
               type="button"
               variant="danger"
               onClick={() => void handleConfirmDelete()}
@@ -1055,8 +1076,8 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
               {cloudRemoved ? "Try again" : "Delete Project"}
             </Button>}
           </div>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </dialog>
     </>
   );
 }

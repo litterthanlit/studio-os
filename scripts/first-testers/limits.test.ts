@@ -10,6 +10,8 @@ import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import schema from "../../convex/schema";
 import { answerFetch, testStore } from "../cloud/test-store";
+import { POST as editor } from "../../app/api/cloud/editor/route";
+import { CloudError } from "../../lib/cloud/edits";
 import { editorRoute } from "../../lib/editor/http";
 import { newDoc, NO_LOOK } from "../../lib/editor/document";
 import type { Catalog } from "../../lib/editor/cloud/session";
@@ -219,6 +221,37 @@ test("Edit and Play share 20 starts per owner across projects and sign-ins. Save
   nextHour();
   assert.equal((await phone()).status, 200);
   assert.equal(builds, 21);
+});
+
+test("An editor failure logs its step and the sentence on screen, and nothing else.", async (t) => {
+  const { first } = await setup(t);
+  const lines: string[] = [];
+  t.mock.method(console, "error", (line: string) => lines.push(line));
+  const body = { projectId: first, action: "catalog" };
+  const refuse = (message: string, status: number) =>
+    editorRoute(request("cloud/editor", "laptop", body), {
+      head: async () => commit,
+      source: async () => {
+        throw new CloudError(message, status);
+      },
+      build: async () => assert.fail("Nothing can be built here"),
+    });
+  for (const [response, status, step] of [
+    [await editor(request("cloud/editor", "", body)), 401, {}],
+    [await refuse("App source exceeds PRIVATE", 413), 413, { action: "catalog" }],
+    [await refuse("PRIVATE", 422), 422, { action: "catalog" }],
+  ] as const) {
+    const { error } = await response.json();
+    assert.doesNotMatch(error, /PRIVATE/);
+    assert.deepEqual(JSON.parse(lines.shift()!), {
+      event: "studio_error",
+      screen: "editor",
+      status,
+      ...step,
+      said: error,
+      trace: response.headers.get("x-studio-error-id"),
+    });
+  }
 });
 
 // Short requests reach validation (400) after charging, never a provider.

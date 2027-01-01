@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
+import { NextRequest } from "next/server";
+import { receiveReport } from "../../lib/feedback-server";
 import { launchBrowser } from "../editor/browser";
+import { feedbackStore } from "./feedback-store";
 
-test("a 390 px feedback report is explicit, safe to retry and leaves focus on the opener", async () => {
+test("a 390 px feedback report is explicit, safe to retry and leaves focus on the opener", async t => {
   const script = await build({
     stdin: { contents: `
       import { createRoot } from "react-dom/client";
@@ -17,11 +20,13 @@ test("a 390 px feedback report is explicit, safe to retry and leaves focus on th
     `, resolveDir: process.cwd(), loader: "tsx" }, platform: "browser", jsx: "automatic", bundle: true, write: false,
     define: { "process.env.NODE_ENV": '"production"' },
   });
+  const origin = "https://studio.invalid";
+  const { saved } = feedbackStore(t);
+  process.env.SITE_URL = origin;
   const browser = await launchBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     page.setDefaultTimeout(10_000);
-    const origin = "https://studio.invalid";
     const reports: string[] = [];
     let normalRequestHasAccount = false;
     await page.clock.install();
@@ -39,7 +44,10 @@ test("a 390 px feedback report is explicit, safe to retry and leaves focus on th
       reports.push(JSON.stringify({ headers: await request.allHeaders(), body: request.postDataJSON() }));
       if (reports.length === 1) return route.fulfill({ status: 503, body: "PRIVATE stack" });
       if (reports.length === 2) return;
-      return route.fulfill({ status: 200, json: { id: "33333333-1234-4123-9123-333333333333" } });
+      const answer = await receiveReport(new NextRequest(request.url(), {
+        method: "POST", headers: await request.allHeaders(), body: request.postData(),
+      }));
+      return route.fulfill({ status: answer.status, contentType: "application/json", body: await answer.text() });
     });
     await page.goto(origin + "/cloud/editor?projectId=PRIVATE&token=PRIVATE");
     await page.addScriptTag({ content: script.outputFiles[0].text });
@@ -67,8 +75,11 @@ test("a 390 px feedback report is explicit, safe to retry and leaves focus on th
     await page.clock.fastForward(16_000);
     await dialog.getByRole("alert").waitFor();
     assert.equal(await dialog.getByRole("combobox").inputValue(), "wrong");
+    assert.deepEqual(await saved(), []);
     await send.click();
-    await dialog.getByText("33333333-1234-4123-9123-333333333333").waitFor();
+    const reportId = await dialog.getByRole("status").locator("code").innerText();
+    assert.deepEqual(await saved(), [{ reportId, screen: "editor", reason: "wrong", error: "conflict",
+      trace: "err_11111111-1234-4123-9123-111111111111" }]);
     await dialog.getByRole("button", { name: "Done" }).click();
     assert(await opener.evaluate(el => el === document.activeElement));
     assert.equal(reports.length, 3);

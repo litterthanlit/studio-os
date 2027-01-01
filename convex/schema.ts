@@ -825,6 +825,15 @@ export default defineSchema({
     .index("by_status", ["status"])
     .index("by_created", ["createdAt"]),
 
+  // What a tester picked in Send feedback. Plain strings, so changing the lists in lib/feedback.ts never rejects a saved row.
+  feedbackReports: defineTable({
+    reportId: v.string(),
+    screen: v.string(),
+    reason: v.string(),
+    error: v.string(),
+    trace: v.optional(v.string()),
+  }),
+
   agentTokens: defineTable({
     userId: v.id("users"),
     name: v.string(),

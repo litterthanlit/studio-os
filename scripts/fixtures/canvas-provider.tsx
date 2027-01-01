@@ -597,6 +597,56 @@ const cases: Record<string, () => Promise<void>> = {
     const uploaded = server.writes.some(write => write.state.items.some(item => item.x === 41));
     equal({ displayed, uploaded }, { displayed: false, uploaded: false }, "The original edit is private");
   },
+  async "an early edit on a legacy unbound cache is private to the verified project"() {
+    saveCanvasSyncMetadata(slug, { source: "remote", revision: 2, savedAt: 100 });
+    await publish(undefined);
+    await move(41);
+    await act(async () => root.render(null));
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 41, "The owner's edit survived");
+    equal(loadCanvasSyncMetadata(slug)?.cloudId, "project", "The edit has an owner");
+    server.ownerId = "visitor";
+    session.token = "second";
+    server.projectId = "visitor-project";
+    await publish(undefined);
+    equal(document.querySelector("[data-canvas-probe]")?.textContent === "41", false, "The visitor cannot see the edit");
+  },
+  async "a new edit on a blank browser canvas never inherits a missing cloud project's identity"() {
+    localStorage.clear();
+    await publish(null);
+    await act(async () => root.render(null));
+    equal(loadCanvasSyncMetadata(slug)?.cloudId, "project", "The empty online copy was cached");
+    server.projectId = "";
+    server.signedIn = false;
+    session.token = null;
+    await publish(undefined);
+    await dispatch({ type: "ADD_ITEM", item: createCodeItem({ id: "guest", x: 51, y: 0 }) });
+    await advance(550);
+    await act(async () => root.render(null));
+    equal(loadCanvasSyncMetadata(slug)?.cloudId, undefined, "The guest edit has no online binding");
+    await publish(undefined);
+    equal(document.querySelector("[data-canvas-probe]")?.textContent, "51", "The guest can recover the edit");
+  },
+  async "a verified visitor's early edit survives expiry on a reused slug"() {
+    await publish(remote(40));
+    await act(async () => root.render(null));
+    server.ownerId = "visitor";
+    session.token = "second";
+    server.projectId = "visitor-project";
+    await publish(undefined);
+    await dispatch({ type: "ADD_ITEM", item: createCodeItem({ id: "visitor", x: 51, y: 0 }) });
+    server.signedIn = false;
+    session.token = null;
+    await publish(undefined);
+    await act(async () => root.render(null));
+    equal(loadCanvasSyncMetadata(slug)?.cloudId, "visitor-project", "The new edit has the visitor's binding");
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 51, "The visitor's draft survived expiry");
+    server.signedIn = true;
+    session.token = "renewed";
+    await publish(null);
+    await advance(debounce);
+    saved(51);
+    equal(server.writes[0].projectId, "visitor-project", "Only the new project receives the visitor's edit");
+  },
   async "a missing lookup in another account cannot turn the previous cloud canvas into a guest canvas"() {
     await publish(remote(40));
     await act(async () => root.render(null));

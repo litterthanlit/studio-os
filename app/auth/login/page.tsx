@@ -445,22 +445,17 @@ function LoginContent() {
                   </button>
                 )}
 
-                <AnimatePresence>
-                  {state === "error" && problem && (
-                    <motion.div
-                      id="sign-in-problem"
-                      role="alert"
-                      initial={reduced ? false : { opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: "auto" }}
-                      exit={reduced ? undefined : { opacity: 0, height: 0 }}
-                      transition={reduced ? { duration: 0 } : undefined}
-                      className="pointer-events-none space-y-1 text-[13px] leading-normal"
-                    >
-                      <p className="font-medium text-error">{problem.title}</p>
-                      {problem.detail ? <p className="text-text-secondary">{problem.detail}</p> : null}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                {/* Animating the alert height moves the retry buttons during a press. */}
+                {state === "error" && problem && (
+                  <div
+                    id="sign-in-problem"
+                    role="alert"
+                    className="pointer-events-none space-y-1 text-[13px] leading-normal"
+                  >
+                    <p className="font-medium text-error">{problem.title}</p>
+                    {problem.detail ? <p className="text-text-secondary">{problem.detail}</p> : null}
+                  </div>
+                )}
 
                 {resendEnabled && !showPassword ? (
                   <button

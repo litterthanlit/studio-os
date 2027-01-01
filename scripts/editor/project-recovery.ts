@@ -313,6 +313,8 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
             await settings.getByRole("dialog", { name: /sign out/i })
               .getByRole("button", { name: "Erase and sign out" }).click();
             await signOut.waitFor({ state: "hidden" });
+            // The button label changes before the provider finishes.
+            await settings.getByText("Not signed in", { exact: true }).waitFor();
           });
         });
       } finally { await settings.close(); }

@@ -276,3 +276,281 @@ test("import at 390 px", async suite => {
     assert.equal(await page.evaluate("window.requests.length"), 2);
   });
 });
+
+/** Mount the Settings section and the canvas chip with their real connection and re-sync hooks.
+ * The transport ignores abort, both before the headers arrive and during the JSON read. */
+async function statusViews() {
+  const fixtures: Record<string, string> = {
+    "node:crypto": "export default {}",
+    "convex/react": "export const useQuery = () => window.user, useConvex = () => null;",
+    "@/convex/_generated/api": 'export const api = { users: { current: "current" } };',
+    "@/hooks/use-studio-projects": "export const useStudioProjects = () => ({ projects: [window.project] });",
+    "@/lib/canvas/canvas-context": "export const useCanvas = () => ({ state: {}, isHydrated: true });",
+    "@/lib/repo/resync-project": `
+      export const resyncActions = () => { throw Error("No canvas writes in this test"); };
+      export async function resyncProject(project, { github }) {
+        window.identity = [project.ownerId, project.convexProjectId, project.localId, project.createdAt];
+        window.runs.push([project.id, project.linkedRepo.installationId ?? null, github?.connected, github?.configured]);
+        if (window.denied) throw Object.assign(Error("No access"), { action: "adjust_access" });
+        return "applied";
+      }
+    `,
+  };
+  return (await build({
+    stdin: { contents: `
+      import { createRoot } from "react-dom/client";
+      import { flushSync } from "react-dom";
+      import { GitHubConnectionSection } from "./app/(dashboard)/settings/GitHubConnectionSection";
+      import { RepoSyncChip } from "./app/canvas-v1/components/RepoSyncChip";
+      const main = document.querySelector("main");
+      const root = createRoot(main);
+      window.requests = []; window.runs = []; window.popups = [];
+      window.fetch = (url, options = {}) => new Promise(resolve => window.requests.push({
+        path: url.split("/").pop(), signal: options.signal,
+        reply: (body, status = 200) => resolve(Response.json(body, { status, headers: { "Retry-After": "65" } })),
+        holdBody() {
+          resolve({ ok: true, status: 200, json: () => new Promise(finish => { this.finish = finish; }) });
+        },
+      }));
+      window.open = () => { const popup = { closed: false }; window.popups.push(popup); return popup; };
+      window.show = (owner = "one", id = "tea", installed = true, overrides = {}) => {
+        window.user = owner && { _id: owner };
+        window.project = { id, name: "Tea", ownerId: owner, convexProjectId: "cloud-" + id,
+          localId: "local", createdAt: "2025-03-01", ...overrides, linkedRepo: {
+          source: "github", fullName: "shop/tea", defaultBranch: "main", installationId: installed ? 7 : undefined,
+        } };
+        flushSync(() => root.render(location.pathname === "/settings" ?
+          <GitHubConnectionSection /> : <RepoSyncChip project={window.project} />));
+        return main.textContent;
+      };
+      window.show();
+    `, resolveDir: process.cwd(), loader: "tsx" }, platform: "browser", jsx: "automatic", bundle: true, write: false,
+    define: { "process.env.NEXT_PUBLIC_CONVEX_URL": '"https://db.invalid"', "process.env.NODE_ENV": '"production"' },
+    plugins: [{ name: "test-status", setup(builder) {
+      builder.onResolve({ filter: /.*/ }, ({ path }) => Object.hasOwn(fixtures, path) ? { path, namespace: "fixture" } : undefined);
+      builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({ contents: fixtures[path] }));
+    } }],
+  })).outputFiles[0].text;
+}
+
+test("Settings and canvas GitHub status", async suite => {
+  const code = await statusViews();
+  const browser = await launchBrowser();
+  suite.after(() => browser.close());
+  const account = { ...connected, installations: [
+    { installationId: 7, accountLogin: "garden", accountType: "User", repositorySelection: "selected" },
+  ] };
+  async function open(view: "settings" | "canvas") {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5_000);
+    await page.clock.install();
+    await page.route("**/*", route => route.request().isNavigationRequest()
+      ? route.fulfill({ contentType: "text/html", body: "<main></main>" }) : route.abort());
+    await page.goto(origin + "/" + view);
+    await page.addScriptTag({ content: code });
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const sync = page.getByRole("button", { name: /^Re-sync / });
+    const refresh = button("Refresh GitHub connection status");
+    const alert = page.getByRole("alert");
+    const request = async (index: number, path = "status", body?: object, status = 200) => {
+      await page.waitForFunction("window.requests.length > " + index);
+      assert.equal(await page.evaluate("window.requests[" + index + "].path"), path);
+      if (body) await page.evaluate("window.requests[" + index + "].reply(" + JSON.stringify(body) + "," + status + ")");
+    };
+    const runs = () => page.evaluate("window.runs");
+    const completePopup = async (index: number) => {
+      await request(index, "install", { authorizeUrl: "https://github.invalid" });
+      await page.waitForFunction("window.popups.length === 1");
+      await page.evaluate(() => window.postMessage({ type: "studio-os:github-auth", status: "connected" }, location.origin));
+    };
+    return { page, button, sync, refresh, alert, request, runs, completePopup };
+  }
+
+  for (const view of ["settings", "canvas"] as const) {
+    await suite.test(view + " announces one check and waits before re-sync", async t => {
+      const { page, request, sync, refresh, runs } = await open(view);
+      t.after(() => page.close());
+      if (view === "canvas") await sync.click();
+      await request(0);
+      assert.match(await page.locator("main").innerText(), /Checking/);
+      assert.match((await page.getByRole("status").allTextContents()).join(" "), /Checking/);
+      if (view === "settings") assert(await refresh.isDisabled());
+      assert(await sync.isDisabled());
+      await sync.press("Enter");
+      assert.deepEqual(await runs(), []);
+      assert.equal(await page.evaluate("window.requests.length"), 1);
+      await request(0, "status", account);
+      if (view === "settings") await sync.click();
+      await page.waitForFunction("window.runs.length > 0");
+      assert.deepEqual(await runs(), [["tea", 7, true, true]]);
+    });
+
+    for (const stalled of ["headers", "body"]) await suite.test(view + " times out during " + stalled + " and ignores late data", async t => {
+      const { page, request, sync, refresh, button, alert, runs } = await open(view);
+      t.after(() => page.close());
+      if (view === "canvas") await sync.click();
+      await request(0);
+      if (stalled === "body") {
+        await page.evaluate("window.requests[0].holdBody()");
+        await page.waitForFunction("!!window.requests[0].finish");
+      }
+      await page.clock.fastForward(21_000);
+      assert(await page.evaluate("window.requests[0].signal?.aborted"));
+      assert.match(await alert.innerText(), /try again/i);
+      assert.deepEqual(await runs(), []);
+      await (view === "settings" ? refresh : button("Try again")).click();
+      await request(1, "status", disconnected);
+      if (view === "settings") await button("Connect GitHub").waitFor();
+      else await page.waitForFunction("window.runs.length === 1");
+      if (stalled === "body") await page.evaluate("window.requests[0].finish(" + JSON.stringify(account) + ")");
+      else await request(0, "status", account);
+      await page.clock.runFor(100);
+      assert.doesNotMatch(await page.locator("main").innerText(), /garden|Checking/);
+      assert.equal(await alert.count(), 0);
+      assert.deepEqual(await runs(), view === "settings" ? [] : [["tea", 7, false, true]]);
+    });
+
+    for (const status of [429, 401, 403, 502]) await suite.test(view + " gives safe recovery for status " + status, async t => {
+      const { page, request, sync, alert, runs } = await open(view);
+      t.after(() => page.close());
+      if (view === "canvas") await sync.click();
+      await request(0, "status", { error: privateText }, status);
+      await page.waitForFunction("document.querySelector('[role=alert]') || window.runs.length");
+      assert.deepEqual(await runs(), []);
+      const message = await alert.innerText();
+      assert.doesNotMatch(message, /PRIVATE/);
+      assert.match(message, status === 401 ? /sign in/i : status === 403 ? /reconnect your personal GitHub account/i :
+        status === 429 ? /try again in 2 minutes/i : /try again/i);
+      if (status === 401) assert.equal(await alert.getByRole("link", { name: "Sign in" }).getAttribute("href"),
+        view === "settings" ? "/auth/login?next=/settings" : "/auth/login?next=%2Fcanvas%3Fproject%3Dtea");
+      if (status === 403) assert(await page.getByRole("button", { name: /GitHub access|Connect GitHub/i }).isVisible());
+    });
+
+    await suite.test(view + " discards a pending check when another owner takes over", async t => {
+      const { page, request, sync, runs } = await open(view);
+      t.after(() => page.close());
+      if (view === "canvas") await sync.click();
+      await request(0);
+      await page.evaluate('window.show("two")');
+      await request(0, "status", account);
+      await page.clock.runFor(100);
+      assert(await page.evaluate("window.requests[0].signal?.aborted"));
+      assert.doesNotMatch(await page.locator("main").innerText(), /garden/);
+      assert.deepEqual(await runs(), []);
+    });
+  }
+
+  await suite.test("Settings preserves the project identity through a re-sync", async t => {
+    const { page, request, sync } = await open("settings");
+    t.after(() => page.close());
+    await request(0, "status", account);
+    await page.getByText("@garden").waitFor();
+    await sync.click();
+    await page.waitForFunction("window.runs.length > 0");
+    assert.deepEqual(await page.evaluate("window.identity"), ["one", "cloud-tea", "local", "2025-03-01"]);
+  });
+
+  await suite.test("manual Refresh clears old access, stops on a stalled body and can recover", async t => {
+    const { page, request, alert, refresh, sync } = await open("settings");
+    t.after(() => page.close());
+    await request(0, "status", account);
+    await page.getByText("@garden").waitFor();
+    await refresh.click();
+    await request(1);
+    await page.evaluate("window.requests[1].holdBody()");
+    await page.waitForFunction("!!window.requests[1].finish");
+    assert.doesNotMatch(await page.locator("main").innerText(), /garden|Disconnect/);
+    await page.clock.fastForward(21_000);
+    assert(await page.evaluate("window.requests[1].signal?.aborted"));
+    assert.match(await alert.innerText(), /try again/i);
+    assert(await sync.isDisabled());
+    await refresh.click();
+    await request(2, "status", { configured: false, connected: false });
+    await page.getByText(/Public GitHub URL import/).waitFor();
+    assert(await sync.isEnabled());
+  });
+
+  await suite.test("Settings clears previous accounts immediately and after a failed read", async t => {
+    const { page, request, alert } = await open("settings");
+    t.after(() => page.close());
+    await request(0, "status", account);
+    await page.getByText("@garden").waitFor();
+    const first = await page.evaluate<string>('window.show("two")');
+    await request(1, "status", { error: privateText }, 502);
+    await alert.waitFor();
+    assert.doesNotMatch(first + await page.locator("main").innerText(), /garden|Disconnect|Manage Repos|PRIVATE/);
+    await page.evaluate("window.show(null)");
+    await page.getByRole("link", { name: "Sign in to connect GitHub" }).waitFor();
+    assert.equal(await page.evaluate("window.requests.length"), 2);
+  });
+
+  await suite.test("Settings shows paused accounts and rechecks after managing access", async t => {
+    const { page, request, button, completePopup } = await open("settings");
+    t.after(() => page.close());
+    await request(0, "status", { ...disconnected, installations: [
+      { installationId: 8, accountLogin: "team", accountType: "Organization", repositorySelection: "all",
+        blockedReason: "Organization repos are off for now. Studio OS can't yet check which ones you're allowed to see." },
+    ] });
+    await page.getByText("Organization · paused").waitFor();
+    await page.getByText(/Organization repos are off/).waitFor();
+    await button("Reconnect / Manage Repos").click();
+    await completePopup(1);
+    await request(2, "status", account);
+    await page.getByText("@garden").waitFor();
+    assert.doesNotMatch(await page.locator("main").innerText(), /@team/);
+    await button("Disconnect").click();
+    await request(3, "disconnect", { error: privateText }, 502);
+    assert.doesNotMatch(await page.getByRole("alert").innerText(), /PRIVATE/);
+    await button("Disconnect").click();
+    await request(4, "disconnect", { ok: true });
+    await request(5, "status", disconnected);
+    await button("Connect GitHub").waitFor();
+    assert.doesNotMatch(await page.locator("main").innerText(), /garden/);
+  });
+
+  await suite.test("a different project cannot inherit an old canvas check", async t => {
+    const { page, request, sync, runs } = await open("canvas");
+    t.after(() => page.close());
+    await sync.click();
+    await request(0);
+    await page.evaluate('window.show("one", "coffee", false)');
+    await request(0, "status", account);
+    await page.clock.runFor(100);
+    assert.deepEqual(await runs(), []);
+    await sync.click();
+    await request(1, "status", { configured: false, connected: false });
+    await page.waitForFunction("window.runs.length === 1");
+    assert.deepEqual(await runs(), [["coffee", null, false, false]]);
+  });
+
+  for (const field of ["convexProjectId", "localId", "createdAt"]) await suite.test("replacing " + field + " cancels the canvas check", async t => {
+    const { page, request, sync, runs } = await open("canvas");
+    t.after(() => page.close());
+    const original = field === "convexProjectId" ? {} : { convexProjectId: null };
+    const changed = { ...original, [field]: field === "createdAt" ? "2025-03-02" : "another" };
+    const show = (fields: object) => page.evaluate('window.show("one", "tea", true, ' + JSON.stringify(fields) + ')');
+    await show(original);
+    await sync.click();
+    await request(0);
+    await show(changed);
+    await request(0, "status", account);
+    await page.clock.runFor(100);
+    assert.deepEqual(await runs(), []);
+    assert(await page.evaluate("window.requests[0].signal?.aborted"));
+  });
+
+  for (const changed of [true, false]) await suite.test("canvas only resumes after a connected popup result, connected=" + changed, async t => {
+    const { page, request, sync, button, completePopup, runs } = await open("canvas");
+    t.after(() => page.close());
+    await page.evaluate("window.denied = true");
+    await sync.click();
+    await request(0, "status", disconnected);
+    await button("Adjust GitHub access").click();
+    await page.evaluate("window.denied = false");
+    await completePopup(1);
+    await request(2, "status", changed ? account : disconnected);
+    if (changed) await page.waitForFunction("window.runs.length === 2");
+    await page.clock.runFor(100);
+    assert.deepEqual(await runs(), changed ? [["tea", 7, false, true], ["tea", 7, true, true]] : [["tea", 7, false, true]]);
+  });
+});

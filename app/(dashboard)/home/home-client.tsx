@@ -594,8 +594,8 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
       } else if (projectPendingDelete.convexProjectId) {
         setDeleteError("Sign in with the account that owns this project and try again.");
         return;
-      } else if (loading || signedIn || !deleteProject(projectPendingDelete.id, "local")) {
-        setDeleteError("Studio couldn’t remove the browser copy. Reload your projects and try again.");
+      } else if (loading || signedIn || !deleteProject(projectPendingDelete.id, { local: projectPendingDelete })) {
+        setDeleteError("Studio couldn’t remove the browser copy. It may have changed. Close this window and check your projects.");
         return;
       }
       setProjectPendingDelete(null);

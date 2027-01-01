@@ -22,6 +22,7 @@ export type StudioProjectListItem = {
   name: string;
   color: string;
   createdAt: string;
+  localId?: string;
   convexProjectId?: string;
   source: "convex" | "local";
   linkedRepo?: LinkedRepoInfo;
@@ -49,6 +50,7 @@ export function mergeStudioProjects(
       name: project.name,
       color: project.color,
       createdAt: project.createdAt,
+      localId: project.localId,
       convexProjectId: project.convexProjectId,
       source: "local" as const,
       linkedRepo: project.linkedRepo,

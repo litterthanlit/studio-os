@@ -184,7 +184,7 @@ export async function createProjectFromAnalysis(
     }
     if (localProjectSaved) {
       try {
-        deleteLocalProject(id, "local");
+        deleteLocalProject(id, { local: project });
       } catch {
         // Best-effort cleanup of local storage entry.
       }
@@ -329,6 +329,7 @@ export async function createProjectFromAnalysis(
     const available = uniqueProjectSlug(name, takenSlugs);
     if (!convexProjectId) {
       id = project.id = available;
+      project.localId = crypto.randomUUID();
       localProjectSaved = trySaveLocalProject(project);
       if (!localProjectSaved) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
     }

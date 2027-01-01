@@ -24,6 +24,8 @@ export type StoredProject = {
   brief: string;
   color: string;
   createdAt: string;
+  /** A slug can be reused, even in the same millisecond. Absent on legacy cards. */
+  localId?: string;
   convexProjectId?: string;
   linkedRepo?: LinkedRepoInfo;
   linkedRepoKey?: string;
@@ -301,6 +303,12 @@ export function getProjectById(projectId: string): StoredProject | null {
   return getProjects().find((project) => project.id === projectId) ?? null;
 }
 
+type LocalIdentity = Pick<StoredProject, "createdAt" | "localId">;
+
+function sameLocalProject(project: StoredProject, original: LocalIdentity) {
+  return !project.convexProjectId && project.localId === original.localId && project.createdAt === original.createdAt;
+}
+
 /** Match the browser-only card that was opened, even if a new sample uses
  * the same slug. A direct link can have a draft without ever having a card. */
 export function localProjectRemovalCheck(projectId: string): (() => boolean) | null {
@@ -320,7 +328,7 @@ export function localProjectRemovalCheck(projectId: string): (() => boolean) | n
   return () => {
     const current = read();
     return current !== null && !current.some(project =>
-      project.id === projectId && !project.convexProjectId && project.createdAt === original.createdAt);
+      project.id === projectId && sameLocalProject(project, original));
   };
 }
 
@@ -364,9 +372,13 @@ export function saveProject(project: StoredProject): boolean {
   if (!storage) return false;
   const projects = getProjects();
   const existing = projects.find((item) => item.id === project.id);
+  if (existing && !project.convexProjectId && project.localId && !sameLocalProject(existing, project)) return false;
+  const convexProjectId = project.convexProjectId ?? existing?.convexProjectId;
   const nextProject: StoredProject = {
     ...project,
-    convexProjectId: project.convexProjectId ?? existing?.convexProjectId,
+    // Keep an old card's identity (including a missing ID) across ordinary edits.
+    localId: convexProjectId ? undefined : existing ? existing.localId : project.localId ?? crypto.randomUUID(),
+    convexProjectId,
     linkedRepo: project.linkedRepo ?? existing?.linkedRepo,
     linkedRepoKey: project.linkedRepoKey ?? existing?.linkedRepoKey,
   };
@@ -425,6 +437,7 @@ export function clearProjectConvexId(projectId: string) {
     changed = true;
     const next = { ...project };
     delete next.convexProjectId;
+    next.localId = crypto.randomUUID();
     return next;
   });
   if (!changed) return;
@@ -451,25 +464,27 @@ export function backupResponsiveCanvas(projectId: string, state: UnifiedCanvasSt
   }
 }
 
-/** Home knows whether this is a cloud ID or a browser-only slug. Legacy
- * import rollbacks can still pass either form without a scope. */
-export function deleteProject(projectId: string, scope?: "local" | { cloudSlug: string }) {
+/** Confirm the original card before removing any slug-keyed work. */
+export function deleteProject(projectId: string, scope?: { local: LocalIdentity } | { cloudSlug: string }) {
   const storage = getStorage();
   if (!storage) return false;
 
   const existingProjects = getProjects();
-  const matches = (project: StoredProject) => scope === "local" ? project.id === projectId && !project.convexProjectId
-    : scope ? project.convexProjectId === projectId : project.id === projectId || project.convexProjectId === projectId;
+  const matches = (project: StoredProject) => {
+    if (!scope) return project.id === projectId || project.convexProjectId === projectId;
+    if ("local" in scope) return project.id === projectId && sameLocalProject(project, scope.local);
+    return project.convexProjectId === projectId;
+  };
   const matchedProjects = existingProjects.filter(matches);
   const nextProjects = existingProjects.filter(project => !matches(project));
-  if (scope === "local" && !matchedProjects.length) return false;
+  if (scope && "local" in scope && !matchedProjects.length) return false;
 
   const targetIds = new Set<string>([projectId]);
   for (const matched of matchedProjects) {
     if (matched.id) targetIds.add(matched.id);
     if (matched.convexProjectId) targetIds.add(matched.convexProjectId);
   }
-  if (scope && scope !== "local") {
+  if (scope && "cloudSlug" in scope) {
     // A project opened on a second device can have only the canvas metadata.
     // A matching slug alone says nothing about which account owns the work.
     if (loadCanvasSyncMetadata(scope.cloudSlug)?.cloudId === projectId) targetIds.add(scope.cloudSlug);
@@ -497,7 +512,7 @@ export function deleteProject(projectId: string, scope?: "local" | { cloudSlug: 
 
   const tasks = getAllTasks();
   const otherTasks = tasks.filter((task) => !targetIds.has(task.projectId));
-  const protectedSlug = scope && scope !== "local" ? scope.cloudSlug : projectId;
+  const protectedSlug = scope && "cloudSlug" in scope ? scope.cloudSlug : projectId;
   if (tasks.length !== otherTasks.length &&
       !writeStorageWithEviction(storage, TASKS_KEY, JSON.stringify(otherTasks), protectedSlug).ok) return false;
 

@@ -92,11 +92,13 @@ export function cloudStore(db: Client, access: Access) {
     async releaseKeep(designId: string, attempt: string) {
       await db.mutation(api.editorDesigns.releaseKeep, { ...access, designId, attempt });
     },
-    async create(built: Built, pin: CloudLink) {
+    async create(built: Built, pin: CloudLink, reuse = false) {
       const designId = crypto.randomUUID();
       const doc = component.parse(built.doc);
       const saved = await packed({ ...built, doc }, { hand: {}, agent: {}, notes: [] });
-      await db.mutation(api.editorDesigns.create, { ...access, pin, designId, ...saved });
+      const previous = await db.mutation(api.editorDesigns.create, { ...access, pin, designId, ...saved, reuse });
+      // The other tab may have edited it. Let the opener read its actual page and revision.
+      if (previous) return { designId: previous, initial: undefined };
       return { ...snapshot(designId, 1, doc), initial: { page: saved.page, text: saved.packed, doc, revision: 1 } };
     },
     /** Puts a saved design on a fresh build of its component. Resolves nothing when an edit landed meanwhile. */

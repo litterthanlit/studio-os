@@ -135,8 +135,17 @@ export const read = query({
   },
 });
 
-async function insert(ctx: MutationCtx, { projectId, designId }: Key, state: string, component?: Doc<"editorDesigns">["component"]) {
-  const existing = await ctx.db.query("editorDesigns").withIndex("by_project_and_design", (q) => q.eq("projectId", projectId)).take(MAX_DESIGNS);
+async function insert(ctx: MutationCtx, { projectId, designId }: Key, state: string,
+  component?: Doc<"editorDesigns">["component"], reuse = false) {
+  const existing = await byUpdated(ctx, projectId);
+  // Two first opens can both see an empty list before either build finishes.
+  // Make the second decision inside the same transaction as the insert.
+  if (component && reuse) {
+    const saved = existing.find(({ component: other }) => other && other.ownerId === component.ownerId
+      && sameLink(other, component) && other.file === component.file && other.name === component.name
+      && other.drawn === component.drawn);
+    if (saved) return saved.designId;
+  }
   if (bytes(state) > MAX_STATE) fail("DESIGN_LIMIT");
   if (existing.length >= MAX_DESIGNS) {
     // Make room with the oldest component nobody has edited. Running it again brings it back.
@@ -283,10 +292,12 @@ async function builtFrom(ctx: MutationCtx, args: Build) {
 }
 
 export const create = mutation({
-  args: build,
+  args: { ...build, reuse: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
-    await insert(ctx, args, args.state, await builtFrom(ctx, args));
+    const saved = await insert(ctx, args, args.state, await builtFrom(ctx, args), args.reuse);
+    if (saved) return saved;
     await savePage(ctx, args, args.page, args.packed);
+    return null;
   },
 });
 

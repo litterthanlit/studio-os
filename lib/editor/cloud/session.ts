@@ -419,7 +419,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
     const built = { ...await build(services, link, files, wanted, plan.omitted), route: routeToSave(selected, selected.route) };
     // Reuse the exact bytes just committed instead of fetching them again.
     if (!before) {
-      const { designId, initial } = await store.create(built, link);
+      const { designId, initial } = await store.create(built, link, !input.fresh);
       return { designId, initial };
     }
     // If edits no longer fit, the picker already obtained consent to this exact build.

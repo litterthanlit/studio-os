@@ -510,19 +510,24 @@ export async function resolveResyncTarget(
     };
   }
   if (opts.github?.connected !== false) {
+    // A public retry would clear the installed link. Only a complete lookup
+    // can tell us that a previously installed project is no longer listed.
+    const unavailable = () => new ProjectSetupError("Studio couldn’t check access to the project on GitHub. Check your connection and try again.");
     try {
       const doFetch = opts.fetchImpl ?? fetch;
       const data = await readWithin(opts.signal, 20_000, async signal => {
         const res = await doFetch("/api/integrations/github/repos", { cache: "no-store", signal });
         if (!res.ok) return null;
-        return (await res.json().catch(() => ({}))) as { repos?: unknown };
+        return (await res.json()) as { repos?: unknown; warnings?: unknown };
       });
-      if (data) {
-        const repos = Array.isArray(data.repos)
-          ? (data.repos as Array<GithubRepoSummary & { installationId?: number }>)
-          : [];
+      if (Array.isArray(data?.repos)) {
+        const repos = data.repos as Array<GithubRepoSummary & { installationId: number }>;
+        const valid = (item: typeof repos[number]) =>
+          typeof item?.fullName === "string" && item.fullName.includes("/") &&
+          Number.isSafeInteger(item.installationId) && item.installationId > 0 &&
+          Number.isSafeInteger(item.id) && item.id > 0;
         const matched = findInstalledRepo(repos, repo.fullName);
-        if (matched && typeof matched.installationId === "number" && matched.installationId > 0) {
+        if (matched && valid(matched)) {
           return {
             kind: "installed",
             repo: {
@@ -533,10 +538,17 @@ export async function resolveResyncTarget(
             },
           };
         }
+        if (opts.ignoreStoredInstallationId && (!repos.every(valid) ||
+          (data.warnings !== undefined && (!Array.isArray(data.warnings) || data.warnings.length)))) {
+          throw unavailable();
+        }
+      } else if (opts.ignoreStoredInstallationId) {
+        throw unavailable();
       }
     } catch (error) {
       if (opts.signal.aborted || error instanceof ProjectSetupError) throw error;
-      // Fall back to public access when the installation lookup is unavailable.
+      if (opts.ignoreStoredInstallationId) throw unavailable();
+      // Initial public imports have no installed link to lose.
     }
   }
   return {

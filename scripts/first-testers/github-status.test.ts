@@ -6,6 +6,7 @@ import { build } from "esbuild";
 import { NextRequest } from "next/server";
 import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
+import { POST as install } from "../../app/api/auth/github/install/route";
 import { GET as status } from "../../app/api/integrations/github/status/route";
 import { GET as repos } from "../../app/api/integrations/github/repos/route";
 import { POST as disconnect } from "../../app/api/integrations/github/disconnect/route";
@@ -16,7 +17,7 @@ const origin = "https://studio.invalid";
 const trace = "err_11111111-1234-4123-9123-111111111111";
 const privateText = "PRIVATE source, token and address";
 
-test("GitHub endpoints trace rejected requests and never return provider errors", async t => {
+function mockGithubEndpoints(t: TestContext, limited: () => boolean) {
   const env = process.env;
   t.after(() => { process.env = env; });
   process.env = { ...env, NEXT_PUBLIC_CONVEX_URL: "https://db.invalid", CONVEX_INTERNAL_API_SECRET: "test",
@@ -24,15 +25,20 @@ test("GitHub endpoints trace rejected requests and never return provider errors"
     GITHUB_APP_SLUG: "fixture", GITHUB_CLIENT_ID: "unused", GITHUB_CLIENT_SECRET: "unused" };
   const lines: string[] = [];
   t.mock.method(console, "error", (line: string) => lines.push(line));
-  let limit = true;
   t.mock.method(globalThis, "fetch", async (_input: unknown, init: RequestInit) => {
     const { path } = JSON.parse(String(init.body));
     const ok = (value: object) => Response.json({ status: "success", value });
     if (path === "users:current") return ok({ _id: "test-user" });
-    if (path === "providerSecurity:consumeServerRoute") return ok({ allowed: !limit, retryAfterMs: 65000, remaining: 0 });
+    if (path === "providerSecurity:consumeServerRoute") return ok({ allowed: !limited(), retryAfterMs: 65000, remaining: 0 });
     if (path === "githubRepos:listInstallations" || path === "githubRepos:disconnectGithub") throw Error(privateText);
     assert.fail("Unexpected service");
   });
+  return lines;
+}
+
+test("GitHub endpoints trace rejected requests and never return provider errors", async t => {
+  let limit = true;
+  const lines = mockGithubEndpoints(t, () => limit);
   for (const operation of [status, repos, disconnect]) for (limit of [true, false]) {
     const response = await operation(new NextRequest(origin, {
       method: operation === disconnect ? "POST" : "GET", headers: { origin, authorization: "Bearer fixture" },
@@ -45,6 +51,25 @@ test("GitHub endpoints trace rejected requests and never return provider errors"
     assert.doesNotMatch(await response.text(), /PRIVATE|Too many requests/);
   }
   assert.deepEqual(lines, []);
+});
+
+for (const code of [429, 401, 400]) test("GitHub Connect traces a rejected request with status " + code, async t => {
+  const lines = mockGithubEndpoints(t, () => code === 429);
+  const response = await install(new NextRequest(origin + "/api/auth/github/install", {
+    method: "POST",
+    headers: code === 401 ? { origin } : { origin, authorization: "Bearer fixture" },
+    body: code === 400 ? privateText : JSON.stringify({ returnTo: "/settings", popup: true }),
+  }));
+  assert.equal(response.status, code);
+  if (code === 429) assert.equal(response.headers.get("retry-after"), "65");
+  assert.equal(response.headers.get("set-cookie"), null);
+  assert.equal(response.headers.get("location"), null);
+  const id = response.headers.get("x-studio-error-id");
+  assert.match(id ?? "", tracePattern);
+  assert.deepEqual(lines.map(line => JSON.parse(line)), [
+    { event: "studio_error", screen: "import", status: code, trace: id },
+  ]);
+  assert.doesNotMatch(await response.text(), /PRIVATE|Too many requests|authorizeUrl/);
 });
 
 async function picker() {

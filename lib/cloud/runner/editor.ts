@@ -94,7 +94,7 @@ function checked(input: EditorBuildInput, entry: { file: string; name: string },
     const script = laterScript(it);
     return script ? [{ ...it, script, parts: reread(it.files, it.parts) }] : [];
   });
-  if (!Object.keys(parts).length && !scripts.some(it => it.parts.length)) throw mismatch();
+  if (!Object.keys(parts).length && !scripts.some(it => Object.keys(it.parts).length)) throw mismatch();
   return {
     doc: design,
     html: safePage(page, scripts),

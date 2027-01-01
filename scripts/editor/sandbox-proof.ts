@@ -206,6 +206,10 @@ async function proof() {
       reply.reads = [file, "../../other/Checkout.jsx", "src/made.js"];
     };
     const split = await run();
+    planted = reply => { reply.doc.parts = {}; reply.later = [piece] as never; };
+    assert.deepEqual((await run())?.later?.map(it => it.name), ["badge.js"], "A large app may keep everything there is to edit in its later code");
+    planted = reply => { reply.doc.parts = {}; reply.later = [{ ...piece, parts: [], files: {} }] as never; };
+    await assert.rejects(run(), /doesn't match/, "An app with nothing to edit anywhere is refused");
     planted = undefined;
     assert.deepEqual(split?.later?.map(it => [it.name, Object.entries(it.parts).map(([id, part]) => [id, part.name, part.line]), it.files]),
       [["badge.js", [[piece.parts[0], "Confidence badge", 3]], piece.files]], "A piece says what GitHub's bytes say, and one that can't be sealed is left out");

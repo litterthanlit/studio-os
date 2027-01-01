@@ -59,7 +59,7 @@ async function picker() {
       import { RepoPicker } from "./components/new-project/RepoPicker";
       import { currentIssue } from "./lib/feedback";
       const root = createRoot(document.querySelector("main"));
-      window.requests = []; window.picks = []; window.popups = [];
+      window.requests = []; window.picks = []; window.pickedNames = []; window.popups = [];
       window.issue = () => currentIssue("import");
       // Deliberately ignore abort. A late answer must be harmless even then.
       window.fetch = (url, options) => new Promise(resolve => window.requests.push({
@@ -70,7 +70,10 @@ async function picker() {
       window.open = () => { const popup = { closed: false }; window.popups.push(popup); return popup; };
       window.show = (user) => {
         window.user = user;
-        root.render(<RepoPicker onPick={target => window.picks.push(target.kind)}
+        root.render(<RepoPicker onPick={target => {
+          window.picks.push(target.kind);
+          window.pickedNames.push(target.kind === "installed" ? target.repo.fullName : target.fullName);
+        }}
           onStartBlank={() => {}} onUploadFolder={() => {}} />);
       };
       window.show(window.initial);
@@ -276,6 +279,30 @@ test("import at 390 px", async suite => {
     await expectSelected(1);
     await page.keyboard.press("ArrowUp");
     await expectSelected(0);
+  });
+
+  await suite.test("Enter in the unchanged search imports the same checked repository as Continue", async t => {
+    const { page, query, request, button } = await open();
+    t.after(() => page.close());
+    await request(0, "status", connected);
+    await request(1, "repos", listing);
+    await query.fill("tea");
+    const choices = page.getByRole("listitem").getByRole("button");
+    await choices.nth(1).click();
+    await query.click();
+    const checked = page.getByRole("button", { pressed: true });
+    assert(await checked.getByText("other/tea", { exact: true }).isVisible());
+    assert(await checked.locator("svg.lucide-check").isVisible());
+    assert.deepEqual(await page.evaluate("window.picks"), []);
+    await query.press("Enter");
+    await button("Continue").click();
+    assert.deepEqual(await page.evaluate("window.pickedNames"), ["other/tea", "other/tea"]);
+    assert.deepEqual(await page.evaluate("window.picks"), ["installed", "installed"]);
+    await query.fill("");
+    await query.press("Enter");
+    await query.fill("tea-shop");
+    await query.press("Enter");
+    assert.deepEqual(await page.evaluate("window.pickedNames"), ["other/tea", "other/tea", "flora/tea-shop"]);
   });
 
   await suite.test("keyboard account selection, escape, phone width and one local search", async t => {

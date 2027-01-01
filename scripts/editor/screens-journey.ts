@@ -59,7 +59,7 @@ export async function screenFixture(page: Page, base: string, projectId: string,
       .map(it => join(it.parentPath, it.name)).map(path => [relative(app, path), readFileSync(path)]),
   ]);
   const built: string[] = [];
-  const control: { tip: string; searches: number; hold?: Promise<void>; reading?: Promise<void>; recalling?: Promise<void> } =
+  const control: { tip: string; searches: number; hold?: Promise<void>; reading?: Promise<void>; recalling?: Promise<void>; picture?: Promise<void> } =
     { tip: commit, searches: 0 };
   const endpoint = base + "/api/cloud/editor";
   await page.unrouteAll();
@@ -67,6 +67,7 @@ export async function screenFixture(page: Page, base: string, projectId: string,
     const req = route.request();
     const { action, again } = req.postDataJSON();
     if (action === "recent") await control.recalling;
+    if (action === "page" && !again) await control.picture;
     if (action === "catalog") control.searches += 1;
     if (!again && !["catalog", "build", "reach"].includes(action)) return route.continue();
     await (action === "build" ? control.hold : action === "catalog" ? control.reading : undefined);
@@ -179,6 +180,8 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await shot("page-editor");
 
     // The way back leads to the same screen on the canvas, not to a list of projects.
+    const picture = Promise.withResolvers<void>();
+    control.picture = picture.promise;
     await editor.getByRole("link", { name: "Back to canvas" }).click();
     await page.waitForURL(url => url.pathname === "/canvas" && !url.searchParams.has("edit"));
     await editLink.waitFor();
@@ -189,7 +192,23 @@ export async function screensJourney(page: Page, base: string, projectId: string
     assert(await editLink.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [bar.x + bar.width / 2, bar.y + bar.height / 2]), "Edit is on top");
     // And it shows that version over the picture, without a build and without its rules reaching the canvas.
     const savedPage = page.getByTestId("saved-screen");
+    const loading = page.getByText("Loading saved page…", { exact: true });
+    try {
+      await loading.waitFor();
+      assert(await loading.evaluate(el => {
+        const image = el.closest(".canvas-reference")!.querySelector("img")!;
+        const cover = el.getBoundingClientRect(), original = image.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return style.pointerEvents === "none" && style.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+          cover.left <= original.left + 1 && cover.top <= original.top + 1 &&
+          cover.right >= original.right - 1 && cover.bottom >= original.bottom - 1;
+      }), "The original picture stays covered while the saved edit opens, without blocking clicks");
+    } finally {
+      picture.resolve();
+      control.picture = undefined;
+    }
     await page.locator("[data-testid=saved-screen][data-drawn]").waitFor();
+    assert.equal(await loading.count(), 0, "Remove the cover when the edited page is drawn");
     assert.equal(await savedPage.count(), 1, "Only the edited screen is drawn again");
     assert.equal(await savedPage.contentFrame().locator("iframe").contentFrame().locator("h1").evaluate(el => getComputedStyle(el).fontSize), "80px");
     assert.equal(await page.locator("meta[data-studio-frames]").count(), 0);

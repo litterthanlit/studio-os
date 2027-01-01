@@ -144,6 +144,7 @@ async function proof() {
         if (params.has("picture")) {
           if (JSON.parse(options.body).action === "page") {
             window.reads = (window.reads ?? 0) + 1;
+            if (window.reads === 1) await new Promise(resolve=>window.releasePicture=resolve);
             throw new TypeError("disconnected");
           }
           return Response.json({recent:[{file:"app/work/shop/page.tsx", name:"default", designId:"same", updatedAt:7, edited:true}]});
@@ -469,8 +470,14 @@ async function proof() {
     assert.equal(await page.getByRole("button", { name: "Retry pictures" }).count(), 0);
     await page.goto(origin + "&editor&picture");
     await page.waitForFunction("window.reads === 1");
+    const loading = page.getByText("Loading saved page…", { exact: true });
+    assert(await loading.isVisible(), "A delayed picture must not present the original capture as the saved edit");
+    await page.evaluate("window.releasePicture()");
     const retryPictures = page.getByRole("button", { name: "Retry pictures" });
     await retryPictures.waitFor();
+    assert.equal(await loading.count(), 0, "Failed pictures must stop loading");
+    assert(await page.getByText("Picture unavailable", { exact: true }).isVisible(),
+      "Keep a missing picture distinct from the original capture");
     await retryPictures.click();
     await page.waitForFunction("window.reads === 2");
     await retryPictures.waitFor();

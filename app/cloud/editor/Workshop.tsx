@@ -8,7 +8,7 @@ import { ArrowLeft, Component } from "lucide-react";
 import { chatHost, type SyncReply } from "@/lib/editor/chat";
 import { chatCodeHost, type ChatCodeHost } from "@/lib/editor/chat-code";
 import { component, hasEditTargets } from "@/lib/editor/component";
-import type { EditorDoc } from "@/lib/editor/document";
+import { activeOf, type EditorDoc } from "@/lib/editor/document";
 import { tidied } from "@/lib/editor/groups";
 import type { EditorLoad } from "@/lib/editor/host";
 import { ownerDraft, type DraftWarning } from "@/lib/editor/cloud/draft";
@@ -215,7 +215,11 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       if (closed || !opened) return;
       initial.current = undefined;
       openedByOwner?.();
-      setView({ host, opened: { ...opened, conflict } });
+      // The edits survive a reload. Review needs a fresh check of the
+      // source, so the button goes back to Keep until that check succeeds.
+      const restored = !conflict && !host.hasUnsavedEdits() && Object.keys(activeOf(opened.doc).edits).length > 0;
+      const note = opened.note ?? (restored ? "Your saved edits are here. Use Keep to review the code." : undefined);
+      setView({ host, opened: { ...opened, note, conflict } });
     }).catch(err => {
       host.close();
       controller.abort();

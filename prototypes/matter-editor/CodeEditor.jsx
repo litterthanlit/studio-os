@@ -49,6 +49,7 @@ import {
 } from "../../lib/editor/document";
 import { formatGap, parseGap } from "../../lib/canvas/alignment-grid";
 import { nameOf } from "../../lib/editor/differences";
+import { diff, patch } from "../../lib/editor/patch";
 import * as grouping from "../../lib/editor/groups";
 import { openFrame, shownIn, SILENT } from "../../lib/editor/frame";
 import { B, clamp, ic } from "./controls";
@@ -408,9 +409,12 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
 
   /* The document and its history */
 
+  const pushPast = (history, before) => {
+    history.push(before);
+    if (history.length > 80) history.shift();
+  };
   const remember = (before) => {
-    past.current.push(before);
-    if (past.current.length > 80) past.current.shift();
+    pushPast(past.current, before);
     future.current = [];
   };
   const put = (next, how) => {
@@ -454,20 +458,21 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     host.preview?.();
     save(current.current);
   };
-  /** All properties saves as it goes. This is what the part and the history were before a field was typed in. */
+  // All properties saves as it goes. Start the checkpoint at the first keystroke.
   const typedOver = ref(null);
-  const beforeTyping = () => {
-    typedOver.current = { doc: current.current, part: spot.part, past: [...past.current], future: [...future.current] };
+  const beforeTyping = (on) => {
+    if (!on) typedOver.current = null;
+    else if (!scrubbing.current) typedOver.current ??= {
+      doc: current.current, part: spot.part, past: [...past.current], future: [...future.current],
+    };
   };
   const untype = () => {
     const was = typedOver.current;
+    typedOver.current = null;
     if (!was || was.doc === current.current || was.part !== spot?.part) return;
-    const { [was.part]: _, ...others } = activeOf(current.current).edits;
-    const mine = activeOf(was.doc).edits[was.part];
-    const next = withActive(current.current, mine ? { ...others, [was.part]: mine } : others);
-    // Someone else's change in the meantime stays, and so does its step.
-    if (same(activeOf(next).edits, activeOf(was.doc).edits)) [past.current, future.current] = [was.past, was.future];
-    put(next, "quiet");
+    [past.current, future.current] = [was.past, was.future];
+    if (!same(was.doc.variants, current.current.variants)) put({ ...current.current, variants: was.doc.variants }, "quiet");
+    else save({ ...current.current });
   };
   const change = (ops, how = "add") => {
     const { doc: next, refused } = applyOps(current.current, ops);
@@ -1196,6 +1201,20 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       finish();
       const next = onto(current.current);
       const moved = !same(next.source, current.current.source);
+      // Keep Escape's history as if the local typing never happened. Replay
+      // only incoming changes, including replacements of the focused value.
+      const field = typedOver.current;
+      if (moved || next.active !== current.current.active) typedOver.current = null;
+      else if (field) {
+        const incoming = diff(current.current.variants, next.variants, ["variants"]);
+        const { variants } = patch({ variants: field.doc.variants }, incoming);
+        const rebased = { ...next, variants };
+        if (!same(rebased, field.doc)) {
+          pushPast(field.past, field.doc);
+          field.future = [];
+          field.doc = rebased;
+        }
+      }
       const known = current.current.suggested ?? {};
       if (Object.keys(next.suggested ?? {}).some((id) => !known[id])) {
         list(true);

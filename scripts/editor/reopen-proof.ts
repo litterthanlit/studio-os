@@ -15,6 +15,7 @@ import { designSession } from "../../lib/editor/session";
 import { test } from "node:test";
 import { hostedRequest, hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
+import { savedPageFor, savedRoute } from "../../lib/editor/cloud/pages";
 import { carry, MAX_VARIANTS, newDoc, NO_LOOK, rememberKept, type EditorDoc } from "../../lib/editor/document";
 import { agree, hasAgreed } from "../../app/cloud/editor/visit";
 import { testStore } from "../cloud/test-store";
@@ -131,8 +132,84 @@ test("the one page of a Vite app keeps its path, on newer code too", async () =>
     await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: second } });
   });
   const designId = (await store.recent()).find(it => it.name === "Panel")!.designId;
-  await send({ action: "page", designId, again: true });
+  const again = { action: "page", designId, again: true };
+  const { consent } = await send(again) as { consent: { confirmation: string } };
+  await send({ ...again, shared: consent.confirmation });
+  assert.equal((await store.read(designId))!.revision, 2);
   assert.deepEqual(await routes(), { Panel: "/", Other: undefined });
+});
+
+for (const { root, file, route, nextRoute } of [
+  { root: "", file: "src/routes/pricing.tsx", route: "/pricing", nextRoute: "/pricing" },
+  { root: "web", file: "src/pages/Home.tsx", route: "/", nextRoute: "/" },
+  { root: "apps/shop", file: "src/shop/pages/01-info/02-pricing.tsx", route: "/info/pricing", nextRoute: "/" },
+]) test("Vite edits stay on the catalog page after saving and reopening " + file, async () => {
+  const { db, auth, project, projectId } = await testStore(first, source.repo, root);
+  const store = cloudStore(auth as never, project);
+  const entry = { file, name: "default" };
+  const prefix = root ? root + "/" : "";
+  let builds = 0;
+  const services: WorkshopServices = {
+    store, origin: "https://studio.invalid", role: "owner", head: async link => link.baseSha,
+    source: async link => {
+      const current = link.baseSha === first ? route : nextRoute;
+      const main = current === "/" ? file.slice(4) : "App.tsx";
+      const app = {
+        ...files,
+        "index.html": Buffer.from('<div id="root"></div><script type="module" src="/src/main.tsx"></script>'),
+        "src/main.tsx": Buffer.from('import { createRoot } from "react-dom/client";\nimport Page from "./' + main +
+          '";\ncreateRoot(document.getElementById("root")!).render(<Page />);'),
+        "src/App.tsx": Buffer.from("export default function App() { return <h1>App</h1> }"),
+        [file]: Buffer.from("export default function Screen() { return <h1>Title</h1> }"),
+      };
+      return Object.fromEntries(Object.entries(app).map(([name, bytes]) => [prefix + name, bytes]));
+    },
+    build: async ({ commit, wanted }) => {
+      builds++;
+      assert.deepEqual(wanted, entry);
+      const doc = newDoc({ ...source, entry, root, commit, files: { [file]: "0".repeat(64) } }, { title: { ...title, file } });
+      return { doc, html: "<h1>Title</h1>", route: "/untrusted" };
+    },
+  };
+  const send = (body: object) => hostedSession(services, hostedRequest.parse({ projectId, ...body }));
+  const choose = async (path: string) => {
+    const catalog = await send({ action: "catalog", route: path }) as Catalog;
+    const page = catalog.candidates.find(it => it.pin === catalog.requestedPage);
+    assert(page);
+    assert.equal(page.file, file);
+    assert.equal(page.route, path);
+    return page.pin;
+  };
+  const onCanvas = async (path: string) => {
+    const [item] = await store.recent();
+    const route = savedRoute(item);
+    const saved = savedPageFor(route ? [{ ...item, route }] : [], path);
+    return [route, saved?.designId, saved?.activeEdited ?? saved?.edited];
+  };
+  const { designId } = await send({ action: "build", pin: await choose(route), entry }) as { designId: string };
+  await send({ action: "sync", designId, revision: 1, steps: [
+    { path: ["variants", "a", "edits", "title", "style", "fontSize"], value: 45 },
+  ] });
+  const initial = await onCanvas(route);
+  await db.run(async ctx => {
+    const { linkedRepo } = (await ctx.db.get(projectId))!;
+    await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: second } });
+  });
+  await choose(nextRoute);
+  const again = { action: "page", designId, again: true };
+  const { consent } = await send(again) as { consent: { confirmation: string } };
+  assert.equal(builds, 1, "The new revision still requires consent");
+  await send({ ...again, shared: consent.confirmation });
+  assert.equal(builds, 2);
+  assert.equal((await store.read(designId))!.revision, 3);
+  assert.deepEqual([initial, await onCanvas(nextRoute)], [[route, designId, true], [nextRoute, designId, true]]);
+});
+
+test("legacy Next.js designs without a saved route still identify the page and exclude named parts", () => {
+  const file = "src/pages/Home.tsx";
+  assert.equal(savedRoute({ file, name: "default" }), "/Home");
+  assert.equal(savedRoute({ file, name: "Title" }), undefined);
+  assert.equal(savedRoute({ file: "app/(shop)/orders/page.tsx", name: "default" }), "/orders");
 });
 
 for (const scope of ["script", "workspace", "revision"]) test("reopen requires consent before a changed " + scope, async () => {

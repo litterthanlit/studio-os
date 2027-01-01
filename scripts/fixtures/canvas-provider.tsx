@@ -98,7 +98,7 @@ function move(x: number) {
   return dispatch({ type: "PUSH_HISTORY", description: "Move" }, { type: "MOVE_ITEM", itemId: "item", x, y: 0 });
 }
 
-async function signInOverLocalCopy(withCard: boolean) {
+async function signInOverLocalCopy(withCard: boolean, beforeRevisit?: () => void) {
   if (withCard) projectCard();
   server.signedIn = false; // The token arrived before its account.
   await publish(undefined);
@@ -114,11 +114,42 @@ async function signInOverLocalCopy(withCard: boolean) {
   const online = server.doc;
   await act(async () => root.render(null));
   sessionStorage.clear();
+  beforeRevisit?.();
   await publish(undefined);
   equal(document.querySelector("[data-canvas-probe]")?.textContent === "0", false, "A fresh visit still keeps the copy private");
   await publish(online);
   await advance(debounce);
   equal(loadUnifiedCanvas(slug).items[0]?.x, 0, "Opening the online copy never replaces the local one");
+}
+
+async function unlistedCopyAtQuota(block: "marker" | "growth" | "all", signedIn = false) {
+  const setItem = Storage.prototype.setItem;
+  const original = hashCanvasPersistState(loadUnifiedCanvas(slug));
+  Storage.prototype.setItem = function (key, value) {
+    if (this === localStorage && (block === "all" ||
+        (block === "marker" && key === `studio-os:canvas-v3-sync:${slug}`) ||
+        (block === "growth" && value.length > (this.getItem(key)?.length ?? 0)))) {
+      throw new DOMException("Full", "QuotaExceededError");
+    }
+    setItem.call(this, key, value);
+  };
+  try {
+    if (signedIn) {
+      await publish(undefined);
+      const displayed = document.querySelector("[data-canvas-probe]")?.textContent === "0";
+      await publish(null);
+      await advance(debounce);
+      const uploaded = server.writes.some(write => write.state.items.length > 0);
+      equal({ displayed, uploaded }, { displayed: false, uploaded: false }, "An unwritable unlisted copy stays private");
+    } else {
+      await signInOverLocalCopy(false, () => {
+        if (block !== "all") Storage.prototype.setItem = setItem;
+      });
+    }
+    equal(hashCanvasPersistState(loadUnifiedCanvas(slug)), original, "Every saved item survived");
+  } finally {
+    Storage.prototype.setItem = setItem;
+  }
 }
 
 function saved(...positions: (number | null)[]) {
@@ -1204,6 +1235,10 @@ const cases: Record<string, () => Promise<void>> = {
   },
   "a token arriving before the account cannot expose a browser-only card": () => signInOverLocalCopy(true),
   "a token arriving before the account cannot expose an unlisted local canvas": () => signInOverLocalCopy(false),
+  "a rejected shared guest marker cannot expose an unlisted canvas on a fresh visit": () => unlistedCopyAtQuota("marker"),
+  "a full browser protects an unlisted canvas even after more space becomes available": () => unlistedCopyAtQuota("growth"),
+  "a fresh visit keeps an unlisted canvas private when all writes are denied": () => unlistedCopyAtQuota("all"),
+  "an already signed-in account cannot claim an unwritable unlisted canvas": () => unlistedCopyAtQuota("all", true),
   async "an edit on a blank canvas cannot be considered saved on a token alone"() {
     localStorage.clear();
     server.signedIn = false;

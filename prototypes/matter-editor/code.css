@@ -161,6 +161,7 @@
 }
 .code-left p {
   margin: 8px 0 0;
+  overflow-wrap: anywhere;
 }
 .code-stopped {
   max-width: 60ch;
@@ -361,7 +362,11 @@
 .dialog.review #draft-status {
   margin: 0 0 12px;
 }
+.dialog.review:has(#review-warning) {
+  scroll-padding-bottom: 132px;
+}
 .dialog.review .foot {
+  flex-wrap: wrap;
   position: sticky;
   z-index: 1;
   bottom: -24px;
@@ -369,6 +374,16 @@
   padding: 14px 24px 18px;
   border-top: 1px solid var(--line);
   background: var(--paper);
+}
+.dialog.review #review-warning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  font-size: 13px;
+}
+.mobile .dialog.review #review-warning {
+  width: 100%;
 }
 .mobile .dialog.review .foot {
   bottom: -20px;

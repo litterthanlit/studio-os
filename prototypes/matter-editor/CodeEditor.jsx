@@ -381,6 +381,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const styles = React.useMemo(() => new WeakMap(), []);
   const shown = React.useMemo(() => (orig ? NONE : shownIn(doc, styles)), [doc, orig, styles]);
   const hasdraft = !!kept && kept.doc === current.current;
+  const reviewWarning = kept?.unresolved.length ? "review-warning" : undefined;
   const count = Object.keys(variant.edits).length;
   const part = spot && doc.parts[spot.part];
   const partLabel = part && layerName(doc, spot.part);
@@ -1960,7 +1961,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       {modal && (
         <div className="scrim" onMouseDown={(e) => !fixing && e.target === e.currentTarget && show("")}>
           <div ref={dialog} className={"dialog " + modal} role="dialog" aria-modal="true" aria-labelledby="modal-title"
-            aria-describedby={modal === "review" && kept && !host.approve ? "draft-status" : undefined} onKeyDown={trap}>
+            aria-describedby={modal === "review" && kept ? (host.approve ? reviewWarning : "draft-status") : undefined} onKeyDown={trap}>
             <div className="title">
               <h2 id="modal-title">
                 {{
@@ -2086,17 +2087,18 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
               >
                 <B onClick={() => show("")}>Keep editing</B>
                 {approved && host.next ? (
-                  <B className="ink" i={FileCode2} disabled={!hasdraft || !!busy} onClick={goOn}>
+                  <B className="ink" i={FileCode2} aria-describedby={reviewWarning} disabled={!hasdraft || !!busy} onClick={goOn}>
                     {host.next.label}
                   </B>
                 ) : approved || !host.approve ? (
-                  <B className="ink" i={Copy} disabled={!kept.change.diff} onClick={copyPatch}>
+                  <B className="ink" i={Copy} aria-describedby={reviewWarning} disabled={!kept.change.diff} onClick={copyPatch}>
                     Copy for your coding agent
                   </B>
                 ) : (
                   <B
                     className={rows?.some((r) => r.state === "differs") ? "soft" : "ink"}
                     i={Check}
+                    aria-describedby={reviewWarning}
                     disabled={!hasdraft || !kept.change.edits.length || !!rows?.some((r) => !r.state)}
                     onClick={sayYes}
                   >
@@ -2171,8 +2173,10 @@ export const Version = React.memo(function Version({ edits, ...rest }) {
 
 function Review({ kept, parts, html, width, theme, showcode, code, approved, why, reason, here, places, children }) {
   const { change, checked, unresolved } = kept;
+  const partial = unresolved.length > 0;
   const files = new Set(change.edits.map((e) => e.path)).size;
-  const no = new Set(unresolved.map((u) => u.part + " " + u.field));
+  // Match linesOf's "on hover, opacity" to the writer's "opacity on hover".
+  const no = new Set(unresolved.map((u) => u.part + " " + u.field.replace(/^(.+) on (hover|focus|active)$/, "on $2, $1")));
   const rows = Object.entries(kept.edits).flatMap(([id, edit]) =>
     linesOf(edit)
       .filter((l) => !no.has(id + " everything") && !no.has(id + " " + l.split(":")[0]))
@@ -2192,8 +2196,19 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
     <>
       {!reason && (
         <p id="draft-status" className="minor">
-          Draft saved in Studio with your repository unchanged. Both previews show the {width} px layout you saw when you chose Keep.
+          {partial ? "Partial draft" : "Draft"} saved in Studio with your repository unchanged. Both previews show the {width} px layout you saw when you chose Keep.
         </p>
+      )}
+      {partial && (
+        <div className="code-left">
+          <h3>{ic(TriangleAlert, 16)} {checked?.lost.length ? "Edits to check" : "Not in this change"}</h3>
+          {unresolved.map((u) => (
+            <p key={u.part + u.field}>
+              <b>{u.name}, {nameOf(u.field)}.</b> {u.why}
+            </p>
+          ))}
+          <p>Choose Keep editing to try a different change, or ask your developer for help.</p>
+        </div>
       )}
       <div className={width === 390 ? "pair portrait-preview" : "pair"}>
         <div>
@@ -2248,19 +2263,6 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
         </div>
       )}
       {places}
-      {!!unresolved.length && (
-        <div className="code-left">
-          <h3>{ic(TriangleAlert, 16)} Not in this change</h3>
-          {unresolved.map((u) => (
-            <p key={u.part + u.field}>
-              <b>
-                {u.name}, {u.field}.
-              </b>{" "}
-              {u.why}
-            </p>
-          ))}
-        </div>
-      )}
       {change.notes.map((n) => (
         <p className="minor" key={n}>
           {n}
@@ -2276,9 +2278,15 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
           : here && !here.state ? "Built. Checking this screen…"
           : here?.state === "unchecked" || here?.state === "differs" ? "Built. Check your edit in the app before using this change."
           : checked.unseen.length ? "Studio couldn’t compare " + plural(checked.unseen.length, "part") + ". Check the change in your app."
+          : partial ? "Check the edits listed above before using this code."
           : "Built and compared with what you made. Hover and pressed looks aren’t compared."}
       </p>
-      <div className="foot">{children}</div>
+      <div className="foot">
+        {partial && <strong id="review-warning">{ic(TriangleAlert, 16)}
+          {unresolved.length === 1 ? "1 edit needs attention" : unresolved.length + " edits need attention"}
+        </strong>}
+        {children}
+      </div>
     </>
   );
 }

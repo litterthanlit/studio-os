@@ -295,6 +295,25 @@ for (const folder of ["routes", "pages"]) {
     assert.equal((await recent()).find(it => savedRoute(it) === "/")?.designId, fresh,
       "Reopening an old body as a component must retain its edits without taking over Home");
   });
+
+  test("Vite Home prefers the whole app when it and an old " + folder + "/index have the same edit status", async () => {
+    const { app, body, previous, edit, recent, store } = await viteHome(folder);
+    const header = await previous(app);
+    const part = await previous(body);
+    const home = async () => (await recent()).find(it => savedRoute(it) === "/")?.designId;
+    const original = await home();
+    await edit(part);
+    assert.equal(await home(), part, "Keep existing edits visible when only the old index has them");
+    await edit(header);
+    const later = await previous(body);
+    await edit(later);
+    const items = await recent();
+    assert.equal(items[0].designId, later);
+    assert.deepEqual(items.map(it => it.designId), (await store.recent()).map(it => it.designId));
+    assert.deepEqual(new Set(items.map(it => it.designId)), new Set([header, part, later]));
+    assert(items.every(it => it.edited));
+    assert.deepEqual([original, await home()], [header, header]);
+  });
 }
 
 test("Vite Home does not infer a page from a separately opened pages/index component", async () => {

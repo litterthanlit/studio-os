@@ -11,9 +11,9 @@
 | Release check | Evidence so far |
 | --- | --- |
 | Import, edit, recover, Keep and Undo | [Six real apps](../scripts/editor/journey.md) passed, including five mapped pages and a component from a hash-routed app. GitHub and sandbox services were simulated. The shorter CI test also writes and restores a real local file. |
-| Two changes without help | Two independent rounds passed on desktop and at 390 px. In the [second trial](#second-trial), each reviewer copied two separate drafts and reopened their changes. The reviewers were agents using browser screenshots with no walkthrough. |
+| Two changes without help | Three independent rounds passed on desktop and at 390 px. In the [third trial](#third-trial), each reviewer returned through Projects and checked both changes after a second reload. The reviewers were agents using browser screenshots with no walkthrough. |
 | Lost work, blocked controls and misleading status | Cancel can only remove an unpublished import. Delete checks the original project identity. A private offline draft needs matching owner and revision records before Studio allows an unguarded exit. If the browser refuses storage, forcing the tab closed despite the warning can still lose the only copy. |
-| CI and production build | [4db3f63b](https://github.com/litterthanlit/studio-os/actions/runs/53079320032) passed all six jobs. Local production passed 28/28 at 85221e38. [21b58b9d](https://github.com/litterthanlit/studio-os/actions/runs/53085804208) passed six of seven after separating the hosted suite. The app check started another navigation during Back. A rerun with f088f863 is due. |
+| CI and production build | [020335d6](https://github.com/litterthanlit/studio-os/actions/runs/53089310166) passed seven jobs including app, cloud, the hosted editor and all three browser engines. The local production test passed 30/30 on that commit. |
 
 <details>
 <summary>Changes by stage and review round</summary>
@@ -75,8 +75,8 @@
 </details>
 
 ## Next
-1. Monitor the next seven-job run on #279 and repeat the signed-in build with Back after recovery.
-2. Repeat the six public projects, update the pictures and check the revised wording with fresh reviewers. Resolve any remaining review findings.
+1. Cover the copied-tab Undo case and the unclear save status and pictures in the third trial.
+2. Repeat the six public projects, update the pictures and run the signed-in build. Resolve any remaining review findings.
 3. Full CI and independent Astra review on the final SHA. Keep the PR a draft.
 
 ## Decisions
@@ -221,6 +221,17 @@ The fresh reviewers used production Studio at b53cb593 in separate Chromium prof
 - Rechecked GitHub at 04:29 UTC. All six input heads, main at 06b0459c and the draft status of #279 were unchanged. The regenerated embedded files matched a clean build.
 
 - A duplicate could restore a discarded 47 px edit on top of a confirmed 41 px save when the browser could keep only a temporary copy. At 4360621c temporary values without proof of freshness stay available for review on a newer server revision. The same revision and matching durable versions still recover automatically. All 28 storage checks, 12 cloud-store proof groups and four offline navigation cases passed.
+
+- [All seven jobs at 020335d6](https://github.com/litterthanlit/studio-os/actions/runs/53089310166) passed, including the embedded canvas check, app, cloud, Chromium, Firefox, WebKit and the hosted editor. All 139 proof scripts passed under CI's settings. The local production test passed all 30 steps including a verified return to the correct canvas after sign-out and Back.
+- At 84a70b3f a late save could reverse Undo after another tab changed a different value. At 0944e6da this was also possible when another version needed review or a save arrived during recovery. At 99adcf05 and 62b15154 Studio protects the exact field in the save transaction, preserves unrelated edits and offers uncertain values for review. Both arrival orders passed in all 30 storage cases and 13 cloud-store groups. Astra cleared the reproduced losses and identified a different risk when a preview never reached the server.
+
+### Third trial
+
+Two new reviewers used the production build at 020335d6. Each had a fresh browser, a disposable account, the goal and access to Studio through screenshots and browser actions. They chose what to change. The same fixtures as the second trial supplied GitHub, page pictures and the sandbox. Times include browser startup and screenshot waits.
+
+- At 1366 × 850, the reviewer changed all three Pricing buttons to 20 px, returned via Projects and reload, then renamed the heading to “Find your tea ritual.” First review at 1m55s, both edits visible at 3m18s, complete in 5 minutes. The reviewer understood the shared buttons. A drag worked after an initial click and overshoot. Review correctly retained the width at Keep, which surprised the reviewer after switching sizes.
+- At 390 × 844, the reviewer changed the Home heading from 96 to 48 px, returned through Projects after reload and changed the panel corners from 24 to 100 px. First review at 1m45s, both changes in the review at 3m10s, complete in 4 minutes. The original picture was still visible on the way back through the canvas and Projects.
+- Both reopened their two edits after another reload, checked the expected file and copied the draft locally. Neither needed help. Both understood that the repository was unchanged, but both hesitated at Keep because they could not tell whether the draft was saved. Both had to scroll sideways to find one of the values in the code.
 
 ## Needs Nick
 1. Confirm the head of [#279](https://github.com/litterthanlit/studio-os/pull/279) is the reported commit. Choose **Ready for review** to start the [Claude review workflow](../.github/workflows/claude-review.yml). Check the review and CI against that exact head. Leave the input PRs open until the release decision.

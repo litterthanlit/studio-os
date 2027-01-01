@@ -10,7 +10,7 @@ import type { Change, FileChanges, Files, Lost, NoChange, Unresolved } from "./c
 import { takesLook, type Takes } from "./accept";
 import { hasRule, plainColor, putInRule, type Put } from "./css";
 import type { Places } from "./places";
-import { readFile, type ReadFile, type ReadPart, type Words } from "./read";
+import { canAddClass, readFile, type ReadFile, type ReadPart, type Words } from "./read";
 import { classFor, gathered } from "./words";
 
 export type { Change, Files, Kept, Lost, NoChange, Unresolved } from "./change";
@@ -202,7 +202,7 @@ function wear({ root, as }: NonNullable<Takes["door"]>, own: Put[]): Put[] {
 /** Plain CSS. A rule is only changed when this element is the only one that uses it, because that is what was on screen. */
 function putRules(part: ReadPart, parts: ReadPart[], css: Declarations, known: Record<string, string>, open: (file: string) => string | undefined, add: (file: string, ...puts: Put[]) => void, app?: Pick<Places, "sharesRule">) {
   const rest = { ...css };
-  if (part.classes.how !== "written") return { rest };
+  if (part.classes.how !== "written" || part.classes.joined) return { rest };
   const sheets = Object.keys(known).filter((f) => f.endsWith(".css"));
   const names = [
     ...part.classes.modules.map(({ file, name }) => ({ files: [file], name, uses: (p: ReadPart) => p.classes.how === "written" && p.classes.modules.some((m) => m.name === name && m.file === file) })),
@@ -234,7 +234,7 @@ function putClasses(part: ReadPart, source: string, css: Declarations, states: [
     for (const [state, values] of states) for (const property of Object.keys(values)) no(`${property} on ${state}`, why);
     return [];
   };
-  if (part.classes.how === "code") return unavailable(css);
+  if (!canAddClass(part.classes)) return unavailable(css);
   const words = part.classes.how === "written" ? part.classes.words : [];
   const tokens: Token[] = words.flatMap((word) => [...word.text.matchAll(/\S+/g)].map((m) => ({ name: m[0], start: word.start + m.index, end: word.start + m.index + m[0].length, word })));
   const gone = new Set<Token>();

@@ -401,7 +401,6 @@ test("Home deletes the confirmed project and only that project", async suite => 
     await suite.test(`closing a stalled deletion keeps the request separate from the next dialog (${result})`, async t => {
       const { home, ask, confirm, dialog } = await open();
       t.after(() => home.context().close());
-      await home.clock.install();
       await home.evaluate(`window.show({delay:true,projects:[...window.projects,
         {_id:'other', ownerId:'owner', name:'Cake', slug:'cake', preview:{rects:[]}}]})`);
       const key = "studio-os:canvas-v3:cloud";
@@ -409,7 +408,9 @@ test("Home deletes the confirmed project and only that project", async suite => 
       await ask();
       await confirm();
       await home.waitForFunction("!!window.finishDelete");
-      await home.clock.fastForward(16_000);
+      // Motion also uses the native document timeline. Keep it in sync with
+      // performance.now() throughout this real disconnect and dialog exit.
+      await new Promise(resolve => setTimeout(resolve, 16_000));
       assert.match(await dialog.innerText(), /connection/i);
       assert.match(await dialog.innerText(), /may still|won’t cancel/i);
       assert.equal(await dialog.getByRole("button", { name: /Cancel|Delete Project/i }).count(), 0);

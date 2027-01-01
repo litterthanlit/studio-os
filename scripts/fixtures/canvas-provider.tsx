@@ -1257,6 +1257,15 @@ const cases: Record<string, () => Promise<void>> = {
   "a fresh visit keeps an unlisted canvas private when all writes are denied": () => unlistedCopyAtQuota("all"),
   "an unlisted canvas stays private if writes resume before the first tab closes": () => unlistedCopyAtQuota("recover"),
   "an already signed-in account cannot claim an unwritable unlisted canvas": () => unlistedCopyAtQuota("all", true),
+  async "an unlisted local save with a revision but no project stays private when writes are blocked"() {
+    saveUnifiedCanvas(slug, canvas());
+    equal(loadCanvasSyncMetadata(slug)?.source, "local", "This browser saved an unbound local revision");
+    await unlistedCopyAtQuota("all", true);
+  },
+  async "an unlisted copy with an old remote revision cannot seed another project when storage is denied"() {
+    saveCanvasSyncMetadata(slug, { source: "remote", revision: 2, savedAt: 100 });
+    await unlistedCopyAtQuota("all", true);
+  },
   async "an edit on a blank canvas cannot be considered saved on a token alone"() {
     localStorage.clear();
     server.signedIn = false;

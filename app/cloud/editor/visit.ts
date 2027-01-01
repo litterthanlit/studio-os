@@ -1,5 +1,7 @@
+import { savedPageFor } from "@/lib/editor/cloud/pages";
 import type { Catalog } from "@/lib/editor/cloud/session";
 import { editorPath } from "@/lib/editor/cloud/link";
+import { projectRemoved } from "@/lib/project-deletion";
 
 /** Where the person came from, so the way back leads to the screen they left. */
 export type Visit = { projectId: string; canvas?: string; item?: string; screen?: string };
@@ -15,6 +17,25 @@ export const visitTo = (visit: Visit, route?: string): Visit =>
 
 const place = ({ item, screen }: Visit) => ({ ...(item ? { item } : {}), ...(screen ? { screen } : {}) });
 
+export function matchesCanvas(query: string, canvas: string, projectId?: string) {
+  const params = new URLSearchParams(query);
+  return !!projectId && params.getAll("canvas").length === 1 && params.get("canvas") === canvas &&
+    params.getAll("projectId").length === 1 && params.get("projectId") === projectId;
+}
+
+export function returnScreen({ item, screen }: Visit, screens: { id: string; path?: string }[], routes: string[]) {
+  if (item) return screens.find(entry => entry.id === item)?.id;
+  if (!screen) return;
+  const exact = screens.find(entry => entry.path === screen);
+  if (exact) return exact.id;
+  // Use the same route evidence as the Edited badge. A partial list
+  // cannot confirm a dynamic page, even when only one capture matches.
+  if (!routes.includes(screen)) return;
+  const page = [{ route: screen }];
+  const matches = screens.filter(entry => entry.path && savedPageFor(page, entry.path, routes));
+  return matches.length === 1 ? matches[0].id : undefined;
+}
+
 /** Every link inside the editor keeps the way back. */
 export const pathFrom = (visit: Visit, params: Record<string, string> = {}) =>
   editorPath(visit.projectId, { ...params, ...(visit.canvas ? { canvas: visit.canvas, ...place(visit) } : {}) });
@@ -22,18 +43,15 @@ export const pathFrom = (visit: Visit, params: Record<string, string> = {}) =>
 export const canvasPath = (visit: Visit) =>
   "/canvas?" + new URLSearchParams({ project: visit.canvas!, ...place(visit) });
 
-const pressed = "studio:edit";
-
-/** Edit on the canvas leaves this in the tab. A link from anywhere else can't, so it never starts a build by itself. */
-export function pressEdit(projectId: string, route: string) {
-  try { sessionStorage.setItem(pressed, JSON.stringify([projectId, route])); } catch { /* The page asks before it runs. */ }
-}
+/** One click belongs to one freshly mounted editor frame. Tab storage
+ * survives Back, and a copied URL must never inherit permission to run. */
 export function takeEdit(projectId: string, route: string | null) {
-  try {
-    const left = sessionStorage.getItem(pressed);
-    sessionStorage.removeItem(pressed);
-    return left === JSON.stringify([projectId, route]);
-  } catch { return false; }
+  if (typeof window === "undefined" || !route) return false;
+  const frame = window.frameElement;
+  if (!frame) return false;
+  const requested = frame.getAttribute("data-open-page");
+  frame.removeAttribute("data-open-page");
+  return requested === JSON.stringify([projectId, route]);
 }
 
 const stopped = "studio:stopped";
@@ -58,5 +76,6 @@ export function hasAgreed(ownerId: string, projectId: string, catalog: Catalog) 
   try { return localStorage.getItem(key(ownerId, projectId)) === scope(catalog); } catch { return false; }
 }
 export function agree(ownerId: string, projectId: string, catalog: Catalog) {
+  if (projectRemoved(ownerId, projectId)) return;
   try { localStorage.setItem(key(ownerId, projectId), scope(catalog)); } catch { /* It asks next time. */ }
 }

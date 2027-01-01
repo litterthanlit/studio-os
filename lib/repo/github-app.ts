@@ -686,13 +686,14 @@ export async function listInstallationRepos(input: {
   installationId: number;
   query?: string;
   perPage?: number;
-}): Promise<GithubRepoSummary[]> {
+}): Promise<{ repos: GithubRepoSummary[]; incomplete: boolean }> {
   const { token } = await mintReadOnlyInstallationToken(input.installationId);
   const perPage = Math.min(100, Math.max(1, Math.floor(input.perPage ?? 100)));
   const collected: RawGithubRepoItem[] = [];
   const seenUrls = new Set<string>();
   let nextUrl: string | null = `${GITHUB_API_BASE}/installation/repositories?per_page=${perPage}`;
   let page = 0;
+  let incomplete = false;
 
   while (nextUrl && page < MAX_REPO_PAGES && !seenUrls.has(nextUrl)) {
     seenUrls.add(nextUrl);
@@ -710,15 +711,22 @@ export async function listInstallationRepos(input: {
 
     const data = (await res.json()) as {
       repositories?: RawGithubRepoItem[];
+      total_count?: number;
     };
-    const items = Array.isArray(data.repositories) ? data.repositories : [];
+    if (!Array.isArray(data.repositories)) throw new Error("GITHUB_REPOS_INCOMPLETE");
+    const items = data.repositories;
     collected.push(...items);
 
-    const parsedNext = parseNextGithubLinkUrl(res.headers.get("link"));
+    const link = res.headers.get("link");
+    const parsedNext = parseNextGithubLinkUrl(link);
+    // A cap, short page, repeated URL or rejected next link must not mark a
+    // missing private repository as a candidate for public import.
+    incomplete = /;\s*rel=["']?next\b/i.test(link ?? "") ||
+      (typeof data.total_count === "number" && data.total_count > collected.length);
     nextUrl = parsedNext && items.length >= perPage ? parsedNext : null;
   }
 
-  return mapGithubRepos(collected, input.query);
+  return { repos: mapGithubRepos(collected, input.query), incomplete };
 }
 
 /**

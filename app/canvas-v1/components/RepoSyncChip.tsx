@@ -2,12 +2,17 @@
 
 import * as React from "react";
 import { RefreshCw, X } from "lucide-react";
+import { useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { RESYNC_SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
+import { useGithubStatus } from "@/components/github/useGithubStatus";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import type { UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
 import { resyncActions, type ResyncProjectRef } from "@/lib/repo/resync-project";
 import { resolveResyncErrorActions, type SetupError } from "@/lib/repo/setup-requests";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
-import { syncedLabel, useRepoResync } from "@/components/github/useRepoResync";
+import { resyncKey, syncedLabel, useRepoResync } from "@/components/github/useRepoResync";
 
 const PRIMARY_ACTION_BUTTON =
   "inline-flex h-7 cursor-pointer items-center justify-center rounded-[4px] bg-accent px-2.5 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover aria-disabled:cursor-default aria-disabled:opacity-60";
@@ -108,30 +113,38 @@ export function RepoSyncErrorPopover({
   );
 }
 
+type LinkedProject = ResyncProjectRef & { linkedRepo: NonNullable<ResyncProjectRef["linkedRepo"]> };
+
 /**
  * The linked repo on the canvas rail: "owner/repo · main · synced 3 min ago". Pressing it re-reads
  * the repo and retakes the page captures into the open canvas, as one undoable step.
  */
-export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linkedRepo: NonNullable<ResyncProjectRef["linkedRepo"]> } }) {
+export function RepoSyncChip({ project }: { project: LinkedProject }) {
+  const owner = useQuery(api.users.current, isConvexConfigured() ? {} : "skip");
+  return <ProjectSync key={resyncKey(project, owner?._id)} project={project} />;
+}
+
+function ProjectSync({ project }: { project: LinkedProject }) {
   const { state, dispatch, isHydrated } = useCanvas();
   const stateRef = React.useRef(state);
   const mountedRef = React.useRef(true);
   React.useEffect(() => {
     stateRef.current = state;
   }, [state]);
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
   }, []);
 
-  const [githubStatus, setGithubStatus] = React.useState<{ connected: boolean; configured: boolean } | null>(null);
-  const [checkingGithub, setCheckingGithub] = React.useState(false);
-  const { statuses, resync, dismiss, now, ready } = useRepoResync(githubStatus ?? undefined);
-  const status = statuses[project.id];
+  const { status: githubStatus, checking: checkingGithub, error: checkError,
+    refresh: loadGithubStatus, dismiss: dismissCheck } = useGithubStatus("canvas");
+  const { statusFor, resync, dismiss, checkSave, now, ready } = useRepoResync(githubStatus, [project]);
+  const status = statusFor(project);
   const repo = project.linkedRepo;
   const syncing = status?.status === "syncing";
+  const pending = syncing && status.pending;
 
   const applyCanvas = React.useCallback(
     (merge: (canvas: UnifiedCanvasState) => UnifiedCanvasState) => {
@@ -145,21 +158,8 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
     [dispatch],
   );
 
-  const loadGithubStatus = React.useCallback(async () => {
-    try {
-      const res = await fetch("/api/integrations/github/status", { cache: "no-store" });
-      if (!res.ok) return null;
-      const data = (await res.json()) as { connected?: unknown; configured?: unknown };
-      const next = { connected: Boolean(data.connected), configured: Boolean(data.configured) };
-      if (mountedRef.current) setGithubStatus(next);
-      return next;
-    } catch {
-      return null;
-    }
-  }, []);
-
   const syncedAt = Math.max(repo.lastAnalyzedAt ?? 0, status?.status === "synced" ? status.at : 0) || undefined;
-  const label = syncing ? "Re-syncing…" : (syncedLabel(syncedAt, now) ?? "not synced yet");
+  const label = checkingGithub ? "Checking GitHub…" : pending ? "Save pending" : syncing ? "Re-syncing…" : (syncedLabel(syncedAt, now) ?? "not synced yet");
   const visible = `${repo.fullName}${repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""} · ${label}`;
   // aria-disabled, not disabled: a disabled button drops keyboard focus to the page.
   const unavailable = syncing || checkingGithub || !isHydrated || !ready;
@@ -169,50 +169,33 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
   }, [unavailable]);
 
   const startingRef = React.useRef(false);
-  const runResync = React.useCallback(async () => {
+  const runResync = React.useCallback(async (afterPopup = false) => {
     if (unavailableRef.current || startingRef.current) return;
     startingRef.current = true;
     try {
-      let resolvedGithub = githubStatus ?? undefined;
-      if (!githubStatus || !githubStatus.connected || status?.status === "error") {
-        setCheckingGithub(true);
-        try {
-          resolvedGithub = (await loadGithubStatus()) ?? undefined;
-        } finally {
-          if (mountedRef.current) setCheckingGithub(false);
-        }
+      let resolvedGithub = githubStatus;
+      if (afterPopup) {
+        const fresh = await loadGithubStatus();
+        if (!fresh?.connected) return;
+        resolvedGithub = fresh;
+      } else if (!githubStatus || !githubStatus.connected || status?.status === "error") {
+        resolvedGithub = await loadGithubStatus();
       }
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || !resolvedGithub) return;
       await resync(project, applyCanvas, resolvedGithub);
     } finally {
       startingRef.current = false;
     }
   }, [applyCanvas, githubStatus, loadGithubStatus, project, resync, status?.status]);
 
-  const onGithubChanged = React.useCallback(() => {
-    void (async () => {
-      if (unavailableRef.current || startingRef.current) return;
-      startingRef.current = true;
-      try {
-        setCheckingGithub(true);
-        let fresh: { connected: boolean; configured: boolean } | null = null;
-        try {
-          fresh = await loadGithubStatus();
-        } finally {
-          if (mountedRef.current) setCheckingGithub(false);
-        }
-        if (!mountedRef.current || !fresh?.connected) return;
-        await resync(project, applyCanvas, fresh);
-      } finally {
-        startingRef.current = false;
-      }
-    })();
-  }, [applyCanvas, loadGithubStatus, project, resync]);
-
   const returnTo = `/canvas?project=${encodeURIComponent(project.id)}`;
-  const github = useGithubConnect(onGithubChanged, returnTo);
+  const github = useGithubConnect(() => void runResync(true), returnTo);
+  const error: SetupError | undefined = checkError
+    ? checkError.code === 401 ? { message: RESYNC_SIGN_IN_MESSAGE, action: null }
+      : { message: checkError.message, action: checkError.code === 403 ? "adjust_access" : "retry" }
+    : status?.status === "error" ? status.error : undefined;
 
-  const announcement = syncing ? `Re-syncing ${repo.fullName}…` : status?.status === "synced" ? `${repo.fullName} synced just now` : "";
+  const announcement = checkingGithub ? "Checking GitHub…" : syncing && !pending ? `Re-syncing ${repo.fullName}…` : status?.status === "synced" ? `${repo.fullName} synced just now` : "";
 
   return (
     <div className="relative hidden min-w-0 md:block">
@@ -231,7 +214,7 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
             size={14}
             strokeWidth={1.6}
             aria-hidden="true"
-            className={syncing ? "shrink-0 animate-spin text-[var(--ed-icon)] motion-reduce:animate-none" : "shrink-0 text-[var(--ed-icon)]"}
+            className={checkingGithub || (syncing && !pending) ? "shrink-0 animate-spin text-[var(--ed-icon)] motion-reduce:animate-none" : "shrink-0 text-[var(--ed-icon)]"}
           />
           <span>{label.charAt(0).toUpperCase() + label.slice(1)}</span>
         </span>
@@ -245,9 +228,14 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
       <span className="sr-only" role="status" aria-live="polite">
         {announcement}
       </span>
-      {status?.status === "error" ? (
+      {pending ? (
+        <div role="status" className="editor-menu absolute left-0 top-full z-50 mt-2 flex w-[300px] flex-col items-start gap-2 p-3 text-[13px] text-[var(--text-primary)]">
+          <span>{pending}</span>
+          <button type="button" className={SECONDARY_ACTION_BUTTON} onClick={() => checkSave(project)}>Check save</button>
+        </div>
+      ) : error ? (
         <RepoSyncErrorPopover
-          error={status.error}
+          error={error}
           projectId={project.id}
           githubConfigured={githubStatus?.configured}
           unavailable={unavailable}
@@ -256,17 +244,22 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
           connectError={github.error}
           onRetry={() => void runResync()}
           onConnectGithub={() => void github.connect()}
-          onDismiss={() => dismiss(project.id)}
+          onDismiss={() => {
+            if (checkError) dismissCheck();
+            dismiss(project);
+          }}
         />
       ) : status?.status === "synced" && status.warnings && status.warnings.length > 0 ? (
         <div
           role="status"
           className="editor-menu absolute left-0 top-full z-50 mt-2 flex w-[300px] items-start gap-2 p-3 text-[12.5px] leading-snug text-[var(--text-primary)]"
         >
-          <span className="min-w-0 flex-1">{status.warnings[0]}</span>
+          <div className="max-h-[50dvh] min-w-0 flex-1 space-y-2 overflow-y-auto wrap-anywhere">
+            {status.warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+          </div>
           <button
             type="button"
-            onClick={() => dismiss(project.id)}
+            onClick={() => dismiss(project)}
             aria-label="Dismiss re-sync warning"
             className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--ed-icon)] hover:bg-[var(--ed-group)] hover:text-[var(--text-primary)]"
           >

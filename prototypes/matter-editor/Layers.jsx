@@ -15,11 +15,24 @@ import {
   Ungroup,
   X,
 } from "lucide-react";
+import { activeOf } from "../../lib/editor/document";
 import { layersOf, whyNotTogether } from "../../lib/editor/groups";
 import { B, ic } from "./controls";
 import { isUse } from "./parts.mjs";
 
 const keyOf = (layer) => layer.kind + ":" + layer.id;
+/** Only the quoted part of a name comes from editable words. Keep the
+ * original source name for the code review and when an edit is undone. */
+export function layerName(doc, id) {
+  const { name, words } = doc.parts[id];
+  const text = activeOf(doc).edits[id]?.text;
+  const quote = name.indexOf("“");
+  if (!words || text === undefined || quote < 0 || !name.endsWith("”")) return name;
+  const value = text.trim().replace(/\s+/g, " ");
+  const letters = Array.from(value);
+  const label = letters.length > 28 ? letters.slice(0, 27).join("").trimEnd() + "…" : value;
+  return name.slice(0, quote) + (label ? "“" + label + "”" : "Empty text");
+}
 /** Every part a row stands for. */
 const partsIn = (layer) =>
   layer.kind === "part" ? [layer.id] : layer.layers.map((it) => it.id);
@@ -99,12 +112,12 @@ function Suggestions({ doc, act, point }) {
             <ul>
               {group.parts.map((part) => (
                 <li key={part} onPointerEnter={() => point([part])} onPointerLeave={() => point(group.parts)}>
-                  <span>{doc.parts[part].name}</span>
+                  <span>{layerName(doc, part)}</span>
                   {group.parts.length > 2 && (
                     <B
                       i={X}
                       size={13}
-                      label={"Leave out " + doc.parts[part].name}
+                      label={"Leave out " + layerName(doc, part)}
                       onClick={() => act.leaveOut(id, part)}
                     />
                   )}
@@ -153,9 +166,14 @@ function Request({ text, close }) {
   );
 }
 
-/** An edit changes neither the list nor its groups, so nothing here draws again under a drag. */
+/** A dial drag changes no words, so it needn't redraw the list. */
+const sameWords = (before, after) => {
+  const a = activeOf(before).edits, b = activeOf(after).edits;
+  return a === b || [a, b].every((edits) => Object.keys(edits).every((id) => a[id]?.text === b[id]?.text));
+};
 const still = (a, b) =>
   ["parts", "groups", "suggested"].every((k) => a.doc[k] === b.doc[k]) &&
+  sameWords(a.doc, b.doc) &&
   a.chosen.join("\n") === b.chosen.join("\n") &&
   ["held", "naming", "request", "waiting", "canAsk", "inside", "act", "point", "top"].every((k) => a[k] === b[k]);
 
@@ -217,7 +235,7 @@ export const Layers = memo(function Layers({
       const near = between.filter((r) => r.layer.kind === "part" && r.level === row.level).map((r) => r.layer.id);
       return act.choose([chosen[0], ...near.filter((id) => id !== chosen[0])]);
     }
-    act.choose([layer.id]);
+    act.choose([layer.id], e.detail === 0);
   };
   const keys = (e) => {
     const i = rows.indexOf(current);
@@ -266,7 +284,7 @@ export const Layers = memo(function Layers({
         {rows.map((row) => {
           const { layer, key, level } = row;
           const part = doc.parts[layer.id];
-          const name = layer.kind === "part" ? part.name : layer.name;
+          const name = layer.kind === "part" ? layerName(doc, layer.id) : layer.name;
           return (
             <div
               key={key}

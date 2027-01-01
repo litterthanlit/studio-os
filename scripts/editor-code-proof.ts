@@ -319,11 +319,16 @@ async function byHand(browser: Browser) {
   await dialog.getByRole("button", { name: "Approve" }).click();
   await dialog.getByRole("button", { name: "Write to my files" }).waitFor();
   assert.equal(app.read("src/Team.tsx"), before);
+  const preview = await page.locator(".object iframe").elementHandle();
   await dialog.getByRole("button", { name: "Write to my files" }).click();
   await dialog.waitFor({ state: "hidden", timeout: 30_000 });
   assert.match(app.read("src/Team.tsx"), new RegExp(`font-semibold text-\\[${shown}px\\]">People<`));
-  await page.waitForTimeout(500);
-  assert.equal(await value("h1", "font-size"), `${shown}px`, "the code says it now");
+  // The dialog closes on write. The old preview already shows the hand
+  // edit, so only a new frame can prove what the rebuilt files render.
+  await page.waitForFunction(old => !old.isConnected, preview);
+  const heading = page.frameLocator(".object iframe").locator("h1");
+  assert.equal(await heading.innerText(), "People");
+  assert.equal(await heading.evaluate(el => getComputedStyle(el).fontSize), `${shown}px`, "the code says it now");
   assert.deepEqual(problems, []);
   await page.close();
   await server.close();

@@ -13,21 +13,33 @@ const HOLDER = `<!doctype html><html lang="en"><title>Saved page</title><style>b
 /** One page after another, so a canvas full of edited screens still opens at once. */
 let turn: Promise<unknown> = Promise.resolve();
 
-/** The page as they left it in the editor, over the picture of the published one. Without it the picture stays. */
-export default function SavedScreen({ width, height, load }: {
+/** Once Studio knows the page changed, the imported picture is misleading
+ * even during a slow read. Show it again only when the edit is undone. */
+export default function SavedScreen({ width, height, zoom = 1, load, onFailure }: {
+  onFailure?: () => void;
+  zoom?: number;
   width: number; height: number; load: (signal: AbortSignal) => Promise<{ text: string; doc: unknown }>;
 }) {
   const holder = useRef<HTMLIFrameElement>(null);
   const [ready, prepare] = useState(false);
-  const [drawn, draw] = useState(false);
+  const [picture, show] = useState<{ load: typeof load; tall: number; drawn: boolean }>();
   const scale = width / WIDTH;
   const tall = Math.round(height / scale);
+  const drawn = picture?.load === load && picture.tall === tall ? picture.drawn : undefined;
   useEffect(() => {
     const body = ready && holder.current?.contentDocument?.body;
     if (!body) return;
     const controller = new AbortController();
     const { signal } = controller;
     let live: Live | undefined;
+    const failed = () => {
+      if (signal.aborted) return;
+      show({ load, tall, drawn: false });
+      onFailure?.();
+      controller.abort();
+      live?.close();
+      body.replaceChildren();
+    };
     const watch = new IntersectionObserver(([it]) => {
       if (!it.isIntersecting) return;
       watch.disconnect();
@@ -40,16 +52,23 @@ export default function SavedScreen({ width, height, load }: {
         const frame = body.ownerDocument.createElement("iframe");
         frame.style.height = tall + "px";
         await new Promise<void>(done => {
-          signal.addEventListener("abort", () => done());
+          // A frame can connect but never draw. Keep the queue moving
+          // so one broken page cannot block all the other pictures.
+          const deadline = setTimeout(failed, 15_000);
+          const finish = () => { clearTimeout(deadline); done(); };
+          signal.addEventListener("abort", finish, { once: true });
           live = openFrame(frame, html, message => {
-            if (message.type === "problem") draw(false);
-            if (message.type === "drawn") draw(true);
-            if (message.type === "problem" || message.type === "drawn") done();
+            if (signal.aborted) return;
+            if (message.type === "problem") failed();
+            if (message.type === "drawn") {
+              show({ load, tall, drawn: true });
+              finish();
+            }
           }, (body.ownerDocument.defaultView as Window & { hand?: Parameters<typeof openFrame>[3] }).hand);
           live.show(shown, false);
           body.append(frame);
         });
-      }).catch(() => { /* The picture under it still says that there are edits. */ });
+      }).catch(failed);
     });
     watch.observe(holder.current!);
     return () => {
@@ -58,9 +77,15 @@ export default function SavedScreen({ width, height, load }: {
       live?.close();
       body.replaceChildren();
     };
-  }, [ready, load, tall]);
-  return <iframe ref={holder} srcDoc={HOLDER} onLoad={() => prepare(true)} aria-hidden tabIndex={-1} title="Your saved edits"
-    data-testid="saved-screen" data-drawn={drawn || undefined}
-    className="pointer-events-none absolute left-0 top-0 origin-top-left border-0 opacity-0 transition-opacity duration-200 data-drawn:opacity-100 motion-reduce:transition-none"
-    style={{ width: WIDTH, height: tall, transform: `scale(${scale})` }} />;
+  }, [ready, load, tall, onFailure]);
+  return <>
+    {!drawn && <span role="status" className="pointer-events-none absolute inset-0 grid place-items-center bg-card-bg text-center text-text-secondary"
+      style={{ fontSize: 13 / Math.max(zoom, 0.1) }}>
+      {drawn === false ? "Picture unavailable" : "Loading saved page…"}
+    </span>}
+    <iframe ref={holder} srcDoc={HOLDER} onLoad={() => prepare(true)} aria-hidden tabIndex={-1} title="Your saved edits"
+      data-testid="saved-screen" data-drawn={drawn || undefined}
+      className="pointer-events-none absolute left-0 top-0 origin-top-left border-0 opacity-0 data-drawn:opacity-100"
+      style={{ width: WIDTH, height: tall, transform: `scale(${scale})` }} />
+  </>;
 }

@@ -113,6 +113,8 @@ async function journey(browser: Browser) {
     await field.press("Enter");
   };
   const backup = () => page.evaluate(() => JSON.stringify(sessionStorage));
+  const journals = () => page.evaluate(() => Object.entries(localStorage)
+    .filter(([key]) => key.startsWith("studio:unsaved:")).map(([, values]) => values));
   const saved = () => until("acknowledged edits", async () => !(await backup()).includes("studio:pending:"));
   try {
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file }));
@@ -121,6 +123,10 @@ async function journey(browser: Browser) {
     const omitted = page.getByRole("list", { name: "Files left out" });
     await omitted.waitFor();
     assert.deepEqual(await omitted.getByRole("listitem").allTextContents(), ["config/secrets.json", "public/renamed.json"]);
+    const data = page.getByRole("link", { name: "What Studio reads, runs and stores" });
+    assert.equal(await data.getAttribute("href"), "/project-data");
+    assert.match(await data.evaluate(el => getComputedStyle(el).textDecorationLine), /underline/,
+      "The data policy looks like plain text in the permission question");
     console.log("PASS owner sees the omitted paths before running, without their contents");
     const caption = page.locator('[name="value:caption"]');
     await caption.fill("Private fixture value");
@@ -130,8 +136,8 @@ async function journey(browser: Browser) {
       form.requestSubmit();
       form.requestSubmit();
     });
-    for (const failure of ["Install failed", "sandbox timed out"]) {
-      await page.getByText(failure, { exact: false }).waitFor();
+    for (const failure of [/couldn’t prepare this app.*Try again/i, /too long to open the preview.*Try again/i]) {
+      await page.getByText(failure).waitFor();
       assert.equal(await caption.inputValue(), "Private fixture value");
       assert.equal(await store.latest(), undefined, "A failed build wrote a design");
       await button("Try again").click();
@@ -195,6 +201,7 @@ async function journey(browser: Browser) {
     await page.waitForTimeout(600);
     assert.equal(calls.length, before, "Request during inspector scrub");
     assert.equal(await backup(), "{}", "Storage write during inspector scrub");
+    assert.deepEqual(await journals(), [], "No durable storage write during a drag");
     await page.mouse.up();
     await button("Retry saving").waitFor();
     await expectSize(title, 40);
@@ -224,6 +231,25 @@ async function journey(browser: Browser) {
     assert.equal(new URL(page.url()).searchParams.get("designId"), design);
     assert.equal(await page.getByRole("alert").count(), 1, "Sign-in replaces the offline failure");
     await expectSize(title, 35);
+    // Account checks keep the Workshop alive under a hidden ancestor.
+    // Keyboard events on the visible sign-in prompt belong to that prompt.
+    const pending = await backup();
+    const shortcuts = await page.evaluate(() => {
+      const shell = document.querySelector<HTMLElement>("[data-component-editor]")!;
+      const outside = document.createElement("button");
+      document.body.append(outside);
+      shell.hidden = true;
+      outside.focus();
+      const allowed = ["z", "d", "g"].map(key => outside.dispatchEvent(new KeyboardEvent(
+        "keydown", { key, ctrlKey: true, cancelable: true, bubbles: true },
+      )));
+      shell.hidden = false;
+      outside.remove();
+      return allowed;
+    });
+    assert.deepEqual(shortcuts, [true, true, true], "A hidden editor cannot intercept Undo, Duplicate or Group");
+    assert.equal(await backup(), pending, "Keyboard events outside the private editor must not overwrite the backup");
+    await expectSize(title, 35);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator(".mobiletools").waitFor();
     const [notice, tools] = [(await page.getByRole("alert").boundingBox())!, (await page.locator(".mobiletools").boundingBox())!];
@@ -236,24 +262,47 @@ async function journey(browser: Browser) {
     // No Enter, no blur, no successful save. The latest visible value wins.
     await field.fill("41");
     await expectSize(title, 41);
+    // Closing a tab on a phone can skip both blur and pagehide. A typed
+    // value that's already visible must be recoverable without either.
+    assert.match((await journals()).join(""), /"value":41\b/, "Back up visible input before blur");
+    assert.doesNotMatch((await journals()).join(""), /Private fixture value|fixture-token|<!doctype|Original copy|source|parts/i);
     // A second authorized tab saved a different property while this one
     // was disconnected. Recovery must not replace its whole document.
     const part = (await title.getAttribute("data-studio-part"))!;
     await hostedSession(services, { action: "sync", projectId, designId: design, revision: (await record()).revision,
       steps: [{ path: ["variants", "a", "edits", part, "style", "opacity"], value: 0.75 }] });
+    // Two more tabs closed offline. One changed the weight. One undid
+    // the same 41px edit without it reaching Studio. A local recovery
+    // must not be mistaken for an acknowledgement of that last request.
+    await page.evaluate(({ projectId, design, commit, part }) => {
+      const prefix = "studio:unsaved:" + JSON.stringify(["fixture-owner", projectId, design]) + ":";
+      const path = ["variants", "a", "edits", part, "style", "fontWeight"];
+      localStorage.setItem(prefix + crypto.randomUUID(), JSON.stringify([{ commit, revision: 3, steps: [{ path, value: 600 }], before: [{ path }] }]));
+      const size = [...path.slice(0, -1), "fontSize"];
+      localStorage.setItem(prefix + crypto.randomUUID(), JSON.stringify([{ commit, revision: 3, steps: [], before: [],
+        sending: [{ path: size, value: 41 }], after: [{ path: size }] }]));
+    }, { projectId, design, commit, part });
+    assert.equal((await journals()).length, 3);
     failedPage = true;
     connection = "offline";
     await page.reload();
+    await button("Retry opening").waitFor();
+    assert.match(await backup(), /fontSize/);
     await button("Retry opening").click();
+    await title.waitFor();
+    assert.match(await backup(), /fontSize/, "Retry opening must recover the same pending edits");
     await expectSize(title, 41);
     assert.equal(await title.evaluate(el => getComputedStyle(el).opacity), "0.75");
+    assert.equal(await title.evaluate(el => getComputedStyle(el).fontWeight), "600", "Recover all closed tabs");
     assert.equal(builds, 1, "Reload spawned a sandbox");
     await button("Retry saving").waitFor();
     connection = "online";
     await button("Retry saving").click();
     await saved();
     assert.match(JSON.stringify((await record()).doc), /"fontSize":41/);
+    assert.deepEqual(await journals(), [], "Acknowledgement removes the typed value");
     assert.match(JSON.stringify((await record()).doc), /"opacity":0.75/);
+    assert.match(JSON.stringify((await record()).doc), /"fontWeight":600/);
     console.log("PASS lost connection, 401, reload mid-input, failed page load, recovery and acknowledgement");
 
     await select();
@@ -297,7 +346,7 @@ async function journey(browser: Browser) {
     moveDuringBuild = true;
     await button("Keep").click();
     await button("Retry Keep").waitFor({ timeout: 100_000 });
-    await page.getByText(/branch moved/).waitFor();
+    await page.getByText(/GitHub has changed.*Re-sync/i).waitFor();
     await expectSize(title, 39);
     moveDuringBuild = false;
     files[file] = Buffer.from(source.replace("Original copy", "New copy"));
@@ -307,7 +356,16 @@ async function journey(browser: Browser) {
     });
     await button("Retry Keep").click();
     const steps = await page.evaluate(() => history.length);
+    const beforeConsent = builds;
     await button("Open it again").click();
+    const consent = page.getByRole("dialog", { name: "Review the newer code" });
+    await consent.waitFor();
+    assert.deepEqual(await consent.getByRole("list", { name: "Files left out" }).getByRole("listitem").allTextContents(),
+      ["config/secrets.json", "new/service-account.json", "public/renamed.json"],
+      "Review the newer revision’s excluded files before giving permission");
+    assert.match(await consent.innerText(), /check.*secrets/i);
+    assert.doesNotMatch(await consent.innerText(), /fixture-secret-bytes/);
+    assert.equal(builds, beforeConsent, "Reading the list must not start a build");
     await button("Run & share newer code").click();
     await page.frameLocator(".object iframe").getByText("New copy").waitFor({ timeout: 100_000 });
     await expectSize(title, 39);
@@ -363,6 +421,9 @@ async function journey(browser: Browser) {
     });
     await button("Studio OS · Project menu").click();
     await button("Open the code again").click();
+    await consent.waitFor();
+    assert.deepEqual(await consent.getByRole("list", { name: "Files left out" }).getByRole("listitem").allTextContents(),
+      ["config/secrets.json", "public/renamed.json"], "The previous revision’s warning must not carry over");
     await button("Run & share newer code").click();
     await button("Retry opening").waitFor({ timeout: 100_000 });
     const values = page.getByLabel("Edits that no longer fit");
@@ -383,6 +444,43 @@ async function journey(browser: Browser) {
     assert.deepEqual(component.parse((await record()).doc).captures, [{ ...capture, edits: { [part]: capture.edits[part] } }]);
     check();
     console.log("PASS captured-only conflict, manual copy and explicit reopen preserve matching edits");
+
+    // Both stores are full. A failed consolidation or later pagehide must
+    // not delete either durable copy. Then recover with only local space.
+    await page.evaluate(({ projectId, design, commit }) => {
+      const prefix = "studio:unsaved:" + JSON.stringify(["fixture-owner", projectId, design]) + ":";
+      for (const value of ["First", "Second"]) localStorage.setItem(prefix + crypto.randomUUID(),
+        JSON.stringify([{ commit, steps: [{ path: ["variants", "a", "name"], value }] }]));
+    }, { projectId, design, commit });
+    await page.addInitScript(() => {
+      if (window !== window.top) return;
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if ((this === sessionStorage && key.startsWith("studio:pending:")) ||
+            (this === localStorage && key.startsWith("studio:unsaved:") && !localStorage.getItem("test-durable-restored")))
+          throw new DOMException("Full", "QuotaExceededError");
+        set.call(this, key, value);
+      };
+    });
+    const unread = (await journals()).sort();
+    assert.equal(unread.length, 2);
+    for (let reload = 0; reload < 2; reload++) {
+      await page.reload();
+      await page.getByText(/This tab can’t back up edits/).waitFor();
+      assert.deepEqual((await journals()).sort(), unread);
+    }
+    await page.evaluate(() => localStorage.setItem("test-durable-restored", "true"));
+    await page.reload();
+    await page.getByText("Unsaved values", { exact: true }).click();
+    const restored = await page.getByRole("alert").innerText();
+    assert.match(restored, /First/);
+    assert.match(restored, /Second/);
+    assert.doesNotMatch(restored, /This tab can’t back up edits/);
+    const merged = await journals();
+    assert.equal(merged.length, 1);
+    assert.deepEqual(JSON.parse(merged[0]).map((entry: unknown) => JSON.stringify([entry])).sort(), unread);
+    check();
+    console.log("PASS storage failure cannot discard the unsaved edits from closed tabs");
   } catch (error) {
     console.error("Last owner state", (await page.locator("body").innerText()).slice(0, 900), calls.slice(-10));
     throw error;

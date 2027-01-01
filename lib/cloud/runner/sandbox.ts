@@ -14,7 +14,8 @@ import type { CloudFrame, CloudOption, EditRun, RenderInput } from "../types";
 import { sandboxStopMs, type PrivatePool } from "./lease";
 import { playbackTooLarge, prepareAdaptive, type AdaptiveRequest } from "./adaptive-plan";
 export type { AdaptiveBuild, AdaptiveRequest } from "./adaptive-plan";
-import { installArgs, port, previewRuntime, validPath } from "./plan";
+import { installArgs, port, validPath } from "./plan";
+import { previewRuntime } from "./preview";
 import { prepareEditor } from "./editor-plan";
 import { choosePackages, packageList } from "./editor-packages";
 import { appEnvironment, asBuilder, builderFiles, builderInstall, driveParent, editorInstall, installer, MissingInstallDrive, sandboxImage, type EditorInstall } from "./editor-install";
@@ -192,7 +193,7 @@ export async function runIsolated(
   const { route } = runtime;
   const nextComponent = runtime.kind === "component" && runtime.framework === "next";
   if (request && (editing || layout || input.runtime || input.pressSelector ||
-      !(runtime.kind === "component" || runtime.kind === "static" || runtime.kind === "app" && runtime.args[0] === "node_modules/vite/bin/vite.js")))
+      !(runtime.kind === "component" || runtime.kind === "static" || runtime.kind === "app" && runtime.framework === "vite")))
     throw new CloudError("Open a fresh drawing or Vite screen to play its values.", 422);
   const adaptive = request && "paths" in request ? prepareAdaptive(input, request) : undefined;
   const timedCanvas = input.runtime ? seekableCanvas(input) : null;
@@ -211,7 +212,7 @@ export async function runIsolated(
   ] : runtime.kind === "scene" ? [
     ...sourceFiles({ ...input, files: Object.fromEntries(runtime.scene.paths.map(p => [p, input.files[p]])) }, prefix, []),
     upload(runtime.scene.entry.path, runtime.scene.entry.content),
-  ] : runtime.kind === "component" ? sourceFiles({ ...input, files: runtime.sources }, "", [], true)
+  ] : runtime.kind === "component" || runtime.sources ? sourceFiles({ ...input, files: runtime.sources! }, "", [], true)
     : sourceFiles(input, prefix, [...runtime.styles, ...runtime.modules]);
   const generators = runtime.kind === "app" || runtime.kind === "component" ? runtime.generators : [];
   const app = input.rootPath ? project + "/" + input.rootPath : project;
@@ -366,7 +367,7 @@ export async function runIsolated(
       reason = "Install failed. Check the app’s npm lockfile and target platform.";
       if (runtime.kind === "static") {
         await run("mkdir", ["-p", app]);
-      } else if (runtime.kind === "component") {
+      } else if (runtime.kind !== "scene") {
         await session.writeFiles(Object.entries(runtime.metadata).map(([path, value]) => ({
           path: project + "/" + path, content: Buffer.from(JSON.stringify(value)),
         })), { signal });
@@ -392,7 +393,7 @@ export async function runIsolated(
         }
       }
       if (runtime.kind !== "static" && !restored) {
-        const from = runtime.kind === "component" && runtime.workspaces.length ? project : app;
+        const from = runtime.kind !== "scene" && runtime.workspaces.length ? project : app;
         const npm = () => asApp(["npm", ...installArgs], false, from);
         const quick = home + "/packages.mjs", wanted = home + "/packages.json", ours = home + "/builder.json";
         if (chosen) await session.writeFiles([
@@ -498,7 +499,8 @@ export async function runIsolated(
           { path: tools + "/still.ts", content: await readFile(join(page, "still.ts")) },
         ], { signal });
         if (runtime.kind !== "static")
-          await asApp(["node", home + "/adaptive-build.mjs", home + "/modules.json", project + "/.studio-page"]);
+          await asApp(["node", home + "/adaptive-build.mjs", home + "/modules.json", project + "/.studio-page",
+            ...(runtime.kind === "app" ? [runtime.tool] : [])]);
       } else {
         const args = runtime.kind === "static" ? ["static.mjs"] : runtime.args;
         await asApp(["node", ...args], true);

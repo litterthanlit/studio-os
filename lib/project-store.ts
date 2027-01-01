@@ -24,6 +24,8 @@ export type StoredProject = {
   brief: string;
   color: string;
   createdAt: string;
+  /** A slug can be reused, even in the same millisecond. Absent on legacy cards. */
+  localId?: string;
   convexProjectId?: string;
   linkedRepo?: LinkedRepoInfo;
   linkedRepoKey?: string;
@@ -104,6 +106,8 @@ export const PROJECT_STATE_UPDATED_EVENT = "project-state-updated";
 export const PROJECT_TASKS_UPDATED_EVENT = "project-tasks-updated";
 
 const PROJECTS_KEY = "studio-os:projects";
+export const SESSION_CLEARED_KEY = "studio:session-cleared";
+const PENDING_SIGN_OUT = "studio-os:pending-sign-out";
 const TASKS_KEY = "studio-os-tasks";
 const EDITOR_THEME_PREFERENCE_KEY = "studio-os:editor-theme-preference";
 const PROFILE_UPDATED_EVENT_NAME = "studio-os:profile-updated";
@@ -125,6 +129,28 @@ function getStorage(): Storage | null {
     return window.localStorage;
   } catch {
     return null;
+  }
+}
+
+/** Older input to migrateToV3 has a local project name but no account or project ID. */
+export function hasLegacyCanvasInput(projectId: string): boolean {
+  const storage = getStorage();
+  if (!storage) return false;
+  try {
+    return [REFERENCES_PREFIX, CANVAS_SESSION_PREFIX, COMPOSE_WORKSPACE_PREFIX, PROJECT_STATE_PREFIX]
+      .some(prefix => storage.getItem(prefix + projectId) !== null);
+  } catch {
+    // A failed read cannot establish that these inputs are safe to migrate online.
+    return true;
+  }
+}
+
+/** A cached card can outlive its canvas. An unreadable body is not an empty one. */
+export function hasNoCanvasData(projectId: string): boolean {
+  try {
+    return getStorage()?.getItem(CANVAS_V3_PREFIX + projectId) === null && !hasLegacyCanvasInput(projectId);
+  } catch {
+    return false;
   }
 }
 
@@ -286,7 +312,7 @@ export function getProjects(): StoredProject[] {
 export function subscribeToProjects(onChange: () => void) {
   function onStorage({ key }: StorageEvent) {
     // A null key means another tab cleared all of localStorage.
-    if (key === PROJECTS_KEY || key === null) onChange();
+    if (key === PROJECTS_KEY || key === SESSION_CLEARED_KEY || key === null) onChange();
   }
 
   window.addEventListener(PROJECTS_UPDATED_EVENT, onChange);
@@ -299,6 +325,42 @@ export function subscribeToProjects(onChange: () => void) {
 
 export function getProjectById(projectId: string): StoredProject | null {
   return getProjects().find((project) => project.id === projectId) ?? null;
+}
+
+type LocalIdentity = Pick<StoredProject, "createdAt" | "localId">;
+
+export function sameLocalProject(project: StoredProject, original: LocalIdentity) {
+  return !project.convexProjectId && project.localId === original.localId && project.createdAt === original.createdAt;
+}
+
+/** Match the original browser-only card, even if a new sample uses the same
+ * slug. A direct link can have a draft without a card, so it also needs to
+ * recognize a sign-out before a delayed pagehide or unmount writes it back. */
+export function localProjectRemovalCheck(projectId: string): (() => boolean) | null {
+  const storage = getStorage();
+  if (!storage) return null;
+  const read = () => {
+    try {
+      const projects = safeParse<StoredProject[] | null>(storage.getItem(PROJECTS_KEY) ?? "[]", null);
+      return {
+        cleared: storage.getItem(SESSION_CLEARED_KEY),
+        projects: Array.isArray(projects) ? projects : null,
+      };
+    } catch {
+      // Losing storage access tells us nothing about whether a card was deleted.
+      return null;
+    }
+  };
+  const opened = read();
+  const original = opened?.projects?.find(project => project.id === projectId);
+  if (!opened || original?.convexProjectId) return null;
+  return () => {
+    const current = read();
+    if (!current) return false;
+    if (current.cleared !== opened.cleared) return true;
+    return !!original && !!current.projects && !current.projects.some(project =>
+      project.id === projectId && sameLocalProject(project, original));
+  };
 }
 
 export function uniqueProjectSlug(name: string, extraTaken?: Iterable<string>): string {
@@ -341,9 +403,13 @@ export function saveProject(project: StoredProject): boolean {
   if (!storage) return false;
   const projects = getProjects();
   const existing = projects.find((item) => item.id === project.id);
+  if (existing && !project.convexProjectId && project.localId && !sameLocalProject(existing, project)) return false;
+  const convexProjectId = project.convexProjectId ?? existing?.convexProjectId;
   const nextProject: StoredProject = {
     ...project,
-    convexProjectId: project.convexProjectId ?? existing?.convexProjectId,
+    // Keep an old card's identity (including a missing ID) across ordinary edits.
+    localId: convexProjectId ? undefined : existing ? existing.localId : project.localId ?? crypto.randomUUID(),
+    convexProjectId,
     linkedRepo: project.linkedRepo ?? existing?.linkedRepo,
     linkedRepoKey: project.linkedRepoKey ?? existing?.linkedRepoKey,
   };
@@ -402,6 +468,7 @@ export function clearProjectConvexId(projectId: string) {
     changed = true;
     const next = { ...project };
     delete next.convexProjectId;
+    next.localId = crypto.randomUUID();
     return next;
   });
   if (!changed) return;
@@ -428,26 +495,38 @@ export function backupResponsiveCanvas(projectId: string, state: UnifiedCanvasSt
   }
 }
 
-export function deleteProject(projectId: string) {
+/** Confirm the original card before removing any slug-keyed work. */
+export function deleteProject(projectId: string, scope?: { local: LocalIdentity } | { cloudSlug: string }) {
   const storage = getStorage();
-  if (!storage) return;
+  if (!storage) return false;
 
   const existingProjects = getProjects();
-  const matchedProjects = existingProjects.filter(
-    (project) => project.id === projectId || project.convexProjectId === projectId
-  );
-  const nextProjects = existingProjects.filter(
-    (project) => project.id !== projectId && project.convexProjectId !== projectId
-  );
+  const matches = (project: StoredProject) => {
+    if (!scope) return project.id === projectId || project.convexProjectId === projectId;
+    if ("local" in scope) return project.id === projectId && sameLocalProject(project, scope.local);
+    return project.convexProjectId === projectId;
+  };
+  const matchedProjects = existingProjects.filter(matches);
+  const nextProjects = existingProjects.filter(project => !matches(project));
+  if (scope && "local" in scope && !matchedProjects.length) return false;
 
   const targetIds = new Set<string>([projectId]);
   for (const matched of matchedProjects) {
     if (matched.id) targetIds.add(matched.id);
     if (matched.convexProjectId) targetIds.add(matched.convexProjectId);
   }
+  if (scope && "cloudSlug" in scope) {
+    // A project opened on a second device can have only the canvas metadata.
+    // A matching slug alone says nothing about which account owns the work.
+    if (loadCanvasSyncMetadata(scope.cloudSlug)?.cloudId === projectId) targetIds.add(scope.cloudSlug);
+    for (const id of targetIds) {
+      const owner = loadCanvasSyncMetadata(id)?.cloudId;
+      if ((owner && owner !== projectId) || nextProjects.some(project => project.id === id)) targetIds.delete(id);
+    }
+  }
 
-  // Free per-project canvas/state payloads first so shrinking PROJECTS_KEY and
-  // TASKS_KEY succeeds even when browser localStorage was previously at quota.
+  // Keep the card and canvas binding until the slug-keyed work is gone.
+  // A retry must still find this slug without trusting its name alone.
   for (const id of targetIds) {
     storage.removeItem(referencesKey(id));
     storage.removeItem(projectStateKey(id));
@@ -455,23 +534,32 @@ export function deleteProject(projectId: string) {
     storage.removeItem(`${LEGACY_CANVAS_SYSTEM_PREFIX}${id}`);
     storage.removeItem(`${COMPOSE_WORKSPACE_PREFIX}${id}`);
     storage.removeItem(`${CANVAS_SESSION_PREFIX}${id}`);
-    storage.removeItem(`${CANVAS_V3_PREFIX}${id}`);
-    clearCanvasSyncMetadata(id);
+    storage.removeItem(`studio-os:canvas-guides:${id}`);
     storage.removeItem(`${RESPONSIVE_BACKUP_PREFIX}${id}`);
     storage.removeItem(`${CANVAS_CONFLICT_BACKUP_PREFIX}${id}`);
     storage.removeItem(`${COMFORT_ZOOM_PREFIX}${id}`);
     storage.removeItem(`${FIT_ON_OPEN_PREFIX}${id}`);
   }
 
-  writeStorageWithEviction(storage, PROJECTS_KEY, JSON.stringify(nextProjects));
+  const tasks = getAllTasks();
+  const otherTasks = tasks.filter((task) => !targetIds.has(task.projectId));
+  const protectedSlug = scope && "cloudSlug" in scope ? scope.cloudSlug : projectId;
+  if (tasks.length !== otherTasks.length &&
+      !writeStorageWithEviction(storage, TASKS_KEY, JSON.stringify(otherTasks), protectedSlug).ok) return false;
 
-  const otherTasks = getAllTasks().filter((task) => !targetIds.has(task.projectId));
-  writeStorageWithEviction(storage, TASKS_KEY, JSON.stringify(otherTasks));
+  // Session-only sync metadata is valid only while the canvas body exists.
+  // Release that body just before its binding, then remove the project card.
+  for (const id of targetIds) {
+    storage.removeItem(`${CANVAS_V3_PREFIX}${id}`);
+    clearCanvasSyncMetadata(id);
+  }
+  const listed = !matchedProjects.length || writeStorageWithEviction(storage, PROJECTS_KEY, JSON.stringify(nextProjects)).ok;
 
   emit(PROJECTS_UPDATED_EVENT);
   emit(PROJECT_REFERENCES_UPDATED_EVENT);
   emit(PROJECT_STATE_UPDATED_EVENT);
   emit(PROJECT_TASKS_UPDATED_EVENT);
+  return listed;
 }
 
 /** Settings cleanup. Returns how many entries were removed. */
@@ -487,9 +575,28 @@ export function clearCachedCopies(): number {
   return cleared;
 }
 
-export function clearUserSessionStorage() {
-  const storage = getStorage();
-  if (!storage) return;
+/** A new canvas can open via a direct link before Settings sees a new
+ * login. Its edits belong to that visit. A sleeping tab's older marker
+ * must not stop a more recent clean-up. */
+export function protectNewCanvas(marker: string | null | undefined) {
+  if (!marker) return;
+  try {
+    const storage = window.localStorage;
+    if (storage.getItem(PENDING_SIGN_OUT) === marker) storage.removeItem(PENDING_SIGN_OUT);
+  } catch { /* Storage is unavailable. */ }
+}
+
+/** Return the cleanup marker. A delayed second pass belongs to that sign-out
+ * only, even if this tab hasn't seen a newer account or sign-out yet. */
+export function clearUserSessionStorage(expectedMarker?: string) {
+  if (typeof window === "undefined") return;
+  // Sign-out must see a blocked storage getter so it can stop before the
+  // browser changes accounts with the previous user's private copies intact.
+  const storage = window.localStorage;
+  // The first pass removed every card. A new one is never an old write
+  // to a canvas. Opening a fresh direct link also ends this cleanup.
+  if (expectedMarker !== undefined && (storage.getItem(SESSION_CLEARED_KEY) !== expectedMarker ||
+      storage.getItem(PENDING_SIGN_OUT) !== expectedMarker || storage.getItem(PROJECTS_KEY) !== null)) return;
 
   const keysToRemove = new Set<string>();
   for (let i = 0; i < storage.length; i += 1) {
@@ -506,6 +613,10 @@ export function clearUserSessionStorage() {
   for (const key of keysToRemove) {
     storage.removeItem(key);
   }
+  // No account or project details. Sleeping tabs check this before flushing.
+  const marker = crypto.randomUUID();
+  storage.setItem(SESSION_CLEARED_KEY, marker);
+  if (expectedMarker === undefined) storage.setItem(PENDING_SIGN_OUT, marker);
 
   emit(PROJECTS_UPDATED_EVENT);
   emit(PROJECT_REFERENCES_UPDATED_EVENT);
@@ -518,6 +629,7 @@ export function clearUserSessionStorage() {
       window.dispatchEvent(new Event(PROFILE_UPDATED_EVENT_NAME));
     }
   }
+  return marker;
 }
 
 function normalizeReference(

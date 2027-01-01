@@ -1,7 +1,43 @@
-export const signIn = "Sign in again to continue.";
+import { rememberResponse } from "@/lib/feedback";
+import { ownerMessage, ownerResult, signIn } from "@/lib/editor/cloud/owner-errors";
+
+export { signIn };
 
 export class OwnerRequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
+}
+
+export const ACCOUNT_WAIT = 15_000;
+export const accountIssue = "Studio couldn’t check your account. Check your connection and try again.";
+
+/** Some provider operations ignore cancellation. End our wait and discard
+ * their late results even when the underlying operation cannot be stopped. */
+export async function accountCheck<T>(start: (signal: AbortSignal) => Promise<T>, caller?: AbortSignal): Promise<T> {
+  const stop = new AbortController();
+  const signal = caller ? AbortSignal.any([caller, stop.signal]) : stop.signal;
+  const timer = setTimeout(() => stop.abort(), ACCOUNT_WAIT);
+  let abort: (() => void) | undefined;
+  try {
+    signal.throwIfAborted();
+    return await new Promise<T>((resolve, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+      start(signal).then(resolve, reject);
+    });
+  } catch {
+    if (caller?.aborted) throw caller.reason;
+    throw new OwnerRequestError(503, accountIssue);
+  } finally {
+    clearTimeout(timer);
+    if (abort) signal.removeEventListener("abort", abort);
+  }
+}
+
+/** Covers errors before the request, such as an unsuccessful session refresh. */
+export function ownerReason(error: unknown, action?: string) {
+  if (error instanceof OwnerRequestError) return error.message;
+  if (error instanceof TypeError) return "Connection lost. Check your connection and try again.";
+  return ownerMessage(error instanceof Error ? error.message : undefined, 0, action);
 }
 
 /** One attempt only. The owner can refresh a rejected token before resending. */
@@ -20,16 +56,22 @@ export async function ownerRequest(body: object, token: string | null | undefine
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
       body: JSON.stringify(body),
     });
+    rememberResponse("editor", response);
     if (response.status === 401) throw new OwnerRequestError(401, signIn);
-    const data = await response.json().catch(() => null);
+    const data = await response.json().catch(error => {
+      // Headers can arrive before the connection breaks. A failed read
+      // cannot confirm a successful request or undo an explicit refusal.
+      if (response.ok) throw error;
+      return null;
+    });
     request.throwIfAborted();
-    if (!response.ok || !data)
-      throw new OwnerRequestError(response.status, data?.error ?? "Studio couldn’t reach the workspace. Try again.");
-    return data;
+    if (!response.ok || !data || typeof data !== "object" || Array.isArray(data))
+      throw new OwnerRequestError(response.status, ownerMessage(data?.error, response.status, action));
+    return ownerResult(action, data);
   } catch (error) {
     if (signal?.aborted) throw signal.reason;
-    if (controller.signal.aborted) throw new Error("Studio took too long to respond. Try again.");
-    if (error instanceof TypeError) throw new Error("Connection lost. Check your connection and try again.");
-    throw error;
+    if (controller.signal.aborted) throw new OwnerRequestError(0, ownerMessage(undefined, 504));
+    if (error instanceof OwnerRequestError) throw error;
+    throw new OwnerRequestError(0, ownerReason(error, action));
   } finally { clearTimeout(timer); }
 }

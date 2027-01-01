@@ -1,3 +1,5 @@
+import { REPO_ROUTE_SUMMARY_LIMIT } from "../../repo/repo-types";
+
 type Page = { route?: string };
 
 /** The kinds of app the component editor can run, as the repository analysis names them. */
@@ -21,9 +23,11 @@ function closer(a: string, b: string) {
   return 0;
 }
 
+const cleanPath = (path: string) => path.length > 1 ? path.replace(/\/+$/, "") : path;
+
 /** The page that draws a path, as /orders/42 is drawn by /orders/[id]. A page written for exactly that path wins. */
 export function pageFor<P extends Page>(pages: P[], path: string): P | undefined {
-  const clean = path.length > 1 ? path.replace(/\/+$/, "") : path;
+  const clean = cleanPath(path);
   return pages.find(page => page.route === clean) ??
     pages.filter(page => page.route && pattern(page.route).test(clean)).sort((a, b) => closer(a.route!, b.route!))[0];
 }
@@ -59,12 +63,37 @@ export function pageRoute(file: string) {
   return "/" + parts.join("/");
 }
 
+/** A missing route can be an older Next.js page. An empty route explicitly
+ * marks a component whose filename alone would otherwise claim a page. */
+export const COMPONENT_ONLY = "";
+
 /** The path a saved design draws whole. A page's file can export smaller parts, and work on one of those isn't the page. */
 export const savedRoute = ({ file, name, route }: { file: string; name: string; route?: string }) =>
-  route ?? (name === "default" ? pageRoute(file) : undefined);
+  route === COMPONENT_ONLY ? undefined : route ?? (name === "default" ? pageRoute(file) : undefined);
 
 /** What people call that page. */
 export function pageName(file: string) {
   const route = pageRoute(file);
   return route && pageTitle(route);
+}
+
+/** The routes that can confirm which page a capture represents. */
+export function captureRoutes(snapshot: { routes: { path: string }[]; summary: unknown } | null | undefined) {
+  if (snapshot === undefined) return;
+  if (!snapshot) return [];
+  // GitHub may omit a more specific page even in a short list.
+  const { summary } = snapshot;
+  if (summary && typeof summary === "object" && "treeTruncated" in summary && summary.treeTruncated) return [];
+  return snapshot.routes.map(it => it.path);
+}
+
+/** A saved parameterized page can only represent a capture once the
+ * project's route list confirms there isn't a more specific page. */
+export function savedPageFor<T extends { route: string }>(saved: T[], path: string, routes?: string[]) {
+  const match = pageFor(saved, path);
+  if (!match || match.route === cleanPath(path)) return match;
+  // The saved summary may end before a closer page. The picker can check the full list.
+  if (routes?.length === REPO_ROUTE_SUMMARY_LIMIT) return;
+  const actual = routes && pageFor(routes.map(route => ({ route })), path);
+  return actual?.route === match.route ? match : undefined;
 }

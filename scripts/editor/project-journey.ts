@@ -11,6 +11,7 @@ import { hostedEditorEnabled } from "../../lib/editor/cloud/enabled";
 import { editorRoute } from "../../lib/editor/http";
 import { openComponent } from "../../lib/editor/source/open";
 import { evidence, selectInArtboard } from "./browser";
+import { expectSize } from "./owner-browser";
 import { recoveryChecks, type SignIn } from "./project-recovery";
 
 const commit = "a".repeat(40);
@@ -64,8 +65,9 @@ export async function projectJourney(page: Page, base: string, projectId: string
     if (action === "catalog") await catalog.promise;
     if (mode === "expired") return route.fulfill({ status: 401, json: { error: "Token expired" } });
     if (action === "sync" && mode === "offline") return route.abort("internetdisconnected");
-    // Send all storage reads and writes to the running Next server.
-    if (action !== "catalog" && action !== "build") return route.continue();
+    // Keep storage on the running Next server. Every request for the private
+    // checkout, including the shared-part check, must use this fixture.
+    if (!["catalog", "build", "reach"].includes(action)) return route.continue();
     if (mode === "error") return route.fulfill({ status: 503, json: { error: "Repository unavailable" } });
     const response = await editorRoute(new NextRequest(req.url(), {
       method: "POST", headers: await req.allHeaders(), body: req.postData(),
@@ -158,6 +160,9 @@ export async function projectJourney(page: Page, base: string, projectId: string
   const saved = page.url();
   assert(new URL(saved).searchParams.has("designId"));
   await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+  const usageCheck = () => page.waitForResponse(response => response.url() === endpoint &&
+    response.request().method() === "POST" && response.request().postDataJSON().action === "reach");
+  const firstUsage = usageCheck();
   await selectInArtboard(page, title);
   const size = page.getByLabel("Type size value", { exact: true });
   mode = "offline";
@@ -167,6 +172,7 @@ export async function projectJourney(page: Page, base: string, projectId: string
   await back.click();
   await page.getByText(/Your edits haven’t saved/).waitFor();
   assert.equal(page.url(), saved);
+  assert.equal((await firstUsage).status(), 200, "The project fixture must supply the imported source for usage checks");
   const pendingKey = await page.evaluate(() => Object.keys(sessionStorage).find(key => key.startsWith("studio:pending:")));
   assert(pendingKey, "The owner's unsaved change has a backup in this tab");
   mode = "normal";
@@ -181,6 +187,7 @@ export async function projectJourney(page: Page, base: string, projectId: string
   await shot("recent-desktop");
   await page.setViewportSize(phone);
   await shot("recent-phone");
+  const reach = usageCheck();
   await reopen.press("Enter");
   await page.waitForURL(saved);
   await title.waitFor();
@@ -197,6 +204,7 @@ export async function projectJourney(page: Page, base: string, projectId: string
   await page.waitForFunction(() => (document.querySelector(".object iframe")?.clientWidth ?? 0) > 600);
   await selectInArtboard(page, title);
   assert.equal(await size.inputValue(), "30");
+  assert.equal((await reach).status(), 200, "The reopened change must be checked against the imported code");
   await shot("edit-desktop");
   console.log("ok  connected project → picker → edit → failed save → retry → project → reopen saved edit on phone");
 
@@ -207,6 +215,7 @@ export async function projectJourney(page: Page, base: string, projectId: string
   mode = "empty";
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByText(/No components found/).waitFor();
+  assert.match(await page.getByText(/No components found/).innerText(), /choose another app|check the app folder/i);
   mode = "expired";
   await reopen.click();
   const login = page.getByRole("link", { name: "Sign in", exact: true });
@@ -239,6 +248,67 @@ export async function projectJourney(page: Page, base: string, projectId: string
   } finally { await other.close(); }
 
   mode = "normal";
+  // Sign-out in another tab tears down the canvas. An embedded editor can
+  // still hold the only copy when both forms of browser storage are full.
+  const design = new URL(saved);
+  design.searchParams.set("canvas", "tea-shop");
+  await page.goto(base + "/canvas?" + new URLSearchParams({ project: "tea-shop", edit: design.searchParams.toString() }));
+  const layer = page.locator('iframe[title="Screen editor"]');
+  const editor = layer.contentFrame();
+  const heading = editor.frameLocator(".object iframe").locator("h1");
+  await expectSize(heading, 30);
+  const original = await layer.elementHandle();
+  await editor.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+  await selectInArtboard(page, heading, 1, editor);
+  const field = editor.getByLabel("Type size value", { exact: true });
+  await field.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("studio:pending:") || key.startsWith("studio:unsaved:"))
+        throw new DOMException("Full", "QuotaExceededError");
+      set.call(this, key, value);
+    };
+  });
+  mode = "offline";
+  await field.fill("37");
+  await field.press("Enter");
+  await expectSize(heading, 37);
+  await editor.getByText(/This tab can’t back up edits/).first().waitFor();
+  await editor.getByRole("button", { name: "Retry saving" }).waitFor();
+  const settings = await page.context().newPage();
+  try {
+    await settings.goto(base + "/settings");
+    await settings.getByRole("button", { name: "Sign out", exact: true }).click();
+    await settings.getByRole("dialog", { name: /sign out/i })
+      .getByRole("button", { name: "Erase and sign out" }).click();
+    await settings.getByText("Not signed in", { exact: true }).waitFor();
+  } finally { await settings.close(); await page.bringToFront(); }
+  await page.getByText("This canvas is closed").waitFor({ state: "attached" });
+  assert(await original.evaluate(el => el.isConnected), "Signing out removed an unprotected edit");
+  const returnToDraft = editor.getByRole("link", { name: "Sign in", exact: true });
+  await returnToDraft.waitFor();
+  await editor.locator(".object iframe").waitFor({ state: "hidden" });
+  const popup = page.context().waitForEvent("page");
+  await returnToDraft.click();
+  const tab = await popup;
+  mode = "normal";
+  try {
+    const savedEdit = page.waitForResponse(r => r.url() === endpoint && r.ok() &&
+      r.request().postDataJSON().steps?.length > 0, { timeout: 45_000 });
+    await Promise.all([savedEdit, signBackIn(tab, "owner")]);
+  } finally { await tab.close(); await page.bringToFront(); }
+  assert(await original.evaluate(el => el.isConnected), "Recover in the same editor");
+  await heading.waitFor();
+  await expectSize(heading, 37);
+  await editor.getByRole("link", { name: "Back to canvas" }).click();
+  await page.waitForURL(base + "/canvas?project=tea-shop");
+  await layer.waitFor({ state: "detached" });
+  await page.locator(".editor-shell").waitFor();
+  assert.equal(await page.getByText("This canvas is closed").count(), 0, "Back reopened the verified owner's canvas");
+  await page.goto(saved);
+  await expectSize(title, 37);
+  console.log("ok  an unprotected edit stays private over a closed canvas and saves when its owner returns");
+
   for (const [name, run] of Object.entries(recoveryChecks(page, picker, saved, signBackIn, pendingKey))) {
     await run();
     console.log("ok  " + name);

@@ -14,7 +14,7 @@ import sharp from "sharp";
 import { digest } from "../../lib/cloud/edits";
 import { seekableInstrument, suggestInstrument, type InstrumentProgram } from "../../lib/cloud/instrument";
 import { capture } from "../../lib/cloud/runner/capture.mjs";
-import { preparePlan } from "../../lib/cloud/runner/plan";
+import { preparePlan } from "../../lib/cloud/runner/preview";
 import { playInSandbox } from "../../lib/cloud/runner/play";
 import { sanitizeFrame } from "../../lib/cloud/runner/sandbox";
 import { prepareScene } from "../../lib/cloud/runner/scene";

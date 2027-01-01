@@ -24,6 +24,10 @@ export type CanvasSyncMetadata = {
   contentHash?: string;
   /** Convex project that `revision` belongs to. A slug can be reused by another project. */
   cloudId?: string;
+  /** Content sent against `revision` before a newer local edit. Its reply may be lost on reload. */
+  pendingHash?: string;
+  /** An anonymous edit is browser-only. Signing in does not authorize an upload. */
+  guest?: boolean;
 };
 
 export type SaveCanvasSyncMetadataOptions = {
@@ -46,6 +50,8 @@ function normalizeSyncMetadata(meta: CanvasSyncMetadata): CanvasSyncMetadata {
     normalized.contentHash = meta.contentHash;
   }
   if (meta.cloudId) normalized.cloudId = meta.cloudId;
+  if (meta.pendingHash) normalized.pendingHash = meta.pendingHash;
+  if (meta.guest) normalized.guest = true;
   return normalized;
 }
 
@@ -87,6 +93,9 @@ function parseCanvasSyncMetadata(raw: string | null): CanvasSyncMetadata | null 
     }
     const rawCloudId = parsed.cloudId ?? parsed.c;
     if (typeof rawCloudId === "string" && rawCloudId) meta.cloudId = rawCloudId;
+    const pendingHash = parsed.pendingHash ?? parsed.p;
+    if (typeof pendingHash === "string" && pendingHash) meta.pendingHash = pendingHash;
+    if (parsed.guest === true || parsed.g === true) meta.guest = true;
     return meta;
   } catch {
     return null;
@@ -100,6 +109,8 @@ function serializeUltraCompactSyncMetadata(meta: CanvasSyncMetadata): string {
     s: meta.source === "local" ? "l" : "r",
     ...(meta.contentHash ? { h: meta.contentHash } : {}),
     ...(meta.cloudId ? { c: meta.cloudId } : {}),
+    ...(meta.pendingHash ? { p: meta.pendingHash } : {}),
+    ...(meta.guest ? { g: true } : {}),
   });
 }
 
@@ -205,7 +216,15 @@ export function loadCanvasSyncMetadata(projectId: string): CanvasSyncMetadata | 
   let hasLocalCanvasBody = false;
   try {
     localMeta = parseCanvasSyncMetadata(window.localStorage.getItem(key));
-    hasLocalCanvasBody = window.localStorage.getItem(`${CANVAS_V3_BODY_PREFIX}${projectId}`) !== null;
+    const body = window.localStorage.getItem(`${CANVAS_V3_BODY_PREFIX}${projectId}`);
+    hasLocalCanvasBody = body !== null;
+    if (!localMeta?.guest && body?.includes('"browserGuest"')) {
+      try {
+        if (JSON.parse(body)?.browserGuest === true) {
+          localMeta = { revision: 0, savedAt: 0, source: "local", guest: true };
+        }
+      } catch { /* A damaged body cannot revoke a valid project binding. */ }
+    }
   } catch {
     localMeta = null;
   }
@@ -228,6 +247,12 @@ export function loadCanvasSyncMetadata(projectId: string): CanvasSyncMetadata | 
   }
 
   if (localMeta && sessionMeta) {
+    // The fallback belongs to this tab. The shared body may now belong
+    // to a different project or a guest, regardless of revision order.
+    if (sessionMeta.cloudId !== localMeta.cloudId || !!sessionMeta.guest !== !!localMeta.guest) {
+      clearSessionSyncMetadata(projectId);
+      return localMeta;
+    }
     if (
       sessionMeta.revision > localMeta.revision ||
       (sessionMeta.revision === localMeta.revision && sessionMeta.savedAt >= localMeta.savedAt)
@@ -238,6 +263,31 @@ export function loadCanvasSyncMetadata(projectId: string): CanvasSyncMetadata | 
   }
 
   return sessionMeta ?? localMeta;
+}
+
+// Keep the guest flag on the body when the separate shared marker doesn't
+// fit. Omit a transient null reset on load so an existing full store need
+// not grow. The browser reader removes the flag before returning the state.
+export function serializeGuestCanvas(state: UnifiedCanvasState) {
+  return JSON.stringify({ ...state, masterEditSession: state.masterEditSession ?? undefined, browserGuest: true });
+}
+
+export function markUnlistedGuestCanvas(projectId: string, contentHash: string): boolean {
+  if (tryWriteLocalSyncMetadata(`${CANVAS_V3_SYNC_PREFIX}${projectId}`, {
+    revision: 0, savedAt: Date.now(), source: "local", contentHash, guest: true,
+  })) return true;
+  const key = `${CANVAS_V3_BODY_PREFIX}${projectId}`;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return false;
+    const marked = serializeGuestCanvas(JSON.parse(raw));
+    if (window.localStorage.getItem(key) !== raw) return false;
+    window.localStorage.setItem(key, marked);
+    return true;
+  } catch {
+    // Never clear the original. Other tabs also check for blocked storage.
+    return false;
+  }
 }
 
 export function saveCanvasSyncMetadata(
@@ -254,7 +304,9 @@ export function saveCanvasSyncMetadata(
     return true;
   }
 
-  if (evictNonEssentialLocalKeys(projectId) && tryWriteLocalSyncMetadata(key, normalized)) {
+  // These keys can be the only original input to a guest migration.
+  // Never trade them for space to record ownership of the new copy.
+  if (!normalized.guest && evictNonEssentialLocalKeys(projectId) && tryWriteLocalSyncMetadata(key, normalized)) {
     clearSessionSyncMetadata(projectId);
     return true;
   }
@@ -285,7 +337,19 @@ export function clearCanvasSyncMetadata(projectId: string): void {
 }
 
 /** The cloud save a local draft was made from. */
-export type CanvasDraftBase = Pick<CanvasSyncMetadata, "revision" | "cloudId">;
+export type CanvasDraftBase = Pick<CanvasSyncMetadata, "revision" | "cloudId" | "pendingHash" | "guest">;
+
+/** A new tab has no access to the metadata fallback in sessionStorage. */
+export function hasSharedCanvasDraft(projectId: string, base: CanvasDraftBase, contentHash: string): boolean {
+  try {
+    const shared = parseCanvasSyncMetadata(window.localStorage.getItem(`${CANVAS_V3_SYNC_PREFIX}${projectId}`));
+    return shared?.source === "local" && !shared.guest && shared.cloudId === base.cloudId &&
+      shared.revision === base.revision && shared.contentHash === contentHash &&
+      (shared.pendingHash ?? contentHash) === (base.pendingHash ?? contentHash);
+  } catch {
+    return false;
+  }
+}
 
 export function touchLocalCanvasSyncMetadata(
   projectId: string,
@@ -303,6 +367,8 @@ export function touchLocalCanvasSyncMetadata(
       source: "local",
       ...(contentHash ? { contentHash } : {}),
       ...(cloudId ? { cloudId } : {}),
+      ...(base?.pendingHash && base.pendingHash !== contentHash ? { pendingHash: base.pendingHash } : {}),
+      ...((base ?? existing)?.guest ? { guest: true } : {}),
     },
     { allowSessionFallback: true },
   );

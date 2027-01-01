@@ -46,7 +46,7 @@ export const component: DocumentKind<EditorDoc> = {
       selected: selection, variant: id, variants: variants.map((v) => ({ id: v.id, name: v.name })), changed: component.changes(doc),
       parts: Object.entries(parts).map(([part, p]) => ({
         id: part, name: p.name, tag: p.tag, at: `${p.file}:${p.line}`, inside: p.parent,
-        ...(p.words ? { words: true } : {}), ...(p.made ? { note: "Its classes are put together while the app runs, so a style here may not reach the code." } : {}),
+        ...(p.words ? { words: true } : {}), ...(p.made ? { note: "The app sets styles elsewhere, so a style change here may not reach the code." } : {}),
         ...(edits[part] ? { edited: edits[part] } : {}),
       })),
       groups: Object.values(doc.groups ?? {}), suggestedGroups: Object.values(doc.suggested ?? {}),

@@ -332,8 +332,12 @@ export function UnifiedCanvasView({
       ? compactContainerWidth >= EMBED_COMPACT_LEFT_THRESHOLD
       : layersWideByDefault;
   const layersAutoOpen = !isFullEditor && embedLayersAutoOpen;
+  // A captured page has its own Edit strip. Opening Position over the
+  // adjacent page makes that screen impossible to choose after Back.
+  const selectedScreen = selectedItemIds.length === 1 && items.some(item =>
+    item.id === selectedItemIds[0] && item.kind === "reference" && isCapturedPageReference(item));
   const inspectorAutoOpen = isFullEditor
-    ? inspectMode || (selectedItemIds.length > 0 && !selectedIdea)
+    ? inspectMode || (selectedItemIds.length > 0 && !selectedIdea && !selectedScreen)
     : compactBreakpoints && compactContainerWidth !== null
       ? compactContainerWidth >= EMBED_COMPACT_RIGHT_THRESHOLD
       : true;
@@ -1730,6 +1734,12 @@ export function UnifiedCanvasView({
     },
     [commitViewport, containerRef, dispatch, triggerDiscreteZoom],
   );
+
+  React.useEffect(() => {
+    const focus = (event: Event) => focusCanvasItems([(event as CustomEvent<string>).detail]);
+    window.addEventListener("studio:focus-screen", focus);
+    return () => window.removeEventListener("studio:focus-screen", focus);
+  }, [focusCanvasItems]);
 
   const handleSketchOver = React.useCallback(
     (itemId: string, directionId?: string) => {

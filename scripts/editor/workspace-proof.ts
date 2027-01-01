@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { Readable } from "node:stream";
 import { createGzip } from "node:zlib";
 import { pack } from "tar-stream";
 import { unpack, unpackEditor } from "../../lib/cloud/github";
 import { prepareEditor } from "../../lib/cloud/runner/editor-plan";
-import { checkTarball, prepare } from "../../lib/cloud/runner/plan";
+import { checkTarball } from "../../lib/cloud/runner/plan";
+import { preparePlan } from "../../lib/cloud/runner/preview";
+import { runIsolated } from "../../lib/cloud/runner/sandbox";
+import type { Sandbox } from "@vercel/sandbox";
 
 // glob@10 installs aliases whose registry tarballs use the original name.
 const aliasPath = "node_modules/string-width-cjs";
@@ -17,8 +21,8 @@ for (const patch of [
   { resolved: aliasEntry.resolved + "?redirect=1" },
   { name: "../string-width", resolved: "https://registry.npmjs.org/../string-width/-/string-width-4.2.3.tgz" },
   { name: "different" }, { integrity: "sha512-wrong" }, { integrity: undefined },
-]) assert.throws(() => checkTarball(aliasPath, { ...aliasEntry, ...patch }), /public npm tarballs/);
-assert.throws(() => checkTarball("node_modules/../alias", aliasEntry), /public npm tarballs/);
+]) assert.throws(() => checkTarball(aliasPath, { ...aliasEntry, ...patch }), /public npm registry/);
+assert.throws(() => checkTarball("node_modules/../alias", aliasEntry), /public npm registry/);
 checkTarball("node_modules/alias", { ...aliasEntry, name: "@scope/real",
   resolved: "https://registry.npmjs.org/@scope/real/-/real-4.2.3.tgz" });
 
@@ -59,10 +63,10 @@ const files: Record<string, Buffer> = {
   "package-lock.json": json(lock),
 };
 
-function archive() {
+function archive(entries = Object.entries(files)) {
   const tar = pack();
   const stream = tar.pipe(createGzip());
-  for (const [name, content] of Object.entries(files)) tar.entry({ name: "repo-sha/" + name }, content);
+  for (const [name, content] of entries) tar.entry({ name: "repo-sha/" + name }, content);
   tar.finalize();
   return stream;
 }
@@ -92,14 +96,15 @@ async function proof() {
   assert.match(online, /apps\/tea\/node_modules\/react-dom/);
   assert.match(online, /packages\/colors/);
   assert.match(plan.install, /ci --ignore-scripts/);
-  const legacy = await unpack(archive(), root);
-  assert(!legacy["package-lock.json"] && !legacy["packages/ui/index.ts"]);
-  assert.throws(() => prepare(files, root), /own npm v3 lockfile/);
+  await play(plan);
 
   const changed = (at: string, value: unknown) => ({
     ...files, "package-lock.json": json({ ...lock, packages: { ...packages, [at]: value } }),
   });
-  const bad = (entries: Record<string, Buffer>) => assert.throws(() => prepareEditor(entries, root), /npm|workspace|app root/i);
+  const bad = (entries: Record<string, Buffer>) => {
+    assert.throws(() => prepareEditor(entries, root), /npm|workspace|app root/i);
+    assert.throws(() => preparePlan(entries, root), { status: 422 });
+  };
   const alias = (value: string) => changed("node_modules/react", {
     ...packages["node_modules/react"], peerDependencies: { native: value },
     peerDependenciesMeta: { native: { optional: true } },
@@ -121,6 +126,77 @@ async function proof() {
   assert.throws(() => prepareEditor(files, "../apps/tea"), /valid app root/);
   assert.throws(() => prepareEditor(files, ""), /app folder inside this workspace/);
   console.log("PASS workspace archive, transitive links, nested install, sibling and key exclusion, lock and path validation");
+}
+
+/** Play opens the same workspace with the same bytes, and nothing more. */
+async function play(editor: ReturnType<typeof prepareEditor>) {
+  const snapshot = await unpack(archive(), root);
+  assert.deepEqual(Object.keys(snapshot).filter(path => !path.startsWith(root + "/")).sort(), [
+    "package-lock.json", "package.json", "packages/colors/package.json", "packages/colors/token.css",
+    "packages/ui/index.ts", "packages/ui/package.json",
+  ]);
+  const plan = preparePlan(snapshot, root);
+  assert.equal(plan.command, "Linked packages from repository: packages/ui, packages/colors\n" +
+    "node ../../node_modules/vite/bin/vite.js --host 127.0.0.1 --strictPort --port 4137");
+  assert.equal(preparePlan({ ...snapshot, [root + "/src/Checkout.jsx"]: Buffer.from("export default null") }, root).digest, plan.digest);
+  assert.notEqual(preparePlan({ ...snapshot, "packages/ui/package.json": json({ ...ui, version: "1.0.1" }),
+    "package-lock.json": json({ ...lock, packages: { ...packages, "packages/ui": { ...ui, version: "1.0.1" } } }) }, root).digest, plan.digest);
+  assert.match(preparePlan({ ...snapshot, "packages/ui/api-keys.json": json({}) }, root).command,
+    /^Linked packages.*\nLeft out because they may hold keys: packages\/ui\/api-keys\.json\nnode /);
+
+  // Observe the upload boundary without starting a VM or running repository code.
+  const online: Record<string, string> = {};
+  const uploaded: string[] = [];
+  const commands: string[] = [];
+  const session = {
+    networkPolicy: { allow: ["registry.npmjs.org"] } as unknown, routes: [],
+    async update(policy: { networkPolicy: string }) { this.networkPolicy = policy.networkPolicy; },
+    async writeFiles(batch: { path: string; content: Buffer }[]) {
+      for (const { path, content } of batch) {
+        const [, name] = path.split("/vercel/sandbox/incoming/");
+        if (name) {
+          assert.equal(this.networkPolicy, "deny-all");
+          uploaded.push(name);
+        } else if (path.startsWith("/vercel/sandbox/project/")) {
+          assert.notEqual(this.networkPolicy, "deny-all");
+          online[path.slice("/vercel/sandbox/project/".length)] = content.toString();
+        }
+      }
+    },
+    async runCommand({ args, cwd }: { args: string[]; cwd: string }) {
+      if (args.includes("studioapp") && args.includes("--")) commands.push(cwd + "> " + args.slice(args.indexOf("CI=1") + 1).join(" "));
+      return { wait: async () => ({ exitCode: 0 }) };
+    },
+    async readFile() {
+      return Readable.from([Buffer.from(JSON.stringify({ image: "data:image/png;base64,iVBORw0KGgoAAA==", width: 1280, height: 800, targets: [] }))]);
+    },
+  };
+  await runIsolated({ files: { ...snapshot, "packages/ui/api-keys.json": secret }, rootPath: root, route: "/", theme: "light", reducedMotion: false },
+    async () => ({ persistent: false, currentSession: () => session, stop: async () => ({ status: "stopped" }) }) as unknown as Sandbox);
+  assert.deepEqual(uploaded.sort(), Object.keys(editor.sources).sort());
+  assert.deepEqual(online, Object.fromEntries(Object.entries(editor.metadata).map(([path, value]) => [path, JSON.stringify(value)])));
+  assert.deepEqual(commands, [
+    "/vercel/sandbox/project> npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org",
+    "/vercel/sandbox/project> cp -R /vercel/sandbox/incoming/. .",
+    "/vercel/sandbox/project/apps/tea> node ../../node_modules/vite/bin/vite.js --host 127.0.0.1 --strictPort --port 4137",
+  ]);
+
+  // An app that Play can't start gets the real cause, from the same archive filter.
+  const refusal = async (change: Record<string, Buffer | undefined>, reason: RegExp) => {
+    const kept = Object.entries({ ...files, ...change }).filter((entry): entry is [string, Buffer] => !!entry[1]);
+    const source = await unpack(archive(kept), root);
+    assert.throws(() => preparePlan(source, root), (error: Error & { status?: number }) => reason.test(error.message) && error.status === 422);
+  };
+  await refusal({ "package-lock.json": undefined, "pnpm-lock.yaml": secret }, /uses pnpm.*npm for now/);
+  await refusal({ "package-lock.json": undefined }, /match this app to the workspaces|needs a package-lock/);
+  await refusal({ "apps/tea/package.json": json({ ...app, scripts: { dev: "turbo dev" } }) }, /This one runs “turbo dev”/);
+  await refusal({ "packages/ui/package.json": json({ ...ui, name: "other" }) }, /match this app to the workspaces/);
+  // An app with a good lock of its own keeps it, as before.
+  const own = await unpack(archive(Object.entries({ ...files,
+    "apps/tea/package.json": readFileSync(fixture + "package.json"), "apps/tea/package-lock.json": readFileSync(fixture + "package-lock.json"),
+  })), root);
+  assert(Object.keys(own).every(path => path.startsWith(root + "/")));
+  assert.equal(preparePlan(own, root).command, "node node_modules/vite/bin/vite.js --host 127.0.0.1 --strictPort --port 4137");
 }
 
 proof().catch(error => { console.error(error); process.exitCode = 1; });

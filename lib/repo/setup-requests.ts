@@ -2,6 +2,8 @@
 // The requests behind "Reading your repo" and Re-sync: analyze, capture, upload, and the error copy.
 // No React: the onboarding hook and Re-sync both call these.
 
+import { LOCAL_PROJECT_SAVE_ERROR } from "@/lib/project-store";
+import { rememberResponse } from "@/lib/feedback";
 import type { ConvexReactClient } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -9,11 +11,11 @@ import { dataUrlToBlob, uploadCanvasImage, type CanvasAssetTransport } from "@/l
 import type { ArtboardItem, ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import type { FolderPayload } from "@/lib/repo/read-folder-selection";
-import { INSTALLATION_BLOCKED_CODE } from "@/lib/repo/installation-access";
-import { RESYNC_SIGN_IN_MESSAGE, SIGN_IN_MESSAGE, analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
+import { INSTALLATION_BLOCKED_CODE, INSTALLATION_BLOCK_MESSAGE } from "@/lib/repo/installation-access";
+import { ProjectSetupError, RESYNC_SIGN_IN_MESSAGE, SIGN_IN_MESSAGE, analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
 import { editable } from "@/lib/editor/cloud/pages";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
-import { buildCaptureArtboards, buildCaptureReferences, type UploadedCapture } from "@/lib/repo/setup-steps";
+import { buildCaptureArtboards, buildCaptureReferences, type SetupPage, type UploadedCapture } from "@/lib/repo/setup-steps";
 
 /** What analyze needs from a target; Re-sync builds one from the project's stored repo link. */
 export type AnalyzeTarget =
@@ -30,14 +32,37 @@ export type Analyzed = {
   warnings?: string[];
 };
 
+export const INCOMPLETE_PROJECT_NOTICE =
+  "GitHub only sent part of the file list. Some pages may be missing. If you can’t find a page, try importing a smaller app folder.";
+
 /** The canvas opens when capture finishes or after this long, whichever comes first. */
 export const CAPTURE_WAIT_MS = 25_000;
+const PICTURE_WAIT_MS = 20_000;
 /** The capture server replies by then with what it has, leaving time for the response. */
 export const CAPTURE_SERVER_DEADLINE_MS = CAPTURE_WAIT_MS - 3_000;
 /** Local only (no Convex storage): captures become small data URLs, at most this many characters in all. */
 export const LOCAL_CAPTURE_MAX_SIDE = 640;
 export const LOCAL_CAPTURE_QUALITY = 0.7;
 export const LOCAL_CAPTURE_BUDGET = 600_000;
+
+// A provider can stall while streaming the response or ignore an abort.
+// Release the UI on either deadline or cancellation, and ignore late data.
+const ANALYSIS_WAIT_MS = 90_000;
+export async function readWithin<T>(caller: AbortSignal, wait: number, read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  caller.throwIfAborted();
+  const deadline = new AbortController();
+  const signal = AbortSignal.any([caller, deadline.signal]);
+  const { promise: stopped, reject } = Promise.withResolvers<never>();
+  const stop = () => reject(signal.reason);
+  signal.addEventListener("abort", stop);
+  const timer = setTimeout(() => deadline.abort(new ProjectSetupError("Reading the project took too long. Check your connection and try again.")), wait);
+  try {
+    return await Promise.race([read(signal), stopped]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+  }
+}
 
 export async function analyzeTarget(
   target: AnalyzeTarget,
@@ -87,13 +112,17 @@ export async function analyzeTarget(
             files: target.payload.files,
             allPaths: target.payload.allPaths,
           };
-  const res = await fetch("/api/projects/analyze-repo", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
+  const { res, data } = await readWithin(signal, ANALYSIS_WAIT_MS, async signal => {
+    const res = await fetch("/api/projects/analyze-repo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+    const data = (await res.json().catch(() => ({}))) as Partial<Analyzed> & { error?: string; code?: string };
+    return { res, data };
   });
-  const data = (await res.json().catch(() => ({}))) as Partial<Analyzed> & { error?: string; code?: string };
+  rememberResponse("import", res);
   const appRoots = Array.isArray(data.appRoots) ? data.appRoots.filter((r): r is string => typeof r === "string") : [];
   const warnings = Array.isArray(data.warnings)
     ? data.warnings.filter((w): w is string => typeof w === "string" && w.trim().length > 0)
@@ -113,9 +142,13 @@ export async function analyzeTarget(
     githubConnected: target.kind !== "public" || target.githubConnected,
     githubConfigured: target.kind === "installed" || (target.kind === "public" && target.githubConfigured),
   });
-  const blockedReason = data.code === INSTALLATION_BLOCKED_CODE ? data.error : undefined;
-  throw Object.assign(new Error(blockedReason ?? coded?.message ?? data.error ?? repoInputError("unknown").message), {
-    action: coded?.action ?? "retry",
+  const blockedReason = res.status === 403 && data.code === INSTALLATION_BLOCKED_CODE
+    ? Object.values(INSTALLATION_BLOCK_MESSAGE).find(reason => reason === data.error)
+    : undefined;
+  const fallback = target.kind === "folder" ? "Studio couldn’t read this folder. Choose a folder with project files and try again."
+    : repoInputError("unknown").message;
+  throw Object.assign(new ProjectSetupError(blockedReason ?? coded?.message ?? fallback), {
+    action: coded ? coded.action : "retry",
     status: res.status,
     code: data.code,
   });
@@ -137,7 +170,9 @@ export function setupErrorFrom(err: unknown, signInMessage: string = SIGN_IN_MES
       : "retry";
   const signedOut =
     message.includes("UNAUTHENTICATED") || message.includes("UNAUTHORIZED") || message === SIGN_IN_MESSAGE || message === signInMessage;
-  return signedOut ? { message: signInMessage, action: null } : { message: message || repoInputError("unknown").message, action };
+  if (signedOut) return { message: signInMessage, action: null };
+  if (err instanceof ProjectSetupError || message === LOCAL_PROJECT_SAVE_ERROR) return { message, action };
+  return { message: "Studio couldn’t finish reading the project. Check your connection and try again.", action };
 }
 
 export type ResyncErrorActionModel = {
@@ -192,6 +227,28 @@ export function resolveResyncErrorActions(
 export const editorOpens = ({ framework, linkedRepo }: Pick<RepoAnalysisResult, "framework" | "linkedRepo">) =>
   !!linkedRepo.installationId && editable(framework);
 
+/** Explain limits before setup closes. A failed screenshot says nothing
+ * about whether the source editor can build the page. */
+export function importNotice(
+  { framework, linkedRepo }: Pick<RepoAnalysisResult, "framework" | "linkedRepo">,
+  pages: SetupPage[],
+): string {
+  if (linkedRepo.source === "folder-upload")
+    return "A folder gives you a canvas only. To change the running app, connect your personal GitHub repository.";
+  if (!editable(framework))
+    return "Studio couldn’t identify a supported app here. You can use the canvas. To edit a running page, import a Next.js or Vite React app.";
+  if (!linkedRepo.installationId)
+    return "A public link gives you a canvas only. To edit this app, connect your own repository through GitHub.";
+  const missed = pages.filter(page => page.status === "failed");
+  if (missed.length) {
+    const reasons = missed.slice(0, 3).map(({ path, reason }) =>
+      path + (reason === "login_wall" ? " needs sign-in" : reason === "timeout" ? " took too much time" : " didn’t load"));
+    return "Studio opens pages signed out. " + reasons.join(", ") + ". Check Details for the full list. You can still try Edit in Studio from your projects.";
+  }
+  return pages.some(page => page.status === "captured") ? ""
+    : "Studio couldn’t get page pictures. If Edit in Studio is available on your project, choose a page there to try opening it from code.";
+}
+
 /**
  * Screenshots the deployed pages. The server is asked to reply by CAPTURE_SERVER_DEADLINE_MS with
  * the pages it has taken (the rest come back as `timeout`); CAPTURE_WAIT_MS is only a backstop.
@@ -209,33 +266,29 @@ export async function requestCapture(
     opens?: boolean;
   },
 ): Promise<CapturedPage[] | null> {
-  const controller = new AbortController();
-  const stop = () => controller.abort();
-  const timer = window.setTimeout(stop, CAPTURE_WAIT_MS);
-  signal.addEventListener("abort", stop);
   try {
-    const res = await fetch("/api/projects/capture-pages", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        baseUrl,
-        paths,
-        ...(opts?.fallbackPaths?.length ? { fallbackPaths: opts.fallbackPaths } : {}),
-        ...(opts?.discoverNavigation ? { discoverNavigation: true } : {}),
-        ...(opts?.opens ? { opens: true } : {}),
-        mode: "image+design",
-        deadlineMs: CAPTURE_SERVER_DEADLINE_MS,
-      }),
-      signal: controller.signal,
+    const { res, data } = await readWithin(signal, CAPTURE_WAIT_MS, async signal => {
+      const res = await fetch("/api/projects/capture-pages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseUrl,
+          paths,
+          ...(opts?.fallbackPaths?.length ? { fallbackPaths: opts.fallbackPaths } : {}),
+          ...(opts?.discoverNavigation ? { discoverNavigation: true } : {}),
+          ...(opts?.opens ? { opens: true } : {}),
+          mode: "image+design",
+          deadlineMs: CAPTURE_SERVER_DEADLINE_MS,
+        }),
+        signal,
+      });
+      const data = res.ok ? await res.json() as { pages?: unknown } : null;
+      return { res, data };
     });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { pages?: unknown };
-    return Array.isArray(data.pages) ? (data.pages as CapturedPage[]) : null;
+    rememberResponse("import", res);
+    return Array.isArray(data?.pages) ? (data.pages as CapturedPage[]) : null;
   } catch {
     return null;
-  } finally {
-    window.clearTimeout(timer);
-    signal.removeEventListener("abort", stop);
   }
 }
 
@@ -261,15 +314,23 @@ export async function uploadCaptures(
         }
       : null;
   const upload = async (page: Extract<CapturedPage, { ok: true }>): Promise<UploadedCapture | null> => {
+    // A storage call may never answer. Drop only the pictures that were
+    // still waiting when cancelled, keeping completed uploads in page order.
+    const { promise: stopped, resolve } = Promise.withResolvers<null>();
+    const stop = () => resolve(null);
+    signal.addEventListener("abort", stop);
     try {
       const blob = dataUrlToBlob(`data:image/jpeg;base64,${page.jpegBase64}`);
-      const asset = transport
-        ? await uploadCanvasImage(blob, transport, { signal })
-        : await uploadCanvasImage(blob, null, { maxSide: LOCAL_CAPTURE_MAX_SIDE, quality: LOCAL_CAPTURE_QUALITY });
-      return { path: page.path, ...asset };
+      const request = transport
+        ? uploadCanvasImage(blob, transport, { signal })
+        : uploadCanvasImage(blob, null, { maxSide: LOCAL_CAPTURE_MAX_SIDE, quality: LOCAL_CAPTURE_QUALITY });
+      const asset = await Promise.race([request, stopped]);
+      return asset ? { path: page.path, ...asset } : null;
     } catch (error) {
       if (!signal.aborted) console.warn("[onboarding] capture upload skipped:", page.path, error);
       return null;
+    } finally {
+      signal.removeEventListener("abort", stop);
     }
   };
   const ok = pages.filter((page): page is Extract<CapturedPage, { ok: true }> => page.ok);
@@ -299,7 +360,9 @@ export async function uploadCaptures(
 
 /**
  * Uploads captured screenshots and builds both the positioned screenshot references and any
- * editable page artboards derived from the captured pages.
+ * editable page artboards derived from the captured pages. For both import and
+ * Re-sync, a slow upload costs only the unfinished pictures. Cancelling the
+ * project stops the entire save, including the prepared artboards.
  */
 export async function uploadCapturesAndArtboards(
   pages: CapturedPage[],
@@ -308,6 +371,14 @@ export async function uploadCapturesAndArtboards(
   projectId: Id<"projects"> | null,
   signal: AbortSignal,
 ): Promise<{ references: ReferenceItem[]; artboards: ArtboardItem[] }> {
-  const references = await uploadCaptures(pages, baseUrl, convex, projectId, signal);
-  return buildCaptureArtboards(pages, references);
+  signal.throwIfAborted();
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), PICTURE_WAIT_MS);
+  try {
+    const references = await uploadCaptures(pages, baseUrl, convex, projectId, AbortSignal.any([signal, deadline.signal]));
+    signal.throwIfAborted();
+    return buildCaptureArtboards(pages, references);
+  } finally {
+    clearTimeout(timer);
+  }
 }

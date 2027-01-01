@@ -90,7 +90,7 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        // /embed/* must be frameable by IDE webviews and MCP App hosts; all other routes remain DENY.
+        // /embed/* must be frameable by IDE webviews and MCP App hosts; the exact editor exception follows.
         source: "/((?!embed/|embed$).*)",
         headers: [
           { key: "X-Frame-Options", value: "DENY" },
@@ -107,7 +107,8 @@ const nextConfig: NextConfig = {
         // A component runs here in a page written into its frame. Nothing may take that frame to another address.
         source: "/cloud/editor",
         headers: [
-          { key: "Content-Security-Policy", value: "frame-ancestors 'none'; frame-src 'none'" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'; frame-src 'none'" },
         ],
       },
       {

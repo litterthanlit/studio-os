@@ -67,20 +67,95 @@ async function main() {
     const errors: string[] = [];
     page.on("pageerror", e => errors.push(e.message));
     await page.route("**/*", route => {
+      if (route.request().url() === origin + "/home") return route.fulfill({ contentType: "text/html", body: "<h1>My projects</h1>" });
       if (route.request().url() === origin + "/studio-os-mark.svg")
         return route.fulfill({ path: "public/studio-os-mark.svg" });
       return route.request().url().startsWith(origin + "/cloud/editor?")
         ? route.fulfill({ contentType: "text/html", body: html }) : route.abort();
     });
-    await page.exposeFunction("post", (body: object) => send(body));
+    type Input = { action: string; steps?: { path: string[]; value?: unknown }[] };
+    let inject: ((action: string, input: Input) => unknown) | undefined;
+    await page.exposeFunction("post", (body: Input) => inject?.(body.action, body) ?? send(body));
+    const visitPicker = async (params: Record<string, string>) => {
+      await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, ...params }));
+      await page.addScriptTag({ content: js });
+    };
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const alert = page.getByRole("alert");
+    const failures: string[] = [];
+    // Neither a token refresh failure nor an unreadable saved page may print raw exceptions.
+    inject = () => { throw new Error("const password = fixtureSecret; at /tmp/checkout.tsx:9"); };
+    await visitPicker({});
+    await button("Retry recent components").waitFor();
+    if (!/connection.*try again/i.test(await alert.innerText()) || (await alert.innerText()).includes("fixtureSecret"))
+      failures.push("Catalog error showed raw data or missed a recovery step");
+    if (!await page.getByText("Couldn’t load your recent components.", { exact: false }).isVisible())
+      failures.push("An unavailable catalog hid the reason for retrying saved work");
+    await visitPicker({ designId: "unavailable" });
+    await button("Retry opening").waitFor();
+    if (!/connection.*try again/i.test(await alert.innerText()) || (await alert.innerText()).includes("fixtureSecret"))
+      failures.push("Page error showed raw data or missed a recovery step");
+
+    // Explicitly beginning a new design must still work when Recent is down.
+    let recent = 0;
+    inject = action => {
+      if (action === "catalog") return single;
+      if (action === "recent") { recent++; throw new Error("Service unavailable"); }
+    };
+    await visitPicker({ fresh: "1", route: "/" });
+    await button("Run and open").or(page.getByRole("heading", { name: "What do you want to edit?" })).waitFor();
+    if (recent || !await button("Run and open").isVisible()) failures.push("New design blocked by unavailable saved work");
+
+    // The part a closed page pointed to may no longer be in today's catalog.
+    inject = action => action === "catalog" ? { ...single, candidates: [
+      { ...single.candidates[0], problem: "Its content comes from your server.", parts: ["removed"] },
+    ] } : undefined;
+    await visitPicker({ route: "/" });
+    await alert.waitFor();
+    if (!/choose another/i.test(await alert.innerText()) || await page.getByRole("button", { name: /Home/ }).count())
+      failures.push("Server page offered missing parts");
+    inject = undefined;
+    await page.getByRole("searchbox").or(page.getByLabel("Find a component by name or file path")).fill("checkout");
+    await button("Find").click();
+    await page.getByRole("button", { name: /Checkout/ }).waitFor();
+    if (await alert.isVisible()) failures.push("The previous page’s error survived a new search");
+
+    // Never submit the stale permission again or run the replacement automatically.
+    await visitPicker({ words: "checkout" });
+    await button("Run and open").waitFor();
+    const original = source[root + "/" + file];
+    delete source[root + "/" + file];
+    await button("Run and open").click();
+    await alert.waitFor();
+    source[root + "/" + file] = original;
+    if (!await button("Refresh components").isVisible()) failures.push("Changed component offered a stale build retry");
+    else {
+      await button("Refresh components").click();
+      await page.getByRole("button", { name: /Checkout/ }).click();
+      await button("Run and open").waitFor();
+    }
+    assert.equal(builds, 0);
+    assert.deepEqual(failures, []);
+    console.log("PASS private errors, new designs with no Recent list, missing parts, fresh selection and renewed consent");
+    // The error boundary replaces the whole page, including its canvas bridge.
+    await page.setContent('<iframe src="/cloud/editor?projectId=' + projectId + '#editor-error"></iframe>');
+    const failed = page.frames().find(frame => frame.parentFrame() === page.mainFrame())!;
+    await failed.addScriptTag({ content: js });
+    await failed.getByRole("button", { name: "Try again" }).click();
+    assert.equal(await failed.locator("body").getAttribute("data-retry"), "refetch", "Retry must request a new page");
+    await failed.getByRole("link", { name: "View my projects" }).click();
+    await page.waitForURL(origin + "/home");
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, words: "checkout" }));
     await page.addScriptTag({ content: js });
-    const button = (name: string) => page.getByRole("button", { name, exact: true });
     await button("Run and open").waitFor();
+    const signedOut = page.getByText("Pages behind sign-in open signed out.", { exact: false });
+    assert.ok(await signedOut.isVisible(), "Explain sign-in limits before anyone runs the app");
     assert.equal(builds, 0, "Opening the owner link cannot start the sandbox");
     await button("Run and open").click();
     const title = page.frameLocator(".object iframe").locator("h1");
     await title.waitFor();
+    const restored = page.getByText("Your saved edits are here. Use Keep to review the code.", { exact: true });
+    assert.equal(await restored.count(), 0, "A new page has no restored edits");
     assert.equal(await button("Use the app (I)").evaluate(el => getComputedStyle(el).borderTopWidth), "0px");
     const designId = new URL(page.url()).searchParams.get("designId")!;
     assert.equal(designId, await agent.latest(entry));
@@ -129,6 +204,8 @@ async function main() {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
     await page.addScriptTag({ content: js });
+    await button("Keep").waitFor();
+    assert(await restored.isVisible(), "Explain why Keep is back after reloading the saved draft on a phone");
     await title.evaluate(async el => {
       for (let i = 0; i < 100; i++) {
         if (getComputedStyle(el).fontSize === "30px") return;
@@ -175,6 +252,7 @@ async function main() {
     await title.waitFor();
     await button("Keep").click();
     await page.getByText("Your edits are saved.", { exact: false }).waitFor();
+    assert.equal(await restored.count(), 0, "A fast Keep must dismiss the opening hint, even when the code has moved");
     if (evidence) await page.screenshot({ path: join(evidence, "workshop-moved.png") });
     const sent = builds;
     const consent = page.getByRole("dialog", { name: "Review the newer code" });
@@ -311,6 +389,7 @@ async function main() {
       await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId }));
       await page.addScriptTag({ content: js });
       const all = page.getByRole("region", { name: "All components" });
+      assert.ok(await signedOut.isVisible(), "Explain sign-in limits before choosing a screen");
       await all.getByRole("button", { name: /ConfidenceBadge/ }).click();
       await value.fill("0.85");
     };
@@ -359,6 +438,85 @@ async function main() {
     assert.doesNotMatch(JSON.stringify((await owner.read(badgeId))!.doc), /"fontSize":40/);
     console.log("PASS owner copies unmatched values, keeps editing or explicitly opens without them");
     source[root + "/package.json"] = manifest;
+
+    // Another tab saves the very same property between the edit and its first write.
+    const strong = page.frameLocator(".object iframe").locator("strong.confidence-badge");
+    await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    await selectInArtboard(page, strong);
+    const race = async (saved: number, local: number) => {
+      inject = async (action, input) => {
+        if (action === "sync" && input.steps?.length) {
+          inject = undefined;
+          const path = input.steps[0].path;
+          assert.equal(path.at(-1), "fontSize");
+          await send({ ...input, saveId: crypto.randomUUID(), steps: [{ path, value: saved }] });
+        }
+        return send(input);
+      };
+      await size.fill(String(local));
+      await size.press("Enter");
+    };
+    await race(44, 49);
+    await page.getByText(/Another tab saved a different value/).waitFor();
+    const review = button("Reload to review");
+    assert.ok(await review.isVisible(), "A save conflict needs a way to review both values");
+    await Promise.all([page.waitForEvent("load"), review.click()]);
+    await page.addScriptTag({ content: js });
+    await page.getByText("Unsaved values").click();
+    assert.match(await page.getByRole("alert").innerText(), /fontSize[\s\S]*49/);
+    assert.equal(await shown("44px"), "44px");
+    assert.match(JSON.stringify((await owner.read(badgeId))!.doc), /"fontSize":44/);
+    console.log("PASS editor fallback refreshes and leaves the frame, concurrent values can be reviewed");
+
+    // A previous unresolved value can coexist with a second failure. A
+    // storage failure must be visible even when the network is down too.
+    const unsaved = page.getByText("Unsaved values", { exact: true });
+    await unsaved.click();
+    await page.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    await selectInArtboard(page, strong);
+    await page.evaluate(() => {
+      const set = Storage.prototype.setItem;
+      let durable = false;
+      Storage.prototype.setItem = function (key, value) {
+        if ((this === sessionStorage && key.startsWith("studio:pending:")) ||
+            (!durable && this === localStorage && key.startsWith("studio:unsaved:")))
+          throw new DOMException("Full", "QuotaExceededError");
+        set.call(this, key, value);
+      };
+      window.addEventListener("restore-storage", () => { durable = true; }, { once: true });
+    });
+    inject = action => { if (action === "sync") throw new Error("Offline"); };
+    await size.fill("47");
+    await size.press("Enter");
+    await button("Retry saving").waitFor();
+    const offline = await page.getByText(/This tab can’t back up edits/).isVisible();
+    await page.evaluate(() => { window.dispatchEvent(new Event("restore-storage")); });
+    inject = undefined;
+    await button("Retry saving").click();
+    await button("Retry saving").waitFor({ state: "hidden" });
+    await race(53, 55);
+    await page.getByText(/Another tab saved|Studio couldn’t save this edit/).waitFor();
+    assert.deepEqual({ offline, pending: await unsaved.isVisible(), review: await review.isVisible() },
+      { offline: true, pending: true, review: true });
+    assert.equal(await page.getByText(/This tab can’t back up edits/).count(), 0, "Restoring only local storage suffices");
+    const durable = await page.evaluate(() => Object.entries(localStorage)
+      .filter(([name]) => name.startsWith("studio:unsaved:")).map(([, value]) => value).join(""));
+    assert.match(durable, /fontSize[\s\S]*49/);
+    assert.match(durable, /fontSize[\s\S]*55/);
+    await unsaved.click();
+    assert.match(await page.getByRole("alert").innerText(), /fontSize[\s\S]*49/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert(await review.isVisible());
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await Promise.all([page.waitForEvent("load"), review.click()]);
+    await page.addScriptTag({ content: js });
+    await unsaved.click();
+    const lostAgain = await page.getByRole("alert").innerText();
+    assert.match(lostAgain, /fontSize[\s\S]*49/);
+    assert.match(lostAgain, /fontSize[\s\S]*55/);
+    assert.equal(await shown("53px"), "53px");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    console.log("PASS offline storage warning and two save conflicts keep both unsaved values available on a phone");
 
     // A component can't leave its frame with what it knows.
     const outside = await listen();

@@ -5,9 +5,13 @@ import { useQuery } from "convex/react";
 import { Check, GitBranch, Lock, RefreshCw, Unlink } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { clearIssue, rememberResponse } from "@/lib/feedback";
+import { SendFeedback } from "@/components/modals/send-feedback";
+import { readWithin } from "@/lib/repo/setup-requests";
 import { BlockedInstallationNotes } from "@/components/github/BlockedInstallationNotes";
-import { useGithubConnect } from "@/components/github/useGithubConnect";
-import { syncedLabel, useRepoResync } from "@/components/github/useRepoResync";
+import { useGithubStatus } from "@/components/github/useGithubStatus";
+import { GITHUB_WAIT_MS, githubFailure, useGithubConnect } from "@/components/github/useGithubConnect";
+import { resyncKey, syncedLabel, useRepoResync } from "@/components/github/useRepoResync";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 
 function GitHubMark({ className }: { className?: string }) {
@@ -25,161 +29,18 @@ function GitHubMark({ className }: { className?: string }) {
   );
 }
 
-type GitHubInstallation = {
-  installationId: number;
-  accountLogin: string;
-  accountType: "User" | "Organization";
-  repositorySelection: "all" | "selected";
-  blockedReason?: string | null;
-};
-
-type GitHubStatus = {
-  configured: boolean;
-  authMode?: "github-app" | "none";
-  permissionModel?: "read-only" | "public-only";
-  publicRepoImportEnabled?: boolean;
-  connected: boolean;
-  accountLogin?: string | null;
-  appSlug?: string | null;
-  installations?: GitHubInstallation[];
-};
-
 export function GitHubConnectionSection() {
   const convexReady = isConvexConfigured();
   const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
-  const authResolved = !convexReady || currentUser !== undefined;
-  const currentUserId = currentUser?._id ?? null;
-  const signedIn = !convexReady || Boolean(currentUserId);
-
-  const [status, setStatus] = React.useState<GitHubStatus | null>(null);
-  const [loading, setLoading] = React.useState(false);
-  const [disconnecting, setDisconnecting] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  const [justConnected, setJustConnected] = React.useState(false);
-
-  const fetchStatus = React.useCallback(async () => {
-    if (!signedIn) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/integrations/github/status", {
-        cache: "no-store",
-      });
-      const data = (await res.json()) as GitHubStatus & { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || "Could not check GitHub connection status.");
-      }
-      setStatus({
-        configured: Boolean(data.configured),
-        authMode: data.authMode,
-        permissionModel: data.permissionModel,
-        publicRepoImportEnabled: data.publicRepoImportEnabled,
-        connected: Boolean(data.connected),
-        accountLogin: data.accountLogin ?? null,
-        appSlug: data.appSlug ?? null,
-        installations: Array.isArray(data.installations) ? data.installations : [],
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not check GitHub connection status.");
-    } finally {
-      setLoading(false);
-    }
-  }, [signedIn]);
-
-  React.useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("github") === "connected") {
-      params.delete("github");
-      const nextQuery = params.toString();
-      const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ""}${window.location.hash}`;
-      window.history.replaceState(null, "", nextUrl);
-      Promise.resolve().then(() => setJustConnected(true));
-    }
-  }, []);
-
-  React.useEffect(() => {
-    if (!authResolved || !signedIn) return;
-    let cancelled = false;
-    fetch("/api/integrations/github/status", { cache: "no-store" })
-      .then(async (res) => {
-        const data = (await res.json()) as GitHubStatus & { error?: string };
-        if (!res.ok) {
-          throw new Error(data.error || "Could not check GitHub connection status.");
-        }
-        if (cancelled) return;
-        setStatus({
-          configured: Boolean(data.configured),
-          authMode: data.authMode,
-          permissionModel: data.permissionModel,
-          publicRepoImportEnabled: data.publicRepoImportEnabled,
-          connected: Boolean(data.connected),
-          accountLogin: data.accountLogin ?? null,
-          appSlug: data.appSlug ?? null,
-          installations: Array.isArray(data.installations) ? data.installations : [],
-        });
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(
-            err instanceof Error ? err.message : "Could not check GitHub connection status."
-          );
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [authResolved, signedIn, currentUserId]);
-
-  const {
-    connect: handleConnect,
-    connecting,
-    notice,
-    error: connectError,
-  } = useGithubConnect(() => {
-    setJustConnected(true);
-    setError(null);
-    void fetchStatus();
-  }, "/settings");
-
-  const { projects } = useStudioProjects();
-  const linkedProjects = projects.filter((project) => project.linkedRepo?.source === "github");
-  const resyncGithub = React.useMemo(
-    () => ({ connected: Boolean(status?.connected), configured: Boolean(status?.configured) }),
-    [status?.connected, status?.configured],
-  );
-  const { statuses: resyncStatuses, resync, now, ready: resyncReady } = useRepoResync(resyncGithub);
-
-  async function handleDisconnect() {
-    if (disconnecting) return;
-    setDisconnecting(true);
-    setError(null);
-    setJustConnected(false);
-    try {
-      const res = await fetch("/api/integrations/github/disconnect", {
-        method: "POST",
-      });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || "Could not disconnect GitHub.");
-      }
-      await fetchStatus();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not disconnect GitHub.");
-    } finally {
-      setDisconnecting(false);
-    }
-  }
-
   if (convexReady && currentUser === undefined) {
-    return <p className="text-[13px] text-text-muted">Loading GitHub connection…</p>;
+    return <p role="status" className="text-[13px] text-text-muted">Checking sign-in…</p>;
   }
 
-  if (!signedIn) {
+  if (convexReady && !currentUser?._id) {
     return (
       <div className="space-y-3">
         <p className="text-[13px] text-text-secondary">
-          Connect a GitHub account to import design tokens, fonts, routes, and component libraries from your repositories.
+          Connect GitHub to bring your app’s pages, styles and components into Studio.
         </p>
         <div className="flex items-center gap-2 text-[11px] text-text-muted">
           <Lock size={12} strokeWidth={1.6} className="shrink-0 text-accent" />
@@ -196,35 +57,134 @@ export function GitHubConnectionSection() {
     );
   }
 
-  const visibleStatus = signedIn ? status : null;
-  const installations = visibleStatus?.installations ?? [];
-  const statusLabel =
-    loading || (signedIn && !visibleStatus && !error)
-      ? "Checking…"
-      : !visibleStatus?.configured
-        ? "Unavailable"
-        : visibleStatus.connected
-          ? "Connected"
-          : "Not connected";
+  // The account list, pending checks and connection popup all belong to this person.
+  return <GitHubAccount key={currentUser?._id ?? "local"} />;
+}
+
+type GitHubAction =
+  | { kind: "connect"; code?: number }
+  | { kind: "disconnect"; code?: number; message: string };
+
+function GitHubAccount() {
+  const { status: visibleStatus, installations = [], error: statusError, refresh, dismiss } = useGithubStatus("settings");
+  const [disconnecting, setDisconnecting] = React.useState(false);
+  const [action, setAction] = React.useState<GitHubAction | null>(null);
+  const [justConnected, setJustConnected] = React.useState(false);
+  const error = action?.kind === "disconnect" ? action : statusError;
+  const loading = !visibleStatus && !error;
+  const disconnect = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => disconnect.current?.abort(), []);
+
+  function fetchStatus() {
+    setAction(null);
+    return refresh();
+  }
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("github") === "connected") {
+      params.delete("github");
+      const nextQuery = params.toString();
+      const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ""}${window.location.hash}`;
+      window.history.replaceState(null, "", nextUrl);
+      Promise.resolve().then(() => setJustConnected(true));
+    }
+  }, []);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => { if (!cancelled) void refresh(); });
+    return () => { cancelled = true; };
+  }, [refresh]);
+
+  const {
+    connect,
+    connecting,
+    notice,
+    error: connectError,
+  } = useGithubConnect(result => {
+    setJustConnected(result === "connected");
+    void fetchStatus();
+  }, "/settings");
+
+  // Keep the 403 reconnect button available, but report only the latest action.
+  const hasError = action?.kind === "connect" ? !!connectError : !!error;
+  function handleConnect() {
+    clearIssue("settings");
+    setAction({ kind: "connect" });
+    void connect(response => {
+      rememberResponse("settings", response);
+      setAction({ kind: "connect", code: response.status });
+    });
+  }
+
+  const { projects } = useStudioProjects();
+  const linkedProjects = projects.filter((project) => project.linkedRepo?.source === "github");
+  const { statusFor, resync, checkSave, now, ready } = useRepoResync(visibleStatus, linkedProjects);
+  const resyncReady = ready && !!visibleStatus && !disconnecting && !error;
+
+  function disconnectFailed(res?: Response) {
+    // A lost write reply can also surface as a gateway error. Check the
+    // account again before offering another change.
+    dismiss();
+    setAction({
+      kind: "disconnect",
+      code: res?.status,
+      message: res?.status === 401 || res?.status === 429
+        ? githubFailure("check your GitHub connection", res)
+        : "Studio couldn’t confirm that GitHub disconnected. Refresh to check, then try again.",
+    });
+  }
+
+  async function handleDisconnect() {
+    if (disconnect.current) return;
+    const caller = new AbortController();
+    disconnect.current = caller;
+    clearIssue("settings");
+    setDisconnecting(true);
+    setAction(null);
+    setJustConnected(false);
+    try {
+      const res = await readWithin(caller.signal, GITHUB_WAIT_MS, signal =>
+        fetch("/api/integrations/github/disconnect", { method: "POST", signal }));
+      if (caller.signal.aborted) return;
+      if (!res.ok) {
+        rememberResponse("settings", res);
+        disconnectFailed(res);
+        return;
+      }
+      await fetchStatus();
+    } catch {
+      if (!caller.signal.aborted) disconnectFailed();
+    } finally {
+      disconnect.current = null;
+      if (!caller.signal.aborted) setDisconnecting(false);
+    }
+  }
+
+  const statusLabel = loading ? "Checking GitHub…" : error ? "Check connection" : !visibleStatus?.configured ? "Unavailable"
+    : visibleStatus.connected ? "Connected" : "Not connected";
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-1">
           <p className="text-[13px] text-text-secondary">
-            Import Tailwind tokens, CSS variables, typography, routes, and component catalogs directly when starting a project.
+            Studio reads the files and project details you choose. It also checks GitHub for your public website to get page pictures.
           </p>
-          <p className="flex items-start gap-1.5 text-[11px] text-text-muted">
+          <p className="flex items-start gap-1.5 text-[12px] text-text-secondary">
             <Lock size={11.5} strokeWidth={1.7} className="mt-0.5 shrink-0 text-accent" />
-            <span>
-              Read-only access (<code className="font-mono text-[10.5px]">contents: read</code>,{" "}
-              <code className="font-mono text-[10.5px]">metadata: read</code>). Studio OS never
-              writes or pushes to your repository.
-            </span>
+            <span>Read-only access. Studio never changes your GitHub repository.</span>
           </p>
+          <details className="text-[12px] text-text-secondary">
+            <summary className="shell-focus w-fit cursor-pointer py-1 underline">GitHub permissions</summary>
+            <p>Studio asks GitHub for <code>contents: read</code>, <code>metadata: read</code> and <code>deployments: read</code>.</p>
+          </details>
         </div>
 
         <span
+          role="status"
           className={
             visibleStatus?.connected
               ? "inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-mono text-[11px] text-emerald-600 dark:text-emerald-400"
@@ -251,7 +211,7 @@ export function GitHubConnectionSection() {
 
       {visibleStatus && !visibleStatus.configured ? (
         <p className="rounded-[6px] border border-border bg-bg-input p-3.5 text-[12px] text-text-secondary">
-          Private repository access is not available on this deployment. Public GitHub URL import and
+          Studio can’t connect to private repositories here. Public GitHub URL import and
           Upload Folder still work.
         </p>
       ) : null}
@@ -294,11 +254,13 @@ export function GitHubConnectionSection() {
           <ul className="divide-y divide-border rounded-[6px] border border-border">
             {linkedProjects.map((project) => {
               const repo = project.linkedRepo!;
-              const state = resyncStatuses[project.id];
+              const state = statusFor(project);
               const syncing = state?.status === "syncing";
+              const pending = syncing && state.pending;
+              const warnings = state?.status === "synced" ? state.warnings : undefined;
               const syncedAt = Math.max(repo.lastAnalyzedAt ?? 0, state?.status === "synced" ? state.at : 0) || undefined;
               return (
-                <li key={project.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+                <li key={resyncKey(project, project.ownerId)} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[13px] text-text-primary">{project.name}</div>
                     <div className="truncate font-mono text-[11px] text-text-secondary">
@@ -306,16 +268,27 @@ export function GitHubConnectionSection() {
                       {repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""}
                       {repo.rootPath ? ` · ${repo.rootPath}` : ""}
                       {" · "}
-                      {syncing ? "Re-syncing…" : (syncedLabel(syncedAt, now) ?? "not synced yet")}
+                      {pending ? "Save pending" : syncing ? "Re-syncing…" : (syncedLabel(syncedAt, now) ?? "not synced yet")}
                     </div>
                     {/* Only real changes are announced, never the ticking "synced N min ago". */}
                     <span className="sr-only" role="status" aria-live="polite">
-                      {syncing
+                      {pending ? "" : syncing
                         ? `Re-syncing ${project.name}…`
                         : state?.status === "synced"
                           ? `${project.name} synced just now`
                           : ""}
                     </span>
+                    {pending ? (
+                      <p role="status" className="mt-1 text-[12px] text-text-secondary">
+                        {pending}{" "}
+                        <button type="button" className="shell-focus underline" onClick={() => checkSave(project)}>Check save</button>
+                      </p>
+                    ) : null}
+                    {warnings?.length ? (
+                      <div role="status" className="mt-1 space-y-1 text-[12px] wrap-anywhere text-text-secondary">
+                        {warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+                      </div>
+                    ) : null}
                     {state?.status === "error" ? (
                       <p role="alert" className="mt-1 text-[12px] text-red-500">
                         {state.error.message}
@@ -326,20 +299,20 @@ export function GitHubConnectionSection() {
                     type="button"
                     onClick={() => {
                       if (syncing || !resyncReady) return;
-                      void resync({ id: project.id, convexProjectId: project.convexProjectId, linkedRepo: repo });
+                      void resync(project);
                     }}
                     // aria-disabled, not disabled: a disabled button drops keyboard focus to the page.
                     aria-disabled={syncing || !resyncReady}
-                    aria-label={`${syncing ? "Re-syncing" : "Re-sync"} ${project.name} from ${repo.fullName}`}
+                    aria-label={pending ? `Save pending for ${project.name}` : `${syncing ? "Re-syncing" : "Re-sync"} ${project.name} from ${repo.fullName}`}
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border border-border px-2.5 py-1.5 text-[12px] text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary aria-disabled:opacity-50"
                   >
                     <RefreshCw
                       size={12}
                       strokeWidth={1.6}
                       aria-hidden="true"
-                      className={syncing ? "animate-spin motion-reduce:animate-none" : ""}
+                      className={syncing && !pending ? "animate-spin motion-reduce:animate-none" : ""}
                     />
-                    <span>{syncing ? "Re-syncing…" : "Re-sync"}</span>
+                    <span>{pending ? "Save pending" : syncing ? "Re-syncing…" : "Re-sync"}</span>
                   </button>
                 </li>
               );
@@ -354,18 +327,19 @@ export function GitHubConnectionSection() {
         </p>
       ) : null}
 
-      {error || connectError ? (
-        <p role="alert" className="text-[12px] text-red-500">
-          {error ?? connectError}
+      {hasError ? (
+        <p role="alert" className="text-[12px] text-error">
+          {action?.kind === "connect" ? connectError : error?.message}
+          {(action ?? statusError)?.code === 401 && <> <a href="/auth/login?next=/settings" className="shell-focus underline">Sign in</a></>}
         </p>
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        {visibleStatus?.configured ? (
+        {visibleStatus?.configured || statusError?.code === 403 ? (
           <button
             type="button"
-            onClick={() => void handleConnect()}
-            disabled={connecting || loading}
+            onClick={handleConnect}
+            disabled={connecting || loading || disconnecting}
             className="inline-flex items-center gap-2 rounded-[4px] bg-accent px-3 py-2 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
           >
             <GitHubMark className="h-4 w-4 shrink-0" />
@@ -383,7 +357,7 @@ export function GitHubConnectionSection() {
           <button
             type="button"
             onClick={() => void handleDisconnect()}
-            disabled={disconnecting || loading}
+            disabled={disconnecting || loading || connecting}
             className="inline-flex items-center gap-1.5 rounded-[4px] border border-border px-3 py-2 text-[12px] text-red-500 transition-colors hover:border-red-500/40 hover:bg-red-500/5 hover:text-red-600 disabled:opacity-50"
           >
             <Unlink size={13} strokeWidth={1.6} />
@@ -394,13 +368,14 @@ export function GitHubConnectionSection() {
         <button
           type="button"
           onClick={() => void fetchStatus()}
-          disabled={loading}
+          disabled={loading || disconnecting || connecting}
           aria-label="Refresh GitHub connection status"
           className="inline-flex items-center gap-1.5 rounded-[4px] border border-border px-2.5 py-2 text-[12px] text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
         >
-          <RefreshCw size={12.5} strokeWidth={1.6} className={loading ? "animate-spin" : ""} />
+          <RefreshCw size={12.5} strokeWidth={1.6} className={loading ? "animate-spin motion-reduce:animate-none" : ""} />
           <span>Refresh</span>
         </button>
+        {hasError && <SendFeedback screen="settings" />}
       </div>
     </div>
   );

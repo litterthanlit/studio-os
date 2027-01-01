@@ -18,6 +18,7 @@ import type { Approval } from "../hooks/use-approvals";
 import { ApprovalDiff, useDifference } from "./ApprovalDiff";
 import { ComparePicture, OnePicture, PictureArea, PngImage, stageStyle, type Stage } from "./ApprovalPicture";
 import { ApprovalSharing, useTargetAccess } from "./ApprovalSharing";
+import { CopyText } from "./CopyText";
 import { CaptureFieldset, RunningScreenImport } from "./RunningScreenImport";
 
 type Project = Id<"projects">;
@@ -207,26 +208,6 @@ function Details({ children }: { children: React.ReactNode }) {
       <summary className={`w-max cursor-pointer rounded-[4px] py-1 text-[var(--ed-text-secondary)] ${focus}`}>Details</summary>
       <div className="mt-2 space-y-3">{children}</div>
     </details>
-  );
-}
-
-export function CopyText({ text, label = "Copy message", className = primary, onCopied }: {
-  text: string; label?: string; className?: string; onCopied?: () => void;
-}) {
-  const [copied, setCopied] = React.useState<string>();
-  const [failed, setFailed] = React.useState<string>();
-  if (failed === text) {
-    return (
-      <label className="block w-full text-xs">Your browser didn’t copy it. Select and copy it here.
-        <textarea readOnly autoFocus rows={4} value={text} className={`${field} mt-1 min-w-64`} onFocus={(e) => e.currentTarget.select()} />
-      </label>
-    );
-  }
-  return (
-    <button type="button" className={className} onClick={() =>
-      void navigator.clipboard.writeText(text).then(() => { setCopied(text); onCopied?.(); }, () => setFailed(text))}>
-      <span aria-live="polite">{copied === text ? "Copied" : label}</span>
-    </button>
   );
 }
 
@@ -690,7 +671,7 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
           {pendingId && (
             <button type="button" className={secondary} onClick={() => void undo()}>Undo</button>
           )}
-          <CopyText text={agentMessage(pendingId ? "link" : "check", { projectId, approvalId })} />
+          <CopyText className={primary} text={agentMessage(pendingId ? "link" : "check", { projectId, approvalId })} />
         </>
       }>
         {pendingId

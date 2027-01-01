@@ -269,6 +269,353 @@ async function oneScreen(browser: Browser, html: string) {
   await phone.close();
 }
 
+/** A single source edit can change several things on one screen, even beyond the phone viewport. */
+async function repeated(browser: Browser, html: string) {
+  const file = "app/plans/page.jsx";
+  const it = project({ [file]: screen("Plans", `
+    <div style={{ display: "flex", gap: 16 }}>
+      {["Taster", "Monthly", "Yearly"].map(plan =>
+        <button key={plan} className="primary" style={{ borderRadius: 999, minWidth: 180, height: 48 }}>{plan}</button>)}
+    </div>
+    {["Two teas", "Four teas"].map(detail => <p key={detail} style={{ fontSize: 16 }}>{detail}</p>)}`) });
+  const at = await open(browser, html, it, file, { width: 390, height: 844 });
+  const { page, button } = at;
+  await at.pick("Taster");
+  await page.locator(".inshead").getByText(/3 on screen/).waitFor();
+  async function checkScope(count: number) {
+    // The full explanation is below the fold. Make the effect clear before the first edit.
+    const header = page.locator(".inshead p");
+    assert.match(await header.innerText(), new RegExp(`Edits affect all ${count} on screen`));
+    assert.equal(await header.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      return el.scrollWidth <= el.clientWidth && bounds.top >= 0 && bounds.bottom <= innerHeight;
+    }), true, "The repeated selection warning must be visible without scrolling");
+  }
+  await checkScope(3);
+  await page.locator(".inspector .else").getByText(/all 3 copies on this screen/).waitFor();
+  // The actual app overflows. Keep the copy count, but never draw its outlines on Studio.
+  const copies = page.locator(".code-copy:visible");
+  assert.equal(await copies.count(), 1, "The third button is entirely outside the phone");
+  async function checkEdges() {
+    const borders = await page.locator(".code-copy:visible, .selection-frame, .selection").evaluateAll(nodes => {
+      const frame = document.querySelector(".object iframe")!.getBoundingClientRect();
+      return nodes.map(node => {
+        const box = node.getBoundingClientRect();
+        return Math.max(frame.left - box.left, box.right - frame.right);
+      });
+    });
+    assert.equal(borders.length, 3);
+    for (const by of borders) assert(by <= 4.1, "The outline crosses the phone edge by " + by + " px");
+  }
+  await checkEdges();
+  assert.equal(await page.locator(".selection .handle:visible").count(), 4);
+  await at.pick("Monthly");
+  await page.waitForFunction(() => document.querySelectorAll(".selection .handle").length > 0 &&
+    document.querySelectorAll(".selection .handle.ne, .selection .handle.se").length === 0);
+  await checkEdges();
+  assert.equal(await page.locator(".selection .handle:visible").count(), 2);
+  await page.locator(".selection .handle.nw").click({ trial: true });
+  await at.shot("repeated-selection");
+  await page.getByLabel("Corners value", { exact: true }).fill("9");
+  await page.keyboard.press("Enter");
+  const review = await at.review();
+  const built = page.frameLocator(".pair iframe").last().locator("button");
+  await built.last().waitFor();
+  assert.deepEqual(await built.evaluateAll(nodes => nodes.map(el => [
+    getComputedStyle(el).borderTopLeftRadius, el.getBoundingClientRect().left < innerWidth,
+  ])), [["9px", true], ["9px", true], ["9px", false]]);
+  assert.match(await review.innerText(), /1 change in 1 file/);
+  const corners = review.locator(".diffrow", { hasText: "Corners" });
+  assert.match(await corners.innerText(), /3 copies on this screen/);
+  assert.match(await review.locator(".else-review").innerText(), /no other pages or components/i);
+  assert.doesNotMatch(await review.innerText(), /Nothing else in your app/);
+  await at.shot("repeated-phone");
+
+  // The next review must count each edit independently of the current selection.
+  await button("Keep editing").click();
+  await page.setViewportSize({ width: 1366, height: 844 });
+  await at.pick("Two teas");
+  await page.locator(".inshead").getByText(/2 on screen/).waitFor();
+  await checkScope(2);
+  await page.getByLabel("Type size value", { exact: true }).fill("20");
+  await page.keyboard.press("Enter");
+  const original = button("Hold for the original (O)");
+  assert.match(await original.innerText(), /hold.*original/i, "The button itself must explain that comparison lasts while held");
+  const prior = at.main.getByText("Two teas", { exact: true });
+  const expectSize = (px: number) => prior.evaluate(async (element, size) => {
+    const end = performance.now() + 5000;
+    while (getComputedStyle(element).fontSize !== size + "px") {
+      if (performance.now() > end) throw Error("The example text did not reach " + size + " px");
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    }
+  }, px);
+  await expectSize(20);
+  await original.focus();
+  await page.keyboard.down("Space");
+  await expectSize(16);
+  await page.keyboard.up("Space");
+  await expectSize(20);
+  // A key released over the next button no longer reaches Original.
+  await page.keyboard.down("Space");
+  await expectSize(16);
+  await page.keyboard.press("Tab");
+  await page.keyboard.up("Space");
+  assert.equal(await original.getAttribute("aria-pressed"), "false", "Leaving the button must end the comparison");
+  await expectSize(20);
+  await at.review();
+  assert.match(await corners.innerText(), /3 copies on this screen/);
+  assert.match(await review.locator(".diffrow", { hasText: "Type size" }).innerText(), /2 copies on this screen/);
+  await at.shot("repeated-desktop");
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
+/** The selected button and its neighbour change even when the first copy is already that size. */
+async function repeatedSize(browser: Browser, html: string) {
+  const file = "app/plans/page.jsx";
+  const it = project({
+    [file]: screen("Plans", `<div>{["Taster", "Monthly", "Yearly"].map(plan =>
+      <button key={plan} style={{ display: "block" }}>{plan}</button>)}</div>`),
+    "app/globals.css": app["app/globals.css"] + `@layer base {
+      button { width: 140px; height: 48px; min-width: 80px; min-height: 20px; max-width: 320px; max-height: 96px; }
+      button:first-child { width: 180px; height: 64px; min-width: 90px; min-height: 24px; max-width: 280px; max-height: 80px; aspect-ratio: 16/9; }
+    }`,
+  });
+  const at = await open(browser, html, it, file, { width: 1366, height: 844 });
+  const { page, button } = at;
+  await at.pick("Monthly");
+  await button("All properties").click();
+  const set = async (label: string, value: number) => {
+    const field = page.locator(".editor-inspector").getByLabel(label, { exact: true });
+    await field.fill(String(value));
+    await field.blur();
+  };
+  await set("Width", 180);
+  const review = await at.review();
+  const widths = async (side: number) => {
+    const buttons = page.frameLocator(".pair iframe").nth(side).locator("button");
+    await buttons.last().waitFor();
+    return buttons.evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect().width));
+  };
+  assert.deepEqual(await widths(0), [180, 140, 140]);
+  await at.shot("repeated-width");
+  assert.deepEqual(await widths(1), [180, 180, 180], await review.innerText());
+  assert.match(await review.innerText(), /1 change in 1 file/);
+  assert.match(await review.locator(".diffrow").innerText(), /2 copies on this screen\s+Width\s+140px\s+to\s+180px/);
+  await button("Keep editing").click();
+
+  await set("Height", 64);
+  await button("Min, max and ratio").click();
+  await set("Min width", 90);
+  await set("Min height", 24);
+  await set("Max width", 280);
+  await set("Max height", 80);
+  await page.getByLabel("Aspect ratio", { exact: true }).selectOption("16/9");
+  await at.review();
+  await at.shot("repeated-size");
+  assert.match(await review.innerText(), /7 changes in 1 file/);
+  for (const label of ["Width", "Height", "Min width", "Min height", "Max width", "Max height", "Aspect ratio"]) {
+    const row = review.locator(".diffrow", { hasText: new RegExp(label) });
+    assert.match(await row.innerText(), /2 copies on this screen/, label);
+  }
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
+/** A matching first copy must never stand in for the changed code on the remaining buttons. */
+async function repeatedSizeConflict(browser: Browser, html: string) {
+  const file = "app/plans/page.jsx";
+  const it = project({
+    [file]: screen("Plans", `<div>{["Taster", "Monthly", "Yearly"].map(plan =>
+      <button key={plan} className="primary">{plan}</button>)}</div>`),
+    "app/globals.css": app["app/globals.css"] + "button { width: 140px; } button:first-child { width: 180px; }",
+  });
+  const at = await open(browser, html, it, file);
+  await at.pick("Monthly");
+  await at.button("All properties").click();
+  const field = at.page.locator(".editor-inspector").getByLabel("Width", { exact: true });
+  await field.fill("180");
+  await field.blur();
+  const review = await at.review();
+  await at.shot("repeated-width-conflict");
+  assert.match(await review.innerText(), /1 change in 1 file/);
+  assert.match(await review.locator(".else-wrong").innerText(), /isn’t what you saw/);
+  assert.doesNotMatch(await review.innerText(), /copies on this screen/);
+  assert.equal(await at.button("Approve anyway").count(), 1);
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
+/** The last copy can lose a style even when every copy inside the scan limit matches. */
+async function repeatedLimit(browser: Browser, html: string) {
+  const file = "app/plans/page.jsx";
+  const it = project({
+    [file]: screen("Plans", `{Array.from({ length: 1501 }, (_, i) =>
+      <button key={i} style={{ fontSize: 16, width: 64, height: 36, verticalAlign: "top" }}>{i + 1}</button>)}`),
+    "app/globals.css": app["app/globals.css"] + "button:last-child { font-size: 16px !important; }",
+  });
+  const at = await open(browser, html, it, file);
+  const { page, button } = at;
+  await at.pick("1");
+  await page.getByLabel("Type size value", { exact: true }).fill("20");
+  await page.keyboard.press("Enter");
+  const review = await at.review();
+  const sizes = async (frame: string) => {
+    const buttons = page.frameLocator(frame).locator("button");
+    await buttons.last().waitFor();
+    return buttons.evaluateAll(nodes => [nodes.length, getComputedStyle(nodes[0]).fontSize, getComputedStyle(nodes.at(-1)!).fontSize]);
+  };
+  assert.deepEqual(await sizes(".object iframe"), [1501, "20px", "20px"]);
+  assert.deepEqual(await sizes('.pair iframe[title="Built with the change"]'), [1501, "20px", "16px"]);
+  await review.locator(".else-review").scrollIntoViewIfNeeded();
+  await at.shot("repeated-limit");
+  const words = await review.innerText();
+  assert.match(words, /Not checked\s+Plans\s+Only the first 1,500 elements were compared\./);
+  assert.match(words, /Check your edit in the app/);
+  assert.doesNotMatch(words, /copies on this screen|Compared at|Built and compared with what you made/);
+  assert.equal(await button("Approve").count(), 1);
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
+/** At the limit the whole screen is checked. One more element on the fresh run makes it incomplete. */
+async function afterTruncated(browser: Browser, html: string) {
+  const file = "app/plans/page.jsx";
+  const it = project({ [file]: screen("Plans", `{Array.from({ length: 1498 }, (_, i) =>
+    <button key={i} style={{ fontSize: 16, width: 64, height: 36 }}>{i + 1}</button>)}`) });
+  const at = await open(browser, html, it, file);
+  const { page, button } = at;
+  await at.pick("1");
+  const parts = at.main.locator("[data-studio-part],[data-studio-use]");
+  assert.equal(await parts.count(), 1500);
+  await page.getByLabel("Type size value", { exact: true }).fill("20");
+  await page.keyboard.press("Enter");
+  const review = await at.review();
+  assert.match(await review.innerText(), /Built and compared with what you made/);
+  await button("Approve").click();
+  await page.route("**/open", async route => {
+    const reply = await route.fetch();
+    const fresh = await reply.json();
+    fresh.html = fresh.html.replace("</body>", '<span hidden data-studio-part="extra"></span></body>');
+    await route.fulfill({ response: reply, json: fresh });
+  }, { times: 1 });
+  await button("Write to my files").click();
+  const wrote = page.locator(".else-wrote");
+  await wrote.getByText(/Checked again|couldn’t compare|Look at |1,500 elements/).waitFor({ timeout: 40_000 });
+  assert.equal(await parts.count(), 1501);
+  await at.shot("after-truncated");
+  assert.match(await wrote.innerText(), /Only the first 1,500 elements were compared\./);
+  assert.doesNotMatch(await wrote.innerText(), /looks like the version you approved|All \d+ places/);
+  await button("Undo this change").click();
+  await wrote.getByText(/Checked again from your files\. It looks as before\./).waitFor({ timeout: 40_000 });
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
+/** A truncated usage response must not make a local Write claim that zero places matched. */
+async function afterFailedRead(browser: Browser, html: string) {
+  const it = project();
+  const at = await open(browser, html, it, "app/checkout/page.jsx");
+  const { page, button } = at;
+  await page.route("**/reach", route => route.fulfill({ contentType: "application/json", body: "{" }));
+  await at.pick("Pay $28.00");
+  await button("Check again").waitFor();
+  await page.getByLabel("Corners value", { exact: true }).fill("16");
+  await page.keyboard.press("Enter");
+  const dialog = await at.review();
+  assert.match(await dialog.innerText(), /Not checked\s+The rest of your app/);
+  assert.match(await dialog.innerText(), /Compared at 1440 px wide/);
+  await button("Approve").click();
+  // Changing the size of the editor cannot change what was approved.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator(".quiet.widths").waitFor({ state: "detached" });
+  await page.evaluate(() => {
+    const widths: number[] = [];
+    new MutationObserver(changes => {
+      for (const change of changes) for (const node of change.addedNodes) {
+        if (node instanceof HTMLIFrameElement && node.getAttribute("aria-hidden") === "true")
+          widths.push(node.clientWidth);
+      }
+      document.body.dataset.comparisons = widths.join(",");
+    }).observe(document.body, { childList: true });
+  });
+  await button("Write to my files").click();
+  const wrote = page.locator(".else-wrote");
+  await button("Undo this change").waitFor();
+  await wrote.getByText("Checked again from your files.", { exact: false }).waitFor();
+  assert.deepEqual(it.changed(), ["components/Button.jsx"]);
+  const status = await wrote.innerText();
+  assert.doesNotMatch(status, /All 0 places/);
+  assert.match(status, /Checked again from your files. It looks like the version you approved/);
+  assert.match(status, /unchecked|couldn.t check|not checked|haven.t checked/i);
+  await button("Undo this change").click();
+  await wrote.getByText("Checked again from your files. It looks as before.", { exact: false }).waitFor();
+  assert.deepEqual(it.changed(), []);
+  assert.equal(await page.locator("body").getAttribute("data-comparisons"), "1440,1440,1440,1440",
+    "Recheck the file and Undo at the width of the approved comparison");
+  await at.close();
+}
+
+/** The words and the box can both match while the file's fresh run hides the approved heading. */
+async function afterHiddenWords(browser: Browser, html: string) {
+  const it = project();
+  const at = await open(browser, html, it, "app/checkout/page.jsx");
+  const { page, button } = at;
+  await at.pick("Checkout");
+  const words = page.getByRole("textbox", { name: "Words", exact: true });
+  await words.fill("Your order");
+  await words.press("Tab");
+  await at.main.getByText("Your order").waitFor();
+  assert.match(await (await at.review()).innerText(), /Built and compared with what you made/);
+  await button("Approve").click();
+  await page.route("**/open", async route => {
+    const reply = await route.fetch();
+    const fresh = await reply.json();
+    fresh.html = fresh.html.replace("</head>", "<style>h1{visibility:hidden}</style></head>");
+    await route.fulfill({ response: reply, json: fresh });
+  }, { times: 1 });
+  await button("Write to my files").click();
+  const wrote = page.locator(".else-wrote");
+  await wrote.getByText(/Look at |Checked again|couldn’t compare/).waitFor();
+  assert.match(it.read("app/checkout/page.jsx"), /Your order/);
+  assert.equal(await at.main.locator("h1").evaluate(e => getComputedStyle(e).visibility), "hidden");
+  assert.match(await wrote.innerText(), /Look at Checkout\. It isn’t like the version you approved/);
+  await button("Undo this change").click();
+  await wrote.getByText("Checked again from your files. It looks as before.", { exact: false }).waitFor();
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
+/** A failed rebuild after Write leaves an unchecked screen. It is not evidence that the file looks wrong. */
+async function afterFailedDraw(browser: Browser, html: string) {
+  const it = project();
+  const at = await open(browser, html, it, "app/checkout/page.jsx");
+  const { page, button } = at;
+  await at.pick("Pay $28.00");
+  await ready(page);
+  await page.getByLabel("Corners value", { exact: true }).fill("16");
+  await page.keyboard.press("Enter");
+  await at.review();
+  await button("Approve for 3 places").click();
+  await page.route("**/draw", route => route.fulfill({ json: [
+    { ok: false, why: "Studio took too long to rebuild this screen." },
+    { ok: false, why: "Studio couldn’t open this page." },
+  ] }));
+  await button("Write to my files").click();
+  const wrote = page.locator(".else-wrote");
+  await wrote.getByText(/Look at |Checked again|couldn’t compare/).waitFor();
+  const status = await wrote.innerText();
+  assert.doesNotMatch(status, /Look at |isn’t like|All 3/);
+  assert.match(status, /Checked again from your files. It looks like the version you approved/);
+  assert.match(status, /not checked/);
+  assert.deepEqual(it.changed(), ["components/Button.jsx"]);
+  await page.unroute("**/draw");
+  await button("Undo this change").click();
+  await wrote.getByText("All 3 places look as before.", { exact: false }).waitFor({ timeout: 40_000 });
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
 /** Words that several screens share change on all of them, whether they are written in the shared part or handed to one inside it. */
 async function sharedWords(browser: Browser, html: string) {
   const it = project({
@@ -302,7 +649,7 @@ async function main() {
   try {
     const html = await editorPage({ entry: "code.jsx", title: "Reach", connect: "'self'" });
     const only = process.argv[2];
-    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, sharedWords })) {
+    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, repeated, repeatedSize, repeatedSizeConflict, repeatedLimit, afterTruncated, sharedWords, afterFailedRead, afterFailedDraw, afterHiddenWords })) {
       if (only && only !== name) continue;
       await run(browser, html);
       console.log("ok", name);

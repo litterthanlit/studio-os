@@ -11,7 +11,8 @@ const FORCE = "data-studio-force";
 /** What a scan compares. Enough to see any edit, and anything an edit pushes around. */
 const LOOKS = ["display", "flex-direction", "flex-wrap", "align-items", "justify-content", "row-gap", "column-gap", "grid-template-columns", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "text-transform", "text-decoration-line", "color", "background-color", "background-image", "opacity", "box-shadow", "filter", "transform", "mix-blend-mode", "overflow-x", "overflow-y", "object-fit", "outline-width", "outline-color",
   ...["top", "right", "bottom", "left"].flatMap((side) => [`padding-${side}`, `margin-${side}`, `border-${side}-width`, `border-${side}-color`]),
-  ...["top-left", "top-right", "bottom-right", "bottom-left"].map((corner) => `border-${corner}-radius`)];
+  ...["top-left", "top-right", "bottom-right", "bottom-left"].map((corner) => `border-${corner}-radius`),
+  "width", "height", "min-width", "min-height", "max-width", "max-height", "aspect-ratio", "flex-grow", "flex-shrink"];
 const MOST = 1500;
 const PSEUDO = { hover: ":hover", active: ":active", focus: ":focus-visible" };
 
@@ -262,6 +263,8 @@ export function start(hosted = false, fontFallback = false) {
     const r = element.getBoundingClientRect();
     return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
   };
+  // An invisible element can still occupy space. Check opacity through its ancestors, too.
+  const visible = (e: Element) => e.checkVisibility?.({ opacityProperty: true, visibilityProperty: true });
   function at(x: number, y: number) {
     const path: (Spot & { box: Box; lent?: true; says?: true })[] = [];
     const under = document.elementsFromPoint(x - scrollX, y - scrollY)[0];
@@ -355,7 +358,7 @@ export function start(hosted = false, fontFallback = false) {
     for (const e of within.querySelectorAll("*")) {
       const box = e.getBoundingClientRect();
       if (box.left >= at.right - 1 || box.right <= at.left + 1 || box.top >= at.bottom - 1 || box.bottom <= at.top + 1) continue;
-      if (e.contains(words) || !(e.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true)) continue;
+      if (e.contains(words) || visible(e) === false) continue;
       if (/^(?:img|picture|video|canvas|svg|iframe|object|embed)$/i.test(e.tagName) || paints(getComputedStyle(e)) || filled(e)) return true;
     }
     return false;
@@ -416,6 +419,39 @@ export function start(hosted = false, fontFallback = false) {
     return values;
   }
 
+  /** Check clipping only during a scan. Siblings share their ancestors' bounds. */
+  function clipping() {
+    type Span = [number, number];
+    type Bounds = { x: Span; y: Span };
+    const all: Span = [-Infinity, Infinity];
+    const open = { x: all, y: all };
+    const cache = new Map<Element, Bounds>();
+    const limit = ([low, high]: Span, start: number, size: number, overflow: string): Span => {
+      if (overflow === "visible") return [low, high];
+      const from = Math.max(low, start), to = Math.min(high, start + size);
+      // If the scroll area itself is reachable, its contents can move into view.
+      if (from < to && (overflow === "auto" || overflow === "scroll")) return all;
+      return [from, to];
+    };
+    function inside(parent: Element | null): Bounds {
+      if (!parent || parent === document.body) return open;
+      const known = cache.get(parent);
+      if (known) return known;
+      let bounds = inside(parent.parentElement);
+      const { overflowX, overflowY } = getComputedStyle(parent);
+      if (overflowX !== "visible" || overflowY !== "visible") {
+        const { x, y, w, h } = boxOf(parent);
+        bounds = { x: limit(bounds.x, x, w, overflowX), y: limit(bounds.y, y, h, overflowY) };
+      }
+      cache.set(parent, bounds);
+      return bounds;
+    }
+    return (e: Element, box: Box) => {
+      const { x, y } = inside(e.parentElement);
+      return Math.max(x[0], box.x) < Math.min(x[1], box.x + box.w) && Math.max(y[0], box.y) < Math.min(y[1], box.y + box.h);
+    };
+  }
+
   /** All in one go, so nobody sees it and no script of the app runs in between. */
   function scan(next: Shown[]) {
     const [was, still] = [shown, document.createElement("style")];
@@ -426,10 +462,12 @@ export function start(hosted = false, fontFallback = false) {
     // An element someone else's component draws, as a link does, is only known by where it is used.
     const all = [...document.querySelectorAll<HTMLElement>(`[${PART}],[${USE}]`)];
     const copies = new Map<string, number>();
+    const within = clipping();
     const marks = all.slice(0, MOST).flatMap((e): Mark[] => {
       const style = getComputedStyle(e);
       const text = [...e.childNodes].flatMap((n) => (n.nodeType === 3 ? [(n as Text).data] : [])).join(" ").trim().slice(0, 2000);
-      const it = { box: boxOf(e), css: Object.fromEntries(LOOKS.map((p) => [p, style.getPropertyValue(p).slice(0, 1000)])), text };
+      const box = boxOf(e);
+      const it = { box, visible: visible(e) && within(e, box), css: Object.fromEntries(LOOKS.map((p) => [p, style.getPropertyValue(p).slice(0, 1000)])), text };
       return [PART, USE, LENT].flatMap((name) => {
         const part = e.getAttribute(name);
         if (!part) return [];
@@ -443,6 +481,27 @@ export function start(hosted = false, fontFallback = false) {
     draw();
     still.remove();
     return { marks, more: all.length > MOST };
+  }
+
+  /** One short group can use the browser's exact selectors. For a flex
+   * stack, walk the page once per frame instead of once per child. */
+  function watchedBoxes() {
+    const groups = new Map<string, Element[]>(watched.map(part => [part, []]));
+    if (groups.size < 8) {
+      for (const part of groups.keys()) groups.set(part, every(part));
+    } else {
+      const names = [PART, USE, LENT];
+      for (const element of document.querySelectorAll(`[${PART}],[${USE}],[${LENT}]`)) {
+        for (const name of names) {
+          const part = element.getAttribute(name);
+          const copies = part === null ? undefined : groups.get(part);
+          // A single element can name a part in more than one attribute.
+          if (copies && copies.at(-1) !== element) copies.push(element);
+        }
+      }
+    }
+    return Object.fromEntries([...groups].map(([part, copies]) => [part, copies.map(boxOf).filter(b => b.w && b.h)])
+      .filter(([, found]) => found.length));
   }
 
   /** Says where the selected part is now, if anything about that is new. */
@@ -459,7 +518,7 @@ export function start(hosted = false, fontFallback = false) {
       say(now);
     }
     if (watched.length) {
-      const boxes = Object.fromEntries(watched.map((part) => [part, every(part).map(boxOf).filter((b) => b.w && b.h)]).filter(([, found]) => found.length));
+      const boxes = watchedBoxes();
       const text = JSON.stringify(boxes);
       if (text !== where) {
         where = text;
@@ -555,16 +614,35 @@ export function start(hosted = false, fontFallback = false) {
   // scrolling boxes can scroll here, and those keep their own.
   document.documentElement.style.touchAction = "none";
   let finger: Touch | null = null;
+  let moved = false;
   addEventListener("touchstart", (e) => {
-    finger = e.touches.length === 1 ? e.touches[0] : null;
+    finger = !e.defaultPrevented && e.touches.length === 1 ? e.touches[0] : null;
     held = -Infinity;
+    moved = false;
   }, { passive: true });
   addEventListener("touchmove", (e) => {
     const now = e.touches[0];
     // The frame moves along under the finger, so only its place on the screen counts.
-    if (finger && e.touches.length === 1) pan(e, now.screenX - finger.screenX, now.screenY - finger.screenY);
-    finger = e.touches.length === 1 ? now : null;
+    // A slider or carousel that claims the gesture owns its release, too.
+    if (!finger || e.defaultPrevented || e.touches.length !== 1 || finger.identifier !== now.identifier) {
+      finger = null;
+      return;
+    }
+    moved = true;
+    pan(e, now.screenX - finger.screenX, now.screenY - finger.screenY);
+    finger = now;
   }, { passive: true });
+
+  // A scaled frame can receive its final screen coordinates only on lift.
+  // Never finish a tap, pinch or an app-owned scroll as a canvas swipe.
+  addEventListener("touchend", (e) => {
+    const end = e.changedTouches[0];
+    if (finger && moved && held === -Infinity && !e.touches.length && end?.identifier === finger.identifier &&
+        (end.screenX !== finger.screenX || end.screenY !== finger.screenY))
+      pan(e, end.screenX - finger.screenX, end.screenY - finger.screenY);
+    finger = null;
+  }, { passive: true });
+  addEventListener("touchcancel", () => { finger = null; }, { passive: true });
 
   document.head.append(sheet, forced);
   const problem = (message: string) => {

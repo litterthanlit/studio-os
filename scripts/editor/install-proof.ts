@@ -56,7 +56,7 @@ const changed = structuredClone(lock);
 changed.packages["node_modules/typescript"].integrity = "sha512-" + "A".repeat(86) + "==";
 assert.notEqual(plan({ [lockfile]: json(changed) }).pin, plan().pin, "Even omitted packages contribute to the consent pin");
 changed.packages["node_modules/typescript"].resolved = "https://example.invalid/typescript.tgz";
-assert.throws(() => plan({ [lockfile]: json(changed) }), /public npm tarballs/);
+assert.throws(() => plan({ [lockfile]: json(changed) }), /public npm registry/);
 console.log("PASS full Next lock validated, pinned client dependency closure, full install on uncertainty");
 
 // Make either concurrent install fail while the other one is still working.

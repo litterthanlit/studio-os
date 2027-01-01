@@ -47,8 +47,10 @@ export function cssOf({ states: _, ...style }: Style): Declarations {
 }
 
 export const stateCss = (style: Style): [InteractionState, Declarations][] =>
-  INTERACTION_STATES.flatMap((state) => {
-    const css = cssOf((style.states?.[state] ?? {}) as Style);
+  !style.states ? [] : INTERACTION_STATES.flatMap((state) => {
+    const fields = style.states?.[state];
+    if (!fields) return [];
+    const css = cssOf(fields as Style);
     return Object.keys(css).length ? [[state, css] as [InteractionState, Declarations]] : [];
   });
 

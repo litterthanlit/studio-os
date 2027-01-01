@@ -8,10 +8,15 @@ import {
 import { INSTALLATION_BLOCK_MESSAGE, installationBlock } from "@/lib/repo/installation-access";
 import { guardRequest } from "@/lib/security/api-guard";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
+import { traceFailure } from "@/lib/feedback-server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  return traceFailure(await githubStatus(req), "import");
+}
+
+async function githubStatus(req: NextRequest) {
   const guarded = await guardRequest(req, {
     requireAuth: true,
     rateLimit: {
@@ -20,7 +25,11 @@ export async function GET(req: NextRequest) {
       windowMs: 60 * 60 * 1000,
     },
   });
-  if (!guarded.ok) return guarded.response;
+  if (!guarded.ok) {
+    if (guarded.response.status !== 429) return guarded.response;
+    return NextResponse.json({ error: "You’ve reached the GitHub request limit. Wait a little, then try again." },
+      { status: 429, headers: guarded.response.headers });
+  }
 
   const authMode = getGithubAuthMode();
 
@@ -65,8 +74,7 @@ export async function GET(req: NextRequest) {
       appSlug: config.appSlug,
       installations,
     });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load GitHub status";
-    return NextResponse.json({ error: message }, { status: 502 });
+  } catch {
+    return NextResponse.json({ error: "Studio couldn’t check your GitHub connection. Try again in a moment." }, { status: 502 });
   }
 }

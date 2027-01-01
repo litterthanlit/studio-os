@@ -8,7 +8,7 @@ export function probe() {
   const w = window as unknown as Probe;
   w.samples = [];
   w.inputs = [];
-  if (window === window.top) {
+  if (window === window.top || window.frameElement?.getAttribute("title") === "Screen editor") {
     addEventListener("click", () => { w.clickAt = performance.timeOrigin + performance.now(); }, true);
     addEventListener("pointerdown", () => { w.writes = 0; w.downAt = performance.timeOrigin + performance.now(); }, true);
     addEventListener("pointerup", () => { w.upAt = performance.timeOrigin + performance.now(); }, true);

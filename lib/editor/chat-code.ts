@@ -2,14 +2,14 @@
 // A hosted panel hands off to the signed-in, review-only browser.
 import type { ChatHost } from "./chat";
 import type { EditorDoc } from "./document";
-import type { EditorLoad } from "./host";
+import type { EditorLoad, HandHistory } from "./host";
 import type { CodeHost } from "./local";
 import type { Entry, Reach } from "./reach";
 import type { DrawnPlace } from "./session";
 import type { Kept } from "./source/change";
 import { unpack, type Done, type PagePiece, type Written } from "./workshop";
 
-type First = PagePiece & { doc: EditorDoc; revision: number; sourceRevision?: number; note?: string };
+type First = PagePiece & { doc: EditorDoc; revision: number; sourceRevision?: number; handHistory?: HandHistory; note?: string };
 export type ChatCodeHost = Omit<ChatHost<EditorDoc>, "keep" | "load"> & CodeHost & {
   continueInStudio?(doc: EditorDoc): Promise<void>;
 };
@@ -38,7 +38,7 @@ export function chatCodeHost(
     const first = reply as First;
     const html = await whole(first);
     // A newer page is not a newer document. What the person did while it loaded stays, and saves as usual.
-    if (again || !drawn) host.restart(first.doc, first.revision, first.sourceRevision);
+    if (again || !drawn) host.restart(first.doc, first.revision, first.sourceRevision, first.handHistory);
     drawn = codeOf(first.doc);
     return { html, note: first.note };
   };

@@ -648,6 +648,26 @@ async function standaloneConflict(browser: Browser) {
   const server = await serveEditor(entry, () => html);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
+    // A server can stop answering after the editor document has loaded.
+    // Shorten the request deadline only. Never return an HTTP response.
+    await page.addInitScript(`{
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      if (!sessionStorage.getItem("tested")) {
+        sessionStorage.setItem("tested", "1");
+        AbortSignal.timeout = ms => {
+          AbortSignal.timeout = timeout;
+          return timeout(ms >= 20000 ? 500 : ms);
+        };
+      }
+    }`);
+    await page.route("**/open", () => {}, { times: 1 });
+    await page.goto(server.url);
+    const retry = page.getByRole("button", { name: "Retry opening" });
+    await retry.waitFor({ timeout: 5000 });
+    assert.match(await page.getByRole("alert").innerText(), /too long/);
+    await retry.click();
+    await page.frameLocator(".object iframe").getByText("Maya").waitFor();
+    console.log("PASS · the standalone editor can retry a stalled build");
     // A click made as the page appears has to land on what was under it.
     await page.addInitScript(`{
       const tops = window.tops = new Set();

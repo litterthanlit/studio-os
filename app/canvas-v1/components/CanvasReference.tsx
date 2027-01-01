@@ -12,6 +12,7 @@ import type { HandlePosition } from "../hooks/useResize";
 import { ReferenceWeightMenu } from "./ReferenceWeightMenu";
 import { ResizeHandles } from "./ResizeHandles";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
+import { followScreen, revealScreen } from "./screen-actions";
 import { ReferenceXray } from "./intent/ReferenceXray";
 import { RegionLasso } from "./intent/RegionLasso";
 import { RoleChips } from "./intent/RoleChips";
@@ -58,6 +59,7 @@ export const CanvasReference = React.memo(function CanvasReference({
   const [lassoRole, setLassoRole] = React.useState<ReferenceRole | null>(null);
   const [xrayOpen, setXrayOpen] = React.useState(false);
   const [isHovered, setIsHovered] = React.useState(false);
+  const [keyboardFocus, setKeyboardFocus] = React.useState(false);
   const roles = item.roles ?? [];
   const isScreen = isCapturedPageReference(item);
   // The Edit link needs the project, which can arrive after the pictures. A double-click before that waits for it.
@@ -72,10 +74,15 @@ export const CanvasReference = React.memo(function CanvasReference({
   // A screen is the app itself. What to borrow from it is a second thought, unless it was already asked for.
   const [borrowing, setBorrowing] = React.useState(false);
   const showRoles = !isScreen || borrowing || xray || roles.length > 0;
-  const displayName = item.title || "reference";
+  const displayName = item.title || item.captureSourceRoute || "reference";
   const setRoles = (role: ReferenceRole) =>
     dispatch({ type: "UPDATE_ITEM", itemId: item.id, changes: { roles: toggleReferenceRole(item.roles, role) } });
-  const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
+  const selectionSize = useCanvasSelector((s) =>
+    s.selection.selectedItemIds.includes(item.id) ? s.selection.selectedItemIds.length : 0
+  );
+  const isSelected = selectionSize > 0;
+  // Two clamped bars can occupy the same spot. Edit needs a single, unambiguous screen.
+  const showActions = isScreen ? selectionSize === 1 : isSelected;
   const zoom = useCanvasSelector((s) => s.viewport.zoom);
   const invZoom = 1 / Math.max(zoom, 0.25);
   const barZoom = 1 / Math.max(zoom, isScreen ? 0.05 : 0.25);
@@ -103,9 +110,9 @@ export const CanvasReference = React.memo(function CanvasReference({
       left: item.x,
       top: item.y,
       // The bar with Edit hangs below the picture, where the next screen would cover it.
-      zIndex: isScreen && isSelected ? 9000 : item.zIndex,
+      zIndex: isScreen && showActions ? 9000 : item.zIndex,
     }),
-    [item.x, item.y, item.zIndex, isScreen, isSelected]
+    [item.x, item.y, item.zIndex, isScreen, showActions]
   );
 
   const cardStyle = React.useMemo<React.CSSProperties>(
@@ -125,21 +132,39 @@ export const CanvasReference = React.memo(function CanvasReference({
     [item.width, item.height]
   );
 
+  const bar = React.useRef<HTMLDivElement>(null);
+  const gap = hasExtractedColors ? 18 : 6;
+  React.useLayoutEffect(() => {
+    if (isScreen && showActions && bar.current) return followScreen(bar.current, barZoom, gap);
+  }, [isScreen, showActions, barZoom, gap]);
+
   const rolesPanelStyle = React.useMemo<React.CSSProperties>(
     () => ({
       position: "absolute",
       top: "100%",
       left: 0,
-      marginTop: (hasExtractedColors ? 18 : 6) * barZoom,
+      marginTop: gap * barZoom,
       // Two buttons need little room. The full row of roles takes the width of the image.
       // Far out, the bar still has to be big enough to press.
-      ...(showRoles ? { minWidth: 220, width: Math.max(220, Math.round(item.width / barZoom)) } : { width: "max-content" }),
+      ...(showRoles ? { width: Math.max(220, Math.round(item.width / barZoom)) } : { width: "max-content" }),
+      ...(isScreen && { overflow: "auto" }),
       zIndex: 20,
       transform: `scale(${barZoom})`,
       transformOrigin: "top left",
       boxShadow: "var(--island-shadow, var(--float-shadow))",
     }),
-    [hasExtractedColors, barZoom, item.width, showRoles]
+    [gap, barZoom, item.width, showRoles, isScreen]
+  );
+
+  const picture = (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={item.imageUrl}
+      alt={item.title || "Reference"}
+      className={cn("h-full w-full transition-opacity", isScreen ? "object-contain" : "object-cover", currentWeight === "muted" && "opacity-40")}
+      draggable={false}
+      onLoad={(e) => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+    />
   );
 
   return (
@@ -189,25 +214,35 @@ export const CanvasReference = React.memo(function CanvasReference({
           else opening.current = true;
         }}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={item.imageUrl}
-          alt={item.title || "Reference"}
-          className={cn("h-full w-full transition-opacity", isScreen ? "object-contain" : "object-cover", currentWeight === "muted" && "opacity-40")}
-          draggable={false}
-          onLoad={(e) => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
-        />
+        {isScreen ? (
+          <button
+            type="button"
+            className="block h-full w-full cursor-pointer appearance-none border-0 bg-transparent p-0"
+            aria-label={`Select screen ${displayName}`}
+            aria-pressed={isSelected}
+            onFocus={(event) => {
+              if (!event.currentTarget.matches(":focus-visible")) return;
+              setKeyboardFocus(true);
+              const pan = revealScreen(event.currentTarget, item, zoom);
+              if (pan) dispatch({ type: "SET_VIEWPORT", pan, zoom });
+            }}
+            onBlur={() => setKeyboardFocus(false)}
+          >
+            {picture}
+          </button>
+        ) : picture}
         {isScreen && <SavedScreen item={item} />}
 
-        {(isSelected || currentWeight === "primary" || isHovered) && (
+        {(keyboardFocus || isSelected || currentWeight === "primary" || isHovered) && (
           <SelectionOutlineOverlay
             color={
-              isSelected || currentWeight === "primary"
+              keyboardFocus ? "var(--accent, #4B57DB)" : isSelected || currentWeight === "primary"
                 ? "#4B57DB"
                 : "rgba(75, 87, 219, 0.45)"
             }
             zoom={zoom}
-            offsetPx={-0.5}
+            strokeWidth={keyboardFocus ? 3 : 1}
+            offsetPx={keyboardFocus ? -1.5 : -0.5}
           />
         )}
 
@@ -260,8 +295,9 @@ export const CanvasReference = React.memo(function CanvasReference({
       )}
 
       {/* Roles, regions and X-ray facts for the selected reference (1.8) */}
-      {isSelected && (
+      {showActions && (
         <div
+          ref={bar}
           className="flex flex-col gap-1.5 rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] p-2"
           style={rolesPanelStyle}
           onPointerDown={(e) => e.stopPropagation()}

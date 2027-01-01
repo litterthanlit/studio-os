@@ -1,15 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import {
-  clearProjectConvexId,
-  getProjectById,
-  PROJECTS_UPDATED_EVENT,
-  setProjectConvexId,
-} from "@/lib/project-store";
 
 export function resolveConvexProjectIdFromQueries(params: {
   slugOrId: string;
@@ -45,24 +38,9 @@ export function useConvexProjectIdStatus(
   slug: string,
   enabled: boolean
 ): ConvexProjectIdLookupStatus {
-  const [storedId, setStoredId] = useState<Id<"projects"> | null>(() => {
-    const id = getProjectById(slug)?.convexProjectId;
-    return id ? (id as Id<"projects">) : null;
-  });
-
-  useEffect(() => {
-    const syncStoredId = () => {
-      const id = getProjectById(slug)?.convexProjectId;
-      setStoredId(id ? (id as Id<"projects">) : null);
-    };
-    syncStoredId();
-    window.addEventListener(PROJECTS_UPDATED_EVENT, syncStoredId);
-    return () => window.removeEventListener(PROJECTS_UPDATED_EVENT, syncStoredId);
-  }, [slug]);
-
-  // Always resolve against the active Convex session when signed in so a stale
-  // convexProjectId left in localStorage from a different account (e.g. after
-  // session expiry without explicit sign-out) can never trigger PROJECT_FORBIDDEN.
+  // Resolve only against the signed-in account. Another account can own
+  // the same slug, and a pending deletion can make the lookup disappear.
+  // Neither result can change the project ID saved by the original import.
   const remoteProject = useQuery(
     api.projects.getBySlug,
     enabled ? { slug } : "skip"
@@ -82,17 +60,6 @@ export function useConvexProjectIdStatus(
     remoteProject,
     fallbackProjects,
   });
-
-  useEffect(() => {
-    if (!isResolved) return;
-    if (resolved) {
-      if (storedId !== resolved) {
-        setProjectConvexId(slug, resolved);
-      }
-    } else if (storedId) {
-      clearProjectConvexId(slug);
-    }
-  }, [isResolved, resolved, slug, storedId]);
 
   return {
     projectId: resolved,

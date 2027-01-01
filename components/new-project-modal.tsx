@@ -1,13 +1,16 @@
 "use client";
 
+import { SendFeedback } from "@/components/modals/send-feedback";
+
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { AnimatePresence, motion } from "framer-motion";
-import { useConvex, useMutation, useQuery } from "convex/react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { useConvex, useQuery } from "convex/react";
 import { FolderUp, Loader2, Lock } from "lucide-react";
 import { CloseIcon as X } from "@/components/ui/icon";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
@@ -20,11 +23,12 @@ import {
   collectConnectedRepoKeys,
   createBlankProjectWithUniqueSlug,
   mapConflictToListItem,
-  mapRemoteRepoMatches,
   matchProjectsByRepoKey,
 } from "@/components/new-project/ExistingRepoView";
 import { appTitle, RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
 import { useDialogFocus } from "@/components/new-project/useDialogFocus";
+import { useBlankProject } from "@/components/new-project/useBlankProject";
+import { useRepoLookup } from "@/components/new-project/useRepoLookup";
 import { CAPTURE_WAIT_MS, useRepoSetup } from "@/components/new-project/useRepoSetup";
 import { BlankProjectFields } from "@/components/new-project/BlankProjectFields";
 import { getProjects, LOCAL_PROJECT_SAVE_ERROR, saveProject, trySaveLocalProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
@@ -38,7 +42,7 @@ export const ACCENT_COLORS = ["#4B57DB", "#0F172A", "#0D9488", "#D97706", "#DC26
 export type AccentColor = (typeof ACCENT_COLORS)[number];
 /** "github" is the default: the modal opens on the repo picker. Blank and folder are reached from its footer. */
 export type NewProjectSource = "blank" | "github" | "folder";
-type View = "pick" | "existing" | "setup" | "blank" | "folder";
+type View = "pick" | "lookup" | "existing" | "setup" | "blank" | "folder";
 type OpenOptions = { hintRepoKey?: string | null };
 
 const FOCUS = "shell-focus";
@@ -65,16 +69,13 @@ export function useNewProjectModal() {
 
 export function NewProjectModalProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = React.useState<{ view: View; hintRepoKey: string | null } | null>(null);
-  const [mounted, setMounted] = React.useState(false);
+  const [portal, setPortal] = React.useState<HTMLElement | null>(null);
   const [syncError, setSyncError] = React.useState<string | null>(null);
-
-  React.useEffect(() => {
-    setMounted(true);
-  }, []);
 
   const openModal = React.useCallback(
     (sourceArg?: NewProjectSource | React.MouseEvent<HTMLElement>, options?: OpenOptions) => {
       const view: View = sourceArg === "blank" ? "blank" : sourceArg === "folder" ? "folder" : "pick";
+      setPortal(document.body);
       setOpen({ view, hintRepoKey: options?.hintRepoKey ?? null });
     },
     [],
@@ -85,8 +86,7 @@ export function NewProjectModalProvider({ children }: { children: React.ReactNod
     <NewProjectModalContext.Provider value={{ openModal, setSyncError }}>
       {children}
       {syncError && <SyncErrorBanner message={syncError} onDismiss={() => setSyncError(null)} />}
-      {mounted &&
-        typeof document !== "undefined" &&
+      {portal &&
         createPortal(
           <AnimatePresence>
             {open && (
@@ -98,7 +98,7 @@ export function NewProjectModalProvider({ children }: { children: React.ReactNod
               />
             )}
           </AnimatePresence>,
-          document.body,
+          portal,
         )}
     </NewProjectModalContext.Provider>
   );
@@ -137,29 +137,38 @@ function BackLink({ onClick }: { onClick: () => void }) {
 
 // ─── Modal ────────────────────────────────────────────────────────────────────
 
-function NewProjectModalInner({
-  initialView,
-  hintRepoKey,
-  onClose,
-  onSyncError,
-}: {
+type ModalProps = {
   initialView: View;
   hintRepoKey: string | null;
   onClose: () => void;
   onSyncError: (msg: string | null) => void;
-}) {
-  const router = useRouter();
-  const convex = useConvex();
+};
+
+function NewProjectModalInner(props: ModalProps) {
   const convexReady = isConvexConfigured();
   const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
-  const storeCurrent = useMutation(api.users.storeCurrent);
-  const upsertProject = useMutation(api.projects.upsertBySlug);
+  const [ownerId, setOwnerId] = React.useState(currentUser?._id);
+  if (!ownerId && currentUser) setOwnerId(currentUser._id);
+  // Drop the whole form before paint. Neither an exit animation nor a new
+  // picker should retain this account's private choices or in-flight work.
+  const changed = ownerId && ownerId !== currentUser?._id;
+  const { onClose } = props;
+  React.useLayoutEffect(() => { if (changed) onClose(); }, [changed, onClose]);
+  if (changed) return null;
+  return <ProjectForm {...props} convexReady={convexReady} currentUser={currentUser} />;
+}
+
+function ProjectForm({
+  initialView, hintRepoKey, onClose, onSyncError, convexReady, currentUser,
+}: ModalProps & { convexReady: boolean; currentUser: { _id: Id<"users"> } | null | undefined }) {
+  const router = useRouter();
+  const reduced = useReducedMotion();
+  const convex = useConvex();
 
   const [rawView, setView] = React.useState<View>(initialView);
   const { projects, loading: projectsLoading } = useStudioProjects(true);
   const [repeated, setRepeated] = React.useState<RepoPickTarget | null>(null);
   const [existingMatches, setExistingMatches] = React.useState<StudioProjectListItem[]>([]);
-  const pickingRef = React.useRef(false);
   const [dismissedHint, setDismissedHint] = React.useState(false);
 
   const connectedRepoKeys = React.useMemo(() => collectConnectedRepoKeys(projects), [projects]);
@@ -169,7 +178,20 @@ function NewProjectModalInner({
     return matchProjectsByRepoKey(projects, normalizeRepoKey(hintRepoKey));
   }, [dismissedHint, hintRepoKey, projects, projectsLoading, rawView]);
 
-  const view: View = rawView === "pick" && hintMatches.length > 0 ? "existing" : rawView;
+  const lookup = useRepoLookup({
+    convex, ownerId: currentUser?._id, projects, loading: projectsLoading,
+    onResult: (pick, matches) => {
+      if (!matches.length) return startSetup(pick);
+      setRepeated(pick);
+      setExistingMatches(matches);
+      setView("existing");
+    },
+    onOpen: (slug) => {
+      close();
+      router.push(`/canvas?project=${encodeURIComponent(slug)}`);
+    },
+  });
+  const view: View = lookup.active ? "lookup" : rawView === "pick" && hintMatches.length > 0 ? "existing" : rawView;
   const displayedMatches = rawView === "existing" ? existingMatches : hintMatches;
 
   const modalRef = React.useRef<HTMLDivElement>(null);
@@ -179,6 +201,7 @@ function NewProjectModalInner({
     convex,
     convexReady,
     currentUser,
+    activeProjects: lookup.activeProjects,
     openCanvas: (projectId) => {
       if (!convexReady) onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
       onClose();
@@ -199,8 +222,8 @@ function NewProjectModalInner({
   const [name, setName] = React.useState("");
   const [brief, setBrief] = React.useState("");
   const [color, setColor] = React.useState<string>(ACCENT_COLORS[0]);
-  const [creating, setCreating] = React.useState(false);
-  const [formError, setFormError] = React.useState<string | null>(null);
+  const blank = useBlankProject(currentUser?._id, lookup.activeProjects);
+  const { creating, formError, setFormError } = blank;
 
   // Folder upload
   const [rootPath, setRootPath] = React.useState("");
@@ -208,7 +231,7 @@ function NewProjectModalInner({
   const [folderError, setFolderError] = React.useState<string | null>(null);
   const folderReadGenRef = React.useRef(0);
 
-  React.useEffect(
+  React.useLayoutEffect(
     () => () => {
       folderReadGenRef.current += 1;
     },
@@ -230,7 +253,8 @@ function NewProjectModalInner({
     folderReadGenRef.current += 1;
     setReadingFolder(false);
     setConnectOpen(false);
-    pickingRef.current = false;
+    lookup.cancel();
+    blank.cancel();
   }
 
   function close() {
@@ -250,38 +274,6 @@ function NewProjectModalInner({
     cancelSetup();
     setView("setup");
     void setup.start(target, undefined, opts);
-  }
-
-  async function handlePickRepo(pick: RepoPickTarget) {
-    if (pickingRef.current) return;
-    pickingRef.current = true;
-    try {
-      const fullName = pick.kind === "installed" ? pick.repo.fullName : pick.fullName;
-      const repoKey = normalizeRepoKey(fullName);
-      let matches = matchProjectsByRepoKey(projects, repoKey);
-
-      // Avoid a loading race: if listMine hasn't hydrated yet, check Convex directly by index.
-      if (matches.length === 0 && projectsLoading && repoKey && convexReady && currentUser) {
-        try {
-          const remoteMatches = await convex.query(api.projects.findByLinkedRepo, { repoKey });
-          if (Array.isArray(remoteMatches) && remoteMatches.length > 0) {
-            matches = mapRemoteRepoMatches(remoteMatches);
-          }
-        } catch {
-          // Proceed with setup; server-side failIfRepoExists still prevents concurrent duplicates.
-        }
-      }
-
-      if (matches.length === 0) {
-        startSetup(pick);
-        return;
-      }
-      setRepeated(pick);
-      setExistingMatches(matches);
-      setView("existing");
-    } finally {
-      pickingRef.current = false;
-    }
   }
 
   async function handleFolderFilesChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -305,6 +297,7 @@ function NewProjectModalInner({
   }
 
   async function handleCreateBlank() {
+    if (blank.action) return blank.action.run();
     if (!name.trim() || creating) return;
     setFormError(null);
     if (convexReady && currentUser === undefined) {
@@ -338,9 +331,7 @@ function NewProjectModalInner({
       return;
     }
 
-    setCreating(true);
-    try {
-      await storeCurrent({});
+    await blank.create(async (upsertProject) => {
       const { slug, convexProjectId } = await createBlankProjectWithUniqueSlug({
         baseSlug,
         takenSlugs,
@@ -349,20 +340,17 @@ function NewProjectModalInner({
         color,
         upsert: (args) => upsertProject(args),
       });
-      saveProject({ id: slug, name: trimmedName, brief: trimmedBrief, color, createdAt, convexProjectId });
-      window.dispatchEvent(new Event("projects-updated"));
-      onClose();
-      router.push(`/canvas?project=${encodeURIComponent(slug)}`);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      setFormError(
-        message.includes("UNAUTHENTICATED") || message.includes("UNAUTHORIZED")
-          ? SIGN_IN_MESSAGE
-          : message || "Couldn’t create the cloud project. Try again.",
-      );
-    } finally {
-      setCreating(false);
-    }
+      return {
+        slug, convexProjectId,
+        open: (current) => {
+          saveProject({ id: slug, name: current?.name ?? trimmedName, brief: current ? current.brief ?? "" : trimmedBrief,
+            color: current?.color ?? color, createdAt, convexProjectId });
+          window.dispatchEvent(new Event("projects-updated"));
+          onClose();
+          router.push(`/canvas?project=${encodeURIComponent(slug)}`);
+        },
+      };
+    });
   }
 
   // Keyboard: Escape closes, Enter creates in the blank form, Tab stays inside the dialog.
@@ -389,7 +377,7 @@ function NewProjectModalInner({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, name, brief, color, creating, currentUser, onClose]);
+  }, [view, name, brief, color, creating, blank.action, currentUser, onClose]);
 
   // Installed repos imply a configured GitHub integration; folders never offer a GitHub action.
   const target = setup.target;
@@ -409,10 +397,10 @@ function NewProjectModalInner({
       key="new-project-wrapper"
       ref={modalRef}
       data-surface="shell"
-      initial={{ opacity: 0 }}
+      initial={reduced ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.2, ease: "easeOut" }}
+      transition={{ duration: reduced ? 0 : 0.2, ease: "easeOut" }}
       className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-shell-page text-shell-text"
       role="dialog"
       aria-modal="true"
@@ -424,34 +412,47 @@ function NewProjectModalInner({
           <LogoMark size={26} />
           <span className="text-[14px] font-medium">Studio OS</span>
         </span>
-        <button
-          type="button"
-          onClick={close}
-          className={cn("flex h-11 items-center rounded-panel bg-shell-input px-4 text-[13px] text-shell-text transition-opacity hover:opacity-80 sm:h-9", FOCUS)}
-        >
-          Exit
-        </button>
+        <div className="flex items-center gap-2">
+          <SendFeedback screen="import" compact="phone" />
+          <button
+            type="button"
+            onClick={close}
+            className={cn("flex h-11 items-center rounded-panel bg-shell-input px-4 text-[13px] text-shell-text transition-opacity hover:opacity-80 sm:h-9", FOCUS)}
+          >
+            Exit
+          </button>
+        </div>
       </header>
 
       <div className="flex flex-1 flex-col items-center justify-center gap-6 px-4 pt-2 pb-10 sm:pb-16" onClick={closeOnBackdrop}>
         <div className="w-full max-w-[520px] rounded-sheet bg-shell-surface p-6 shadow-shell-panel sm:p-10">
-          {view === "pick" ? (
+          {view === "pick" || view === "lookup" ? (
             <div className="flex flex-col gap-6">
               <div className="flex flex-col gap-1.5">
                 <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
                   Start a project
                 </h2>
-                <p className="text-[14px] text-shell-secondary">Choose a repository to explore in Studio.</p>
+                {view === "pick" && <p className="text-[14px] text-shell-secondary">Choose a repository to explore in Studio.</p>}
               </div>
-              <RepoPicker
-                hintRepoKey={hintRepoKey}
-                connectedRepoKeys={connectedRepoKeys}
-                onPick={(pick) => {
-                  void handlePickRepo(pick);
-                }}
-                onStartBlank={() => setView("blank")}
-                onUploadFolder={() => setView("folder")}
-              />
+              {view === "lookup" ? (
+                <>
+                  {lookup.retry ? (
+                    <>
+                      <p role="alert">Studio couldn’t check your projects. Check your connection and try again.</p>
+                      <button type="button" className={cn(PRIMARY_BUTTON, FOCUS)} onClick={lookup.retry}>Try again</button>
+                    </>
+                  ) : <p role="status">Checking for existing projects…</p>}
+                  <BackLink onClick={backToRepos} />
+                </>
+              ) : (
+                <RepoPicker
+                  hintRepoKey={hintRepoKey}
+                  connectedRepoKeys={connectedRepoKeys}
+                  onPick={lookup.pick}
+                  onStartBlank={() => setView("blank")}
+                  onUploadFolder={() => setView("folder")}
+                />
+              )}
             </div>
           ) : null}
 
@@ -466,10 +467,8 @@ function NewProjectModalInner({
               focusClassName={FOCUS}
               matches={displayedMatches}
               canImportNew={Boolean(repeated)}
-              onOpenProject={(projectId) => {
-                close();
-                router.push(`/canvas?project=${encodeURIComponent(projectId)}`);
-              }}
+              opening={lookup.opening}
+              onOpenProject={lookup.open}
               onImportNew={() => {
                 if (repeated) startSetup(repeated, { allowDuplicateRepo: true });
               }}
@@ -494,6 +493,7 @@ function NewProjectModalInner({
               stepStartedAt={setup.stepStartedAt}
               captureWaitMs={CAPTURE_WAIT_MS}
               readyProjectId={setup.readyProjectId}
+              checkingOpen={setup.checkingOpen}
               onOpenCanvas={() => setup.holdCanvas(false)}
               onChooseRoot={setup.chooseRoot}
               connectOpen={connectOpen}
@@ -524,15 +524,18 @@ function NewProjectModalInner({
                 Start blank
               </h2>
               <div className="flex flex-col gap-5">
-                <BlankProjectFields
-                  name={name}
-                  brief={brief}
-                  color={color}
-                  colors={ACCENT_COLORS}
-                  onName={setName}
-                  onBrief={setBrief}
-                  onColor={setColor}
-                />
+                <fieldset disabled={blank.locked} aria-label="Project details" className="flex min-w-0 flex-col gap-5 border-0 p-0">
+                  <BlankProjectFields
+                    name={name}
+                    brief={brief}
+                    color={color}
+                    colors={ACCENT_COLORS}
+                    onName={setName}
+                    onBrief={setBrief}
+                    onColor={setColor}
+                  />
+                </fieldset>
+                {blank.action && <p role="status" className="text-[13px] text-shell-text">{blank.action.message}</p>}
                 {formError ? (
                   <p role="alert" className="text-[13px] text-text-primary">
                     {formError}{" "}
@@ -545,14 +548,14 @@ function NewProjectModalInner({
                 ) : null}
               </div>
               <div className="flex items-center justify-between">
-                <BackLink onClick={() => setView("pick")} />
+                <BackLink onClick={backToRepos} />
                 <button
                   type="button"
                   onClick={() => void handleCreateBlank()}
                   disabled={!name.trim() || creating || (convexReady && currentUser === undefined)}
                   className={PRIMARY_BUTTON}
                 >
-                  {creating ? "Creating…" : "Create"}
+                  {blank.label}
                 </button>
               </div>
             </div>
@@ -621,7 +624,7 @@ function NewProjectModalInner({
                   </p>
                 ) : null}
               </div>
-              <BackLink onClick={() => setView("pick")} />
+              <BackLink onClick={backToRepos} />
             </div>
           ) : null}
         </div>

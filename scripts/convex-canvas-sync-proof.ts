@@ -255,6 +255,37 @@ function testSameRevisionInSyncKeepsLocalWithoutPush() {
   assert.equal(result.appliedRevision, 4);
 }
 
+function testOutstandingSaveMustMatch() {
+  const sent = { ...createEmptyCanvas(), items: [makeNote("n", 10, 0, "Sent")] };
+  const localState = { ...sent, items: [makeNote("n", 16, 0, "Later draft")] };
+  const competitor = { ...sent, items: [makeNote("n", 10, 0, "Other edit at the same position")] };
+  const localMeta = {
+    cloudId: "original", revision: 2, savedAt: 400, source: "local" as const,
+    pendingHash: hashCanvasPersistState(sent), contentHash: hashCanvasPersistState(localState),
+  };
+  const visit = { cloudId: "original", localMeta, localState, remoteDoc: makeRemoteDoc(3, 500, sent) };
+  const recovered = reconcileCanvasSources(visit);
+  assert.equal(recovered.pushLocalToRemote, true);
+  assert.equal(recovered.appliedRevision, 3);
+  assert.equal(recovered.meta.revision, 3);
+  assert.equal(recovered.meta.pendingHash, undefined);
+  for (const mismatch of [
+    { cloudId: "another" },
+    { cloudId: undefined },
+    { localMeta: { ...localMeta, cloudId: undefined } },
+    { localMeta: { ...localMeta, source: "remote" as const } },
+    { localMeta: { ...localMeta, pendingHash: undefined } },
+    { localMeta: { ...localMeta, contentHash: undefined } },
+    { localState: competitor },
+    { remoteDoc: makeRemoteDoc(3, 500, competitor) },
+    { remoteDoc: makeRemoteDoc(4, 500, sent) },
+  ]) {
+    const result = reconcileCanvasSources({ ...visit, ...mismatch });
+    assert.equal(result.shouldReplaceLocal, true);
+    assert.equal(result.pushLocalToRemote, false, "A disputed copy must not overwrite the project");
+  }
+}
+
 function testRemoteUsedWhenNoLocalMeta() {
   const localState = createEmptyCanvas();
   const remoteState = createEmptyCanvas();
@@ -4874,6 +4905,7 @@ async function main() {
   testStaleLocalRevisionDoesNotOverrideRemote();
   testSameRevisionUnsyncedLocalMayPush();
   testSameRevisionInSyncKeepsLocalWithoutPush();
+  testOutstandingSaveMustMatch();
   testRemoteUsedWhenNoLocalMeta();
   testSeedWhenNoRemote();
   testExternalReloadPrompt();
@@ -4894,7 +4926,7 @@ async function main() {
   await testPreviouslySavedPromptRunSnapshotsPreservedAcrossLoadAndSave();
   testPostReloadPromptRunRestoreDoesNotFallbackToLiveSiteId();
   await testZeroPerFrameSerializationDuringDragAndFlushCorrectness();
-  console.log("proof:convex-canvas-sync passed (26/26)");
+  console.log("proof:convex-canvas-sync passed (27/27)");
 }
 
 main().catch((error) => {

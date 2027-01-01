@@ -1,6 +1,6 @@
 // The editor's end of the line to a running component. See page/protocol.ts for what is said on it.
 import { activeOf, type EditorDoc, type PartId } from "./document";
-import { cssOf, stateCss } from "./style";
+import { cssOf, stateCss, type Style } from "./style";
 import { PROTOCOL, fromPage, type FromPage, type Shown, type ToPage } from "./page/protocol";
 
 export type Live = {
@@ -21,9 +21,18 @@ export type Scan = Pick<Extract<FromPage, { type: "scan" }>, "marks" | "more">;
 type Path = Extract<FromPage, { type: "at" }>["path"];
 
 const isUse = (id: PartId) => /#[^.]+\.[A-Z]/.test(id);
-export const shownIn = (doc: EditorDoc): Shown[] =>
+// The editor replaces a style object on change. Only that immutable caller
+// opts into sharing declarations between the drag, the inspector and Undo.
+export const shownIn = (doc: EditorDoc, cache?: WeakMap<Style, Pick<Shown, "css" | "states">>): Shown[] =>
   // Where a component is used says more than how it is made, so those come last.
-  Object.entries(activeOf(doc).edits).sort(([a], [b]) => Number(isUse(a)) - Number(isUse(b))).map(([part, { style, text }]) => ({ part, css: cssOf(style), states: stateCss(style), ...(text !== undefined ? { text } : {}) }));
+  Object.entries(activeOf(doc).edits).sort(([a], [b]) => Number(isUse(a)) - Number(isUse(b))).map(([part, { style, text }]) => {
+    let rules = cache?.get(style);
+    if (!rules) {
+      rules = { css: cssOf(style), states: stateCss(style) };
+      cache?.set(style, rules);
+    }
+    return { part, ...rules, ...(text !== undefined ? { text } : {}) };
+  });
 
 export const SILENT = "Your component didn’t start here. This app may block it, or its code may be waiting for something.";
 
@@ -110,7 +119,8 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   // Some chat apps don't let a view run a page inside it. Without this it would only look empty.
   const late = setTimeout(() => ready || hear({ type: "problem", message: SILENT }), 12_000);
   const greet = (event: MessageEvent) => {
-    if (event.source !== frame.contentWindow || event.data?.studio !== "editable") return;
+    // Both can be null when a comparison closes with a greeting queued.
+    if (!event.source || event.source !== frame.contentWindow || event.data?.studio !== "editable") return;
     view.removeEventListener("message", greet);
     if (event.data.protocol !== PROTOCOL) return hear({ type: "problem", message: "This component was opened by another version of Studio. Open it again." });
     hand(frame, { studio: "edit" }, [channel.port2]);

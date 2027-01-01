@@ -171,6 +171,7 @@ async function main() {
     "Comment (C)",
     "Inspect (⇧D)",
     "Direction (K)",
+    "Send feedback",
   ]) {
     assert.ok(dockHtml.includes(label), `Dock missing button "${label}"`);
   }
@@ -181,7 +182,8 @@ async function main() {
   // The dock used to pin 21px here. Icons now share one size and stroke via DockIcon (18px).
   assert.ok(barSrc.includes("const DOCK_ICON_SIZE = 18;"), "Dock icons share one 18px size");
   const dockSvgs = dockHtml.match(/<svg [^>]*>/g) ?? [];
-  assert.equal(dockSvgs.length, 10, "Dock renders ten icons");
+  assert.equal(dockSvgs.length, 11, "Dock renders its ten tools plus the feedback icon");
+  assert.match(dockHtml, /aria-label="Send feedback"[^>]+aria-haspopup="dialog"/, "Feedback opens a dialog");
   assert.equal(new Set(dockSvgs.map((tag) => /width="([^"]+)"/.exec(tag)?.[1])).size, 1, "Every dock icon renders at one size");
   assert.equal(new Set(dockSvgs.map((tag) => /stroke-width="([^"]+)"/.exec(tag)?.[1])).size, 1, "Every dock icon renders at one stroke");
   assert.ok(dockHtml.includes('data-testid="direction-dock-badge"'), "Direction badge renders");
@@ -220,7 +222,7 @@ async function main() {
   );
   assert.ok(calmDock("select").includes("Ask for ideas"));
   assert.ok(labels(calmDock("pen")).includes("Pen (P)"), "A tool reached by its shortcut shows while it is in use");
-  console.log("[PASS] 3-dock-tools: All 8 primary tools + Inspect + Direction K at one shared icon size and stroke");
+  console.log("[PASS] 3-dock-tools: All 8 primary tools + Inspect + Direction K + feedback at one shared icon size and stroke");
 
   await testRememberedChoice();
 

@@ -22,6 +22,7 @@ import sharp from "sharp";
 import { api } from "../convex/_generated/api";
 import { withDecodedCanvasState } from "../lib/canvas/canvas-state-codec";
 import { connectProject, projectJourney } from "./editor/project-journey";
+import { firstRun } from "./first-testers/first-run";
 import { screensJourney } from "./editor/screens-journey";
 
 const FAILURE_SCREENSHOT = ".next/app-smoke-failure.png";
@@ -113,6 +114,8 @@ async function walkThrough(page: Page, base: string, convexUrl: string) {
   const owner = account();
   await step("sign up", () => signUp(page, base, "/home", owner));
 
+  await step("explore the sample privately at 390 px", () => firstRun(page, base, signUp));
+
   await step("create a blank project", async () => {
     await page.getByRole("button", { name: /^Start from a repo/ }).click();
     const dialog = page.getByRole("dialog");
@@ -180,6 +183,29 @@ async function walkThrough(page: Page, base: string, convexUrl: string) {
     await second.close();
   });
 
+  await step("say what is wrong when the password is", async () => {
+    const email = `wrong-password-${Date.now()}@example.test`;
+    await new ConvexHttpClient(convexUrl).action(api.auth.signIn, {
+      provider: "password", params: { flow: "signUp", email, password: randomBytes(12).toString("hex") },
+    });
+    const visitor = await page.context().browser()!.newContext();
+    const login = await visitor.newPage();
+    await login.goto(`${base}/auth/login`);
+    const password = login.getByPlaceholder("Password (8+ characters)");
+    const create = login.getByRole("button", { name: "Create account" });
+    await password.waitFor();
+    await until("An enabled Create account button", 15, async () => {
+      await login.getByPlaceholder("you@example.com").fill(email);
+      await password.fill("not the password");
+      return create.isEnabled();
+    });
+    await create.click();
+    await login.getByText("Wrong password. This email already has an account.").waitFor();
+    await login.getByRole("button", { name: "Sign in", exact: true }).click();
+    await login.getByText("That email and password don’t match.").waitFor();
+    await visitor.close();
+  });
+
   await step("show nothing to a signed-out visitor", async () => {
     const visitor = await page.context().browser()!.newContext();
     const visitorPage = await visitor.newPage();
@@ -237,6 +263,10 @@ async function main() {
       await page.screenshot({ path: FAILURE_SCREENSHOT }).catch(() => {});
       throw error;
     });
+    if (process.env.STUDIO_EDITOR_TIMINGS === "1") {
+      const { screenTiming } = await import("./editor/measure-screen");
+      await screenTiming(page, base, convexUrl);
+    }
     console.log("app smoke passed");
   } finally {
     await browser.close();

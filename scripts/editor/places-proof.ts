@@ -1,10 +1,10 @@
 /** Where a shared component is used, and how one use is changed without the others. From code alone. */
 import assert from "node:assert/strict";
-import { newDoc, NO_LOOK, type EditorDoc, type Look } from "../../lib/editor/document";
+import { afterWrite, newDoc, NO_LOOK, type EditorDoc, type Look } from "../../lib/editor/document";
 import { applyEdits } from "../../lib/cloud/edits";
 import { takesLook } from "../../lib/editor/source/accept";
 import { placesIn, readable, type Sources } from "../../lib/editor/source/places";
-import { readFile } from "../../lib/editor/source/read";
+import { designPart, readFile } from "../../lib/editor/source/read";
 import { pageFor, pageRoute, savedRoute } from "../../lib/editor/cloud/pages";
 import { rootOf } from "../../lib/editor/source/root";
 import { changeFor, hashOf } from "../../lib/editor/source/write";
@@ -316,6 +316,81 @@ const padded = { "A.jsx#A.div.1": { style: { padding: { top: 8, right: 8, bottom
 assert.deepEqual(Object.keys(kept(sheets, ["A.jsx", "a.module.css"], padded, NO_LOOK).after), ["A.jsx"], "The other file keeps its look");
 const alone = { "a.module.css": sheets["a.module.css"], "A.jsx": sheets["A.jsx"] };
 assert.deepEqual(Object.keys(kept(alone, ["A.jsx", "a.module.css"], padded, NO_LOOK).after), ["a.module.css"]);
+
+// A CSS Module can supply all the classes in a Tailwind app. With nowhere
+// to add a token, a successful text change must not consume any state edits.
+const buy = { ...alone, "A.jsx": alone["A.jsx"].replaceAll("div", "button").replace(">A<", ">Buy<") };
+const buyPart = readFile(buy["A.jsx"], "A.jsx").parts[0];
+const states = { hover: { opacity: 0.6 }, active: { background: "#DCEACD" }, focus: { opacity: 0.9 } };
+const edits = { [buyPart.id]: { text: "Order", style: { states } } };
+const order = kept(buy, Object.keys(buy), edits);
+assert.equal(order.after["A.jsx"], buy["A.jsx"].replace("Buy", "Order"));
+assert.deepEqual(order.change.unresolved.map(u => u.field).sort(), ["background-color on active", "opacity on focus", "opacity on hover"]);
+const reviewed = docOf(buy, Object.keys(buy), edits);
+assert.deepEqual(afterWrite(reviewed, reviewed, order.change.unresolved.map(u => ({ part: u.part, property: u.field })))
+  .variants[0].edits[buyPart.id], { style: { states } });
+assert.equal(designPart(buyPart, true).made, true, "Warn before changing the state");
+assert(!designPart(buyPart, false).made, "A plain CSS Module still has its own editable rule");
+const mixedClasses = { ...buy, "A.jsx": buy["A.jsx"].replace("s.box", 'cn(s.box, "inline")') };
+const mixedOrder = kept(mixedClasses, Object.keys(mixedClasses), edits);
+assert(!designPart(readFile(mixedClasses["A.jsx"], "A.jsx").parts[0], true).made);
+assert.deepEqual(mixedOrder.change.unresolved, []);
+for (const token of ["hover:opacity-60", "focus-visible:opacity-90", "active:bg-[#DCEACD]"])
+  assert(mixedOrder.after["A.jsx"].includes(token), mixedOrder.after["A.jsx"]);
+
+// Spaces between computed classes are separators. A utility must never
+// become part of a name the app builds at runtime.
+for (const expression of [
+  '`${s.box} ${s.active}`', 's.box + " " + s.active',
+  '`card-${size}`', '`${size}-card`', '"card-" + size', 'size + "-card"',
+]) {
+  const project = { ...buy, "A.jsx": buy["A.jsx"].replace("s.box", expression) };
+  const next = kept(project, Object.keys(project), edits);
+  assert.equal(next.after["A.jsx"], project["A.jsx"].replace("Buy", "Order"), expression);
+  assert.deepEqual(next.change.unresolved, order.change.unresolved, expression);
+  assert(designPart(readFile(project["A.jsx"], "A.jsx").parts[0], true).made);
+}
+for (const expression of ['`${s.box} inline ${s.active}`', 's.box + " inline " + s.active', '""']) {
+  const project = { ...buy, "A.jsx": buy["A.jsx"].replace("s.box", expression) };
+  const next = kept(project, Object.keys(project), edits);
+  assert(!next.change.unresolved.length && next.after["A.jsx"].includes("hover:opacity-60"), expression);
+  assert(!designPart(readFile(project["A.jsx"], "A.jsx").parts[0], true).made);
+}
+
+// The pricing cards use the background shorthand for a single color.
+// Check the actual applied code, including the order of overlapping JSX properties.
+const fill = { "A.jsx#A.div.1": { style: { background: "#DCEACD" } } };
+const paint = (style: string) => `export default function A() { return <div style={{ ${style} }}>Plan</div>; }\n`;
+const painted = (style: string) => kept({ "A.jsx": paint(style) }, ["A.jsx"], fill, NO_LOOK);
+const originalFill = 'background: "#fffdf8"';
+const newFill = 'background: "#DCEACD"';
+const image = 'background: "linear-gradient(white, black)"';
+const oldColor = 'backgroundColor: "#aaa"';
+const color = 'backgroundColor: "#DCEACD"';
+const corner = 'borderTopLeftRadius: 4';
+const rounded = kept({ "A.jsx": paint(corner) }, ["A.jsx"], { "A.jsx#A.div.1": { style: { borderRadius: 16 } } }, NO_LOOK);
+assert.equal(rounded.after["A.jsx"], paint("borderRadius: 16"), "Corners changes all four corners with a single declaration");
+for (const value of ["var(--hero)", "center", "inherit", "linear-gradient(white, black)", "var(--tile) !important", "#fffdf8"]) {
+  const before = `.box { background: ${value}; }\n`;
+  const files = { ...alone, "a.module.css": before };
+  const sheet = kept(files, Object.keys(files), fill, NO_LOOK).after["a.module.css"];
+  if (value === "#fffdf8") assert.equal(sheet, before.replace(value, "#DCEACD"));
+  else {
+    assert(sheet.includes("background: " + value + ";"), "A Fill edit cannot discard an image or reset unrelated styles");
+    assert(sheet.includes("background-color: #DCEACD" + (value.endsWith("!important") ? " !important;" : ";")));
+  }
+}
+const hiddenColor = painted(oldColor + ", " + image);
+assert.equal(hiddenColor.change.edits.length, 0, "Never append a second backgroundColor key behind a shorthand");
+assert.equal(hiddenColor.change.unresolved[0].field, "background-color");
+for (const [before, after] of [
+  [originalFill + ", padding: 36", newFill + ", padding: 36"],
+  ['background: "rgb(0 0 0 / 80%)"', newFill],
+  [image, image + ", " + color],
+  [image + ", " + oldColor, image + ", " + color],
+  [oldColor + ", " + originalFill, oldColor + ", " + newFill],
+  ['background: "var(--hero)"', 'background: "var(--hero)", ' + color],
+]) assert.equal(painted(before).after["A.jsx"], paint(after), before);
 
 // The page that draws a path is the one the router would choose, in any order.
 const routes = ["/[...all]", "/[slug]/edit", "/posts/[id]", "/posts/new", "/docs/[[...rest]]", "/docs/[page]", "/shop/[...all]", "/shop/[kind]/[id]"].map((route) => ({ route }));

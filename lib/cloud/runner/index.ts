@@ -7,7 +7,8 @@ import { runIsolated, type AdaptiveBuild, type LayoutRequest } from "./sandbox";
 import type { LiveSurface } from "../live";
 import { attachArtwork, playInSandbox } from "./play";
 
-export { preparePlan, type LaunchPlan } from "./plan";
+export type { LaunchPlan } from "./plan";
+export { preparePlan } from "./preview";
 
 export function sandboxRunner(owner: string, secret: string, receive?: (surface: LiveSurface) => void): CloudRunner {
   const enabled = process.env.STUDIO_CLOUD_RUNNER === "vercel";

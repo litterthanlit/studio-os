@@ -7,14 +7,16 @@ import type { getConvexClient } from "@/lib/convex/server";
 import { digest } from "@/lib/cloud/edits";
 import { component } from "../component";
 import type { EditorDoc } from "../document";
+import type { HandHistory } from "../host";
 import type { Json } from "../patch";
-import { DesignError, sourceRevisionFor, type DesignHead, type DesignRecord, type DesignSnapshot, type DesignState, type DesignStore } from "../session";
+import { DesignError, handHistory, sourceRevisionFor, type DesignHead, type DesignRecord, type DesignSnapshot, type DesignState, type DesignStore } from "../session";
 import type { Change } from "../source/change";
 import { PIECE, type Built, type PagePiece } from "../workshop";
 import type { InstallStore } from "./install";
 
 type Client = Pick<NonNullable<ReturnType<typeof getConvexClient>>, "query" | "mutation">;
 type Access = { projectId: Id<"projects">; serviceSecret: string; actingUserId?: Id<"users"> };
+export type KeepAttempt = { designId: string; revision: number; attempt: string; previous?: string };
 
 // Bound by the owner route, never by a request field. Convex separately
 // checks the browser's unscoped identity and the project pin on both writes.
@@ -58,8 +60,8 @@ export function designStore(db: Client, access: Access & { cloud?: boolean }) {
       const { state, ...head } = row;
       return { ...(head as DesignHead), ...(JSON.parse(state) as DesignState) };
     },
-    write: ({ designId, kind, revision, doc, hand, agent, notes, sourceRevision }, expected) =>
-      db.mutation(api.editorDesigns.write, { ...access, designId, kind, revision, expected, state: JSON.stringify({ doc, hand, agent, notes, sourceRevision }) }),
+    write: ({ designId, kind, revision, doc, hand, handSaves, agent, notes, sourceRevision }, expected) =>
+      db.mutation(api.editorDesigns.write, { ...access, designId, kind, revision, expected, state: JSON.stringify({ doc, hand, handSaves, agent, notes, sourceRevision }) }),
     async select(designId, selection) {
       await db.mutation(api.editorDesigns.select, { ...access, designId, selection });
     },
@@ -72,7 +74,7 @@ function snapshot(designId: string, revision: number, doc: EditorDoc): DesignSna
 
 const packed = async (built: Built, state: Omit<DesignState, "doc">) => ({
   page: crypto.randomUUID(), packed: await packedPage(built.html), drawn: drawnKey(built.doc.source.drawn?.props),
-  state: JSON.stringify({ doc: built.doc, ...state }), ...(built.route ? { route: built.route } : {}),
+  state: JSON.stringify({ doc: built.doc, ...state }), ...(built.route !== undefined ? { route: built.route } : {}),
 });
 
 /** A web instance holds no page cache. Each piece and the corresponding design
@@ -83,35 +85,43 @@ export function cloudStore(db: Client, access: Access) {
     recent: () => db.query(api.editorDesigns.recent, access),
     screens: () => db.query(api.editorDesigns.screens, access),
     link: () => db.query(api.editorDesigns.link, access),
-    async start(pin: CloudLink) {
-      await db.mutation(api.editorDesigns.start, { ...access, pin });
+    async start(pin: CloudLink, keep?: KeepAttempt) {
+      if (await db.mutation(api.editorDesigns.start, { ...access, pin, keep }) === false)
+        throw new DesignError("Studio is already preparing this change. Try Keep again when it finishes or in four minutes.", 409);
     },
-    async create(built: Built, pin: CloudLink) {
+    async releaseKeep(designId: string, attempt: string) {
+      await db.mutation(api.editorDesigns.releaseKeep, { ...access, designId, attempt });
+    },
+    async create(built: Built, pin: CloudLink, reuse = false) {
       const designId = crypto.randomUUID();
       const doc = component.parse(built.doc);
       const saved = await packed({ ...built, doc }, { hand: {}, agent: {}, notes: [] });
-      await db.mutation(api.editorDesigns.create, { ...access, pin, designId, ...saved });
+      const previous = await db.mutation(api.editorDesigns.create, { ...access, pin, designId, ...saved, reuse });
+      // The other tab may have edited it. Let the opener read its actual page and revision.
+      if (previous) return { designId: previous, initial: undefined };
       return { ...snapshot(designId, 1, doc), initial: { page: saved.page, text: saved.packed, doc, revision: 1 } };
     },
     /** Puts a saved design on a fresh build of its component. Resolves nothing when an edit landed meanwhile. */
     async reopen(record: DesignRecord, built: Built, pin: CloudLink) {
-      const { designId, revision, hand, agent, notes } = record;
+      const { designId, revision, hand, handSaves, agent, notes } = record;
       const sourceRevision = sourceRevisionFor(record, built.doc);
-      const saved = await packed(built, { hand, agent, notes, sourceRevision });
+      const saved = await packed(built, { hand, handSaves, agent, notes, sourceRevision });
       const done = await db.mutation(api.editorDesigns.reopen, { ...access, pin, designId, expected: revision, ...saved });
       return done ? { ...snapshot(designId, revision + 1, built.doc), sourceRevision,
-        initial: { page: saved.page, text: saved.packed, doc: built.doc, revision: revision + 1, sourceRevision } } : undefined;
+        initial: { page: saved.page, text: saved.packed, doc: built.doc, revision: revision + 1, sourceRevision,
+          handHistory: handHistory(record) } } : undefined;
     },
-    async page(designId: string, page?: string, at = 0): Promise<PagePiece & Partial<DesignSnapshot>> {
-      const row = await db.query(api.editorDesigns.page, { ...access, designId, page, at });
+    async page(designId: string, page?: string, at = 0, whole = false): Promise<PagePiece & Partial<DesignSnapshot> & { handHistory?: HandHistory }> {
+      const row = await db.query(api.editorDesigns.page, { ...access, designId, page, at, ...(whole && { whole }) });
       if (!("state" in row)) return row;
       const { text, next } = row;
-      const { doc, sourceRevision } = JSON.parse(row.state);
-      return { ...snapshot(designId, row.revision, doc), sourceRevision, text, page: row.page, ...(next ? { next } : {}) };
+      const state = JSON.parse(row.state);
+      return { ...snapshot(designId, row.revision, state.doc), sourceRevision: state.sourceRevision, text, page: row.page,
+        ...(!access.actingUserId && !page && { handHistory: handHistory(state) }), ...(next ? { next } : {}) };
     },
-    async keep(designId: string, revision: number, { html, ...change }: Change & { html: string }, whole = false): Promise<Change & PagePiece> {
+    async keep(designId: string, revision: number, { html, ...change }: Change & { html: string }, whole = false, attempt?: string): Promise<Change & PagePiece> {
       const page = crypto.randomUUID(), packed = await packedPage(html);
-      await db.mutation(api.editorDesigns.keep, { ...access, designId, revision, page, packed, change: JSON.stringify(change) });
+      await db.mutation(api.editorDesigns.keep, { ...access, designId, revision, page, packed, change: JSON.stringify(change), attempt });
       return whole ? { ...change, page, text: packed }
         : { ...change, page, text: packed.slice(0, PIECE), ...(packed.length > PIECE ? { next: PIECE } : {}) };
     },

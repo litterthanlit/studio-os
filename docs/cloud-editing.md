@@ -2,7 +2,7 @@
 
 Use a supported personal GitHub project on a deployment with cloud editing enabled. The app runs in a private workspace. You don't need a local checkout, a running desktop or a public deployment. The feature is off by default.
 
-1. **Open your project.** Start from Home, follow your agent's session link, or use **Live** on the canvas. Choose **Resume preview** to continue existing work. For a new route, choose **Open a screen or artwork**. If the repo has several apps, check the folder.
+1. **Open your project.** Start from Home, follow your agent's session link, or use **Live** on the canvas. Choose **Resume preview** to continue existing work. For a new route, choose **Open a screen or artwork**. If the repo has several apps, check the folder. If Play can’t open the app, Studio gives the reason in place of the Play button, with a message for your agent that lets you try ideas on your own computer.
 2. **Check the launch.** Look at the repo, revision, app folder and commands. If you trust them, choose **Install & run** or **Run app**. Studio runs those commands for you. This step leaves the repo alone.
 3. **Choose what you want to do.** [Play](#play-with-the-app) to experiment on your own or [ask your coding agent for ideas](#redesign-a-screen). A session link locates work. It grants no permissions. Sign in with the account that owns the project.
 

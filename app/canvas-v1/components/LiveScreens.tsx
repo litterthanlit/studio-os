@@ -1,25 +1,32 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode, type Ref } from "react";
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import dynamic from "next/dynamic";
 import { useAuthToken } from "@convex-dev/auth/react";
+import { ScreenEditor, useScreenEditorOpen } from "./ScreenEditor";
 import { ProjectWave } from "@/components/new-project/ProjectWave";
 import { Play, GripVertical, PanelsTopLeft, Pencil, Redo2, Undo2 } from "lucide-react";
-import { ownerRequest } from "@/app/cloud/editor/request";
-import { pressEdit } from "@/app/cloud/editor/visit";
+import { OwnerRequestError, ownerRequest } from "@/app/cloud/editor/request";
+import { playBlocked, PlayBlocked } from "@/app/cloud/PlayBlocked";
+import { usePlayCheck } from "@/app/cloud/play-check";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { capturablePaths, needsRouteValues } from "@/lib/repo/capture-paths";
 import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
 import { liveRoute, screenLaunch, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
+import { browserDrafts, isBrowserDraft } from "@/lib/editor/cloud/draft";
 import { editorPath } from "@/lib/editor/cloud/link";
-import { editable, pageFor, savedRoute } from "@/lib/editor/cloud/pages";
+import { captureRoutes, editable, savedPageFor, savedRoute } from "@/lib/editor/cloud/pages";
 import type { Recent as SavedDesign } from "@/lib/editor/cloud/session";
 import { cn } from "@/lib/utils";
 import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
 
-const SavedPage = dynamic(() => import("./SavedScreen"), { ssr: false });
+const SavedPage = dynamic(() => import("./SavedScreen"), {
+  ssr: false,
+  // Hide the imported picture from the moment the label says Edited.
+  loading: () => <span aria-hidden className="pointer-events-none absolute inset-0 bg-card-bg" />,
+});
 const Editor = dynamic(() => import("@/app/cloud/Account").then((m) => m.Account));
 type Launch = { sessionId?: string; initialRoute?: string; legacyCapture?: true; initialIntent?: string; initialCompare?: boolean };
 type Recent = { sessionId: string; intent: string };
@@ -28,6 +35,8 @@ type Bridge = {
   projectId: string;
   name: string;
   checking: boolean;
+  /** Why Play can't open this app, once that is known. */
+  blocked?: string;
   screen: ReturnType<typeof screenLaunch>;
   recent: Recent[];
   latest?: CloudResponse;
@@ -37,18 +46,23 @@ type Bridge = {
   start: (launch: Launch) => void;
   focus: () => void;
   /** The address of a screen in the component editor. Unset when this Studio can't build components. */
+  choosePage?: string;
   editPath?: (route: string, itemId: string, designId?: string) => string;
   leave: () => void;
+  routes?: string[];
+  returning?: { items: string[]; failed?: boolean };
+  pictureAttempt: number;
+  pictureFailed: (designId: string, updatedAt: number) => void;
   /** Pages with work saved in the editor, by path. */
-  saved: { route: string; edited: boolean; designId: string; updatedAt: number }[];
+  saved: { route: string; edited: boolean; local: boolean; designId: string; updatedAt: number }[];
   /** A saved page, as it was built and with its edits. Never runs a build. */
   page: (designId: string, signal: AbortSignal) => Promise<{ text: string; doc: unknown }>;
 };
 const Context = createContext<Bridge | undefined>(undefined);
 const Setup = createContext<string | undefined>(undefined);
 
-export function LiveScreens({ projectId, editorEnabled, children }: { projectId: string; editorEnabled?: boolean; children: ReactNode }) {
-  const { signedIn, projects } = useStudioProjects();
+export function LiveScreens({ projectId, editorEnabled, overlay, children }: { projectId: string; editorEnabled?: boolean; overlay?: boolean; children: ReactNode }) {
+  const { signedIn, projects, ownerId } = useStudioProjects();
   const project = projects.find((p) => p.id === projectId || p.convexProjectId === projectId);
   const token = useAuthToken();
   const id = signedIn && token && project?.cloudEligible && project.source === "convex"
@@ -56,17 +70,22 @@ export function LiveScreens({ projectId, editorEnabled, children }: { projectId:
   const setup = !id && signedIn && token && project?.source === "convex" && project.linkedRepo?.source === "github"
     ? project.convexProjectId : undefined;
   const { snapshot } = useRepoSnapshot(projectId);
+  const routes = useMemo(() => captureRoutes(snapshot), [snapshot]);
   // The editor runs React apps. Any other kind keeps the action it had.
   const opens = editorEnabled && (!snapshot || !("framework" in snapshot) || editable(snapshot.framework));
   // Resolving eligibility must not remount the canvas underneath a local edit.
   return (
-    <BridgeProvider key={projectId} id={id ?? ""} canvas={opens ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}>
-      <Setup.Provider value={setup}>{children}</Setup.Provider>
+    <BridgeProvider routes={routes} key={projectId} id={id ?? ""} ownerId={ownerId} canvas={opens ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}
+      version={project?.linkedRepo?.lastSyncedRef}>
+      <Setup.Provider value={setup}>
+        {overlay && editorEnabled && <ScreenEditor projectId={opens ? id : undefined} routes={routes} />}
+        {children}
+      </Setup.Provider>
     </BridgeProvider>
   );
 }
 
-function BridgeProvider({ id, canvas, name, token, children }: { id: string; canvas?: string; name: string; token: string; children: ReactNode }) {
+function BridgeProvider({ id, ownerId, canvas, name, token, version, routes, children }: { routes?: string[]; id: string; ownerId?: string; canvas?: string; name: string; token: string; version?: string; children: ReactNode }) {
   const { state, dispatch, flushLocalDraft, savedCanvasLoaded } = useCanvas();
   const [launch, setLaunch] = useState<Launch | undefined>(() => {
     if (typeof window === "undefined") return;
@@ -78,7 +97,20 @@ function BridgeProvider({ id, canvas, name, token, children }: { id: string; can
   const [layoutBusy, setLayoutBusy] = useState(false);
   const [layoutError, setLayoutError] = useState("");
   const [recent, setRecent] = useState<Recent[]>([]);
-  const saved = useSavedPages(canvas ? id : "", token);
+  const { saved, failed, returning } = useSavedPages(canvas ? id : "", token, ownerId);
+  const [unavailable, setUnavailable] = useState<Record<string, number>>({});
+  const [pictureAttempt, tryPictures] = useState(0);
+  const pictureFailed = useCallback((designId: string, updatedAt: number) =>
+    setUnavailable(previous => ({ ...previous, [designId]: updatedAt })), []);
+  const missed = saved.some(it => !it.local && it.edited && unavailable[it.designId] === it.updatedAt);
+  function retryPictures() {
+    if (failed) dispatchEvent(new Event("studio:refresh-pages"));
+    if (missed) {
+      setUnavailable({});
+      tryPictures(n => n + 1);
+    }
+  }
+  const blocked = usePlayCheck(id, version, token);
   const page = useCallback((designId: string, signal: AbortSignal) => ownerRequest({ action: "page", projectId: id, designId }, token, signal), [id, token]);
   const [boundId, setBoundId] = useState(id);
   if (boundId !== id) {
@@ -94,7 +126,9 @@ function BridgeProvider({ id, canvas, name, token, children }: { id: string; can
     typeof window !== "undefined" ? new URLSearchParams(location.search).get("screenSession") : undefined,
   );
   const initialFocus = useRef(Boolean(canvasKey));
-  const selected = state.items.find((item) => item.id === state.selection.activeItemId);
+  const { activeItemId, selectedItemIds } = state.selection;
+  const selectedId = activeItemId ?? (selectedItemIds.length === 1 ? selectedItemIds[0] : null);
+  const selected = state.items.find((item) => item.id === selectedId);
   const screen = screenLaunch(selected);
   const request = useCallback(
     async (body: object, signal?: AbortSignal) =>
@@ -234,6 +268,7 @@ function BridgeProvider({ id, canvas, name, token, children }: { id: string; can
         projectId: id,
         name,
         checking,
+        blocked,
         latest,
         arrange,
         layoutBusy,
@@ -241,8 +276,13 @@ function BridgeProvider({ id, canvas, name, token, children }: { id: string; can
         screen,
         recent,
         focus,
+        routes,
+        returning,
+        pictureAttempt,
+        pictureFailed,
         saved,
         page,
+        choosePage: canvas ? editorPath(id, { canvas }) : undefined,
         editPath: canvas ? (route, item, designId) => editorPath(id, { route, canvas, item, ...(designId ? { designId } : {}) }) : undefined,
         leave() { flushLocalDraft?.(); },
         start(request) {
@@ -253,9 +293,17 @@ function BridgeProvider({ id, canvas, name, token, children }: { id: string; can
       }}
     >
       {children}
+      {(failed || missed) && <div role="status" className="absolute left-1/2 top-16 z-40 w-max max-w-[90%] -translate-x-1/2 rounded-panel border border-[var(--border-control)] bg-[var(--card-bg)] px-3 py-2 text-[13px] text-text-primary shadow-sm">
+        {missed ? "Studio couldn’t show some saved edits." : "These pictures may be out of date."}{" "}
+        <button type="button" className="underline underline-offset-2 focus-visible:outline-2" onClick={retryPictures}>
+          Retry pictures
+        </button>
+      </div>}
     </Context.Provider>
   );
 }
+
+const startButton = "mt-1 flex min-h-11 items-center gap-2 rounded-[8px] bg-[var(--ed-ink)] px-4 text-[13px] font-medium text-[var(--ed-ink-text)] focus-visible:outline-2 focus-visible:outline-accent";
 
 /** The existing cloud boundary decides eligibility. An empty local canvas
  * can still have a saved live screen, which takes precedence over this cue. */
@@ -281,17 +329,25 @@ export function LiveCanvasStart({ children, localHint }: { children: ReactNode; 
       {live.checking ? <p role="status" className="text-[13px] text-text-muted">Checking for a saved preview…</p> : <>
         <div className="w-44"><ProjectWave identity={live.name} /></div>
         <h2 className="max-w-full truncate text-[20px] font-medium text-text-primary">{live.name}</h2>
+        {live.choosePage && <a data-screen-editor href={live.choosePage} onClick={live.leave} className={startButton}>
+          <Pencil size={14} aria-hidden />Choose a page to edit
+        </a>}
+        {live.blocked && !resume ? <div className="flex max-w-[320px] flex-col items-center gap-2 text-[13px] leading-relaxed text-text-secondary" data-testid="play-blocked">
+          <p className="font-medium text-text-primary">{playBlocked}</p>
+          <PlayBlocked projectId={live.projectId} reason={live.blocked} button={startButton} />
+        </div> : <>
         <p className="max-w-[280px] text-[13px] leading-relaxed text-text-secondary">
           {resume ? "Continue where you left off." : "Preview your app in a private workspace. You’ll review the commands before it runs."}
         </p>
         <button
           type="button"
           data-testid="canvas-open-preview"
-          className="mt-1 flex min-h-11 items-center gap-2 rounded-[8px] bg-[var(--ed-ink)] px-4 text-[13px] font-medium text-[var(--ed-ink-text)] focus-visible:outline-2 focus-visible:outline-accent"
+          className={startButton}
           onClick={() => live.start(resume ? { sessionId: session.sessionId } : { initialRoute: "/", initialIntent: "Explore this app" })}
         >
           <Play size={14} aria-hidden="true" />{resume ? "Resume preview" : "Open live preview"}
         </button>
+        </>}
       </>}
       <p className="text-[11px] text-text-muted">You can also paste or drop images here.</p>
       {children}
@@ -302,7 +358,7 @@ export function LiveCanvasStart({ children, localHint }: { children: ReactNode; 
 export function RedesignScreen({ route, legacyCapture }: { route?: string; legacyCapture?: true }) {
   const live = useContext(Context);
   // Where a screen has Edit, a second way in would only ask which one to use. Live still has it.
-  if (!live || !route || live.editPath) return null;
+  if (!live || !route || live.editPath || live.blocked) return null;
   return (
     <button
       type="button"
@@ -320,60 +376,131 @@ export function RedesignScreen({ route, legacyCapture }: { route?: string; legac
 }
 
 /** The picture is of the published app, so work saved in the editor has to be told apart from it. */
-function useSavedPages(id: string, token: string) {
-  const [saved, setSaved] = useState<Bridge["saved"]>([]);
+function useSavedPages(id: string, token: string, ownerId?: string) {
+  const scope = JSON.stringify([ownerId, id]);
+  const editing = useScreenEditorOpen();
+  const showingCanvas = useEffectEvent(() => !editing && document.visibilityState === "visible");
+  const [latest, setLatest] = useState<{ scope: string; saved: Bridge["saved"]; failed?: boolean; returning?: Bridge["returning"] }>();
+  const pending = useRef<{ scope: string; items: Set<string> } | undefined>(undefined);
   useEffect(() => {
+    // Renewing access starts a new request for the same project. Only a
+    // different project or a successful lookup retires its pending screens.
+    if (pending.current?.scope !== scope) pending.current = { scope, items: new Set() };
     if (!id || !token) return;
-    const controller = new AbortController();
-    const look = () => void ownerRequest({ action: "recent", projectId: id }, token, controller.signal).then(({ recent }: { recent: SavedDesign[] }) =>
-      setSaved(recent.flatMap((it) => {
-        const route = savedRoute(it);
-        return route ? [{ route, edited: !!it.edited, designId: it.designId, updatedAt: it.updatedAt }] : [];
-      }))).catch(() => {});
+    let active: AbortController | undefined;
+    let drafts = new Set<string>();
+    const { items } = pending.current;
+    function look(event?: Event) {
+      if (event instanceof CustomEvent && Array.isArray(event.detail)) {
+        for (const item of event.detail) if (typeof item === "string") items.add(item);
+      }
+      if (items.size) {
+        const returning = { items: [...items] };
+        setLatest(old => ({ scope, saved: old?.scope === scope ? old.saved : [], returning }));
+      }
+      // A cold read may finish after a quick trip through Edit. Never
+      // let it put back the old picture, badge, or link to a stale design.
+      active?.abort();
+      active = new AbortController();
+      const { signal } = active;
+      void ownerRequest({ action: "recent", projectId: id }, token, signal).then(({ recent }: { recent: SavedDesign[] }) => {
+        if (signal.aborted) return;
+        drafts = browserDrafts(ownerId, id, recent);
+        const saved = recent.flatMap(it => {
+          const route = savedRoute(it);
+          return route ? [{ route, edited: it.activeEdited ?? !!it.edited, local: drafts.has(it.designId), designId: it.designId, updatedAt: it.updatedAt }] : [];
+        });
+        // A second version at the same address must not hide a local
+        // edit. Keep the server's newest-first order within each group.
+        if (drafts.size) saved.sort((a, b) => Number(b.local) - Number(a.local));
+        items.clear();
+        setLatest({ scope, saved });
+      }).catch(error => {
+        if (signal.aborted) return;
+        // Going offline doesn't mean Undo all. Keep the last confirmed
+        // pictures except for screens just visited, or if access was refused.
+        const transient = error instanceof OwnerRequestError &&
+          (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500);
+        const returning = { items: [...items], failed: true };
+        if (!transient) drafts.clear();
+        setLatest(old => ({ scope, saved: transient && old?.scope === scope ? old.saved : [], failed: true, returning }));
+      });
+    }
     look();
-    // Back in the browser can bring this page back without loading it again.
     const again = (event: PageTransitionEvent) => { if (event.persisted) look(); };
+    const visible = () => { if (document.visibilityState === "visible") look(); };
+    // Two windows can stay visible side by side. Check on the first edit
+    // and after saving, never for every keystroke or our own open editor.
+    let update: number | undefined;
+    const savedElsewhere = (event: StorageEvent) => {
+      if (!ownerId || !showingCanvas() || (event.oldValue !== null && event.newValue !== null)) return;
+      if (event.key === null ? !drafts.size : !isBrowserDraft(event.key, ownerId, id)) return;
+      clearTimeout(update);
+      update = window.setTimeout(() => { if (showingCanvas()) look(); }, 120);
+    };
+    addEventListener("studio:refresh-pages", look);
+    addEventListener("storage", savedElsewhere);
     addEventListener("pageshow", again);
-    return () => { controller.abort(); removeEventListener("pageshow", again); };
-  }, [id, token]);
-  return saved;
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      active?.abort();
+      clearTimeout(update);
+      removeEventListener("pageshow", again);
+      removeEventListener("storage", savedElsewhere);
+      removeEventListener("studio:refresh-pages", look);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [id, token, ownerId, scope]);
+  return latest?.scope === scope ? latest : { saved: [], failed: false, returning: undefined };
 }
-const useEdited = (item: CanvasItem) => {
+const useSavedScreen = (item: CanvasItem) => {
   const live = useContext(Context);
   const route = screenRoute(item);
-  const saved = live && route ? pageFor(live.saved, route) : undefined;
-  return saved?.edited ? saved : undefined;
+  const returning = live?.returning;
+  if (returning?.items.includes(item.id)) return { waiting: returning.failed ? "Picture unavailable" : "Checking saved edits…" };
+  const saved = live && route ? savedPageFor(live.saved, route, live.routes) : undefined;
+  if (saved?.local) return { local: saved.designId, waiting: "Edits in this browser. Check other tabs or reopen this page." };
+  return { edited: saved?.edited ? saved : undefined };
 };
 
 /** Shows the edits where they were made, so coming back never looks as if they were lost. */
 export function SavedScreen({ item }: { item: CanvasItem }) {
-  const page = useContext(Context)?.page;
-  const { designId, updatedAt } = useEdited(item) ?? {};
+  const { state } = useCanvas();
+  const { page, pictureAttempt, pictureFailed } = useContext(Context) ?? {};
+  const { edited, waiting } = useSavedScreen(item);
+  const { designId, updatedAt } = edited ?? {};
   const load = useCallback((signal: AbortSignal) => page!(designId!, signal), [page, designId]);
-  return page && designId ? <SavedPage key={designId + updatedAt} width={item.width} height={item.height} load={load} /> : null;
+  const onFailure = useCallback(() => pictureFailed?.(designId!, updatedAt!), [pictureFailed, designId, updatedAt]);
+  if (waiting) return <span role="status" className="pointer-events-none absolute inset-0 grid place-items-center bg-card-bg text-center text-text-secondary"
+    style={{ fontSize: 13 / Math.max(state.viewport.zoom, 0.1) }}>{waiting}</span>;
+  return page && designId ? <SavedPage key={[designId, updatedAt, pictureAttempt].join(":")}
+    width={item.width} height={item.height} zoom={state.viewport.zoom} load={load} onFailure={onFailure} /> : null;
 }
 
 export function ScreenEdits({ item }: { item: CanvasItem }) {
-  return useEdited(item) ? <span className="text-[var(--accent-text)]"> · Edited in Studio, not in your code yet</span> : null;
+  return useSavedScreen(item).edited ? <span className="text-[var(--accent-text)]"> · Edited in Studio, not in your code yet</span> : null;
 }
 
 /** Opens the page that draws this screen in the component editor. Shows nothing for a screen it can't open. */
 export function EditScreen({ item, className, ref }: { item: CanvasItem; className?: string; ref?: Ref<HTMLAnchorElement> }) {
   const live = useContext(Context);
   const route = screenRoute(item);
-  const edited = useEdited(item);
+  const { edited, waiting, local } = useSavedScreen(item);
   if (!live?.editPath || !route) return null;
   // Saved work opens by its own id, so the editor needn't read the repository to find it. Only the repository can tell
   // whether /orders/new has a page of its own or is drawn by a saved /orders/[id], so the editor looks for that one.
-  const designId = live.saved.find((it) => it.route === route)?.designId;
+  // Check edits goes to the same design the route list confirmed above,
+  // even when a dynamic page has more than one saved version.
+  const designId = waiting ? local : live.saved.find((it) => it.route === route)?.designId;
+  const label = local ? "Check edits" : edited ? "Continue editing" : "Edit";
   // Load the editor as a document so its frame-src policy is in effect.
-  return <a ref={ref} href={live.editPath(route, item.id, designId)} data-testid="edit-selected-screen" aria-label={(edited ? "Continue editing " : "Edit ") + route}
-    onClick={() => {
+  return <a ref={ref} data-screen-editor href={live.editPath(route, item.id, designId)} data-testid="edit-selected-screen" aria-label={label + " " + route}
+    onClick={event => {
+      if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
       live.leave();
-      pressEdit(live.projectId, route);
     }}
     className={cn("editor-ink-button inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap px-3 text-[13px] [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:px-5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent", className)}>
-    <Pencil size={14} aria-hidden /> {edited ? "Continue editing" : "Edit"}
+    <Pencil size={14} aria-hidden /> {label}
   </a>;
 }
 
@@ -496,7 +623,11 @@ export function ScreenMenu() {
       </button>
       {open && (
         <div className="editor-dialog fixed left-3 top-14 z-50 w-64 max-w-[calc(100vw-24px)] max-h-[calc(100dvh-72px)] overflow-y-auto p-1.5 text-[var(--text-primary)]">
-          <button
+          {live.blocked ? <div className="grid gap-2 p-2 text-[13px] leading-relaxed text-[var(--ed-text-secondary)]">
+            <p className="font-medium text-[var(--text-primary)]">{playBlocked}</p>
+            <PlayBlocked projectId={live.projectId} reason={live.blocked}
+              button="min-h-8 rounded-md bg-[var(--ed-group)] px-2 py-2 text-left font-medium text-[var(--text-primary)]" />
+          </div> : <button
             className={button}
             data-testid="canvas-live-new"
             onClick={() =>
@@ -508,7 +639,7 @@ export function ScreenMenu() {
             }
           >
             Redesign {live.screen?.route || "a screen"}
-          </button>
+          </button>}
           <OpenPath projectId={live.projectId} start={live.start} />
           {live.latest?.previews?.length ? (
             <button

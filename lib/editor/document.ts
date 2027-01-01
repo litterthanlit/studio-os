@@ -2,7 +2,7 @@
 // It never holds source text. No DOM and no Node, so the editor, a chat host and a server run the same rules.
 import { organized, suggest, type Organized } from "./groups";
 import { longhands } from "./properties";
-import type { FileChanges, Lost } from "./source/change";
+import type { FileChanges, KeptTransition, Lost } from "./source/change";
 import { cssOf, stateCss, whyNot, type Style } from "./style";
 
 /** The JSX element that draws a part: file, component, tag and which one of those. Every copy it draws has this id. */
@@ -21,7 +21,7 @@ export type Part = {
   repeated?: string;
   /** Its words are written out in the code. */
   words?: true;
-  /** Its classes are put together while the app runs, so a style can't be written there. */
+  /** Its classes or inline styles come from an expression the writer cannot replace. */
   made?: true;
 };
 export type PartEdit = { style: Style; text?: string };
@@ -65,7 +65,7 @@ export type Op =
 export type Applied = { doc: EditorDoc; applied: Op[]; refused: { op: unknown; why: string }[] };
 
 export const MAX_VARIANTS = 12;
-const MAX_TEXT = 2000;
+export const MAX_TEXT = 2000;
 export const NO_LOOK: Look = { tailwind: false, v4: false, step: 0, radii: {}, classes: {} };
 const ID = /^[A-Za-z0-9][\w-]{0,63}$/;
 
@@ -181,7 +181,11 @@ function refusal(doc: EditorDoc, op: unknown): string | undefined {
   if (op.op !== "style" && op.op !== "text") return `There is no edit called “${String(op.op)}”.`;
   if (typeof op.part !== "string" || !has(doc.parts, op.part)) return `There is no part “${String(op.part)}” in this component.`;
   if (op.variant !== undefined && !doc.variants.some((v) => v.id === op.variant)) return `There is no version “${String(op.variant)}”.`;
-  if (op.op === "text") return op.text === null || (typeof op.text === "string" && op.text.length <= MAX_TEXT) ? undefined : "Words have to be text.";
+  if (op.op === "text") {
+    if (op.text === null) return;
+    if (typeof op.text !== "string") return "Words have to be text.";
+    return op.text.length > MAX_TEXT ? "Use 2,000 characters or fewer." : undefined;
+  }
   return plain(op.set) && Object.keys(op.set).length ? whyNot(op.set) : "A style edit needs a “set” with at least one field.";
 }
 
@@ -239,6 +243,36 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
 /** A plain container was called “Group” before layers could be grouped. Work saved then still finds it. */
 const titleOf = ({ name }: Part) => (name === "Group" ? "Box" : name);
 
+// Versions can land out of order. Bound the exact hashes by the number of
+// versions a design can hold. A retry or a different base adds no history.
+function withEarlier<T extends KeptTransition>(change: T, previous?: T): T {
+  if (!previous || previous.before !== change.before) return change;
+  const hashes = [previous.after, ...(Array.isArray(previous.earlier) ? previous.earlier : [])];
+  const earlier = [...new Set(hashes)].filter(hash => hash !== change.after).slice(0, MAX_VARIANTS - 1);
+  return earlier.length ? { ...change, earlier } : change;
+}
+
+const earlierMatch = (change: KeptTransition, hash: string) =>
+  !!hash && Array.isArray(change.earlier) && change.earlier.includes(hash);
+
+/** Separate from the review. Two versions may change different children
+ * of one button, each producing a different signature for the button. */
+export function rememberKept(doc: EditorDoc, previous: FileChanges | undefined, kept: FileChanges): FileChanges {
+  const next = Object.fromEntries(Object.entries(previous ?? {})
+    .filter(([file, change]) => change?.before && change.before === doc.source.files[file]));
+  for (const [file, change] of Object.entries(kept)) {
+    const old = next[file]?.before === change.before ? next[file] : undefined;
+    const parts = { ...old?.parts };
+    for (const [id, part] of Object.entries(change.parts ?? {})) {
+      // Only a full signature can match an earlier patch. Never mix a
+      // container's opening and children from two different versions.
+      parts[id] = part.box || parts[id]?.box ? part : withEarlier(part, parts[id]);
+    }
+    next[file] = { ...withEarlier(change, old), ...(Object.keys(parts).length && { parts }) };
+  }
+  return next;
+}
+
 /** The folder can prove exactly which file contents its last patch connected.
  * Only a fresh build supplies this evidence. Never take it from a saved draft. */
 export type BuiltDoc = EditorDoc & { approvedFiles?: FileChanges };
@@ -247,12 +281,17 @@ export type BuiltDoc = EditorDoc & { approvedFiles?: FileChanges };
 export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc, keptFiles?: FileChanges) {
   const left = new Set<string>();
   const missing: string[] = [];
+  const exact = new Set([approvedFiles, keptFiles].flatMap(files => Object.entries(files ?? {})
+    .filter(([file, change]) => change?.before && change.after && saved.source.files[file] === change.before &&
+      (fresh.source.files[file] === change.after || (files === keptFiles && earlierMatch(change, fresh.source.files[file]))))
+    .map(([file]) => file)));
+  let recognized = exact.size > 0;
   // A new wrapper and the box it wraps can have the same opening tag
   // and position. Never prefer that address to a full match elsewhere.
-  const key = (id: PartId, part: Part) => id.slice(0, id.lastIndexOf(".")) + ":" + (part.repeated ?? part.identity);
-  const identities = (doc: EditorDoc) => new Set(Object.entries(doc.parts).map(([id, part]) => key(id, part)));
+  const key = (id: PartId, identity?: string) => id.slice(0, id.lastIndexOf(".")) + ":" + identity;
+  const identities = (doc: EditorDoc) => new Set(Object.entries(doc.parts).map(([id, part]) => key(id, part.repeated ?? part.identity)));
   let before: Set<string> | undefined, after: Set<string> | undefined;
-  const stays = (id: PartId) => {
+  const matches = (id: PartId) => {
     const [was, now] = [has(saved.parts, id) ? saved.parts[id] : undefined, has(fresh.parts, id) ? fresh.parts[id] : undefined];
     if (!was || !now || was.file !== now.file || was.tag !== now.tag || was.parent !== now.parent) return false;
     if (titleOf(was) === titleOf(now)) {
@@ -262,15 +301,41 @@ export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc, k
       if (was.identity && now.identity && was.box && was.box === now.box) {
         before ??= identities(saved);
         after ??= identities(fresh);
-        if (!after.has(key(id, was)) && !before.has(key(id, now))) return true;
+        if (!after.has(key(id, was.repeated ?? was.identity)) && !before.has(key(id, now.repeated ?? now.identity))) return true;
       }
     }
-    // changeFor checks part IDs and order. The owner can apply its exact
-    // patch outside Studio, even after the process that built it exits.
-    return [approvedFiles, keptFiles].some(files => {
-      const patch = files?.[was.file];
-      return !!patch && patch.before === saved.source.files[was.file] && patch.after === fresh.source.files[now.file];
-    });
+    if (exact.has(was.file)) return true;
+    // A teammate can edit this file alongside Keep. Require the exact
+    // transition for this address and check all its ancestors below.
+    // A unique box may also contain independently changed children.
+    const file = keptFiles?.[was.file];
+    const part = file?.parts?.[id];
+    if (!file || !part || !was.identity || !now.identity || was.repeated || now.repeated || part.before !== was.identity) return false;
+    if (part.box && (!was.box || !now.box || part.box.before !== was.box || part.box.after !== now.box || !/^[\w-]{22}$/.test(part.after))) return false;
+    if (part.after !== now.identity && !part.box &&
+        (was.box || now.box || file.before !== saved.source.files[was.file] || !earlierMatch(part, now.identity))) return false;
+    before ??= identities(saved);
+    after ??= identities(fresh);
+    // The original, or the kept copy, appearing elsewhere is ambiguous.
+    if (after.has(key(id, was.identity)) || before.has(key(id, now.identity)) || before.has(key(id, part.after)) ||
+        (part.after !== now.identity && after.has(key(id, part.after)))) return false;
+    recognized = true;
+    return true;
+  };
+  // An unchanged label can be inside an entirely different button, or an
+  // unchanged button inside a different row. Check the enclosing places
+  // too. Cache shared ancestors and reject cycles in old browser drafts.
+  const places = new Map<PartId, boolean>();
+  const stays = (id: PartId): boolean => {
+    const path = new Set<PartId>();
+    let at: PartId | null = id;
+    while (at !== null && !places.has(at) && !path.has(at) && matches(at)) {
+      path.add(at);
+      at = saved.parts[at].parent;
+    }
+    const safe = at === null || places.get(at) === true;
+    for (const part of path) places.set(part, safe);
+    return safe;
   };
   const still = ({ name, edits }: Variant, capture = false) => Object.fromEntries(Object.entries(edits).filter(([id, edit]) => {
     if (stays(id)) return true;
@@ -287,7 +352,7 @@ export function carry({ approvedFiles, ...fresh }: BuiltDoc, saved: EditorDoc, k
   const values = missing.join("\n");
   const message = "Studio couldn’t match these edits to the new code. Your previous design is still saved. Copy any values you need before opening without them.";
   const conflict = values ? message + "\n" + values : undefined;
-  return { doc, left: [...left], conflict, message, values };
+  return { doc, left: [...left], conflict, message, values, recognized };
 }
 
 export const linesOf = ({ style, text }: PartEdit): string[] => [

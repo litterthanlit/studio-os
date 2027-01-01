@@ -648,9 +648,16 @@ async function proof2LocalProjectStoreAndSessionClear() {
     assert.equal(storage.getItem("studio-os:canvas-v3:projects:c3"), null);
     assert.deepEqual(store.getProjects().map((p) => p.id), ["p2"]);
 
+    store.saveProject({
+      id: "starter-canvas", name: "Starter Canvas", brief: "", color: "#222222",
+      createdAt: "2026-11-25T00:00:00.000Z",
+    });
+    const sampleRemoved = store.localProjectRemovalCheck("starter-canvas")!;
+    assert.equal(sampleRemoved(), false);
     dispatchedEvents.length = 0;
     store.clearUserSessionStorage();
 
+    assert.equal(sampleRemoved(), true, "Sign-out must stop a pending write from an open sample tab");
     assert.equal(storage.getItem("studio-os:projects"), null);
     assert.equal(storage.getItem("studio-os:profile"), null);
     assert.equal(storage.getItem("studio-os:canvas-v3:p2"), null);
@@ -872,8 +879,10 @@ function proof5SourceRouteAndDeadCodeHygiene() {
 
   assert.match(
     homeClient,
-    /const\s*\{\s*projects,\s*signedIn,\s*loading\s*\}\s*=\s*useStudioProjects\(\)/,
+    /const\s*\{\s*projects,\s*signedIn,\s*loading,\s*ownerId:\s*currentOwner,\s*deletions\s*\}\s*=\s*useStudioProjects\(\)/,
+    "Home must read projects, sign-in state, pending reads and queued deletions for the current owner",
   );
+  assert.match(homeClient, /ownerId !== currentOwner/, "A stale dialog must recheck the project owner");
   assert.match(
     homeClient,
     /if\s*\(\s*projectPendingDelete\.convexProjectId\s*&&\s*convexReady\s*&&\s*signedIn\s*\)/,

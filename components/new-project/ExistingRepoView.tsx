@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { uniqueProjectSlug } from "@/lib/project-store";
 import { relativeProjectTime, type StudioProjectListItem } from "@/lib/studio-projects";
 import { normalizeRepoKey } from "@/lib/repo/repo-types";
 
@@ -34,6 +35,7 @@ export function matchProjectsByRepoKey(
 export function mapRemoteRepoMatches(
   remote: Array<{
     _id: string;
+    ownerId?: string;
     slug: string;
     name: string;
     color?: string;
@@ -45,6 +47,7 @@ export function mapRemoteRepoMatches(
 ): StudioProjectListItem[] {
   return remote.map((project) => ({
     id: project.slug,
+    ownerId: project.ownerId,
     name: project.name,
     color: project.color || "#4B57DB",
     createdAt: new Date(project.createdAt ?? project.updatedAt ?? Date.now()).toISOString(),
@@ -85,11 +88,9 @@ export async function createBlankProjectWithUniqueSlug(opts: {
   }) => Promise<string>;
 }): Promise<{ slug: string; convexProjectId: string }> {
   const { baseSlug, takenSlugs, name, brief, color, upsert } = opts;
-  let candidateSlug = baseSlug;
-  for (let suffix = 2; takenSlugs.has(candidateSlug) && suffix <= 50; suffix += 1) {
-    candidateSlug = `${baseSlug}-${suffix}`;
-  }
   for (let attempt = 0; attempt < 15; attempt += 1) {
+    // Reserve room for the suffix within the cloud limit and skip offline drafts on every retry.
+    const candidateSlug = uniqueProjectSlug(baseSlug, takenSlugs);
     try {
       const convexProjectId = await upsert({
         slug: candidateSlug,
@@ -111,12 +112,15 @@ export async function createBlankProjectWithUniqueSlug(opts: {
         throw err;
       }
       takenSlugs.add(candidateSlug);
-      let nextSuffix = attempt + 2;
-      while (takenSlugs.has(`${baseSlug}-${nextSuffix}`)) nextSuffix += 1;
-      candidateSlug = `${baseSlug}-${nextSuffix}`;
     }
   }
   throw new Error("Couldn’t allocate a unique project slug. Try again.");
+}
+
+export type ExistingProjectOpen = { key: string; error?: { message: string; retry: boolean } };
+
+export function projectKey(project: StudioProjectListItem) {
+  return project.convexProjectId ?? project.localId ?? project.id;
 }
 
 export function ExistingRepoView({
@@ -125,6 +129,7 @@ export function ExistingRepoView({
   focusClassName,
   matches,
   canImportNew,
+  opening,
   onOpenProject,
   onImportNew,
   onBack,
@@ -134,10 +139,13 @@ export function ExistingRepoView({
   focusClassName: string;
   matches: StudioProjectListItem[];
   canImportNew: boolean;
-  onOpenProject: (projectId: string) => void;
+  opening: ExistingProjectOpen | null;
+  onOpenProject: (project: StudioProjectListItem) => void;
   onImportNew: () => void;
   onBack: () => void;
 }) {
+  const checking = !!opening && !opening.error;
+  const action = !opening?.error ? "Checking…" : opening.error.retry ? "Try again" : "Unavailable";
   return (
     <div className="flex flex-col gap-5">
       {heading}
@@ -147,13 +155,14 @@ export function ExistingRepoView({
       <div className="max-h-64 space-y-1 overflow-y-auto">
         {matches.map((project) => (
           <button
-            key={project.convexProjectId ?? project.id}
+            key={projectKey(project)}
             type="button"
+            disabled={checking || (opening?.key === projectKey(project) && !opening.error?.retry)}
             className={cn(
-              "flex w-full items-center justify-between gap-3 rounded-panel bg-shell-input p-3 text-left hover:bg-shell-hover",
+              "flex w-full items-center justify-between gap-3 rounded-panel bg-shell-input p-3 text-left enabled:hover:bg-shell-hover",
               focusClassName,
             )}
-            onClick={() => onOpenProject(project.id)}
+            onClick={() => onOpenProject(project)}
           >
             <span className="min-w-0">
               <span className="block truncate text-[14px] font-medium">{project.name}</span>
@@ -167,12 +176,15 @@ export function ExistingRepoView({
                   .join(" · ")}
               </span>
             </span>
-            <span className="text-[13px]">Open</span>
+            <span className="shrink-0 text-[13px]" aria-live="polite">
+              {opening?.key === projectKey(project) ? action : "Open"}
+            </span>
           </button>
         ))}
       </div>
+      {opening?.error && <p role="alert" className="text-[13px] text-shell-text">{opening.error.message}</p>}
       {canImportNew ? (
-        <button type="button" className={cn(primaryButtonClassName, focusClassName)} onClick={onImportNew}>
+        <button type="button" disabled={checking} className={cn(primaryButtonClassName, focusClassName)} onClick={onImportNew}>
           Import as new project
         </button>
       ) : (

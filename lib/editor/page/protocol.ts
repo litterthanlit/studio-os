@@ -9,8 +9,8 @@ export const PROTOCOL = 1;
 export type Box = { x: number; y: number; w: number; h: number };
 /** One copy of a part on screen, counted from the top of the page. */
 export type Spot = { part: PartId; copy: number };
-/** One copy of a part as the browser draws it: where it is, what it looks like and the words it holds itself. */
-export type Mark = Spot & { box: Box; css: Declarations; text: string };
+/** One copy of a part as the browser draws it. Older saved pages don't report visibility. */
+export type Mark = Spot & { box: Box; css: Declarations; text: string; visible?: boolean };
 export type Shown = { part: PartId; css: Declarations; states: [InteractionState, Declarations][]; text?: string };
 
 export type ToPage =
@@ -65,8 +65,9 @@ const list = <T>(it: unknown, is: (one: unknown) => one is T): it is T[] => Arra
 const table = (it: unknown, is: (one: unknown) => boolean): it is Plain => plain(it) && Object.keys(it).length <= MANY && Object.entries(it).every(([k, v]) => k.length <= LONG && is(v));
 const isHex = (it: unknown): it is string => typeof it === "string" && /^#[\dA-F]{6}$/.test(it);
 const isBox = (it: unknown): it is Box => plain(it) && [it.x, it.y, it.w, it.h].every(Number.isFinite);
-const isSpot = (it: unknown): it is Spot & { box: Box } => plain(it) && short(it.part) && Number.isInteger(it.copy) && isBox(it.box);
-const isMark = (it: unknown): it is Mark => isSpot(it) && short((it as Plain).text) && table((it as Plain).css, (v) => short(v));
+const isSpot = (it: unknown): it is Plain & Spot & { box: Box } => plain(it) && short(it.part) && Number.isInteger(it.copy) && isBox(it.box);
+const isMark = (it: unknown): it is Mark => isSpot(it) && short(it.text) && table(it.css, (v) => short(v))
+  && (it.visible === undefined || typeof it.visible === "boolean");
 const isLook = (it: unknown): boolean => table(it, (v) => short(v) || Number.isFinite(v) || table(v, (inner) => Number.isFinite(inner)));
 
 export function fromPage(it: unknown): FromPage | undefined {

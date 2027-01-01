@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { component } from "./component";
-import type { EditorDoc } from "./document";
+import { rememberKept, type EditorDoc } from "./document";
 import { DesignError, type DesignRecord, type DesignStore } from "./session";
 
 type LocalRecord = DesignRecord & { editedAt?: number };
@@ -57,9 +57,10 @@ export function fileStore(app: string, home = join(homedir(), ".studio-os", "des
       save(at(record.designId), JSON.stringify({ ...record, keptFiles: current?.keptFiles, editedAt: Date.now() }));
       return true;
     },
-    async rememberKeep(id, revision, keptFiles) {
+    async rememberKeep(id, revision, changes) {
       const record = read(id);
       if (!record || record.revision !== revision) return false;
+      const keptFiles = rememberKept(component.parse(record.doc), record.keptFiles, changes);
       save(at(id), JSON.stringify({ ...record, keptFiles, editedAt: editedAt(record) }));
       return true;
     },

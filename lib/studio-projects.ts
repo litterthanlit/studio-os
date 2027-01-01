@@ -4,6 +4,7 @@ import type { LinkedRepoInfo } from "@/lib/repo/repo-types";
 
 export type RemoteStudioProject = {
   _id: string;
+  ownerId?: string;
   name: string;
   slug: string;
   color?: string;
@@ -17,9 +18,11 @@ export type RemoteStudioProject = {
 
 export type StudioProjectListItem = {
   id: string;
+  ownerId?: string;
   name: string;
   color: string;
   createdAt: string;
+  localId?: string;
   convexProjectId?: string;
   source: "convex" | "local";
   linkedRepo?: LinkedRepoInfo;
@@ -47,6 +50,7 @@ export function mergeStudioProjects(
       name: project.name,
       color: project.color,
       createdAt: project.createdAt,
+      localId: project.localId,
       convexProjectId: project.convexProjectId,
       source: "local" as const,
       linkedRepo: project.linkedRepo,
@@ -59,6 +63,7 @@ export function mergeStudioProjects(
   for (const project of remote ?? []) {
     byKey.set(project._id, {
       id: project.slug,
+      ownerId: project.ownerId,
       name: project.name,
       color: project.color || "#4B57DB",
       createdAt: toIso(project.createdAt ?? project.updatedAt),

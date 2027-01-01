@@ -342,7 +342,7 @@ function Picker({
   function onInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === "Enter") {
       e.preventDefault();
-      if ((urlFullName || searchTerm) && rows[0]) pickRow(rows[0]);
+      if ((urlFullName || searchTerm) && selectedRow) pickRow(selectedRow);
     } else if (e.key === "ArrowDown" && rows.length > 0) {
       e.preventDefault();
       focusRow(0);

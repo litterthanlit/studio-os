@@ -13,6 +13,7 @@ type DocumentResult = RemoteCanvasDocument | null | undefined;
 export const server = {
   signedIn: true,
   ownerId: "user",
+  waitingForProject: false,
   /** Empty for a project that is only in this browser. */
   projectId: "project",
   // A mutation can finish before the reactive query delivers that revision.
@@ -30,7 +31,7 @@ export function useQuery(query: Ref, args: unknown) {
   switch (getFunctionName(query)) {
     case "canvasPresence:getForProject": return null;
     case "users:current": return server.signedIn ? { _id: server.ownerId } : null;
-    case "projects:getBySlug": return server.projectId ? { _id: server.projectId } : null;
+    case "projects:getBySlug": return server.waitingForProject ? undefined : server.projectId ? { _id: server.projectId } : null;
     case "projects:listMine": return [];
     case "projects:loadCanvas": return server.published;
     // The editor's own panels. No case here looks at them.

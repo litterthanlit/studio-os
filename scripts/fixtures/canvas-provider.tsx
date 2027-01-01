@@ -556,6 +556,58 @@ const cases: Record<string, () => Promise<void>> = {
     await publish(undefined);
     equal(document.querySelector("[data-canvas-probe]")?.textContent === "40", false, "The previous account's cache was visible");
   },
+  async "a token alone cannot expose a cached canvas, and its owner can return to an offline edit"() {
+    await editWithoutCloud();
+    server.signedIn = false;
+    await publish(undefined);
+    await advance(15_000);
+    equal(!!document.querySelector("[data-canvas-probe]"), false, "The token does not establish who is here");
+    equal(server.writes.length, 0, "Nothing sent before verification");
+    equal(loadUnifiedCanvas(slug).items[0].x, 12, "Waiting left the original draft intact");
+    server.signedIn = true;
+    session.token = "renewed";
+    await publish(remote());
+    equal(current.state.items[0].x, 12, "The owner recovered the draft");
+    await move(16);
+    await advance(debounce);
+    saved(16);
+  },
+  async "a stalled project lookup offers a way out without displaying or sending a private copy"() {
+    await publish(remote(40));
+    await act(async () => root.render(null));
+    server.waitingForProject = true;
+    await publish(undefined);
+    equal(opening(), ["Opening your canvas…"], "Opening with a cached project");
+    await advance(15_000);
+    equal(opening(), ["taking a while"], "The wait ends with an explanation");
+    equal(!!document.querySelector('a[href="/home"]'), true, "The visitor can get back to their own projects");
+    equal(!!document.querySelector("[data-canvas-probe]"), false, "No private content while waiting");
+    server.waitingForProject = false;
+    server.projectId = "visitor-project";
+    await publish(null);
+    await advance(debounce);
+    equal(server.writes.some(write => write.state.items.some(item => item.x === 40)), false, "Never seed the new project from the old copy");
+  },
+  async "sign-out cancels an offline retry and leaves the owner's hosted recovery journal alone"() {
+    const journal = 'studio:unsaved:["user","project","design"]:tab';
+    const pending = 'studio:pending:["user","project","design"]';
+    localStorage.setItem(journal, "private change");
+    sessionStorage.setItem(pending, "private change");
+    await publish(remote(40));
+    server.failure = "offline";
+    await move(16);
+    await advance(debounce);
+    equal(server.writes.length, 1, "Save failed offline");
+    await otherTabSignsOut()();
+    visitorCache();
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    await act(async () => root.render(null));
+    await advance(90_000);
+    equal(server.writes.length, 1, "No retry on unmount or later");
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 75, "The new owner's cache survived");
+    equal(localStorage.getItem(journal), "private change", "Hosted recovery journal");
+    equal(sessionStorage.getItem(pending), "private change", "Pending hosted change");
+  },
   async "an expired session without a sign-out marker keeps the owner's unsaved changes"() {
     await publish(remote(40));
     await move(14);
@@ -1170,6 +1222,7 @@ export async function run() {
     server.readProblem = "";
     server.signedIn = true;
     server.ownerId = "user";
+    server.waitingForProject = false;
     session.token = "first";
     server.projectId = "project";
     server.hold = null;

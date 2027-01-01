@@ -894,10 +894,11 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       ? projectRemoved(binding.ownerId, binding.projectId)
       : localRemoval.current?.() ?? false;
   }, [projectId, replaced, sessionEnded]);
-  // A fresh tab may already know the new account. Preserve the guest
-  // identity of an unlisted copy even after this visit ends.
+  // Signing in can close this visit before the next project lookup.
+  // Protect an existing guest copy even if the person never edits it.
+  const guestCopy = !!onGuestEdit && cached.localOnly;
   useEffect(() => {
-    if (!preserveLocal || wasDeleted()) return;
+    if ((!preserveLocal && !guestCopy) || wasDeleted()) return;
     const { meta, cloudId, localOnly } = readCanvasCache(projectId);
     if (cloudId || localOnly || meta?.guest) return;
     const hash = getSavedUnifiedCanvasHash(projectId);
@@ -917,7 +918,7 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
       active = false;
       retry();
     };
-  }, [preserveLocal, projectId, wasDeleted]);
+  }, [guestCopy, preserveLocal, projectId, wasDeleted]);
   const [askingAgain, setAskingAgain] = useState(false);
   const [askedAgainFor, setAskedAgainFor] = useState<string | null>(null);
   const readsRemote = convexSyncEnabled && Boolean(convexProjectId) && !askingAgain;

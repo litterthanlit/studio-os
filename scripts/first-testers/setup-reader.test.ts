@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { NextRequest } from "next/server";
+import { getFunctionName, type FunctionReference } from "convex/server";
+import { analyzeRepoFiles } from "../../lib/repo/analyze-repo";
+import { createEmptyCanvas } from "../../lib/canvas/unified-canvas-state";
 import { POST as analyze } from "../../app/api/projects/analyze-repo/route";
 import { analyzeTarget, requestCapture, setupErrorFrom } from "../../lib/repo/setup-requests";
-import { resolveResyncTarget } from "../../lib/repo/resync-project";
+import { resolveResyncTarget, resyncProject } from "../../lib/repo/resync-project";
 import { currentIssue, tracePattern } from "../../lib/feedback";
 import { INSTALLATION_BLOCKED_CODE, INSTALLATION_BLOCK_MESSAGE } from "../../lib/repo/installation-access";
 import { LOCAL_PROJECT_SAVE_ERROR } from "../../lib/project-store";
@@ -116,6 +119,81 @@ test("a hung picture response releases setup with no invented capture", async t 
   assert.equal(await Promise.race([result, new Promise(resolve => setImmediate(() => resolve("stuck")))]), null);
   assert(network?.aborted);
 });
+
+for (const stage of ["stalled", "failed", "cancelled"]) {
+  test("Re-sync accounts for a " + stage + " picture without dropping finished pages or uploading late", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const pending = Promise.withResolvers<string>();
+    const first = Promise.withResolvers<void>();
+    const slow = Promise.withResolvers<void>();
+    const analysis = analyzeRepoFiles({
+      source: "github", fullName: target.repo.fullName, ref: "b".repeat(40),
+      githubRepoId: 101, installationId: 7, rootPath: "", defaultBranch: "main",
+      files: [{ path: "app/page.tsx", content: "export default function Cup(){ return <h1>Tea</h1>; }" }],
+    });
+    for (const [key, value] of Object.entries({
+      window: { dispatchEvent() {} },
+      createImageBitmap: async () => ({ width: 1440, height: 900, close() {} }),
+    })) {
+      const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+      Object.defineProperty(globalThis, key, { configurable: true, value });
+      t.after(() => {
+        if (previous) Object.defineProperty(globalThis, key, previous);
+        else Reflect.deleteProperty(globalThis, key);
+      });
+    }
+    let uploads = 0, requests = 0, saves = 0;
+    const warnings: string[] = [], titles: string[] = [];
+    const controller = new AbortController();
+    const picture = { ok: true, width: 1440, height: 900, jpegBase64: "MQ==" };
+    t.mock.method(globalThis, "fetch", async (url: string) => {
+      if (url === "/api/projects/analyze-repo") return Response.json({ analysis, previewUrl: "https://tea.test" });
+      if (url === "/api/projects/capture-pages") return Response.json({ pages: [
+        { ...picture, path: "/" }, { ...picture, path: "/pricing" },
+      ] });
+      ++uploads;
+      return Response.json({ storageId: "file" });
+    });
+    const convex = { mutation: async (ref: FunctionReference<"mutation">) => {
+      switch (getFunctionName(ref)) {
+        case "assets:generateUploadUrl":
+          if (++requests === 1) return "https://tea.test/upload";
+          slow.resolve();
+          return pending.promise;
+        case "assets:register":
+          first.resolve();
+          return { url: "https://tea.test/saved", storageId: "file", contentHash: "picture" };
+        case "githubRepos:saveProjectRepoBootstrap": ++saves; break;
+        default: assert.fail(getFunctionName(ref));
+      }
+    } };
+    const run = resyncProject({ id: "tea", convexProjectId: "test-" + stage, linkedRepo: analysis.linkedRepo }, {
+      signal: controller.signal, convex: convex as never,
+      onWarnings: items => warnings.push(...items),
+      applyCanvas: merge => {
+        const canvas = merge(createEmptyCanvas());
+        for (const item of canvas.items) if (item.kind === "reference") titles.push(item.title ?? "");
+        return canvas;
+      },
+    });
+    await Promise.all([first.promise, slow.promise]);
+    await new Promise(resolve => setImmediate(resolve));
+    if (stage === "cancelled") controller.abort();
+    else if (stage === "failed") pending.reject(new Error("Upload unavailable"));
+    else t.mock.timers.tick(20_001);
+    const result = await Promise.race([run, new Promise(resolve => setImmediate(() => resolve("stuck")))]);
+    pending.resolve("https://tea.test/late");
+    await run;
+    assert.equal(result, stage === "cancelled" ? "aborted" : "applied");
+    assert.equal(uploads, 1, "Late upload permission cannot start a second request");
+    assert.equal(saves, stage === "cancelled" ? 0 : 1);
+    if (stage === "cancelled") assert.deepEqual(titles, []);
+    else {
+      assert.equal(titles.length, 1);
+      assert.match(warnings.join(" "), /1 of 2.*picture.*try again/i);
+    }
+  });
+}
 
 test("analysis errors and account storage failures stay useful without displaying server details", async t => {
   const block = INSTALLATION_BLOCK_MESSAGE.organization;

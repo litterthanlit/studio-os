@@ -313,6 +313,36 @@ async function afterFailedRead(browser: Browser, html: string) {
   await at.close();
 }
 
+/** The words and the box can both match while the file's fresh run hides the approved heading. */
+async function afterHiddenWords(browser: Browser, html: string) {
+  const it = project();
+  const at = await open(browser, html, it, "app/checkout/page.jsx");
+  const { page, button } = at;
+  await at.pick("Checkout");
+  const words = page.getByRole("textbox", { name: "Words", exact: true });
+  await words.fill("Your order");
+  await words.press("Tab");
+  await at.main.getByText("Your order").waitFor();
+  assert.match(await (await at.review()).innerText(), /Built and compared with what you made/);
+  await button("Approve").click();
+  await page.route("**/open", async route => {
+    const reply = await route.fetch();
+    const fresh = await reply.json();
+    fresh.html = fresh.html.replace("</head>", "<style>h1{visibility:hidden}</style></head>");
+    await route.fulfill({ response: reply, json: fresh });
+  }, { times: 1 });
+  await button("Write to my files").click();
+  const wrote = page.locator(".else-wrote");
+  await wrote.getByText(/Look at |Checked again|couldn’t compare/).waitFor();
+  assert.match(it.read("app/checkout/page.jsx"), /Your order/);
+  assert.equal(await at.main.locator("h1").evaluate(e => getComputedStyle(e).visibility), "hidden");
+  assert.match(await wrote.innerText(), /Look at Checkout\. It isn’t like the version you approved/);
+  await button("Undo this change").click();
+  await wrote.getByText("Checked again from your files. It looks as before.", { exact: false }).waitFor();
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
 /** A failed rebuild after Write leaves an unchecked screen. It is not evidence that the file looks wrong. */
 async function afterFailedDraw(browser: Browser, html: string) {
   const it = project();
@@ -376,7 +406,7 @@ async function main() {
   try {
     const html = await editorPage({ entry: "code.jsx", title: "Reach", connect: "'self'" });
     const only = process.argv[2];
-    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, sharedWords, afterFailedRead, afterFailedDraw })) {
+    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, sharedWords, afterFailedRead, afterFailedDraw, afterHiddenWords })) {
       if (only && only !== name) continue;
       await run(browser, html);
       console.log("ok", name);

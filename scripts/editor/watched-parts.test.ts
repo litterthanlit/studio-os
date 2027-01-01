@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { buildSync } from "esbuild";
 import { writePage } from "../../lib/editor/lock";
 import type { openFrame, Live } from "../../lib/editor/frame";
-import type { Box } from "../../lib/editor/page/protocol";
+import { PROTOCOL, type Box } from "../../lib/editor/page/protocol";
 import { launchBrowser } from "./browser";
 
 type Owner = Window & { bridge: { openFrame: typeof openFrame }; line: Live; boxes: Record<string, Box[]> };
@@ -11,6 +11,26 @@ type Counter = Window & { queries: number; frames: number };
 const bundle = (file: string, globalName: string) => buildSync({
   entryPoints: [file], globalName, format: "iife", bundle: true, write: false, minify: true,
 }).outputFiles[0].text;
+
+test("a late greeting from a removed comparison cannot reopen its message channel", async t => {
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("https://studio.invalid/", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><iframe></iframe>" }));
+  await page.goto("https://studio.invalid/");
+  await page.addScriptTag({ content: bundle("lib/editor/frame.ts", "bridge") });
+  const messages = await page.evaluate(protocol => {
+    const frame = document.querySelector("iframe")!;
+    let attempts = 0;
+    const line = (window as unknown as Owner).bridge.openFrame(frame, "", () => {}, () => { attempts++; });
+    frame.remove();
+    // Both the queued greeting's source and contentWindow can now be null.
+    window.dispatchEvent(new MessageEvent("message", { source: null, data: { studio: "editable", protocol } }));
+    line.close();
+    return attempts;
+  }, PROTOCOL);
+  assert.equal(messages, 0);
+});
 
 test("a gap drag tracks all watched copies without a page query per flex child", async () => {
   const parts = Array.from({ length: 200 }, (_, i) => "p" + i);

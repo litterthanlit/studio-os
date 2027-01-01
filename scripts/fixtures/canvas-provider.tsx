@@ -123,6 +123,33 @@ async function signInOverLocalCopy(withCard: boolean, beforeRevisit?: () => void
   equal(loadUnifiedCanvas(slug).items[0]?.x, 0, "Opening the online copy never replaces the local one");
 }
 
+async function legacyBrowserOnly(key: string, value: unknown, pending = false) {
+  localStorage.clear();
+  localStorage.setItem(`studio-os:${key}:${slug}`, JSON.stringify(value));
+  const contains = (state: unknown) => JSON.stringify(state).includes("Previous visitor");
+  equal(contains(loadUnifiedCanvas(slug)), true, "The original browser still has the old canvas");
+  if (pending) {
+    server.signedIn = false;
+    await publish(undefined);
+  }
+  const before = pending && !!document.querySelector("[data-canvas-probe]") && contains(current.state);
+  server.signedIn = true;
+  server.ownerId = "visitor";
+  server.projectId = "visitor-project";
+  await publish(undefined);
+  const after = contains(current.state);
+  await publish(null);
+  await advance(debounce);
+  equal({ before, after, sent: contains(server.writes) }, { before: false, after: false, sent: false },
+    "A same-name visitor cannot see or upload old browser work");
+  await act(async () => root.render(null));
+  equal(contains(loadUnifiedCanvas(slug)), true, "The local copy is still available for migration");
+  server.signedIn = false;
+  session.token = null;
+  await publish(undefined);
+  equal(contains(current.state), true, "The original signed-out editor can migrate the older canvas");
+}
+
 async function unlistedCopyAtQuota(block: "marker" | "growth" | "all" | "recover", signedIn = false) {
   const setItem = Storage.prototype.setItem;
   const original = hashCanvasPersistState(loadUnifiedCanvas(slug));
@@ -1252,6 +1279,17 @@ const cases: Record<string, () => Promise<void>> = {
   },
   "a token arriving before the account cannot expose a browser-only card": () => signInOverLocalCopy(true),
   "a token arriving before the account cannot expose an unlisted local canvas": () => signInOverLocalCopy(false),
+  "an older reference stays private during sign-in": () => legacyBrowserOnly("references", [{
+    id: "item", imageUrl: "https://image.invalid/previous.gif", title: "Previous visitor", source: "url",
+    projectId: slug, addedAt: "2025-01-01",
+  }], true),
+  "an online project cannot inherit an old browser workspace": () => legacyBrowserOnly("compose-workspace", {
+    overlays: [{ id: "note", type: "note", text: "Previous visitor", x: 15, y: 30, width: 120, height: 50 }],
+  }),
+  "a legacy prompt stays private during sign-in": () =>
+    legacyBrowserOnly("canvas-session", { componentPrompt: "Previous visitor" }, true),
+  "an online project cannot inherit an unlisted project prompt": () =>
+    legacyBrowserOnly("project-state", { canvas: { componentPrompt: "Previous visitor" } }),
   "a rejected shared guest marker cannot expose an unlisted canvas on a fresh visit": () => unlistedCopyAtQuota("marker"),
   "a full browser protects an unlisted canvas even after more space becomes available": () => unlistedCopyAtQuota("growth"),
   "a fresh visit keeps an unlisted canvas private when all writes are denied": () => unlistedCopyAtQuota("all"),

@@ -29,7 +29,7 @@ async function bundle() {
             window.releaseLookup = (id = "visitor") => resolve({ _id: id });
             document.body.dataset.lookup = "started";
           });
-          return Promise.resolve({ _id: this.token === "visitor" ? "visitor" : "owner" });
+          return Promise.resolve({ _id: window.account ?? (this.token === "visitor" ? "visitor" : "owner") });
         }
       }`,
     "./Workshop": `
@@ -96,6 +96,8 @@ async function bundle() {
 const origin = "https://studio.invalid";
 const editor = "/cloud/editor?projectId=project&canvas=my-canvas&item=one";
 const draft = (frame: Frame) => frame.getByRole("textbox", { name: "Draft" });
+const login = (account: string, session: string) =>
+  ["e30", Buffer.from(JSON.stringify({ sub: account + "|" + session })).toString("base64url"), "signature"].join(".");
 const posts = (frame: Frame) => frame.evaluate<string[]>("window.posts");
 
 test("owner account checks", async suite => {
@@ -160,6 +162,31 @@ test("owner account checks", async suite => {
     assert.deepEqual(await posts(frame), ["Bearer replacement"]);
     assert.equal(await field.inputValue(), "Work in progress");
     assert.equal(await frame.locator("section").getAttribute("data-notice"), null);
+  });
+
+  await suite.test("a renewed login never interrupts its own account", async t => {
+    const { page, frame } = await open();
+    t.after(() => page.close());
+    const renewed = login("owner", "renewed");
+    await draft(frame).press("End");
+    await frame.evaluate(`window.update({ token: "${renewed}", stall: true })`);
+    await page.keyboard.type(", and more");
+    assert.equal(await draft(frame).inputValue(), "Work in progress, and more", "Typing must survive the renewal");
+    assert.equal(await frame.locator("body").getAttribute("data-lookup"), null, "The login already names its account");
+    await frame.evaluate("window.save()");
+    await frame.locator('body[data-save="saved"]').waitFor();
+    assert.deepEqual(await posts(frame), ["Bearer " + renewed]);
+    const verified = () => frame.evaluate(() =>
+      !document.dispatchEvent(new Event("studio:check-owner", { cancelable: true })));
+    assert.equal(await verified(), true, "Back to the canvas needs no second check");
+
+    await frame.evaluate(`window.update({ token: "${login("visitor", "first")}", stall: false, account: "visitor" })`);
+    await frame.getByText("Use the account that opened this design.", { exact: true }).waitFor();
+    assert(!await draft(frame).isVisible(), "Another account still hides the draft");
+    assert.equal(await verified(), false);
+    await frame.evaluate(`window.update({ token: "${login("owner", "returned")}", account: undefined })`);
+    await draft(frame).waitFor();
+    assert.equal(await draft(frame).inputValue(), "Work in progress, and more");
   });
 
   for (const result of ["owner", "visitor", "cancel", "timeout"]) {

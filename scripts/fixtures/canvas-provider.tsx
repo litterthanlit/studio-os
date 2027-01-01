@@ -1531,6 +1531,26 @@ const cases: Record<string, () => Promise<void>> = {
     equal(!!document.querySelector("[data-canvas-probe]"), false, "A missing lookup cannot open private data");
     equal(loadUnifiedCanvas(slug).prompt.value, "Previous visitor", "Previous content is preserved");
   },
+  async "work started signed out stays open in this browser after signing in"() {
+    server.signedIn = false;
+    server.projectId = "";
+    session.token = null;
+    await publish(undefined);
+    await move(77);
+    await advance(debounce);
+    await act(async () => root.render(null));
+    equal(loadCanvasSyncMetadata(slug)?.guest, true, "The edit belongs to this browser");
+    server.signedIn = true;
+    session.token = "first";
+    await publish(null);
+    await advance(1500);
+    equal(current.projectUnavailable, false, "Never call this browser's own canvas missing");
+    equal(current.state.items[0]?.x, 77, "The edit is still on the canvas");
+    await move(88);
+    await advance(debounce);
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 88, "A later edit is kept in this browser");
+    equal(server.writes.length, 0, "Signing in uploads nothing");
+  },
   async "an unavailable project link offers a way back instead of an editable blank page"() {
     localStorage.clear();
     projectCard("first");

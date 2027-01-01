@@ -50,6 +50,12 @@ function SignIn({ query }: { query: string }) {
 const current = { user: { query: api.users.current, args: {} } };
 const skip = {};
 
+/** Every login names its account. The server still checks it on each request. */
+function accountIn(token: string): string | undefined {
+  try { return JSON.parse(atob(token.split(".")[1].replaceAll("-", "+").replaceAll("_", "/"))).sub.split("|")[0]; }
+  catch { return undefined; }
+}
+
 function accountFor(url: string, token: string, caller?: AbortSignal) {
   return accountCheck(async signal => {
     const client = new ConvexHttpClient(url, {
@@ -80,7 +86,10 @@ export function Owner({ query }: { query: string }) {
   // An intentional sign-out must hide the draft even before the provider
   // clears its token. A temporary expiry alone leaves offline work visible.
   const [signedOut, setSignedOut] = useState<{ token: typeof token }>();
-  const checking = !!session && !!token && (signedOut ? signedOut.token !== token : session.checked !== token);
+  // A login renews about once an hour, and whenever another Studio tab opens.
+  // Hiding the editor for that would take the field from under someone typing.
+  const sameOwner = !!session && !!token && !signedOut && accountIn(token) === session.openedBy;
+  const checking = !!session && !!token && !sameOwner && (signedOut ? signedOut.token !== token : session.checked !== token);
   const [unconfirmed, setUnconfirmed] = useState<string>();
   const stopped = checking && unconfirmed === token;
   const [failure, setFailure] = useState<{ status: number; message: string }>();
@@ -105,7 +114,7 @@ export function Owner({ query }: { query: string }) {
       verification.current = null;
     };
   }, [session, token, url, checking, stopped]);
-  const accountId = session?.signedInAs ?? userId;
+  const accountId = sameOwner ? session.openedBy : session?.signedInAs ?? userId;
   const differentAccount = !!signedOut || (!!session && !!accountId && session.openedBy !== accountId);
   // Keep the host and its pending changes alive across token rotation.
   const auth = useRef({ token, fetchAccessToken, differentAccount, checking, ownerId });
@@ -125,7 +134,7 @@ export function Owner({ query }: { query: string }) {
     };
     const verify = (event: Event) => {
       const { token, differentAccount, checking } = auth.current;
-      if (token && token === session.checked && !differentAccount && !checking) event.preventDefault();
+      if (token && !differentAccount && !checking) event.preventDefault();
     };
     document.addEventListener("studio:lock-draft", lock);
     document.addEventListener("studio:check-owner", verify);

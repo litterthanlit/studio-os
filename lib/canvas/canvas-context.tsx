@@ -760,7 +760,9 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     // A name alone cannot authorize migrating an older browser workspace.
     const legacy = hasLegacyCanvasInput(projectId) && !loadSavedUnifiedCanvas(projectId);
     const preserveLocal = !!convexProjectId && (localOnly || legacy || (cached.localOnly && !cloudId));
-    const foreignCache = preserveLocal || Boolean((cloudId && cloudId !== convexProjectId) || (meta?.guest && ownerId));
+    // Guest work never joins an online project. Without one of this name in
+    // the account, it stays open in this browser, as the sample does.
+    const foreignCache = preserveLocal || Boolean((cloudId && cloudId !== convexProjectId) || (meta?.guest && convexProjectId));
     return {
       localMeta: foreignCache ? null : meta,
       // The first save of an old browser workspace can be an automatic

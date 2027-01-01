@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mock } from "node:test";
 import { convexTest } from "convex-test";
 import { api } from "../../convex/_generated/api";
 import schema from "../../convex/schema";
@@ -62,4 +63,22 @@ export async function importProject(
   const resync = (updated: RenderInput["files"], tip: string) =>
     saveRepoBootstrap(auth as never, projectId, analyze(updated, tip));
   return { auth, resync, project: { projectId, serviceSecret }, projectId, items, slug };
+}
+
+/** Reproduce an earlier app's five-minute expiry during a later journey.
+ * Advance only the local imports, before launching builds or the browser. */
+export async function checkImportExpiry(app: ScreenCase, files: RenderInput["files"]) {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const first = await importProject(app, files, async () => []);
+    const second = await importProject({ ...app, repo: app.repo + "-second" }, files, async () => []);
+    await second.auth.finishAllScheduledFunctions(() => mock.timers.tick(5 * 60_000));
+    const jobs = await second.auth.run(ctx => ctx.db.system.query("_scheduled_functions").collect());
+    const expiries = jobs.filter(job => job.name === "projects:expireUnfinishedImport");
+    assert.deepEqual(expiries.map(job => job.state.kind), ["success", "success"]);
+    for (const { auth, projectId } of [first, second]) {
+      const mine = await auth.query(api.projects.listMine, {});
+      assert.deepEqual(mine.map(project => project._id), [projectId], "Each owner keeps only their own import");
+    }
+  } finally { mock.timers.reset(); }
 }

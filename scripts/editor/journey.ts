@@ -11,7 +11,7 @@ import { cloudStore } from "../../lib/editor/cloud/store";
 import { component } from "../../lib/editor/component";
 import { DesignError } from "../../lib/editor/session";
 import { buildCaptureReferences } from "../../lib/repo/setup-steps";
-import { importProject } from "./journey-import";
+import { checkImportExpiry, importProject } from "./journey-import";
 import { checkPatch } from "./journey-patch";
 import { launchBrowser, selectInArtboard } from "./browser";
 import { editScreen } from "./journey-canvas";
@@ -24,13 +24,14 @@ const fixture: ScreenCase = {
   repo: "studio/checkout", commit: "a".repeat(40), route: "/", file: "src/Checkout.jsx",
   selector: "h1", text: "Spring sencha",
 };
+const fixtureFiles = () => Object.fromEntries(["package.json", "package-lock.json", "index.html", "src/main.jsx", "src/Checkout.jsx"]
+  .map(file => [file, readFileSync("scripts/cloud/runner/vite/" + file)]));
 const twice = (button: Locator) => button.evaluate(el => { (el as HTMLElement).click(); (el as HTMLElement).click(); });
 const deadline = { timeout: 175_000 };
 
 async function journey(browser: Browser, app: ScreenCase) {
   const { repo, commit, root = "", route, file, selector, text } = app;
-  const files = app === fixture ? Object.fromEntries(["package.json", "package-lock.json", "index.html", "src/main.jsx", "src/Checkout.jsx"]
-    .map(file => [file, readFileSync("scripts/cloud/runner/vite/" + file)])) : await checkout(app);
+  const files = app === fixture ? fixtureFiles() : await checkout(app);
   const { plan } = editorInput(files, root, []);
   const { framework } = plan;
   assert(framework === "vite" || framework === "next");
@@ -232,9 +233,10 @@ async function journey(browser: Browser, app: ScreenCase) {
 
 async function main() {
   process.env.STUDIO_CLOUD_RUNNER = "vercel";
+  const names = process.argv.slice(2);
+  if (!names.length) await checkImportExpiry(fixture, fixtureFiles());
   await buildEditorRunner(process.cwd());
   const browser = await launchBrowser();
-  const names = process.argv.slice(2);
   const cases = names.length ? apps.filter(app => names.includes("--apps") || names.includes(app.repo.split("/")[1])) : [fixture];
   assert(cases.length && names.every(name => name === "--apps" || cases.some(app => app.repo.endsWith("/" + name))), "Unknown journey app");
   try {

@@ -452,7 +452,7 @@ const useSavedScreen = (item: CanvasItem) => {
   const returning = live?.returning;
   if (returning?.items.includes(item.id)) return { waiting: returning.failed ? "Picture unavailable" : "Checking saved edits…" };
   const saved = live && route ? savedPageFor(live.saved, route, live.routes) : undefined;
-  if (saved?.local) return { local: true, waiting: "Edits in this browser. Check other tabs or reopen this page." };
+  if (saved?.local) return { local: saved.designId, waiting: "Edits in this browser. Check other tabs or reopen this page." };
   return { edited: saved?.edited ? saved : undefined };
 };
 
@@ -482,7 +482,9 @@ export function EditScreen({ item, className, ref }: { item: CanvasItem; classNa
   if (!live?.editPath || !route) return null;
   // Saved work opens by its own id, so the editor needn't read the repository to find it. Only the repository can tell
   // whether /orders/new has a page of its own or is drawn by a saved /orders/[id], so the editor looks for that one.
-  const designId = waiting && !local ? undefined : live.saved.find((it) => it.route === route)?.designId;
+  // Check edits goes to the same design the route list confirmed above,
+  // even when a dynamic page has more than one saved version.
+  const designId = waiting ? local : live.saved.find((it) => it.route === route)?.designId;
   const label = local ? "Check edits" : edited ? "Continue editing" : "Edit";
   // Load the editor as a document so its frame-src policy is in effect.
   return <a ref={ref} data-screen-editor href={live.editPath(route, item.id, designId)} data-testid="edit-selected-screen" aria-label={label + " " + route}

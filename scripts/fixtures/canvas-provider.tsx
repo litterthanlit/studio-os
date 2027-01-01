@@ -420,6 +420,33 @@ async function staleTabBinding(guest: boolean) {
   equal({ exposed, sent }, { exposed: false, sent: false }, "The stale tab must honor the shared binding");
 }
 
+async function blockedBindingDuringLoad(legacy: boolean) {
+  const original = { ...remote(), state: loadUnifiedCanvas(slug) };
+  if (legacy) {
+    saveCanvasSyncMetadata(slug, { source: "remote", revision: 2, savedAt: 100 });
+    await publish(undefined);
+    await move(16);
+  } else localStorage.clear();
+  const setItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key, value) {
+    if (this === localStorage && key === `studio-os:canvas-v3-sync:${slug}`) {
+      throw new DOMException("Full", "QuotaExceededError");
+    }
+    setItem.call(this, key, value);
+  };
+  try {
+    await publish(legacy ? original : remote(55));
+    if (!legacy) await dispatch({ type: "SET_VIEWPORT", pan: { x: 52, y: 0 }, zoom: 0.6 });
+    await advance(550);
+    equal(current.state.items[0]?.x, legacy ? 16 : 55, "The verified editor keeps its canvas");
+    equal(loadUnifiedCanvas(slug).items[0]?.x === (legacy ? 16 : 55), false,
+      "No private content in the shared cache without the project binding");
+    equal(await closeTab(), !legacy, "Only unsaved edits need an exit warning");
+  } finally {
+    Storage.prototype.setItem = setItem;
+  }
+}
+
 // Another tab has removed the copies, but its storage event can arrive
 // after this tab's pagehide or a save acknowledgement.
 function otherTabSignsOut() {
@@ -1006,6 +1033,8 @@ const cases: Record<string, () => Promise<void>> = {
   "a rejected project binding cannot expose an early edit to a later account": () => blockedDraftBinding(false),
   "a stale tab's higher revision cannot claim another account's shared draft": () => staleTabBinding(false),
   "a stale tab's higher revision cannot claim a shared guest draft": () => staleTabBinding(true),
+  "panning a clean online canvas cannot leave it unbound when metadata is blocked": () => blockedBindingDuringLoad(false),
+  "the first cloud read cannot leave a legacy edit unbound when metadata is blocked": () => blockedBindingDuringLoad(true),
   async "an acknowledgement cannot cache a newer private edit without shared ownership metadata"() {
     localStorage.clear();
     const setItem = Storage.prototype.setItem;

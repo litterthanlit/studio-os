@@ -470,8 +470,12 @@ for (const reason of ["Hourly preview limit reached. Try again next hour.", "Stu
   test("a changed screen that could not be built is unchecked: " + reason, async t => {
     const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
     t.after(() => page.close());
+    const calls: string[] = [];
     const { button, check } = await savedScreen(page, {
-      edited: true, shared: true, draw: async ({ change }) => change ? reason : undefined,
+      edited: true, shared: true, draw: async ({ change }) => {
+        calls.push(change ?? "before");
+        if (change && calls.length === 2) return reason;
+      },
     });
     await button("Keep").click();
     await button("Check these places").click();
@@ -480,6 +484,12 @@ for (const reason of ["Hourly preview limit reached. Try again next hour.", "Stu
     assert.equal(await review.locator("li").getAttribute("data-state"), "unchecked");
     assert.match(await review.innerText(), /Not checked\s+Pricing/);
     assert.doesNotMatch(await review.innerText(), /Doesn’t match your edit/);
+    const retry = review.getByRole("button", { name: "Retry unchecked previews" });
+    assert(await retry.isVisible(), await review.innerText());
+    assert.deepEqual(calls, ["before", "first"]);
+    await retry.click();
+    await review.locator('li[data-state="changes"]').waitFor();
+    assert.deepEqual(calls, ["before", "first", "first"]);
     check();
   });
 }

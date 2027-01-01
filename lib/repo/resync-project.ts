@@ -27,7 +27,10 @@ import { ProjectSetupError, findInstalledRepo, repoInputError } from "@/lib/repo
 import type { GithubRepoSummary } from "@/lib/repo/github-app";
 import { mergeRepoVariables } from "@/lib/repo/repo-variables";
 import type { LinkedRepoInfo, RepoAnalysisResult } from "@/lib/repo/repo-types";
-import { analyzeTarget, editorOpens, readWithin, requestCapture, setupErrorFrom, uploadCapturesAndArtboards, type AnalyzeTarget } from "@/lib/repo/setup-requests";
+import {
+  analyzeTarget, editorOpens, INCOMPLETE_PROJECT_NOTICE, readWithin, requestCapture, setupErrorFrom,
+  uploadCapturesAndArtboards, type AnalyzeTarget,
+} from "@/lib/repo/setup-requests";
 import {
   CAPTURE_ARTBOARD_ID_PREFIX,
   hashDesignTree,
@@ -705,11 +708,7 @@ async function runResync(
       || !/^[0-9a-f]{40}$/.test(analysis.linkedRepo.lastSyncedRef ?? ""))) {
       throw new ProjectSetupError("Check this app and its branch in GitHub settings before opening Play.");
     }
-    const resyncWarnings = result.warnings?.length
-      ? result.warnings
-      : result.treeTruncated
-        ? ["GitHub truncated this repository's file tree. Some routes or components may be omitted."]
-        : [];
+    const resyncWarnings = result.treeTruncated ? [INCOMPLETE_PROJECT_NOTICE] : result.warnings ?? [];
     let captured: CapturedPage[] = [];
     if (result.previewUrl && !opts.github?.play) {
       const { paths, fallbackPaths } = splitCaptureCandidates(analysis.routes);
@@ -731,13 +730,13 @@ async function runResync(
     const warnings = [...resyncWarnings];
     const pictures = captured.filter(page => page.ok).length;
     if (!result.previewUrl) {
-      warnings.push("No deployment found. Link a public site in the GitHub repo or paste a screenshot.");
+      warnings.push("Studio couldn’t find a public website to refresh the pictures. Add your website on GitHub or paste a screenshot.");
     } else if (captured.length && captured.every((page) => !page.ok && page.reason === "login_wall")) {
       warnings.push("These pages require sign-in. Paste a screenshot of the signed-in view.");
     } else if (pictures > references.length) {
       warnings.unshift(`Studio saved ${references.length} of ${pictures} page pictures. Check your connection and try again.`);
     } else if (!references.length && !artboards.length) {
-      warnings.push("No screens refreshed. Check that the deployed pages load publicly and try again.");
+      warnings.push("Studio couldn’t refresh the pictures. Check that the pages work without signing in and try again.");
     }
     phase.warnings = warnings;
     phase.treeTruncated = Boolean(result.treeTruncated);

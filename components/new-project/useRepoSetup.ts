@@ -19,6 +19,7 @@ import {
   analyzeTarget,
   editorOpens,
   importNotice,
+  INCOMPLETE_PROJECT_NOTICE,
   requestCapture,
   setupErrorFrom,
   uploadCapturesAndArtboards,
@@ -184,14 +185,15 @@ export function useRepoSetup({
       const result = await analyzeTarget(next, chosenRoot, signal, convexReady);
       if (signal.aborted) return;
       const analysis = result.analysis;
+      const warnings = result.treeTruncated ? [INCOMPLETE_PROJECT_NOTICE] : result.warnings;
       if (!analysis || (chosenRoot === undefined && next.kind !== "folder" && result.appRoots.length > 1)) {
-        setState((s) => applyWarnings(applyAppRoots(s, result.appRoots), result.warnings, result.treeTruncated));
+        setState((s) => applyWarnings(applyAppRoots(s, result.appRoots), warnings, result.treeTruncated));
         return;
       }
       setAnalysis(analysis);
       let s = applyWarnings(
         applyPreviewUrl(applyAnalysis(initialSetupState(), analysis), result.previewUrl),
-        result.warnings,
+        warnings,
         result.treeTruncated,
       );
       setState(s);
@@ -225,7 +227,7 @@ export function useRepoSetup({
         onRecovered: () => { if (!signal.aborted) holdRef.current = true; },
         signal,
         treeTruncated: result.treeTruncated,
-        warnings: result.warnings,
+        warnings,
         failIfRepoExists: !allowDuplicate && next.kind !== "folder",
         capturedItems: previewUrl && captured.some((p) => p.ok)
           ? async (convexProjectId) => {
@@ -244,7 +246,7 @@ export function useRepoSetup({
       if (missingPictures) setState(applyCreating(s));
       // Never navigate on a delayed reply. Leave the saved canvas ready to open.
       if (save.late) setError(null);
-      if (save.late || missingPictures || importNotice(analysis, s.pages)) holdRef.current = true;
+      if (save.late || missingPictures || result.treeTruncated || importNotice(analysis, s.pages)) holdRef.current = true;
       finish(projectId);
     } catch (err) {
       if (signal.aborted) return;

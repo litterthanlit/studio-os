@@ -1,6 +1,6 @@
 "use client";
 
-import { importNotice } from "@/lib/repo/setup-requests";
+import { importNotice, INCOMPLETE_PROJECT_NOTICE } from "@/lib/repo/setup-requests";
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { AlertTriangle, ChevronDown, ChevronRight, Plug } from "lucide-react";
@@ -73,14 +73,7 @@ function AnalysisWarningsBanner({
   warnings?: string[];
   treeTruncated?: boolean;
 }) {
-  const items =
-    warnings && warnings.length > 0
-      ? warnings
-      : treeTruncated
-        ? [
-            "GitHub truncated this repository's file tree because it exceeds GitHub's recursive tree limit. Some routes or components may be omitted.",
-          ]
-        : [];
+  const items = warnings?.length ? warnings : treeTruncated ? [INCOMPLETE_PROJECT_NOTICE] : [];
   if (items.length === 0) return null;
   return (
     <div

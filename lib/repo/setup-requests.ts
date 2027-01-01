@@ -32,6 +32,9 @@ export type Analyzed = {
   warnings?: string[];
 };
 
+export const INCOMPLETE_PROJECT_NOTICE =
+  "GitHub only sent part of the file list. Some pages may be missing. If you can’t find a page, try importing a smaller app folder.";
+
 /** The canvas opens when capture finishes or after this long, whichever comes first. */
 export const CAPTURE_WAIT_MS = 25_000;
 const PICTURE_WAIT_MS = 20_000;

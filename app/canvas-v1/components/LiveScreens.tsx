@@ -21,7 +21,11 @@ import type { Recent as SavedDesign } from "@/lib/editor/cloud/session";
 import { cn } from "@/lib/utils";
 import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
 
-const SavedPage = dynamic(() => import("./SavedScreen"), { ssr: false });
+const SavedPage = dynamic(() => import("./SavedScreen"), {
+  ssr: false,
+  // Hide the imported picture from the moment the label says Edited.
+  loading: () => <span aria-hidden className="pointer-events-none absolute inset-0 bg-card-bg" />,
+});
 const Editor = dynamic(() => import("@/app/cloud/Account").then((m) => m.Account));
 type Launch = { sessionId?: string; initialRoute?: string; legacyCapture?: true; initialIntent?: string; initialCompare?: boolean };
 type Recent = { sessionId: string; intent: string };
@@ -287,7 +291,7 @@ function BridgeProvider({ id, canvas, name, token, version, routes, children }: 
     >
       {children}
       {(failed || missed) && <div role="status" className="absolute left-1/2 top-16 z-40 w-max max-w-[90%] -translate-x-1/2 rounded-panel border border-[var(--border-control)] bg-[var(--card-bg)] px-3 py-2 text-[13px] text-text-primary shadow-sm">
-        These pictures may be out of date.{" "}
+        {missed ? "Studio couldn’t show some saved edits." : "These pictures may be out of date."}{" "}
         <button type="button" className="underline underline-offset-2 focus-visible:outline-2" onClick={retryPictures}>
           Retry pictures
         </button>
@@ -415,12 +419,13 @@ const useEdited = (item: CanvasItem) => {
 
 /** Shows the edits where they were made, so coming back never looks as if they were lost. */
 export function SavedScreen({ item }: { item: CanvasItem }) {
+  const { state } = useCanvas();
   const { page, pictureAttempt, pictureFailed } = useContext(Context) ?? {};
   const { designId, updatedAt } = useEdited(item) ?? {};
   const load = useCallback((signal: AbortSignal) => page!(designId!, signal), [page, designId]);
   const onFailure = useCallback(() => pictureFailed?.(designId!, updatedAt!), [pictureFailed, designId, updatedAt]);
   return page && designId ? <SavedPage key={[designId, updatedAt, pictureAttempt].join(":")}
-    width={item.width} height={item.height} load={load} onFailure={onFailure} /> : null;
+    width={item.width} height={item.height} zoom={state.viewport.zoom} load={load} onFailure={onFailure} /> : null;
 }
 
 export function ScreenEdits({ item }: { item: CanvasItem }) {

@@ -1279,6 +1279,25 @@ const cases: Record<string, () => Promise<void>> = {
   },
   "a token arriving before the account cannot expose a browser-only card": () => signInOverLocalCopy(true),
   "a token arriving before the account cannot expose an unlisted local canvas": () => signInOverLocalCopy(false),
+  async "an unedited browser visit cannot seed a different project after sign-in"() {
+    server.signedIn = false;
+    session.token = null;
+    await publish(undefined);
+    await advance(1500);
+    equal(current.state.items[0]?.x, 0, "The original browser can read the canvas");
+    session.token = "second";
+    await publish(undefined);
+    server.signedIn = true;
+    server.ownerId = "visitor";
+    server.projectId = "visitor-project";
+    await publish(null);
+    await act(async () => root.render(null));
+    sessionStorage.clear();
+    await publish(null);
+    await advance(debounce);
+    equal(server.writes.some(write => write.state.items.length > 0), false, "No guest content sent");
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 0, "The original canvas is still available");
+  },
   "an older reference stays private during sign-in": () => legacyBrowserOnly("references", [{
     id: "item", imageUrl: "https://image.invalid/previous.gif", title: "Previous visitor", source: "url",
     projectId: slug, addedAt: "2025-01-01",

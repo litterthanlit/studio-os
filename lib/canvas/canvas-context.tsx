@@ -19,6 +19,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -29,7 +30,9 @@ import { useMutation, useQueries, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { projectRemoved, watchProjectRemoval } from "@/lib/project-deletion";
-import { localProjectRemovalCheck, subscribeToProjects } from "@/lib/project-store";
+import {
+  localProjectRemovalCheck, protectNewCanvas, SESSION_CLEARED_KEY, subscribeToProjects,
+} from "@/lib/project-store";
 import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
 import {
   canvasReducer,
@@ -523,13 +526,143 @@ export function resolveInitialReconcile(args: {
 
 // ─── Provider ────────────────────────────────────────────────────────────────
 
-export function CanvasProvider({
-  projectId,
-  children,
-}: {
+type CanvasProps = {
   projectId: string;
   children: React.ReactNode;
+};
+
+function signOutMarker() {
+  try { return window.localStorage.getItem(SESSION_CLEARED_KEY); }
+  catch { return undefined; }
+}
+
+export function CanvasProvider(props: CanvasProps) {
+  return <CanvasSession key={props.projectId} {...props} />;
+}
+
+const canvasAction = "shell-focus inline-flex min-h-11 items-center underline";
+
+function ClosedCanvas({ needsOwner = false }: { needsOwner?: boolean }) {
+  return (
+    <main role="alert" className="mx-auto max-w-md p-6">
+      <h1 className="text-lg font-medium">{needsOwner ? "This canvas is private" : "This canvas is closed"}</h1>
+      <p className="mt-2">{needsOwner
+        ? "Sign in with the account that owns this project to open it."
+        : "You signed out, switched accounts or opened a different project. Open the canvas again from your projects."}</p>
+      <div className="mt-3 flex flex-wrap gap-x-5">
+        {needsOwner && <a className={canvasAction} href="/auth/login?next=/home">Sign in</a>}
+        <a className={canvasAction} href="/home">View my projects</a>
+      </div>
+    </main>
+  );
+}
+
+function CheckingCanvasAccount() {
+  const [delayed, setDelayed] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDelayed(true), 10_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return <main role="status" className="mx-auto max-w-md p-6">{delayed ? (
+    <>
+      <p>Checking your access is taking a while. Check your connection.</p>
+      <div className="mt-3 flex flex-wrap gap-x-5">
+        <button type="button" className={canvasAction} onClick={() => window.location.reload()}>Try again</button>
+        <a className={canvasAction} href="/home">View my projects</a>
+      </div>
+    </>
+  ) : "Opening your canvas…"}</main>;
+}
+
+/** A tab belongs to the account and project that opened it. A temporary
+ * loss of the subscription is neither a different owner nor a sign-out. */
+function CanvasSession({ projectId, children }: CanvasProps) {
+  const authToken = useAuthToken();
+  const configured = isConvexCanvasSyncConfigured();
+  const currentUser = useQuery(api.users.current, configured ? {} : "skip");
+  const ownerId = currentUser?._id;
+  const lookup = useConvexProjectIdStatus(projectId, configured && !!ownerId);
+  const cloudId = lookup.projectId;
+  const [marker] = useState(signOutMarker);
+  const [cached, setCached] = useState<CanvasSyncMetadata | null>();
+  const [opened, setOpened] = useState({ ownerId, cloudId });
+  const [closed, setClosed] = useState(false);
+  const revoked = useRef(false);
+  const changed = Boolean((ownerId && opened.ownerId && ownerId !== opened.ownerId) ||
+    (cloudId && opened.cloudId && cloudId !== opened.cloudId));
+
+  // Pagehide, an unmount or a pending save can run before a storage event.
+  const sessionEnded = useCallback(() => {
+    const current = signOutMarker();
+    return revoked.current || (current !== undefined && marker !== undefined && current !== marker);
+  }, [marker]);
+
+  // Keep the first render identical on the server and in the browser.
+  useLayoutEffect(() => {
+    if (!sessionEnded()) protectNewCanvas(marker);
+    setCached(loadCanvasSyncMetadata(projectId));
+  }, [marker, projectId, sessionEnded]);
+
+  useLayoutEffect(() => {
+    const check = () => {
+      if (!changed && !sessionEnded()) return;
+      revoked.current = true;
+      setClosed(true);
+    };
+    check();
+    const unsubscribe = subscribeToProjects(check);
+    window.addEventListener("pageshow", check);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("pageshow", check);
+    };
+  }, [changed, sessionEnded]);
+
+  if (closed || changed) return <ClosedCanvas />;
+
+  if ((!opened.ownerId && ownerId) || (!opened.cloudId && cloudId)) {
+    setOpened({ ownerId: opened.ownerId ?? ownerId, cloudId: opened.cloudId ?? cloudId });
+  }
+  // Another account can have the same slug. Don't hydrate its predecessor
+  // while the fresh lookup is pending, or fall back to it after a miss.
+  if (cached === undefined) return <CheckingCanvasAccount />;
+  if (cached?.cloudId && !opened.cloudId && !cloudId) {
+    if (configured && (currentUser === undefined || (!ownerId && authToken) || lookup.isLoading)) {
+      return <CheckingCanvasAccount />;
+    }
+    // An untouched blank canvas has no private content. Allow a new,
+    // independent browser canvas without inheriting the old cloud ID.
+    if (getSavedUnifiedCanvasHash(projectId) !== hashCanvasPersistState(createEmptyCanvas())) {
+      return <ClosedCanvas needsOwner />;
+    }
+  }
+  return <ActiveCanvas projectId={projectId} ownerId={ownerId} lookup={lookup}
+    signedOut={currentUser === null && !authToken} sessionEnded={sessionEnded} cached={cached}>
+    {children}
+  </ActiveCanvas>;
+}
+
+function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cached, children }: CanvasProps & {
+  ownerId?: string;
+  lookup: ReturnType<typeof useConvexProjectIdStatus>;
+  signedOut: boolean;
+  sessionEnded: () => boolean;
+  cached: CanvasSyncMetadata | null;
 }) {
+  const convexSyncEnabled = isConvexCanvasSyncConfigured() && Boolean(ownerId);
+  const { projectId: convexProjectId, isResolved: projectLookedUp } = lookup;
+  // The account lookup can take long enough for a different tab to have
+  // replaced this slug's cache. Read its binding again at hydration.
+  const [{ localMeta, foreignCache, replaced, blank }] = useState(() => {
+    const meta = loadCanvasSyncMetadata(projectId);
+    const foreignCache = Boolean(meta?.cloudId && meta.cloudId !== convexProjectId);
+    return {
+      localMeta: foreignCache ? null : meta,
+      foreignCache,
+      replaced: foreignCache && meta?.cloudId !== cached?.cloudId,
+      blank: foreignCache && !convexProjectId,
+    };
+  });
   const [reducerState, dispatch] = useReducer(
     canvasReducer,
     createEmptyCanvas(),
@@ -622,14 +755,8 @@ export function CanvasProvider({
     if (!isUnmountedRef.current && !convexPermanentErrorRef.current) setSaveFailure(null);
   }, [clearConvexRetryTimer]);
 
-  const authToken = useAuthToken();
-  const currentUser = useQuery(api.users.current, isConvexCanvasSyncConfigured() ? {} : "skip");
-  const convexSyncEnabled = isConvexCanvasSyncConfigured() && Boolean(currentUser);
-  const { projectId: convexProjectId, isResolved: projectLookedUp } =
-    useConvexProjectIdStatus(projectId, convexSyncEnabled);
   // The subscription can lose its result before the other tab's deletion
   // event arrives. Remember the signed-in lookup, never infer it from a slug.
-  const ownerId = currentUser?._id;
   type Binding = { slug: string; ownerId: string; projectId: string };
   const opened = useRef<Binding | null>(null);
   const [removed, setRemoved] = useState<Binding>();
@@ -655,11 +782,12 @@ export function CanvasProvider({
   }, [convexProjectId, projectId]);
   // pagehide and unmount can run before the storage event is delivered.
   const wasDeleted = useCallback(() => {
+    if (replaced || sessionEnded()) return true;
     const binding = opened.current;
     return binding?.slug === projectId
       ? projectRemoved(binding.ownerId, binding.projectId)
       : localRemoval.current?.() ?? false;
-  }, [projectId]);
+  }, [projectId, replaced, sessionEnded]);
   const localOnly = !convexSyncEnabled || !convexProjectId;
   const [askingAgain, setAskingAgain] = useState(false);
   const [askedAgainFor, setAskedAgainFor] = useState<string | null>(null);
@@ -723,12 +851,13 @@ export function CanvasProvider({
   }, []);
 
   const loadLocalCanvasState = useCallback((): UnifiedCanvasState => {
+    if (foreignCache) return createEmptyCanvas();
     let loaded = loadUnifiedCanvas(projectId);
     loaded = migrateToSingleArtboard(loaded, projectId);
     loaded = hydrateSampleProjectCanvas(projectId, loaded);
     loaded = hydrateStarterCanvas(projectId, loaded);
     return loaded;
-  }, [projectId]);
+  }, [foreignCache, projectId]);
 
   const applyLoadedState = useCallback((state: UnifiedCanvasState) => {
     dispatch({ type: "LOAD_STATE", state });
@@ -774,15 +903,15 @@ export function CanvasProvider({
     setExternalUpdateVisible(false);
     setMergeConflicts({ conflicts: [], backupFailed: false });
 
-    initialLocalMetaRef.current = loadCanvasSyncMetadata(projectId);
-    cloudIdRef.current = initialLocalMetaRef.current?.cloudId;
+    initialLocalMetaRef.current = localMeta;
+    cloudIdRef.current = localMeta?.cloudId;
     const loadedLocal = loadLocalCanvasState();
     initialLocalStateRef.current = loadedLocal;
     initialLocalHashRef.current = null;
     applyLoadedState(loadedLocal);
     setOpenedEmpty(loadedLocal.items.length === 0);
     setHydratedProjectId(projectId);
-  }, [applyLoadedState, loadLocalCanvasState, projectId, resetConvexRetryState]);
+  }, [applyLoadedState, loadLocalCanvasState, localMeta, projectId, resetConvexRetryState]);
 
   // U-01 / Perf #3: Track persisted slice identity strictly over persisted slices
   // (never viewport, selection, prompt.isGenerating, prompt.liveSections, or history)
@@ -870,11 +999,17 @@ export function CanvasProvider({
   // document), but never roll back a newer revision written by another tab.
   const canUpdateCache = useCallback((revision: number, stored = loadCanvasSyncMetadata(projectId)) => {
     if (wasDeleted()) return false;
+    if (stored?.cloudId && stored.cloudId !== cloudIdRef.current) {
+      // Only a fresh, verified visit can replace the unrelated copy it
+      // found on arrival. An older tab must leave a new binding alone.
+      return foreignCache && (hasInitialReconciledRef.current || blank) && stored.cloudId === cached?.cloudId &&
+        stored.revision === cached.revision && stored.savedAt === cached.savedAt && stored.contentHash === cached.contentHash;
+    }
     if (!stored || stored.revision <= revision) return true;
     const initial = initialLocalMetaRef.current;
     return stored.revision === initial?.revision &&
       (stored.savedAt === initial.savedAt || hasPreReconcileUserEditRef.current);
-  }, [projectId, wasDeleted]);
+  }, [blank, cached, foreignCache, projectId, wasDeleted]);
 
   // Edits made before the cloud answers must upload on a later visit if this one never connects.
   // Only a cache the cloud confirmed can be marked for upload: a drifted one would replace
@@ -951,7 +1086,7 @@ export function CanvasProvider({
         expectedRevision: sentRevision ?? remoteDocRef.current?.revision ?? 0,
         schemaVersion: payload.schemaVersion,
       });
-      if (syncSessionRef.current !== session) return;
+      if (syncSessionRef.current !== session || wasDeleted()) return;
       convexSaveInFlightRef.current = false;
 
       lastSavedHashRef.current = payload.contentHash;
@@ -1137,7 +1272,7 @@ export function CanvasProvider({
         applyNewerRemoteRef.current();
       }
     } catch (error) {
-      if (syncSessionRef.current !== session) return;
+      if (syncSessionRef.current !== session || wasDeleted()) return;
       convexSaveInFlightRef.current = false;
       const message = extractCanvasSaveErrorMessage(error);
       const code = extractCanvasSaveErrorCode(error);
@@ -1228,7 +1363,7 @@ export function CanvasProvider({
         }
       }
     } finally {
-      if (syncSessionRef.current === session) {
+      if (syncSessionRef.current === session && !wasDeleted()) {
         convexSaveInFlightRef.current = false;
         // Keep the original deadline of an edit made during the request.
         // If that timer already expired, drain the pending edit now.
@@ -1254,7 +1389,7 @@ export function CanvasProvider({
   useEffect(() => {
     // The reducer rejects remote adoption during master editing. Wait before
     // updating the cache or advancing the revision, just as on later updates.
-    if (!isHydrated || masterEditActive) return;
+    if (!isHydrated || masterEditActive || wasDeleted()) return;
     if (!convexSyncEnabled || !convexProjectId || remoteDoc === undefined) return;
     if (hasInitialReconciledRef.current) return;
 
@@ -1416,6 +1551,7 @@ export function CanvasProvider({
     projectId,
     remoteDoc,
     resetConvexRetryState,
+    wasDeleted,
   ]);
 
   /** The newest edit is neither in this browser nor in the cloud. */
@@ -1429,10 +1565,15 @@ export function CanvasProvider({
   const cacheLocalDraft = useCallback((state: UnifiedCanvasState, dirty: boolean) => {
     // The localStorage revision can advance in a different tab before our
     // subscription catches up. Do not tag this draft with that tab's revision.
+    // The lookup can verify a project before the first document arrives.
+    // Keep an early edit bound to that project, never just to its slug.
+    const earlyEdit = !hasInitialReconciledRef.current && hasPreReconcileUserEditRef.current &&
+      !initialLocalMetaRef.current && !!opened.current;
+    if (earlyEdit) cloudIdRef.current = opened.current?.projectId;
     const revision = appliedRemoteRevisionRef.current ?? initialLocalMetaRef.current?.revision ?? 0;
     if (!canUpdateCache(revision)) return false;
     const cloudId = cloudIdRef.current;
-    const saved = saveUnifiedCanvas(projectId, state, { touchSyncMeta: dirty, draftBase: { revision, cloudId } });
+    const saved = saveUnifiedCanvas(projectId, state, { touchSyncMeta: dirty || earlyEdit, draftBase: { revision, cloudId } });
     const syncedHash = lastSavedHashRef.current;
     if (saved && !dirty && syncedHash !== null) {
       // An undo can bring back the cloud copy. Say so, or edits made before the cloud answers
@@ -1792,7 +1933,7 @@ export function CanvasProvider({
   // a master edit open (the reducer ignores a remote apply then; recording the revision as
   // applied would let the next save overwrite the agent's write).
   const applyNewerRemote = useCallback((): boolean => {
-    if (!hasInitialReconciledRef.current) return false;
+    if (!hasInitialReconciledRef.current || wasDeleted()) return false;
     const doc = remoteDocRef.current;
     if (!doc?.state) return false;
     if (appliedRemoteRevisionRef.current != null && doc.revision <= appliedRemoteRevisionRef.current) {
@@ -1889,7 +2030,7 @@ export function CanvasProvider({
     }
     setExternalUpdateVisible(false);
     return true;
-  }, [canUpdateCache, convexProjectId, projectId, resetConvexRetryState]);
+  }, [canUpdateCache, convexProjectId, projectId, resetConvexRetryState, wasDeleted]);
 
   useEffect(() => {
     applyNewerRemoteRef.current = applyNewerRemote;
@@ -2063,6 +2204,7 @@ export function CanvasProvider({
 
     designerSelectionTimerRef.current = setTimeout(() => {
       designerSelectionTimerRef.current = null;
+      if (wasDeleted()) return;
       lastPublishedSelectionKeyRef.current = key;
       void upsertDesignerSelectionMutation({
         projectId: convexProjectId,
@@ -2088,6 +2230,7 @@ export function CanvasProvider({
     convexSyncEnabled,
     reducerState.selection,
     upsertDesignerSelectionMutation,
+    wasDeleted,
   ]);
 
   const rawAgentPresence = (canvasPresence?.agent ?? null) as AgentPresenceSelection | null;
@@ -2122,7 +2265,6 @@ export function CanvasProvider({
   const initialReconcileDone = initialReconciledProjectId === projectId;
   // Without sync, without an account or without a cloud copy, this browser's copy is the saved one.
   // The server also knows nobody while an expired sign-in refreshes, but the token is still here then.
-  const signedOut = currentUser === null && !authToken;
   const noCloudCopy =
     !isConvexCanvasSyncConfigured() || signedOut || (projectLookedUp && !convexProjectId);
   const savedCanvasLoaded = isHydrated && (initialReconcileDone || noCloudCopy);
@@ -2154,6 +2296,7 @@ export function CanvasProvider({
 
   const cloudRemoved = removed?.slug === projectId && (!ownerId || ownerId === removed.ownerId) &&
     (!convexProjectId || convexProjectId === removed.projectId);
+  if (replaced) return <ClosedCanvas />;
   if (cloudRemoved || (localRemoved && !convexProjectId)) {
     return <main role="alert">
       <h1>This project was deleted</h1>

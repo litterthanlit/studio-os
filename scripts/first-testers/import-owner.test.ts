@@ -606,7 +606,7 @@ test("A delayed Open checks the original project ID before changing cards or nav
       return { page, button, show };
     }
 
-    for (const change of ["deleted", "replaced"]) await suite.test(kind + " project " + change, async t => {
+    for (const change of ["deleted", "replaced", "other owner"]) await suite.test(kind + " project " + change, async t => {
       const { page, show } = await ready();
       t.after(() => page.close());
       const before = await page.evaluate(() => JSON.stringify(localStorage));
@@ -618,6 +618,38 @@ test("A delayed Open checks the original project ID before changing cards or nav
       assert.match(await page.locator("body").innerText(), /project is no longer available.*exit/i);
       assert.equal(await page.evaluate('window.calls("projects:upsertBySlug")'), 1);
     });
+
+    for (const change of ["deletion marker", "card removed", "replacement", "renamed"]) {
+      await suite.test(kind + " card during delayed Open · " + change, async t => {
+        const { page, show } = await ready();
+        t.after(() => page.close());
+        const slug = kind === "blank" ? "private-plans" : "private-shop";
+        await page.evaluate(id => {
+          Object.assign(window, { check: "wait", projects: [{ slug: id, _id: "project-a", ownerId: "A", name: "Original" }] });
+        }, slug);
+        await page.evaluate('window.show("A")');
+        await show.click();
+        await page.waitForFunction("!!window.completeOpen");
+        if (change === "deletion marker") await page.evaluate('window.removeProjectBackups("A", "project-a")');
+        else {
+          if (change === "card removed") await page.evaluate("window.projects = []");
+          else await page.evaluate(change === "replacement"
+            ? 'window.projects = [{ ...window.projects[0], _id: "project-b" }]'
+            : 'window.projects = [{ ...window.projects[0], name: "Renamed project" }]');
+          await page.evaluate('window.show("A")');
+        }
+        const before = await page.evaluate(() => JSON.stringify(localStorage));
+        await page.evaluate("window.completeOpen()");
+        await page.clock.runFor(250);
+        if (change === "renamed") assert.equal(await page.evaluate("window.opened.length"), 1);
+        else {
+          assert.deepEqual(await page.evaluate("window.opened"), []);
+          assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), before);
+          assert.match(await page.locator("body").innerText(), /project is no longer available.*exit/i);
+        }
+        assert.equal(await page.evaluate('window.calls("projects:upsertBySlug")'), 1);
+      });
+    }
 
     for (const leave of ["Exit", "switch", "timeout"]) await suite.test(kind + " open check after " + leave, async t => {
       const { page, button, show } = await ready();
@@ -647,6 +679,49 @@ test("A delayed Open checks the original project ID before changing cards or nav
       }
     });
   }
+});
+
+test("A project removed before the save reply must not reopen or reappear in the browser", async suite => {
+  for (const kind of ["import", "blank"]) await suite.test(kind, async t => {
+    const { page, button } = kind === "blank" ? await blank() : await open("saving");
+    t.after(() => page.close());
+    if (kind === "blank") {
+      await page.evaluate('window.completeStore("A")');
+      await page.waitForFunction("!!window.completeBlank");
+    } else {
+      await page.evaluate('window.pause = "projects:saveCanvas"');
+      await button("Continue").click();
+      await page.waitForFunction("!!window.release");
+    }
+    await page.evaluate('window.removeProjectBackups("A", "project-a")');
+    const before = await page.evaluate(() => JSON.stringify(localStorage));
+    await page.evaluate(kind === "blank" ? "window.completeBlank()" : "window.release()");
+    await page.clock.runFor(250);
+    assert.deepEqual(await page.evaluate("window.opened"), []);
+    assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), before);
+    assert.match(await page.locator("body").innerText(), /project is no longer available.*exit/i);
+    assert.equal(await page.evaluate('window.calls("projects:upsertBySlug")'), 1);
+    assert.deepEqual(await page.evaluate("window.deleted"), []);
+  });
+});
+
+test("A saved browser import cannot open a replacement with the same name and timestamp", async t => {
+  const { page, button } = await open("local");
+  t.after(() => page.close());
+  await button("Continue").click();
+  const show = button("Open the canvas");
+  await show.waitFor();
+  const before = await page.evaluate(() => {
+    const key = "studio-os:projects";
+    const [card] = JSON.parse(localStorage.getItem(key)!);
+    localStorage.setItem(key, JSON.stringify([{ ...card, localId: "replacement" }]));
+    return JSON.stringify(localStorage);
+  });
+  await show.click();
+  await page.clock.runFor(250);
+  assert.deepEqual(await page.evaluate("window.opened"), []);
+  assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), before);
+  assert.match(await page.locator("body").innerText(), /project is no longer available.*exit/i);
 });
 
 test("Blank project saves have a deadline and late replies need an explicit open", async suite => {

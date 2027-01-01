@@ -119,13 +119,19 @@ export type Verdict = {
 export const EMPTY = "It drew nothing here. It may need a sign-in, data or a value.";
 
 /** The edits drawn over the page as it is, next to the page built from the changed code. They have to agree, all over. */
-export async function checkPlace({ before, after, shown = [], parts = [], here, width }: { before: string; after: string; shown?: Shown[]; parts?: PartId[]; here?: boolean; width: number }): Promise<Verdict> {
+export async function checkPlace({ before, after, shown = [], parts = [], here, width, recheck }: {
+  before: string; after: string; width: number; shown?: Shown[]; parts?: PartId[]; here?: boolean;
+  /** After Write or Undo, compare the whole approved page without drawing the edits again. */
+  recheck?: boolean;
+}): Promise<Verdict> {
   try {
     const [[was, wanted], now] = await Promise.all([
       onPage(before, width, async (live) => [await still(live), await live.scan(shown)] as const),
       onPage(after, width, still),
     ]);
     if (!was.marks.length || !now.marks.length) return { state: "unchecked", words: EMPTY };
+    if (recheck && [wanted, now].some((scan) => scan.marks.some((m) => m.visible === undefined)))
+      return { state: "unchecked", words: "Studio couldn’t confirm what was visible here." };
     const loose = was.moving || now.moving;
     const real = (found: Difference[]) => (loose ? found.filter((d) => d.looks.length) : found);
     const wrong = real(differences(wanted.marks, now.marks));

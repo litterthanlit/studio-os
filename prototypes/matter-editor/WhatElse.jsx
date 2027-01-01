@@ -304,7 +304,7 @@ export async function recheck({ host, rows, html, want }) {
   for (const row of open) {
     const now = row.here ? { ok: true, html } : made[others.indexOf(row)];
     if (!now?.ok) continue;
-    const said = await checkPlace({ before: row[want], after: now.html, width: row.width });
+    const said = await checkPlace({ before: row[want], after: now.html, width: row.width, recheck: true });
     if (said.state === "unchecked") continue;
     count++;
     if (said.state !== "same") wrong.push(row.title);

@@ -56,6 +56,9 @@ export function differences(before: Mark[], after: Mark[]): Difference[] {
     }
     if (was.text !== is.text) grouped.set("text", [was.text, is.text]);
     const looks = [...grouped].filter(([p]) => !grouped.has(FOLLOWS[p])).map(([property, [a, b]]) => ({ property, words: said(property, a, b) }));
+    // Visibility can change without altering a single measured style, word or box.
+    if (!looks.length && was.visible !== undefined && is.visible !== undefined && was.visible !== is.visible)
+      looks.push({ property: "visibility", words: is.visible ? "Becomes visible" : "Is hidden" });
     const moved = (["x", "y", "w", "h"] as const).some((side) => Math.abs(was.box[side] - is.box[side]) > 1);
     if (looks.length || moved) out.push({ part: was.part, copy: was.copy, looks, moved });
   }

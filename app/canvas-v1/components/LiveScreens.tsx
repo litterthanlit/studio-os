@@ -377,12 +377,14 @@ export function RedesignScreen({ route, legacyCapture }: { route?: string; legac
 /** The picture is of the published app, so work saved in the editor has to be told apart from it. */
 function useSavedPages(id: string, token: string) {
   const [latest, setLatest] = useState<{ id: string; saved: Bridge["saved"]; failed?: boolean; returning?: Bridge["returning"] }>();
+  const pending = useRef<{ id: string; items: Set<string> } | undefined>(undefined);
   useEffect(() => {
+    // Renewing access starts a new request for the same project. Only a
+    // different project or a successful lookup retires its pending screens.
+    if (pending.current?.id !== id) pending.current = { id, items: new Set() };
     if (!id || !token) return;
     let active: AbortController | undefined;
-    // A second visit or a tab change can interrupt this same lookup.
-    // Keep every returning screen covered until the newest read settles.
-    const items = new Set<string>();
+    const { items } = pending.current;
     function look(event?: Event) {
       if (event instanceof CustomEvent && typeof event.detail === "string") items.add(event.detail);
       if (items.size) {

@@ -11,12 +11,13 @@ export async function overlay(page: Page) {
   const script = await build({
     stdin: { contents: `
       import { createRoot } from "react-dom/client";
-      import { ScreenEditor } from "./app/canvas-v1/components/ScreenEditor";
+      import { ScreenEditor, ScreenEditorHost } from "./app/canvas-v1/components/ScreenEditor";
       const target = new URL(${JSON.stringify(target.href)});
       createRoot(document.querySelector("main")).render(
-        <ScreenEditor canvas="orders" projectId={target.searchParams.get("projectId")}>
+        <ScreenEditorHost canvas="orders">
+          <ScreenEditor projectId={target.searchParams.get("projectId")} />
           <a data-screen-editor href={target.href}>Edit</a>
-        </ScreenEditor>);
+        </ScreenEditorHost>);
     `, resolveDir: process.cwd(), loader: "tsx" },
     bundle: true, write: false, platform: "browser", jsx: "automatic", minify: true,
     define: { "process.env.NODE_ENV": '"production"' },

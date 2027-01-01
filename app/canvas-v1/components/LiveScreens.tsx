@@ -72,9 +72,8 @@ export function LiveScreens({ projectId, editorEnabled, overlay, children }: { p
     <BridgeProvider routes={routes} key={projectId} id={id ?? ""} canvas={opens ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}
       version={project?.linkedRepo?.lastSyncedRef}>
       <Setup.Provider value={setup}>
-        {overlay && editorEnabled
-          ? <ScreenEditor canvas={projectId} projectId={opens ? id : undefined} routes={routes}>{children}</ScreenEditor>
-          : children}
+        {overlay && editorEnabled && <ScreenEditor projectId={opens ? id : undefined} routes={routes} />}
+        {children}
       </Setup.Provider>
     </BridgeProvider>
   );

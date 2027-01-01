@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { screenRoute } from "@/lib/cloud/canvas";
 import { matchesCanvas, returnScreen, visitIn } from "@/app/cloud/editor/visit";
@@ -8,21 +8,32 @@ import { matchesCanvas, returnScreen, visitIn } from "@/app/cloud/editor/visit";
 const editor = "/cloud/editor";
 const selector = "a[data-screen-editor]";
 
+function backedUp(doc?: Document | null) {
+  return !doc || doc.dispatchEvent(new Event("studio:check-close", { cancelable: true }));
+}
+
 function canClose(frame: HTMLIFrameElement | null) {
-  const editor = frame?.contentDocument;
-  return !editor || editor.dispatchEvent(new Event("studio:check-close", { cancelable: true })) ||
+  return backedUp(frame?.contentDocument) ||
     window.confirm("Your latest edits aren’t saved. Stay and retry when you’re connected, or leave and lose these edits. Leave anyway?");
 }
 
+const Layer = createContext<{
+  connect: (project: { id?: string } | undefined) => void;
+  returned?: string;
+  finish: (target: string | undefined, switched: boolean) => void;
+} | null>(null);
+
 /** Keep the canvas mounted and its shortcuts out of reach. The editor needs
  * a separate document for its stricter frame-src policy. Only its query goes
- * in history, never a caller-supplied frame address or an execution grant. */
-export function ScreenEditor({ canvas, projectId, routes, children }: {
-  canvas: string; projectId?: string; routes?: string[]; children: ReactNode;
-}) {
-  const { state, dispatch, savedCanvasLoaded } = useCanvas();
+ * in history, never a caller-supplied frame address or an execution grant.
+ * The dialog lives outside the canvas session so closing that session can't
+ * discard the only copy of an offline edit. */
+export function ScreenEditorHost({ canvas, children }: { canvas: string; children: ReactNode }) {
+  const [connected, connect] = useState<{ id?: string }>();
+  const projectId = connected?.id;
   const [query, setQuery] = useState("");
   const [slow, setSlow] = useState(false);
+  const [lockedOut, setLockedOut] = useState(false);
   const [returned, setReturned] = useState<string>();
   const frame = useRef<HTMLIFrameElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -30,6 +41,18 @@ export function ScreenEditor({ canvas, projectId, routes, children }: {
   const direct = useRef<string | undefined>(undefined);
   const current = useRef("");
   const owned = useRef(false);
+
+  useLayoutEffect(() => {
+    if (connected || !query) return;
+    const doc = frame.current?.contentDocument;
+    if (doc && !backedUp(doc)) {
+      // Only a Studio editor that has locked the owner's work may stay visible.
+      setLockedOut(doc.dispatchEvent(new Event("studio:lock-draft", { cancelable: true })));
+      return;
+    }
+    current.current = "";
+    setQuery("");
+  }, [connected, query]);
 
   useEffect(() => {
     function restore() {
@@ -124,36 +147,17 @@ export function ScreenEditor({ canvas, projectId, routes, children }: {
     };
   }, [query, canvas]);
 
-  useEffect(() => {
-    if (!returned || query) return;
-    dispatchEvent(new Event("studio:refresh-pages"));
-  }, [returned, query]);
+  const finish = useCallback((target: string | undefined, switched: boolean) => {
+    const previous = !switched && opener.current?.isConnected ? opener.current : null;
+    const button = previous ?? Array.from(document.querySelectorAll<HTMLAnchorElement>(selector))
+      .find(link => new URL(link.href).searchParams.get("item") === (target ?? null));
+    button?.focus({ preventScroll: true });
+    opener.current = null;
+    setReturned(undefined);
+    setSlow(false);
+  }, []);
 
-  useEffect(() => {
-    if (!returned || query || !savedCanvasLoaded) return;
-    const visit = visitIn(new URLSearchParams(returned));
-    if (visit.screen && /[[:]/.test(visit.screen) && !routes) return;
-    const target = returnScreen(visit, state.items.map(item => ({ id: item.id, path: screenRoute(item) })), routes ?? []);
-    // A captured screen is a reference. Only frames and text get an activeItemId.
-    if (target && !state.selection.selectedItemIds.includes(target)) {
-      // Only a switch to another screen should move the canvas.
-      if (visit.screen) dispatchEvent(new CustomEvent("studio:focus-screen", { detail: target }));
-      else dispatch({ type: "SELECT_ITEM", itemId: target });
-      return;
-    }
-    const handle = requestAnimationFrame(() => {
-      const previous = !visit.screen && opener.current?.isConnected ? opener.current : null;
-      const button = previous ?? Array.from(document.querySelectorAll<HTMLAnchorElement>(selector))
-        .find(link => new URL(link.href).searchParams.get("item") === (target ?? null));
-      button?.focus({ preventScroll: true });
-      opener.current = null;
-      setReturned(undefined);
-      setSlow(false);
-    });
-    return () => cancelAnimationFrame(handle);
-  }, [returned, query, savedCanvasLoaded, routes, state.items, state.selection.selectedItemIds, dispatch]);
-
-  return <>
+  return <Layer.Provider value={{ connect, returned: query ? undefined : returned, finish }}>
     <div className="contents" onClickCapture={open}>{children}</div>
     {query && <dialog ref={dialog} aria-label="Screen editor" onCancel={event => {
       event.preventDefault();
@@ -165,10 +169,44 @@ export function ScreenEditor({ canvas, projectId, routes, children }: {
           node.dataset.openPage = direct.current;
           direct.current = undefined;
         }
-      }} title="Screen editor" className="block h-full w-full border-0" src={editor + "?" + query} />
-      {slow && <div role="alert" className="absolute inset-x-0 top-0 bg-white p-3 text-center text-black">
+      }} title="Screen editor" className={lockedOut ? "hidden" : "block h-full w-full border-0"} src={editor + "?" + query} />
+      {lockedOut ? <div role="alert" className="p-6">
+        Studio couldn’t check access to your unsaved edits. Keep this tab open.
+        {" "}<button className="underline" onClick={back}>Back to canvas</button>
+      </div> : slow && <div role="alert" className="absolute inset-x-0 top-0 bg-white p-3 text-center text-black">
         The editor is taking longer than usual. <button className="underline" onClick={back}>Back to canvas</button>
       </div>}
     </dialog>}
-  </>;
+  </Layer.Provider>;
+}
+
+/** Attach only while this account's canvas is live. It can disconnect without
+ * taking the editor with it, even while the project lookup is suspended. */
+export function ScreenEditor({ projectId, routes }: { projectId?: string; routes?: string[] }) {
+  const { state, dispatch, savedCanvasLoaded } = useCanvas();
+  const { connect, returned, finish } = useContext(Layer)!;
+  useLayoutEffect(() => {
+    connect({ id: projectId });
+    return () => connect(undefined);
+  }, [projectId, connect]);
+  useEffect(() => {
+    if (returned) dispatchEvent(new Event("studio:refresh-pages"));
+  }, [returned]);
+
+  useEffect(() => {
+    if (!returned || !savedCanvasLoaded) return;
+    const visit = visitIn(new URLSearchParams(returned));
+    if (visit.screen && /[[:]/.test(visit.screen) && !routes) return;
+    const target = returnScreen(visit, state.items.map(item => ({ id: item.id, path: screenRoute(item) })), routes ?? []);
+    // A captured screen is a reference. Only frames and text get an activeItemId.
+    if (target && !state.selection.selectedItemIds.includes(target)) {
+      // Only a switch to another screen should move the canvas.
+      if (visit.screen) dispatchEvent(new CustomEvent("studio:focus-screen", { detail: target }));
+      else dispatch({ type: "SELECT_ITEM", itemId: target });
+      return;
+    }
+    const handle = requestAnimationFrame(() => finish(target, !!visit.screen));
+    return () => cancelAnimationFrame(handle);
+  }, [returned, finish, savedCanvasLoaded, routes, state.items, state.selection.selectedItemIds, dispatch]);
+  return null;
 }

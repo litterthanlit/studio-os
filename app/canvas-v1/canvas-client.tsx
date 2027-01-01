@@ -4,6 +4,7 @@ import { CanvasProvider } from "@/lib/canvas/canvas-context";
 import { PreferenceLearning } from "@/lib/taste/use-preference-learning";
 import type { CanvasEmbedConfig } from "@/lib/embed/embed-bridge";
 import { LiveScreens } from "./components/LiveScreens";
+import { ScreenEditorHost } from "./components/ScreenEditor";
 import { UnifiedCanvasView } from "./components/UnifiedCanvasView";
 
 export function UnifiedCanvasPage({
@@ -45,7 +46,7 @@ export function UnifiedCanvasPage({
   );
   const content = cloudEnabled && !embedConfig
     ? <LiveScreens projectId={projectId} editorEnabled={editorEnabled} overlay>{view}</LiveScreens> : view;
-  return (
+  const canvas = (
     <CanvasProvider key={projectId} projectId={projectId}>
       <PreferenceLearning projectId={projectId} />
       <div className="relative flex h-full w-full min-w-0 flex-col overflow-hidden">
@@ -53,4 +54,6 @@ export function UnifiedCanvasPage({
       </div>
     </CanvasProvider>
   );
+  return cloudEnabled && editorEnabled && !embedConfig
+    ? <ScreenEditorHost key={projectId} canvas={projectId}>{canvas}</ScreenEditorHost> : canvas;
 }

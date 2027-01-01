@@ -111,6 +111,21 @@ export function Owner({ query }: { query: string }) {
   const auth = useRef({ token, fetchAccessToken, differentAccount, checking, ownerId });
   useLayoutEffect(() => { auth.current = { token, fetchAccessToken, differentAccount, checking, ownerId }; },
     [token, fetchAccessToken, differentAccount, checking, ownerId]);
+  const lockDraft = useCallback(() => {
+    auth.current.differentAccount = true;
+    setSignedOut({ token: auth.current.token });
+  }, []);
+  // The parent can see a change of account first, even when storage events
+  // aren't available. Stop writes before acknowledging the lock.
+  useLayoutEffect(() => {
+    if (!session) return;
+    const lock = (event: Event) => {
+      lockDraft();
+      event.preventDefault();
+    };
+    document.addEventListener("studio:lock-draft", lock);
+    return () => document.removeEventListener("studio:lock-draft", lock);
+  }, [session, lockDraft]);
   useLayoutEffect(() => {
     let marker: string | null;
     try { marker = localStorage.getItem(SESSION_CLEARED_KEY); }
@@ -121,8 +136,7 @@ export function Owner({ query }: { query: string }) {
       catch { return; }
       if (next === marker) return;
       marker = next;
-      auth.current.differentAccount = true;
-      setSignedOut({ token: auth.current.token });
+      lockDraft();
     };
     const changed = (event: StorageEvent) => {
       if (event.key === SESSION_CLEARED_KEY || event.key === null) check();
@@ -135,7 +149,7 @@ export function Owner({ query }: { query: string }) {
       window.removeEventListener("pageshow", check);
       document.removeEventListener("visibilitychange", check);
     };
-  }, []);
+  }, [lockDraft]);
   const openedWith = useRef<string | null>(null);
   const onOpened = useCallback(() => {
     if (ownerId) setSession({ openedBy: ownerId, checked: openedWith.current ?? auth.current.token });

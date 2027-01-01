@@ -2,7 +2,7 @@ import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { AppRouterContext, type AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { HomeClient } from "../../app/(dashboard)/home/home-client";
-import { ScreenEditor } from "../../app/canvas-v1/components/ScreenEditor";
+import { ScreenEditor, ScreenEditorHost } from "../../app/canvas-v1/components/ScreenEditor";
 import { UnifiedCanvasView } from "../../app/canvas-v1/components/UnifiedCanvasView";
 import { NewProjectModalProvider } from "../../components/new-project-modal";
 import { useReferenceExtractor } from "../../app/canvas-v1/hooks/useReferenceExtractor";
@@ -1214,9 +1214,9 @@ const cases: Record<string, () => Promise<void>> = {
       history.replaceState(null, "", "?" + new URLSearchParams({ edit: edit.toString() }));
       server.doc = server.published = remote(40);
       await act(async () => root.render(
-        <CanvasProvider projectId={slug}>
-          <ScreenEditor canvas={slug} projectId="project"><Probe /></ScreenEditor>
-        </CanvasProvider>,
+        <ScreenEditorHost canvas={slug}>
+          <CanvasProvider projectId={slug}><ScreenEditor projectId="project" /><Probe /></CanvasProvider>
+        </ScreenEditorHost>,
       ));
       const frame = document.querySelector<HTMLIFrameElement>("dialog[open] iframe")!;
       // The fixture only serves a blank document. Stand in for the Workshop's
@@ -1248,9 +1248,9 @@ const cases: Record<string, () => Promise<void>> = {
       history.replaceState(null, "", "?" + new URLSearchParams({ edit: edit.toString() }));
       server.doc = server.published = remote(40);
       await act(async () => root.render(
-        <CanvasProvider projectId={slug}>
-          <ScreenEditor canvas={slug} projectId="project"><Probe /></ScreenEditor>
-        </CanvasProvider>,
+        <ScreenEditorHost canvas={slug}>
+          <CanvasProvider projectId={slug}><ScreenEditor projectId="project" /><Probe /></CanvasProvider>
+        </ScreenEditorHost>,
       ));
       equal(!!document.querySelector("dialog[open] iframe"), true, "The screen editor is open");
       const doc = newDoc({

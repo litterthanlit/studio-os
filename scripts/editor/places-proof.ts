@@ -327,6 +327,9 @@ const newFill = 'background: "#DCEACD"';
 const image = 'background: "linear-gradient(white, black)"';
 const oldColor = 'backgroundColor: "#aaa"';
 const color = 'backgroundColor: "#DCEACD"';
+const corner = 'borderTopLeftRadius: 4';
+const rounded = kept({ "A.jsx": paint(corner) }, ["A.jsx"], { "A.jsx#A.div.1": { style: { borderRadius: 16 } } }, NO_LOOK);
+assert.equal(rounded.after["A.jsx"], paint("borderRadius: 16"), "Corners changes all four corners with a single declaration");
 for (const value of ["var(--hero)", "center", "inherit", "linear-gradient(white, black)", "var(--tile) !important", "#fffdf8"]) {
   const before = `.box { background: ${value}; }\n`;
   const files = { ...alone, "a.module.css": before };

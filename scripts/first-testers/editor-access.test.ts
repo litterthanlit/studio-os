@@ -12,6 +12,7 @@ import { testStore } from "../cloud/test-store";
 import { launchBrowser } from "../editor/browser";
 import { expectSize, origin, serveOwner } from "../editor/owner-browser";
 import { ownerPage } from "../editor/owner-page";
+import { overlay } from "./canvas-overlay";
 
 // Use the signed-in Workshop, sealed frame and real controls. Only transport
 // and the already-built, synthetic two-element page are supplied locally.
@@ -77,6 +78,7 @@ async function savedScreen(page: Page, options: {
   reach?: (parts: string[]) => Promise<void>;
   draw?: (request: Drawing) => Promise<void | string>;
   onKeep?: (words: string | undefined) => void | Promise<void>;
+  offline?: () => boolean;
   newer?: "page" | "source";
 } = {}) {
   const { auth, project, projectId } = await testStore(doc.source.commit!, doc.source.repo!);
@@ -97,7 +99,10 @@ async function savedScreen(page: Page, options: {
       }
       return current;
     }
-    if (action === "sync") return designSession(store, designRequest.parse(body));
+    if (action === "sync") {
+      if (options.offline?.()) throw new Error("Offline");
+      return designSession(store, designRequest.parse(body));
+    }
     if (action === "reach") {
       await options.reach?.(parts);
       const title = parts.includes(card) ? "Billing" : "Pricing";
@@ -137,6 +142,61 @@ async function savedScreen(page: Page, options: {
   }
   await owner.title.waitFor();
   return { ...owner, post, read: async () => (await store.read(designId))! };
+}
+
+for (const leave of ["reload", "browser Back", "Escape"]) {
+  test("an offline screen with full storage protects edits on " + leave, async t => {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    let offline = false;
+    const { read, check } = await savedScreen(page, { offline: () => offline });
+    const editor = await overlay(page);
+    const layer = editor.getByRole("treeitem").last();
+    await layer.click();
+    const field = editor.getByRole("textbox", { name: "Words", exact: true });
+    const title = editor.frameLocator(".object iframe").locator("h1");
+    const canClose = () => field.evaluate(el => el.ownerDocument.defaultView!
+      .dispatchEvent(new Event("beforeunload", { cancelable: true })));
+    assert(await canClose(), "A clean page never blocks closing");
+    await field.evaluate(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith("studio:pending:") || key.startsWith("studio:unsaved:"))
+          throw new DOMException("Full", "QuotaExceededError");
+        set.call(this, key, value);
+      };
+    });
+    offline = true;
+    await field.fill("Please keep this");
+    await title.filter({ hasText: "Please keep this" }).waitFor();
+    await field.press("Tab");
+    await editor.getByText(/This tab can’t back up edits/).first().waitFor();
+    const prompts: string[] = [];
+    page.on("dialog", async dialog => { prompts.push(dialog.message()); await dialog.dismiss(); });
+    if (leave === "reload") {
+      assert.equal(await canClose(), false, "Warn before losing the only copy on reload");
+    } else {
+      await page.evaluate(() => window.addEventListener("popstate", () => document.body.dataset.returned = "yes", { once: true }));
+      if (leave === "Escape") await page.locator("dialog").evaluate(node =>
+        node.dispatchEvent(new Event("cancel", { cancelable: true })));
+      else await page.goBack();
+      await page.waitForFunction(() => document.body.dataset.returned === "yes");
+      assert.equal(prompts.length, 1, "Warn before removing a screen with no backup");
+      assert.match(prompts[0], /lose|unsaved|aren’t saved/i);
+      assert(new URL(page.url()).searchParams.has("edit"));
+      assert.equal(await title.innerText(), "Please keep this");
+    }
+    await editor.getByRole("button", { name: "Retry saving" }).waitFor();
+    offline = false;
+    await editor.getByRole("button", { name: "Retry saving" }).click();
+    await editor.getByText(/This tab can’t back up edits/).first().waitFor({ state: "hidden" });
+    assert(await canClose(), "A confirmed server save releases the warning");
+    assert.equal(((await read()).doc as EditorDoc).variants[0].edits[headingId].text, "Please keep this");
+    await page.goBack();
+    await page.locator('iframe[title="Screen editor"]').waitFor({ state: "detached" });
+    assert.equal(prompts.length, leave === "reload" ? 0 : 1, "No extra warning on Back after saving");
+    check();
+  });
 }
 
 async function twoEditors(t: TestContext, edited = false) {

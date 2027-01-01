@@ -283,6 +283,29 @@ async function repeated(browser: Browser, html: string) {
   await at.pick("Taster");
   await page.locator(".inshead").getByText(/3 on screen/).waitFor();
   await page.locator(".inspector .else").getByText(/all 3 copies on this screen/).waitFor();
+  // The actual app overflows. Keep the copy count, but never draw its outlines on Studio.
+  const copies = page.locator(".code-copy:visible");
+  assert.equal(await copies.count(), 1, "The third button is entirely outside the phone");
+  async function checkEdges() {
+    const borders = await page.locator(".code-copy:visible, .selection-frame, .selection").evaluateAll(nodes => {
+      const frame = document.querySelector(".object iframe")!.getBoundingClientRect();
+      return nodes.map(node => {
+        const box = node.getBoundingClientRect();
+        return Math.max(frame.left - box.left, box.right - frame.right);
+      });
+    });
+    assert.equal(borders.length, 3);
+    for (const by of borders) assert(by <= 4.1, "The outline crosses the phone edge by " + by + " px");
+  }
+  await checkEdges();
+  assert.equal(await page.locator(".selection .handle:visible").count(), 4);
+  await at.pick("Monthly");
+  await page.waitForFunction(() => document.querySelectorAll(".selection .handle").length > 0 &&
+    document.querySelectorAll(".selection .handle.ne, .selection .handle.se").length === 0);
+  await checkEdges();
+  assert.equal(await page.locator(".selection .handle:visible").count(), 2);
+  await page.locator(".selection .handle.nw").click({ trial: true });
+  await at.shot("repeated-selection");
   await page.getByLabel("Corners value", { exact: true }).fill("9");
   await page.keyboard.press("Enter");
   const review = await at.review();

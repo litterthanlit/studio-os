@@ -119,7 +119,8 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   // Some chat apps don't let a view run a page inside it. Without this it would only look empty.
   const late = setTimeout(() => ready || hear({ type: "problem", message: SILENT }), 12_000);
   const greet = (event: MessageEvent) => {
-    if (event.source !== frame.contentWindow || event.data?.studio !== "editable") return;
+    // Both can be null when a comparison closes with a greeting queued.
+    if (!event.source || event.source !== frame.contentWindow || event.data?.studio !== "editable") return;
     view.removeEventListener("message", greet);
     if (event.data.protocol !== PROTOCOL) return hear({ type: "problem", message: "This component was opened by another version of Studio. Open it again." });
     hand(frame, { studio: "edit" }, [channel.port2]);

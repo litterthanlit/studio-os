@@ -2,6 +2,7 @@
 
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useConvexAuth, useQuery } from "convex/react";
+import { useId, useRef, useState } from "react";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { clearUserSessionStorage } from "@/lib/project-store";
@@ -36,18 +37,8 @@ export function SettingsAccountAuth() {
 }
 
 function SettingsAccountAuthInner() {
-  const { signOut } = useAuthActions();
   const { isAuthenticated, isLoading } = useConvexAuth();
   const currentUser = useQuery(api.users.current, {});
-
-  async function handleSignOut() {
-    clearUserSessionStorage();
-    try {
-      await signOut();
-    } finally {
-      clearUserSessionStorage();
-    }
-  }
 
   if (isLoading || (isAuthenticated && currentUser === undefined)) {
     return (
@@ -108,13 +99,68 @@ function SettingsAccountAuthInner() {
           ) : null}
         </div>
       </div>
-      <button
-        type="button"
-        onClick={() => void handleSignOut()}
-        className="shrink-0 rounded-[4px] border border-border bg-bg-input px-3 py-1.5 text-[12px] text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary"
-      >
-        Sign out
-      </button>
+      <SignOut key={currentUser._id} />
     </div>
+  );
+}
+
+function SignOut() {
+  const { signOut } = useAuthActions();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const warning = useId();
+  const title = useId();
+  const description = useId();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  async function confirmSignOut() {
+    if (busy) return;
+    dialog.current?.close();
+    setBusy(true);
+    setProblem("");
+    try {
+      // Remove private copies before another account can open them. Clear
+      // again for writes that may have landed while sign-out was pending.
+      clearUserSessionStorage();
+      try {
+        await signOut();
+      } catch {
+        setProblem("Studio cleared the browser copies but couldn’t confirm sign-out. Check your connection and try again before leaving this device.");
+      } finally {
+        clearUserSessionStorage();
+      }
+    } catch {
+      setProblem("Studio couldn’t clear all browser copies. Allow site data and try again before leaving this device.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <button type="button" aria-haspopup="dialog" aria-describedby={warning}
+        disabled={busy} onClick={() => dialog.current?.showModal()}
+        className="shell-focus min-h-11 shrink-0 rounded-panel bg-shell-input px-3 text-[13px] text-shell-text hover:underline">
+        {busy ? "Signing out…" : "Sign out"}
+      </button>
+      <p id={warning} className="w-full text-[13px] text-shell-text-secondary">
+        Signing out permanently erases starter canvas edits and other canvas drafts saved only in this browser.
+      </p>
+      {problem && <p role="alert" className="w-full text-[13px] text-error">{problem}</p>}
+      <dialog ref={dialog} aria-labelledby={title} aria-describedby={description}
+        className="m-auto w-[min(400px,calc(100%-32px))] rounded-sheet bg-shell-surface p-6 text-[14px] text-shell-text shadow-shell-panel backdrop:bg-black/40">
+        <h2 id={title} className="text-[20px] font-medium">Sign out and erase local work?</h2>
+        <p id={description} className="mt-3 leading-relaxed">
+          Studio immediately erases starter canvas edits and other browser-only projects and drafts,
+          even if sign-out fails. Projects saved to your account stay there.
+        </p>
+        <div className="mt-6 flex flex-wrap justify-end gap-3">
+          <button type="button" className="shell-focus min-h-11 rounded-panel px-3 hover:bg-shell-hover"
+            onClick={() => dialog.current?.close()}>Cancel</button>
+          <button type="button" className="shell-button-primary min-h-11 px-4"
+            onClick={() => void confirmSignOut()}>Erase and sign out</button>
+        </div>
+      </dialog>
+    </>
   );
 }

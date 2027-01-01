@@ -310,6 +310,8 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
           await checkSize(38);
           await suspend(async () => {
             await signOut.click();
+            await settings.getByRole("dialog", { name: /sign out/i })
+              .getByRole("button", { name: "Erase and sign out" }).click();
             await signOut.waitFor({ state: "hidden" });
           });
         });

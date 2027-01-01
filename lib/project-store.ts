@@ -106,6 +106,7 @@ export const PROJECT_STATE_UPDATED_EVENT = "project-state-updated";
 export const PROJECT_TASKS_UPDATED_EVENT = "project-tasks-updated";
 
 const PROJECTS_KEY = "studio-os:projects";
+const SESSION_CLEARED_KEY = "studio:session-cleared";
 const TASKS_KEY = "studio-os-tasks";
 const EDITOR_THEME_PREFERENCE_KEY = "studio-os:editor-theme-preference";
 const PROFILE_UPDATED_EVENT_NAME = "studio-os:profile-updated";
@@ -288,7 +289,7 @@ export function getProjects(): StoredProject[] {
 export function subscribeToProjects(onChange: () => void) {
   function onStorage({ key }: StorageEvent) {
     // A null key means another tab cleared all of localStorage.
-    if (key === PROJECTS_KEY || key === null) onChange();
+    if (key === PROJECTS_KEY || key === SESSION_CLEARED_KEY || key === null) onChange();
   }
 
   window.addEventListener(PROJECTS_UPDATED_EVENT, onChange);
@@ -309,25 +310,32 @@ export function sameLocalProject(project: StoredProject, original: LocalIdentity
   return !project.convexProjectId && project.localId === original.localId && project.createdAt === original.createdAt;
 }
 
-/** Match the browser-only card that was opened, even if a new sample uses
- * the same slug. A direct link can have a draft without ever having a card. */
+/** Match the original browser-only card, even if a new sample uses the same
+ * slug. A direct link can have a draft without a card, so it also needs to
+ * recognize a sign-out before a delayed pagehide or unmount writes it back. */
 export function localProjectRemovalCheck(projectId: string): (() => boolean) | null {
   const storage = getStorage();
   if (!storage) return null;
   const read = () => {
     try {
-      const projects = safeParse<StoredProject[] | null>(storage.getItem(PROJECTS_KEY), null);
-      return Array.isArray(projects) ? projects : null;
+      const projects = safeParse<StoredProject[] | null>(storage.getItem(PROJECTS_KEY) ?? "[]", null);
+      return {
+        cleared: storage.getItem(SESSION_CLEARED_KEY),
+        projects: Array.isArray(projects) ? projects : null,
+      };
     } catch {
       // Losing storage access tells us nothing about whether a card was deleted.
       return null;
     }
   };
-  const original = read()?.find(project => project.id === projectId);
-  if (!original || original.convexProjectId) return null;
+  const opened = read();
+  const original = opened?.projects?.find(project => project.id === projectId);
+  if (!opened || original?.convexProjectId) return null;
   return () => {
     const current = read();
-    return current !== null && !current.some(project =>
+    if (!current) return false;
+    if (current.cleared !== opened.cleared) return true;
+    return !!original && !!current.projects && !current.projects.some(project =>
       project.id === projectId && sameLocalProject(project, original));
   };
 }
@@ -563,6 +571,8 @@ export function clearUserSessionStorage() {
   for (const key of keysToRemove) {
     storage.removeItem(key);
   }
+  // No account or project details. Sleeping tabs check this before flushing.
+  storage.setItem(SESSION_CLEARED_KEY, crypto.randomUUID());
 
   emit(PROJECTS_UPDATED_EVENT);
   emit(PROJECT_REFERENCES_UPDATED_EVENT);

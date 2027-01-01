@@ -3,7 +3,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { extract } from "tar-stream";
-import { mintReadOnlyInstallationToken, validateGithubFullName } from "../repo/github-app";
+import { isGithubRateLimitedResponse, mintReadOnlyInstallationToken, validateGithubFullName } from "../repo/github-app";
 import { CloudError, editable } from "./edits";
 import { likelySecretPath, privateCloudPath, sampleEnv } from "@/lib/repo/repo-file-filter";
 import { likelySecretContent } from "./secret-files";
@@ -110,8 +110,27 @@ async function branch(link: CloudLink, token: string) {
   if (!response.ok) throw new CloudError("Cannot check the current branch.", 409);
   return (await response.json()).sha as string;
 }
+/** The project's repository is still there, under the same name and main branch. */
+async function checkRepository(link: CloudLink, token: string) {
+  const info = await request(link, "", token);
+  if (info.status >= 500 || isGithubRateLimitedResponse(info)) throw new CloudError("GitHub is unavailable. Try again.", 503);
+  if (!info.ok) throw new CloudError("Reconnect this repository.", 403);
+  const meta = await info.json();
+  if (
+    !link.repoId ||
+    meta.id !== link.repoId ||
+    meta.full_name?.toLowerCase() !== link.repoKey ||
+    meta.default_branch !== link.branch
+  )
+    throw new CloudError("Sync this repository before previewing it.", 409);
+}
 export async function head(link: CloudLink) {
-  return branch(link, (await mintReadOnlyInstallationToken(link.installationId)).token);
+  const { token } = await mintReadOnlyInstallationToken(link.installationId);
+  return branch(link, token).catch(async error => {
+    // Lost access and a renamed branch also fail here. Say so, rather than blame GitHub.
+    await checkRepository(link, token);
+    throw error;
+  });
 }
 // This per-process cache never holds credentials. Recheck installation access
 // and repository identity on every hit. Files are immutable at the pinned SHA.
@@ -145,16 +164,7 @@ export async function editorSource(link: CloudLink, omitted?: string[]) {
 
 async function pinnedSource(link: CloudLink, route: string, editor: boolean) {
   const { token } = await mintReadOnlyInstallationToken(link.installationId);
-  const info = await request(link, "", token);
-  if (!info.ok) throw new CloudError("Reconnect this repository.", 403);
-  const meta = await info.json();
-  if (
-    !link.repoId ||
-    meta.id !== link.repoId ||
-    meta.full_name?.toLowerCase() !== link.repoKey ||
-    meta.default_branch !== link.branch
-  )
-    throw new CloudError("Sync this repository before previewing it.", 409);
+  await checkRepository(link, token);
   // Same API-only credential boundary as the component builder in PR 187.
   const entry = staticEntry(link.rootPath, route);
   const key = JSON.stringify([link.installationId, link.repoId, link.repoKey, link.baseSha, link.rootPath, entry, editor]);

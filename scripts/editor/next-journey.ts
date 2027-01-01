@@ -66,13 +66,13 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
   const path = (root ? root + "/" : "") + (change.file ?? file);
   const original = Buffer.from(files[path]).toString("utf8");
   assert.equal(original.split(change.before).length, 2, "Expected one precise source location");
-  const { db, auth, project, projectId } = await testStore(commit, repo, root);
+  const { auth, project, projectId } = await testStore(commit, repo, root);
   const store = cloudStore(auth as never, project);
   const origin = "https://studio.invalid";
   const builds: string[] = [];
   let head = { files, commit };
   const services: WorkshopServices = {
-    role: "owner", store, origin, source: async () => head.files, head: async () => head.commit,
+    role: "owner", store, origin, source: async link => link.baseSha === commit ? files : head.files, head: async () => head.commit,
     async build(input) {
       builds.push(input.wanted.file);
       return build(input);
@@ -171,10 +171,6 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
     if (newer) {
       // The repo moves on. The saved size must land on the new words.
       head = newer;
-      await db.run(async ctx => {
-        const { linkedRepo } = (await ctx.db.get(projectId))!;
-        await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: newer.commit } });
-      });
       await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, designId: design }));
       await page.addScriptTag({ content: js });
       await sizeOf(title, edit);

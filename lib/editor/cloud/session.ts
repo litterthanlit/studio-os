@@ -20,7 +20,7 @@ import { inspectComponents, type Prop } from "../source/props";
 import { issues, type Issue } from "../source/issues";
 import { placesIn, readable, type Sources } from "../source/places";
 import { quietNote } from "../source/services";
-import { changeFor, pathIn } from "../source/write";
+import { changeFor, hashOf, pathIn } from "../source/write";
 import type { Built } from "../workshop";
 import { drawnKey, type CloudDesignStore, type KeepAttempt } from "./store";
 import type { InstallStore } from "./install";
@@ -35,6 +35,7 @@ const confirmation = z.string().regex(/^[a-f0-9]{64}$/);
 const ownerInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("recent"), projectId }).strict(),
   z.object({ action: z.literal("screens"), projectId }).strict(),
+  z.object({ action: z.literal("newer"), projectId, designId: pageRequest.shape.designId }).strict(),
   z.object({ action: z.literal("catalog"), projectId, words: z.string().max(200).default(""), route: z.string().max(2000).optional() }).strict(),
   z.object({ action: z.literal("build"), projectId, entry, pin: z.string().length(64),
     props: propValues.default({}), fresh: z.boolean().optional() }).strict(),
@@ -217,15 +218,33 @@ function catalog(plan: Plan, link: CloudLink, words: string, exact?: Entry, rout
     prepare: plan.generators, workspaces: plan.workspaces, omitted: plan.omitted, next: plan.framework === "next" };
 }
 
-async function current({ head, signal }: WorkshopServices, link: CloudLink) {
-  signal?.throwIfAborted();
-  if (await head(link) !== link.baseSha)
-    throw new DesignError("The branch moved. Re-sync this project before building. Your saved design is unchanged.", 409);
+/** The app as it is on GitHub now. Opening a page asks for it, and never the work done on one since. */
+async function newest({ store, head }: WorkshopServices): Promise<CloudLink> {
+  const link = await store.link();
+  return { ...link, baseSha: await head(link) };
+}
+
+/** The app at the commit a design was opened from. A hosted build always has one. */
+const openedAt = async ({ store }: WorkshopServices, { source }: EditorDoc): Promise<CloudLink> =>
+  ({ ...await store.link(), baseSha: source.commit! });
+
+/** Whether this page's own code changed on GitHub since it was opened. A push elsewhere in the app doesn't count. */
+async function isBehind(services: WorkshopServices, designId: string) {
+  const record = await services.store.read(designId);
+  if (!record || record.kind !== "component") throw new DesignError("That design no longer exists. Open a new one.", 404);
+  const { source } = component.parse(record.doc);
+  const link = await newest(services);
+  if (link.baseSha === source.commit) return false;
+  const { files } = await ownerSource(services, link);
+  return Object.entries(source.files).some(([file, hash]) => {
+    const path = pathIn(source.root, file);
+    return !Object.hasOwn(files, path) || hashOf(files[path]) !== hash;
+  });
 }
 
 async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, omitted: string[], keep?: KeepAttempt) {
   const { store, signal } = services;
-  await current(services, link);
+  signal?.throwIfAborted();
   await store.start(link, keep);
   const built = await services.build({ files, wanted, repo: link.repoKey, commit: link.baseSha, rootPath: link.rootPath,
     signal, installs: services.installs?.(link) })
@@ -242,7 +261,6 @@ async function build(services: WorkshopServices, link: CloudLink, files: Files, 
       source.entry.file !== wanted.file || source.entry.name !== wanted.name || source.drawn?.example !== undefined ||
       drawnKey(source.drawn?.props) !== drawnKey(wanted.props) || !built.html)
     throw new DesignError("The build didn’t match the component you chose.", 409);
-  await current(services, link);
   return { doc, html: built.html };
 }
 
@@ -313,10 +331,9 @@ async function elsewhere(services: WorkshopServices, input: Extract<DesignReques
   const { store } = services;
   const record = await store.read(input.designId);
   if (!record || record.kind !== "component") throw new DesignError("That design no longer exists. Open a new one.", 404);
-  const { source } = component.parse(record.doc);
-  const link = await store.link();
-  if (source.commit !== link.baseSha || source.root !== link.rootPath || source.repo !== link.repoKey)
-    throw new DesignError("The project moved to newer code since you opened this. Open it again first.", 409);
+  const doc = component.parse(record.doc);
+  const { source } = doc;
+  const link = await openedAt(services, doc);
   const { files, plan } = await ownerSource(services, link);
   const { omitted } = plan;
   if (input.action === "reach") return appIn(files, link.rootPath, plan.framework === "next").reachOf(input.parts, source.entry);
@@ -363,20 +380,22 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   if (!record || record.kind !== "component" || record.revision !== revision)
     throw new DesignError("The design changed. Review it before keeping.", 409);
   const doc = component.parse(record.doc);
-  const link = await store.link();
-  if (doc.source.commit !== link.baseSha || doc.source.root !== link.rootPath || doc.source.repo !== link.repoKey)
-    return { kept: { ok: false, why: "The project moved to newer code since you opened this. Your edits are saved. Open it again to put them on the new code." } };
+  const link = await openedAt(services, doc);
   // Start with untouched GitHub bytes, never a diff or file supplied by the panel.
-  const { files, plan } = await ownerSource(services, link);
+  const [{ files, plan }, now] = await Promise.all([ownerSource(services, link), newest(services)]);
   const { omitted } = plan;
   const change = changeFor(doc, files, lost, appIn(files, link.rootPath, plan.framework === "next"));
   if (!change.ok) return { kept: change };
   if (!change.edits.length) return { kept: { ok: false, why: "No editable source changes to keep yet." } };
-  const draft = await store.draft(designId);
-  if (draft && draft.revision === revision && draft.change.id === change.id) {
-    await current(services, link);
-    return { kept: draft.change, omitted, ...await ownerPage(store, designId, draft.page) };
+  // A push elsewhere leaves the change as good as it was. One to these files would fight with it.
+  if (now.baseSha !== link.baseSha) {
+    const { files: today } = await ownerSource(services, now);
+    if (change.edits.some(({ path }) => !today[path] || hashOf(today[path]) !== hashOf(files[path])))
+      return { kept: { ok: false, why: "The project moved to newer code since you opened this. Your edits are saved. Open it again to put them on the new code." } };
   }
+  const draft = await store.draft(designId);
+  if (draft && draft.revision === revision && draft.change.id === change.id)
+    return { kept: draft.change, omitted, ...await ownerPage(store, designId, draft.page) };
   const paths = Object.keys(doc.source.files).map(file => pathIn(link.rootPath, file));
   const after = applyEdits(files, { rootPath: link.rootPath, paths }, change.edits);
   const attempt = crypto.randomUUID();
@@ -398,18 +417,22 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
   const { projectId } = input;
   if (input.action === "approve" || input.action === "write" || input.action === "undo")
     throw new DesignError("Hosted component changes are drafts only.", 403);
-  if (input.action === "recent" || input.action === "screens" || input.action === "build" || input.action === "catalog" || input.action === "keep" || input.action === "reach" || input.action === "draw") {
+  if (input.action === "recent" || input.action === "screens" || input.action === "newer" || input.action === "build" || input.action === "catalog" || input.action === "keep" || input.action === "reach" || input.action === "draw") {
     if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
     if (input.action === "recent") return { recent: recentPages(await store.recent()) };
     if (input.action === "screens") return { screens: await store.screens() };
+    if (input.action === "newer") return { newer: await isBehind(services, input.designId) };
     if (input.action === "keep") return keep(services, input);
     if (input.action === "reach" || input.action === "draw") return elsewhere(services, input);
-    const link = await store.link();
+    const link = await newest(services);
     const { files, plan } = await ownerSource(services, link);
     if (input.action === "catalog") return catalog(plan, link, input.words, undefined, input.route);
-    const [selected] = catalog(plan, link, "", input.entry).candidates;
-    if (!selected || selected.pin !== input.pin) throw new DesignError("The component changed. Choose it again.", 409);
+    const today = catalog(plan, link, "", input.entry);
+    const [selected] = today.candidates;
+    if (!selected) throw new DesignError("The component changed. Choose it again.", 409);
     if (selected.problem) throw new DesignError(selected.problem, 422);
+    // Someone pushed since the owner saw what runs. Show it again instead of running something else.
+    if (selected.pin !== input.pin) return { moved: today };
     // The same component keeps the work already done on it, as it does on a computer.
     const before = input.fresh ? undefined : await store.latest({ ...input.entry, props: input.props });
     const saved = before ? await store.read(before) : undefined;
@@ -431,7 +454,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
       const record = await store.read(input.designId);
       if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
-      const link = await store.link();
+      const link = await newest(services);
       const { files, plan } = await ownerSource(services, link);
       const { omitted } = plan;
       const saved = component.parse(record.doc);

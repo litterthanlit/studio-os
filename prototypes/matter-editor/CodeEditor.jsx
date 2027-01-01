@@ -261,8 +261,9 @@ function framesOf(parts, places) {
 }
 
 /** `nav` is where this page came from. Only a page on Studio's own site has one.
- *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, nav?: React.ReactNode, mend?: () => boolean }} props */
-export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, mend }) {
+ *  `behind` is the commit GitHub has newer code for, if that is the one on screen.
+ *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, nav?: React.ReactNode, mend?: () => boolean, behind?: string }} props */
+export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, mend, behind }) {
   const rail = useRailResize({
     side: "right",
     storageKey: "studio-panel-width",
@@ -393,6 +394,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const [rows, setRows] = state(null);
   const [later, setLater] = state(null);
   const [wrote, setWrote] = state(opened.written ?? null);
+  const [declined, decline] = state("");
+  const outdated = !!behind && behind === doc.source.commit && behind !== declined;
   // With room for it, it stands next to the controls, so other places are in view while a hand is on a slider.
   const roomy = !!host.reach && W >= (whole ? 1700 : docked ? 1520 : 1280);
   const apart = panelOn && roomy && !!others.reach?.places.length && !others.waits;
@@ -1933,6 +1936,15 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
             onClick={takeBack}>{wrote.unconfirmed ? "Check files" : "Undo this change"}</B>}
           {wrote.refresh && <B disabled={!!busy} onClick={() => refreshRestored(wrote)}>Retry preview</B>}
           <B i={X} label="Dismiss" disabled={wrote.busy} onClick={() => setWrote(null)} />
+        </div>
+      )}
+      {outdated && !wrote && !compare && !modal && !busy && !notice && !waiting && !frameProblem && !(mobile && spot) && (
+        <div className="pod else-wrote newer-code" role="status">
+          <p>
+            <b>This page has newer code.</b> Your edits stay.
+          </p>
+          <B i={RotateCcw} onClick={() => reopen()}>Update</B>
+          <B i={X} label="Dismiss" onClick={() => decline(behind)} />
         </div>
       )}
       {(waiting || frameProblem) ? (

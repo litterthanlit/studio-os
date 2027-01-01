@@ -31,7 +31,10 @@ test("Only the owner endpoint replaces internal errors before sending a response
 for (const [status, message, expected] of [
   [403, "Reconnect this repository.", /GitHub.*Settings/i],
   [403, "Project not found or access denied", /owner.*account/i],
-  [409, "The branch moved. Re-sync this project before building.", /GitHub.*Re-sync/i],
+  [409, "Sync this repository before previewing it.", /renamed on GitHub.*Re-sync/i],
+  [409, "The linked project changed. Open the component again.", /different code.*Open the page again/i],
+  [409, "Pinned source is unavailable.", /newer code.*edits are saved.*Open it again/i],
+  [422, "Link this project to your GitHub repository and re-sync it first.", /linked.*GitHub.*Re-sync/i],
   [409, "Studio is already preparing this change. Try Keep again when it finishes or in four minutes.", /preparing.*Keep.*four minutes/i],
   [410, "That page is gone. Load it again.", /page.*open.*again/i],
   [413, "App source exceeds the preview limit.", /too large.*smaller/i],

@@ -49,7 +49,7 @@ export async function ownerRequest(body: object, token: string | null | undefine
   const builds = action === "build" || action === "keep" || action === "draw" || again;
   const controller = new AbortController();
   const request = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-  const timer = setTimeout(() => controller.abort(), builds ? 240_000 : action === "catalog" || action === "reach" ? 60_000 : 20_000);
+  const timer = setTimeout(() => controller.abort(), builds ? 240_000 : action === "catalog" || action === "reach" || action === "newer" ? 60_000 : 20_000);
   try {
     const response = await fetch("/api/cloud/editor", {
       method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal: request,

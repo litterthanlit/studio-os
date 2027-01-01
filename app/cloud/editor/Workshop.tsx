@@ -27,6 +27,8 @@ type DesignInfo = { designId: string; shared?: string; conflict?: ReopenConflict
 export type Built = DesignInfo & { initial?: object };
 type Props = { ownerId: string; visit: Visit; post: Post };
 type Session = { onOpened?(): void; notice?: "signin" | "account" | "retry"; checking?: boolean };
+/** How long an open page goes before coming back to it asks GitHub about newer code again. */
+const LOOK_AGAIN = 300_000;
 const loadParts = () => import("@/prototypes/matter-editor/parts");
 const loadInspector = async () => (await import("@/prototypes/matter-editor/FullInspector")).FullInspector;
 
@@ -112,6 +114,8 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
   const [saveConflict, setSaveConflict] = useState(false);
   useEffect(() => view?.host.onStatus(status => setSaveConflict(status === "conflict")), [view]);
   const [paths, exclude] = useState(omitted);
+  /** The commit on screen, once GitHub has newer code for this page. */
+  const [behind, outdate] = useState<string>();
   const newest = useRef(fresh);
   /** A saved page can come from a Studio that couldn't show it yet. That is worth one new build, with every edit kept. */
   const mend = () => {
@@ -202,6 +206,17 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       return reply;
     }, { reviewOnly: true, around: call });
 
+    let looked = fresh ? Date.now() : 0;
+    // It only ever adds an offer to what is on screen, so a failure stays quiet.
+    const look = async () => {
+      const commit = host.current()?.source.commit;
+      if (!commit || document.hidden || Date.now() - looked < LOOK_AGAIN) return;
+      looked = Date.now();
+      const { newer } = await post({ action: "newer", projectId, designId }, controller.signal).catch(() => ({})) as { newer?: boolean };
+      if (!closed && newer) outdate(commit);
+    };
+    document.addEventListener("visibilitychange", () => void look(), { signal: controller.signal });
+
     // Removing an iframe with browser Back does not fire beforeunload.
     // Check both exits synchronously, including any edit still under the pointer.
     const check = (event: Event) => {
@@ -220,6 +235,7 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       const restored = !conflict && !host.hasUnsavedEdits() && Object.keys(activeOf(opened.doc).edits).length > 0;
       const reviewHint = restored ? "Your saved edits are here. Use Keep to review the code." : undefined;
       setView({ host, opened: { ...opened, reviewHint, conflict } });
+      void look();
     }).catch(err => {
       host.close();
       controller.abort();
@@ -229,7 +245,7 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       }
     });
     return () => { closed = true; controller.abort(); host.close(); };
-  }, [ownerId, projectId, designId, post, conflict, agreedPlan, initial, onOpened, attempt]);
+  }, [ownerId, projectId, designId, post, conflict, agreedPlan, initial, fresh, onOpened, attempt]);
 
   if (error) return <Status alert>
     <h1>Couldn’t open this design</h1>
@@ -252,7 +268,7 @@ function Design({ ownerId, visit, designId, post, conflict, shared: agreedPlan, 
       {/* A rejected sign-in can hide the private backup values. It cannot
           make a reload safe if the live editor still holds the only copy. */}
       <div id="app" ref={setRoot}>
-        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend}
+        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend} behind={behind}
           nav={notice === "account" ? undefined : <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem}
             conflict={saveConflict} checking={checking} noBackup={warning?.unavailable}
             warning={!checking && !notice ? warning : undefined} />} />}

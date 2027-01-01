@@ -471,11 +471,14 @@ async function main() {
     await selectInArtboard(page, strong);
     await page.evaluate(() => {
       const set = Storage.prototype.setItem;
+      let durable = false;
       Storage.prototype.setItem = function (key, value) {
-        if (this === sessionStorage && key.startsWith("studio:pending:")) throw new DOMException("Full", "QuotaExceededError");
+        if ((this === sessionStorage && key.startsWith("studio:pending:")) ||
+            (!durable && this === localStorage && key.startsWith("studio:unsaved:")))
+          throw new DOMException("Full", "QuotaExceededError");
         set.call(this, key, value);
       };
-      window.addEventListener("restore-storage", () => { Storage.prototype.setItem = set; }, { once: true });
+      window.addEventListener("restore-storage", () => { durable = true; }, { once: true });
     });
     inject = action => { if (action === "sync") throw new Error("Offline"); };
     await size.fill("47");
@@ -490,6 +493,11 @@ async function main() {
     await page.getByText(/Another tab saved|Studio couldn’t save this edit/).waitFor();
     assert.deepEqual({ offline, pending: await unsaved.isVisible(), review: await review.isVisible() },
       { offline: true, pending: true, review: true });
+    assert.equal(await page.getByText(/This tab can’t back up edits/).count(), 0, "Restoring only local storage suffices");
+    const durable = await page.evaluate(() => Object.entries(localStorage)
+      .filter(([name]) => name.startsWith("studio:unsaved:")).map(([, value]) => value).join(""));
+    assert.match(durable, /fontSize[\s\S]*49/);
+    assert.match(durable, /fontSize[\s\S]*55/);
     await unsaved.click();
     assert.match(await page.getByRole("alert").innerText(), /fontSize[\s\S]*49/);
     await page.setViewportSize({ width: 390, height: 844 });

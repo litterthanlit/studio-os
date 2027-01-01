@@ -1,0 +1,282 @@
+/** Simulated tabs share a durable store and exclusive locks, but have independent session quotas. */
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { ownerDraft, type DraftWarning } from "../../lib/editor/cloud/draft";
+import { newDoc, NO_LOOK } from "../../lib/editor/document";
+
+const doc = newDoc({
+  repo: null, root: "", commit: "a".repeat(40), files: {}, entry: { file: "Title.jsx", name: "Title" }, look: NO_LOOK,
+}, { title: { tag: "h1", name: "Title", parent: null, file: "Title.jsx", line: 1 } });
+function size(fontSize: number) {
+  const edited = structuredClone(doc);
+  edited.variants[0].edits.title = { style: { fontSize } };
+  return edited;
+}
+const scope = JSON.stringify(["owner", "project", "design"]);
+const pending = "studio:pending:" + scope;
+const prefix = "studio:unsaved:" + scope + ":";
+
+function storage() {
+  let blocked = "";
+  const values: Record<string, string> = Object.create({
+    getItem: (key: string) => values[key] ?? null,
+    setItem(key: string, value: string) {
+      if (blocked && key.startsWith(blocked)) throw new DOMException("Full", "QuotaExceededError");
+      values[key] = value;
+    },
+    removeItem(key: string) { delete values[key]; },
+  });
+  return { values, full: (start = "studio:") => { blocked = start; }, allow: () => { blocked = ""; } };
+}
+
+function fixture(t: TestContext) {
+  const local = storage();
+  const locked = new Set<string>();
+  const signals: AbortController[] = [];
+  const original = ["navigator", "localStorage", "sessionStorage", "window"].map(key =>
+    [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  t.after(() => {
+    for (const signal of signals) signal.abort();
+    for (const [key, descriptor] of original) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+  const install = (key: string, value: unknown) => Object.defineProperty(globalThis, key, { configurable: true, value });
+  install("window", {});
+  install("localStorage", local.values);
+  install("navigator", { locks: {
+    async request(key: string, options: { ifAvailable: boolean }, run: (lock: object | null) => Promise<void>) {
+      assert.equal(options.ifAvailable, true);
+      if (locked.has(key)) return run(null);
+      locked.add(key);
+      try { await run({}); } finally { locked.delete(key); }
+    },
+  } });
+  async function open(session = storage(), user = "owner") {
+    install("sessionStorage", session.values);
+    let warning: DraftWarning | undefined;
+    const draft = ownerDraft(user, "project", "design", next => { warning = next; });
+    const signal = new AbortController();
+    signals.push(signal);
+    await draft.reserve(signal.signal);
+    return {
+      draft, warning: () => warning, session,
+      async close() { signal.abort(); await Promise.resolve(); },
+    };
+  }
+  return { open, local, journals: () => Object.keys(local.values).filter(key => key.startsWith(prefix)) };
+}
+
+for (const reject of [pending, prefix, "studio:"]) {
+  test("a full session store never blocks durable recovery when it refuses " + reject, async t => {
+    const { open, local, journals } = fixture(t);
+    const session = storage();
+    session.full(reject);
+    const first = await open(session);
+    first.draft.save(doc, size(41), 1);
+    assert.equal(journals().length, 1, "The browser can still save the edit durably");
+    assert.equal(first.draft.atRisk(), false);
+    assert.equal(first.warning(), undefined);
+    const [journal] = journals();
+    const duplicate = storage();
+    Object.assign(duplicate.values, session.values);
+    const second = await open(duplicate);
+    assert.deepEqual(second.draft.restore(doc), doc, "A live tab owns the edit");
+    await second.close();
+    await first.close();
+    const visitor = await open(storage(), "visitor");
+    assert.deepEqual(visitor.draft.restore(doc), doc);
+    await visitor.close();
+    const recovered = await open(session);
+    assert.deepEqual(recovered.draft.restore(doc), size(41), "The session store is still full");
+    assert.equal(recovered.warning(), undefined);
+    recovered.draft.save(doc, size(47), 1);
+    assert.match(local.values[journal], /47/);
+    await recovered.close();
+    const fresh = await open();
+    assert.deepEqual(fresh.draft.restore(doc), size(47));
+    fresh.draft.save(size(47), size(47), 2);
+    assert.deepEqual(journals(), []);
+    await fresh.close();
+    const back = await open(session);
+    assert.deepEqual(back.draft.restore(doc), doc, "A returned tab must not revive the acknowledged edit");
+  });
+}
+
+test("a stale session fallback cannot undo a later durable edit or its acknowledgement", async t => {
+  const { open, local } = fixture(t);
+  local.full();
+  const first = await open();
+  first.draft.save(doc, size(41), 1);
+  assert(first.draft.atRisk());
+  assert.match(first.session.values[pending], /41/);
+  assert(first.session.values[prefix].startsWith("session:"));
+  local.allow();
+  first.session.full();
+  first.draft.save(doc, size(47), 1);
+  await first.close();
+  const next = await open(first.session);
+  assert.deepEqual(next.draft.restore(doc), size(47));
+  await next.close();
+  const other = await open();
+  assert.deepEqual(other.draft.restore(doc), size(47));
+  other.draft.save(size(47), size(47), 2);
+  await other.close();
+  assert.deepEqual((await open(first.session)).draft.restore(doc), doc);
+});
+
+test("two abandoned edits to the same field stay reviewable when session writes fail", async t => {
+  const { open, local, journals } = fixture(t);
+  const first = await open();
+  first.draft.save(doc, size(41), 1);
+  const second = await open();
+  assert.deepEqual(second.draft.restore(doc), doc);
+  second.draft.save(doc, size(47), 1);
+  await first.close();
+  await second.close();
+  assert.equal(journals().length, 2);
+  const session = storage();
+  session.full();
+  const review = await open(session);
+  assert.deepEqual(review.draft.restore(doc), size(41));
+  assert.match(review.warning()?.pending ?? "", /47/);
+  assert(!review.warning()?.unavailable);
+  assert.equal(journals().length, 1);
+  assert.match(local.values[journals()[0]], /41/);
+  assert.match(local.values[journals()[0]], /47/);
+  await review.close();
+  const returned = await open(session);
+  assert.deepEqual(returned.draft.restore(doc), size(41));
+  assert.match(returned.warning()?.pending ?? "", /47/);
+});
+
+test("two full stores keep unsaved values visible until a successful retry", async t => {
+  const { open, local, journals } = fixture(t);
+  const tab = await open();
+  local.full();
+  tab.session.full();
+  tab.draft.save(doc, size(41), 1);
+  assert(tab.draft.atRisk());
+  assert(tab.warning()?.unavailable);
+  assert.match(tab.warning()?.pending ?? "", /41/);
+  assert.equal(journals().length, 0);
+  local.allow();
+  tab.draft.save(doc, size(41), 1);
+  assert.equal(tab.draft.atRisk(), false);
+  assert.equal(tab.warning(), undefined);
+  assert.equal(journals().length, 1);
+});
+
+test("a session-only backup migrates to newly available durable space on restore", async t => {
+  const { open, local, journals } = fixture(t);
+  local.full();
+  const first = await open();
+  first.draft.save(doc, size(41), 1);
+  await first.close();
+  const limited = await open(first.session);
+  assert.deepEqual(limited.draft.restore(doc), size(41));
+  assert(limited.draft.atRisk(), "A session-only backup can be lost when closing a tab");
+  assert(limited.warning()?.unavailable);
+  await limited.close();
+  local.allow();
+  first.session.full();
+  const restored = await open(first.session);
+  assert.deepEqual(restored.draft.restore(doc), size(41));
+  assert.equal(restored.draft.atRisk(), false);
+  assert.equal(restored.warning(), undefined);
+  assert.equal(journals().length, 1);
+  await restored.close();
+  assert.deepEqual((await open()).draft.restore(doc), size(41));
+});
+
+test("a legacy session entry without a pointer never hides another tab’s journal", async t => {
+  const { open, local, journals } = fixture(t);
+  const first = await open();
+  first.draft.save(doc, size(41), 1);
+  await first.close();
+  const session = storage();
+  session.values[pending] = first.session.values[pending].replace("41", "47");
+  session.full();
+  const returned = await open(session);
+  const restored = returned.draft.restore(doc);
+  assert.deepEqual(restored, size(47));
+  assert.match(returned.warning()?.pending ?? "", /41/);
+  assert.equal(journals().length, 1);
+  assert.match(local.values[journals()[0]], /47/);
+  assert.match(local.values[journals()[0]], /41/);
+});
+
+test("a broken session entry cannot suppress the healthy durable copy", async t => {
+  const { open } = fixture(t);
+  const first = await open();
+  first.draft.save(doc, size(41), 1);
+  await first.close();
+  const session = storage();
+  session.values[pending] = '[{"value":"old words"';
+  session.full();
+  const returned = await open(session);
+  assert.deepEqual(returned.draft.restore(doc), size(41));
+  assert.match(returned.warning()?.pending ?? "", /old words/);
+  returned.draft.save(doc, size(47), 1);
+  assert.equal(returned.draft.atRisk(), false);
+  assert.equal(session.values[pending], '[{"value":"old words"');
+  await returned.close();
+  assert.deepEqual((await open()).draft.restore(doc), size(47));
+});
+
+test("a temporary copy restored without Web Locks still needs a warning", async t => {
+  const { open } = fixture(t);
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
+  const first = await open();
+  first.draft.save(doc, size(41), 1);
+  assert(first.draft.atRisk());
+  await first.close();
+  const returned = await open(first.session);
+  assert.deepEqual(returned.draft.restore(doc), size(41));
+  assert(returned.draft.atRisk());
+  assert(returned.warning()?.unavailable);
+});
+
+test("a damaged first claim cannot block the next edit or inject a new source", async t => {
+  const { open, local, journals } = fixture(t);
+  const broken = prefix + "broken";
+  const raw = JSON.stringify([{ commit: doc.source.commit, steps: [{ path: ["source", "commit"], value: "invalid" }] }]);
+  local.values[broken] = raw;
+  const session = storage();
+  session.full();
+  const first = await open(session);
+  assert.deepEqual(first.draft.restore(doc), doc);
+  assert.match(first.warning()?.pending ?? "", /invalid/);
+  first.draft.save(doc, size(47), 1);
+  assert.equal(first.draft.atRisk(), false);
+  assert.equal(journals().length, 2);
+  assert.equal(local.values[broken], raw);
+  await first.close();
+  const second = await open(session);
+  assert.deepEqual(second.draft.restore(doc), size(47));
+  assert.match(second.warning()?.pending ?? "", /invalid/);
+  second.draft.save(size(47), size(47), 2);
+  assert.deepEqual(journals(), [broken]);
+});
+
+test("damage to one old journal never hides a second edit or overwrites the damaged bytes", async t => {
+  const { open, local } = fixture(t);
+  const first = await open();
+  first.draft.save(doc, size(41), 1);
+  await first.close();
+  const broken = prefix + "broken";
+  local.values[broken] = '[{"value":"old words"';
+  const session = storage();
+  session.full();
+  const next = await open(session);
+  assert.deepEqual(next.draft.restore(doc), size(41));
+  assert.match(next.warning()?.pending ?? "", /old words/);
+  next.draft.save(doc, size(47), 1);
+  assert.equal(next.draft.atRisk(), false);
+  await next.close();
+  assert.equal(local.values[broken], '[{"value":"old words"');
+  const fresh = await open(session);
+  assert.deepEqual(fresh.draft.restore(doc), size(47));
+  assert.match(fresh.warning()?.pending ?? "", /old words/);
+});

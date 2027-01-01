@@ -29,16 +29,18 @@ async function reserveJournal(ownerId: string, projectId: string, designId: stri
   try {
     if (!navigator.locks) return;
     const keys = Object.keys(localStorage).filter(key => key.startsWith(prefix));
-    const pointer = sessionStorage.getItem(prefix);
+    // The per-tab store can be unavailable even while durable storage and
+    // Web Locks work. A pointer is only a hint about which lock to try first.
+    let pointer: string | null = null;
+    try { pointer = sessionStorage.getItem(prefix); } catch { /* Use the durable entries. */ }
     const fallback = pointer?.startsWith("session:") ?? false;
     const own = fallback ? pointer!.slice("session:".length) : pointer;
-    if (own?.startsWith(prefix) && sessionStorage.getItem("studio:pending:" + JSON.stringify([ownerId, projectId, designId]))) keys.unshift(own);
+    if (own?.startsWith(prefix)) keys.unshift(own);
     const claimed: string[] = [];
     // Two tabs may both have closed while offline. Recover every abandoned
     // journal in this visit, so a conflict in one can't hide another.
     const fresh = prefix + crypto.randomUUID();
     for (const key of new Set([...keys, fresh])) {
-      if (key === fresh && claimed.length) break;
       if (signal.aborted) return;
       const available = await new Promise<boolean>((resolve, reject) => {
         void navigator.locks.request(key, { ifAvailable: true }, lock => {
@@ -49,8 +51,10 @@ async function reserveJournal(ownerId: string, projectId: string, designId: stri
       });
       if (available) claimed.push(key);
     }
-    const [key, ...others] = claimed;
-    if (key) return { prefix, key, others, inherited: !!own && own !== key, durable: !!own && !fallback };
+    // Reserve a spare in case none of the old journals can be read safely.
+    if (claimed.pop() !== fresh) return;
+    const [key = fresh, ...others] = claimed;
+    return { prefix, key, others, fresh, useSession: !pointer || (fallback && own === key), fallback };
   } catch { /* Session-only fallback. */ }
 }
 
@@ -67,14 +71,61 @@ export function ownerDraft(
   let blocked = false;
   let failed = false;
   let protectedCopy = true;
+  const damaged: string[] = [];
+  let damagedSession = false;
+  function copyable(values: Pending[]) {
+    return [...(values.length ? [JSON.stringify(values, null, 2)] : []), ...damaged].join("\n");
+  }
   function report() {
-    warn(previous.length ? {
+    warn(previous.length || damaged.length ? {
       message: "Some edits couldn’t be restored. You can copy their unsaved values here.",
-      pending: JSON.stringify(previous, null, 2),
+      pending: copyable(previous),
     } : undefined);
   }
   function failedBackup(values = previous) {
-    warn({ message: unavailable, unavailable: true, ...(values.length && { pending: JSON.stringify(values, null, 2) }) });
+    warn({ message: unavailable, unavailable: true, ...((values.length || damaged.length) && { pending: copyable(values) }) });
+  }
+  function writeSession(value: string | null, durable: boolean) {
+    if (damagedSession) return;
+    if (!value) {
+      sessionStorage.removeItem(key);
+      if (journal) sessionStorage.removeItem(journal.prefix);
+      return;
+    }
+    sessionStorage.setItem(key, value);
+    if (journal) sessionStorage.setItem(journal.prefix, (durable ? "" : "session:") + journal.key);
+  }
+  // A full tab store must neither veto a durable write nor keep an older
+  // session-only value that could replay after another tab consumes it.
+  function mirror(value: string | null) {
+    try { writeSession(value, true); }
+    catch {
+      try { writeSession(null, true); } catch { /* Site data is disabled. */ }
+    }
+  }
+  function persist(next: string | null, saved: Pending[]) {
+    if (!failed && next === last && !journal?.others.length) return;
+    try {
+      if (journal) {
+        if (next) localStorage.setItem(journal.key, next);
+        else localStorage.removeItem(journal.key);
+        mirror(next);
+        for (const other of journal.others) localStorage.removeItem(other);
+        journal.others = [];
+      } else writeSession(next, false);
+      last = next;
+      failed = false;
+      protectedCopy = !next || !!journal;
+      if (next && !journal && typeof window !== "undefined") failedBackup(saved);
+      else report();
+    } catch {
+      if (journal) {
+        try { writeSession(next, false); } catch { /* Show the values below. */ }
+      }
+      failed = true;
+      protectedCopy = !next;
+      failedBackup(saved);
+    }
   }
   return {
     atRisk: () => !protectedCopy && !projectRemoved(ownerId, projectId),
@@ -83,42 +134,61 @@ export function ownerDraft(
     },
     restore(doc, sourceRevision = 1, pending, current) {
       if (projectRemoved(ownerId, projectId)) return doc;
-      let raw: string | null;
-      const additional: string[] = [];
+      const copies = new Map<string, Pending[]>();
+      let session: string | null = null;
       try {
-        // A duplicated tab inherits sessionStorage. Only the lock holder may replay it.
-        // Back releases the lock but leaves this tab's session copy. A
-        // subsequent owner may have changed or consumed the durable entry.
-        raw = journal && (journal.inherited || journal.durable) ? null : sessionStorage.getItem(key);
-        if (!raw && journal) raw = localStorage.getItem(journal.key);
-        for (const other of journal?.others ?? []) {
-          const value = localStorage.getItem(other);
-          if (value) additional.push(value);
+        // Only a session-only fallback can supersede a durable entry. A
+        // duplicate tab or a tab returning after Back may have a stale mirror.
+        if (!journal) session = sessionStorage.getItem(key);
+        else if (journal.useSession) {
+          try { session = sessionStorage.getItem(key); } catch { /* Use the durable entries. */ }
         }
-        raw ??= additional.shift() ?? null;
-        if (raw) {
-          sessionStorage.setItem(key, raw);
-          if (journal && (journal.durable || journal.inherited || localStorage.getItem(journal.key) === raw))
-            sessionStorage.setItem(journal.prefix, journal.key);
-        } else if (journal) {
-          sessionStorage.removeItem(key);
-          sessionStorage.removeItem(journal.prefix);
+        if (session) {
+          try { copies.set(session, readPending(session)); }
+          catch {
+            if (!journal) throw new Error();
+            damaged.push(session);
+            damagedSession = true;
+            session = null;
+          }
+        }
+        if (journal) {
+          const writable: string[] = [];
+          for (const name of [journal.key, ...journal.others]) {
+            const value = localStorage.getItem(name);
+            if (value) {
+              let items: Pending[];
+              try { items = readPending(value); }
+              catch {
+                // Keep damaged bytes in place without disabling recovery
+                // of a different tab's edits or blocking new backups.
+                damaged.push(value);
+                continue;
+              }
+              if (!(session && journal.fallback && name === journal.key)) copies.set(value, items);
+              if (value === session) session = null;
+            }
+            writable.push(name);
+          }
+          journal.key = writable.shift() ?? journal.fresh;
+          journal.others = writable;
         }
       } catch {
         // A storage error can leave several old journals unread. Closing
         // this tab must not treat an empty screen as their acknowledgement.
         blocked = true;
+        if (session) damaged.push(session);
         failedBackup();
         return doc;
       }
-      if (!raw) return doc;
-      last = raw;
+      const raw = copies.keys().next().value;
+      if (!raw) {
+        if (journal) mirror(null);
+        if (damaged.length) report();
+        return doc;
+      }
       try {
-        const saved = [raw, ...additional].flatMap(value => {
-          const items: Pending[] = JSON.parse(value);
-          if (!Array.isArray(items)) throw new Error();
-          return items;
-        });
+        const saved = [...copies.values()].flat();
         const matches = (item: Pending) => item.commit === doc.source.commit && !item.unmatched &&
           Number.isSafeInteger(item.revision ?? 1) && (item.revision ?? 1) >= sourceRevision &&
           (!current || (item.revision ?? 1) <= current.revision);
@@ -150,12 +220,25 @@ export function ownerDraft(
         if (sent) pending?.(sent, saveId);
         // Consolidate successful replays and conflicts before releasing any
         // old copies. A save whose acknowledgement was lost needs no retry.
-        if (journal?.others.length || (recovered && !diff(fields(doc), fields(local)).length))
+        if (copies.size > 1 || journal?.others.length || (recovered && !diff(fields(doc), fields(local)).length)) {
+          last = raw;
           this.save(doc, local, current?.revision ?? sourceRevision, sent, saveId);
+        } else if (journal && session) {
+          // A previous durable write failed. Retry even if no new edit has
+          // arrived so closing the tab can be safe again.
+          persist(raw, saved);
+        } else {
+          last = raw;
+          if (journal) mirror(raw);
+          else if (typeof window !== "undefined") {
+            protectedCopy = false;
+            failedBackup(saved);
+          }
+        }
         return local;
       } catch {
         blocked = true;
-        warn({ message: "This backup couldn’t be read. Copy the unsaved values and keep this tab open until new work saves.", unavailable: true, pending: [raw, ...additional].join("\n") });
+        warn({ message: "This backup couldn’t be read. Copy the unsaved values and keep this tab open until new work saves.", unavailable: true, pending: [...copies.keys(), ...damaged].join("\n") });
         return doc;
       }
     },
@@ -178,45 +261,26 @@ export function ownerDraft(
         return;
       }
       const next = saved.length ? JSON.stringify(saved) : null;
-      if (!failed && next === last && !journal?.others.length) return;
-      try {
-        if (next) sessionStorage.setItem(key, next);
-        else sessionStorage.removeItem(key);
-        if (journal) {
-          if (next) {
-            // Keep the session copy authoritative only if durable storage fails.
-            sessionStorage.setItem(journal.prefix, "session:" + journal.key);
-            journal.durable = false;
-            localStorage.setItem(journal.key, next);
-            journal.durable = true;
-            sessionStorage.setItem(journal.prefix, journal.key);
-          } else {
-            localStorage.removeItem(journal.key);
-            sessionStorage.removeItem(journal.prefix);
-          }
-          for (const other of journal.others) localStorage.removeItem(other);
-          journal.others = [];
-        }
-        last = next;
-        failed = false;
-        protectedCopy = !next || !!journal;
-        if (next && !journal && typeof window !== "undefined") failedBackup(saved);
-        else report();
-      } catch {
-        failed = true;
-        protectedCopy = !next;
-        failedBackup(saved);
-      }
+      persist(next, saved);
     },
   };
 }
 
 /** Storage is untrusted. Never patch source or part metadata. */
+function readPending(raw: string): Pending[] {
+  const items: Pending[] = JSON.parse(raw);
+  if (!Array.isArray(items)) throw new Error();
+  for (const entry of items) {
+    if (!Array.isArray(entry.steps) || ![entry.steps, entry.before, entry.sending, entry.after].every(list =>
+      list === undefined || (Array.isArray(list) && list.every(step => Array.isArray(step.path) &&
+        step.path.every((part: unknown) => typeof part === "string") &&
+        ["variants", "active", "captures", "groups", "suggested"].includes(step.path[0]))))) throw new Error();
+  }
+  return items;
+}
+
 function replay(doc: EditorDoc, server: EditorDoc, entry: Pending, history: HandHistory):
   { doc: EditorDoc; waiting?: Step[]; rejected?: Pending } | undefined {
-  if (!Array.isArray(entry.steps) || ![...entry.steps, ...(entry.before ?? []), ...(entry.sending ?? []), ...(entry.after ?? [])].every(step =>
-    Array.isArray(step.path) && step.path.every(s => typeof s === "string") &&
-    ["variants", "active", "captures", "groups", "suggested"].includes(step.path[0]))) throw new Error();
   const current = fields(doc);
   const sent = entry.sending ?? [];
   const attempted = patch(fields(server), sent);

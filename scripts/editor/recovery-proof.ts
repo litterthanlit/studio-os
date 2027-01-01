@@ -445,8 +445,8 @@ async function journey(browser: Browser) {
     check();
     console.log("PASS captured-only conflict, manual copy and explicit reopen preserve matching edits");
 
-    // A full tab store interrupts restoration before old values have been
-    // checked. A later pagehide must not delete either durable copy.
+    // Both stores are full. A failed consolidation or later pagehide must
+    // not delete either durable copy. Then recover with only local space.
     await page.evaluate(({ projectId, design, commit }) => {
       const prefix = "studio:unsaved:" + JSON.stringify(["fixture-owner", projectId, design]) + ":";
       for (const value of ["First", "Second"]) localStorage.setItem(prefix + crypto.randomUUID(),
@@ -456,7 +456,9 @@ async function journey(browser: Browser) {
       if (window !== window.top) return;
       const set = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key, value) {
-        if (this === sessionStorage && key.startsWith("studio:pending:")) throw new DOMException("Full", "QuotaExceededError");
+        if ((this === sessionStorage && key.startsWith("studio:pending:")) ||
+            (this === localStorage && key.startsWith("studio:unsaved:") && !localStorage.getItem("test-durable-restored")))
+          throw new DOMException("Full", "QuotaExceededError");
         set.call(this, key, value);
       };
     });
@@ -467,6 +469,16 @@ async function journey(browser: Browser) {
       await page.getByText(/This tab can’t back up edits/).waitFor();
       assert.deepEqual((await journals()).sort(), unread);
     }
+    await page.evaluate(() => localStorage.setItem("test-durable-restored", "true"));
+    await page.reload();
+    await page.getByText("Unsaved values", { exact: true }).click();
+    const restored = await page.getByRole("alert").innerText();
+    assert.match(restored, /First/);
+    assert.match(restored, /Second/);
+    assert.doesNotMatch(restored, /This tab can’t back up edits/);
+    const merged = await journals();
+    assert.equal(merged.length, 1);
+    assert.deepEqual(JSON.parse(merged[0]).map((entry: unknown) => JSON.stringify([entry])).sort(), unread);
     check();
     console.log("PASS storage failure cannot discard the unsaved edits from closed tabs");
   } catch (error) {

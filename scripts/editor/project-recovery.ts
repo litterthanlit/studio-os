@@ -70,6 +70,52 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
   const savedEdit = () => page.waitForResponse(r => r.url() === endpoint && r.ok() &&
     r.request().postDataJSON().steps?.length > 0, { timeout: 45_000 });
 
+  async function conflictAfterDenial(durable: boolean) {
+    await page.goto(saved);
+    const mounted = await sameFrame();
+    await page.evaluate(durable => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith("studio:pending:") || (!durable && key.startsWith("studio:unsaved:")))
+          throw new DOMException("Full", "QuotaExceededError");
+        set.call(this, key, value);
+      };
+    }, durable);
+    const px = durable ? 40 : 41;
+    const review = page.getByRole("button", { name: "Reload to review" });
+    let conflict = false;
+    await intercept(async route => {
+      const { action, steps } = route.request().postDataJSON();
+      if (action !== "sync" || !steps?.length) return route.fallback();
+      return conflict ? refused(route, 409, HAND_CHANGED) : refused(route, 403, "Project unavailable");
+    }, async () => {
+      await edit(px);
+      const retry = page.getByRole("button", { name: "Try again" });
+      await retry.waitFor();
+      await checkSize(px);
+      conflict = true;
+      await retry.click();
+      await page.getByText(/Another tab saved|Studio couldn’t save this edit/).first().waitFor();
+      await mounted();
+      await checkSize(px);
+      if (durable) {
+        assert(await review.isVisible());
+        await oneFailure("Another tab saved");
+      } else {
+        assert.equal(await review.count(), 0);
+        await oneFailure("Copy your changes before leaving this tab.");
+      }
+    });
+    if (durable) {
+      // The simulated 409 never reached the server. Review must recover
+      // this tab’s edit from its durable copy and let the next save land.
+      await Promise.all([savedEdit(), review.click()]);
+      await checkSize(px);
+      await page.reload();
+      await checkSize(px);
+    }
+  }
+
   return {
     async "401 then 403 on the same pending edit, automatic retry and reopen"() {
       await page.goto(saved);
@@ -332,34 +378,7 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
       await checkSize(38);
     },
 
-    async "a conflict after denied access never asks to reload the only copy"() {
-      await page.goto(saved);
-      const mounted = await sameFrame();
-      await page.evaluate(() => {
-        const set = Storage.prototype.setItem;
-        Storage.prototype.setItem = function (key, value) {
-          if (key.startsWith("studio:pending:")) throw new DOMException("Full", "QuotaExceededError");
-          set.call(this, key, value);
-        };
-      });
-      let conflict = false;
-      await intercept(async route => {
-        const { action, steps } = route.request().postDataJSON();
-        if (action !== "sync" || !steps?.length) return route.fallback();
-        return conflict ? refused(route, 409, HAND_CHANGED) : refused(route, 403, "Project unavailable");
-      }, async () => {
-        await edit(41);
-        const retry = page.getByRole("button", { name: "Try again" });
-        await retry.waitFor();
-        await checkSize(41);
-        conflict = true;
-        await retry.click();
-        await page.getByText(/Another tab saved|Studio couldn’t save this edit/).first().waitFor();
-        await mounted();
-        await checkSize(41);
-        assert.equal(await page.getByRole("button", { name: "Reload to review" }).count(), 0);
-        await oneFailure("Copy your changes before leaving this tab.");
-      });
-    },
+    "a conflict after denied access can reload the durable copy with a full session store": () => conflictAfterDenial(true),
+    "a conflict after denied access never asks to reload the only copy": () => conflictAfterDenial(false),
   };
 }

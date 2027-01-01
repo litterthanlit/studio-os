@@ -1,4 +1,4 @@
-/** The actual sign-in screen with a deliberately stalled or unavailable provider. */
+/** The actual account screens with a deliberately stalled or unavailable provider. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "esbuild";
@@ -18,13 +18,17 @@ async function login() {
       } });
     `,
   };
-  return (await build({
-    stdin: { contents: `
+  return accountScreen(`
       import { createRoot } from "react-dom/client";
       import LoginPage from "./app/auth/login/page";
       window.calls = [];
       createRoot(document.getElementById("app")).render(<LoginPage/>);
-    `, resolveDir: process.cwd(), loader: "tsx" }, platform: "browser", jsx: "automatic", bundle: true, write: false,
+  `, fixtures);
+}
+
+async function accountScreen(contents: string, fixtures: Record<string, string>) {
+  return (await build({
+    stdin: { contents, resolveDir: process.cwd(), loader: "tsx" }, platform: "browser", jsx: "automatic", bundle: true, write: false,
     define: { "process.env.NODE_ENV": '"production"', "process.env.NEXT_PUBLIC_ENABLE_ANON_DEV_AUTH": '"false"' },
     plugins: [{ name: "test-login", setup(builder) {
       builder.onResolve({ filter: /.*/ }, ({ path }) => Object.hasOwn(fixtures, path) ? { path, namespace: "fixture" } : undefined);
@@ -124,4 +128,147 @@ test("a tester can recover from a sign-in problem without provider jargon", asyn
       });
     }
   } finally { await browser.close(); }
+});
+
+test("signing out with browser-only work", async suite => {
+  const code = await accountScreen(`
+    import { createRoot } from "react-dom/client";
+    import { SettingsAccountAuth } from "./app/(dashboard)/settings/SettingsAccountAuth";
+    import { CanvasProvider, useCanvas } from "./lib/canvas/canvas-context";
+    import { persistStarterCanvas } from "./lib/canvas/starter-canvas";
+    import { createCodeItem } from "./lib/canvas/unified-canvas-state";
+    import { clearUserSessionStorage } from "./lib/project-store";
+    function Sample() {
+      const { savedCanvasLoaded, dispatch } = useCanvas();
+      return savedCanvasLoaded && <button onClick={() => dispatch({
+        type: "ADD_ITEM", item: createCodeItem({ id: "private-change", x: 0, y: 0 }),
+      })}>Edit sample</button>;
+    }
+    const root = createRoot(document.getElementById("app"));
+    window.unmount = () => root.unmount();
+    window.clearSession = clearUserSessionStorage;
+    window.openSample = persistStarterCanvas;
+    window.calls = 0;
+    window.signOut = async () => {
+      window.calls++;
+      await new Promise((resolve, reject) => {
+        window.finish = success => success ? resolve() : reject(new Error("PRIVATE provider diagnostic"));
+      });
+      window.show(null);
+    };
+    window.show = account => {
+      window.account = account;
+      root.render(location.pathname === "/settings" ? <SettingsAccountAuth />
+        : <CanvasProvider projectId="starter-canvas"><Sample /></CanvasProvider>);
+    };
+    window.show("owner");
+  `, {
+    "@/lib/convex/is-configured": "export const isConvexConfigured = () => true",
+    "@/convex/_generated/api": "export const api = {users: {current: 'user'}, projects: {listMine: 'list'}, canvasPresence: {}}",
+    "@convex-dev/auth/react": `
+      export const useAuthToken = () => window.account;
+      export const useAuthActions = () => ({signOut: window.signOut});`,
+    "convex/react": `
+      export const useConvexAuth = () => ({isLoading: false, isAuthenticated: !!window.account});
+      export const useQuery = key => key === "user" && window.account ? {_id: window.account, name: window.account}
+        : key === "list" ? [] : null;
+      export const useQueries = () => ({});
+      export const useMutation = () => async () => {};`,
+  });
+  const browser = await launchBrowser();
+  suite.after(() => browser.close());
+  const origin = "https://studio.invalid";
+  const body = "studio-os:canvas-v3:starter-canvas";
+  async function open(direct = false) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+    context.setDefaultTimeout(10_000);
+    await context.route("**/*", route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      return route.fulfill(url.pathname === "/fixture.js" ? { contentType: "text/javascript", body: code }
+        : { contentType: "text/html", body: '<div id="app"></div><script src="/fixture.js"></script>' });
+    });
+    const settings = await context.newPage();
+    await settings.goto(origin + "/settings");
+    if (!direct) await settings.evaluate("window.openSample()");
+    const canvas = await context.newPage();
+    await canvas.goto(origin + "/canvas");
+    await canvas.getByRole("button", { name: "Edit sample" }).click();
+    await canvas.waitForFunction(key => localStorage.getItem(key)?.includes("private-change"), body);
+    await settings.bringToFront();
+    const button = settings.getByRole("button", { name: "Sign out", exact: true });
+    const dialog = settings.getByRole("dialog", { name: /sign out/i });
+    const confirm = () => dialog.getByRole("button", { name: /sign out/i }).click();
+    const saved = () => settings.evaluate(key => localStorage.getItem(key), body);
+    return { context, canvas, settings, button, dialog, confirm, saved };
+  }
+
+  await suite.test("the warning is visible before a click and cancellation keeps the edit", async t => {
+    const { context, settings, button, dialog, saved } = await open();
+    t.after(() => context.close());
+    const warning = await settings.locator("body").innerText();
+    assert.match(warning, /starter canvas/i);
+    assert.match(warning, /browser/i);
+    const before = await saved();
+    await button.press("Enter");
+    assert.equal(await settings.evaluate("window.calls"), 0);
+    assert.match(await dialog.innerText(), /clear|erase|delete/i);
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    assert(await cancel.evaluate(el => document.activeElement === el));
+    await settings.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert(await button.evaluate(el => document.activeElement === el));
+    await button.click();
+    await cancel.click();
+    assert.equal(await saved(), before);
+    assert.equal(await settings.evaluate("window.calls"), 0);
+  });
+
+  await suite.test("a failed sign-out explains the loss, protects private work and allows retry", async t => {
+    const { context, settings, button, confirm, saved } = await open();
+    t.after(() => context.close());
+    await button.click();
+    assert.equal(await settings.evaluate("window.calls"), 0, "Sign out waits for confirmation");
+    await confirm();
+    assert.equal(await settings.evaluate("window.calls"), 1);
+    assert.equal(await saved(), null);
+    await settings.evaluate("window.finish(false)");
+    const alert = await settings.getByRole("alert").innerText();
+    assert.match(alert, /sign.?out|sign you out/i);
+    assert.match(alert, /clear|eras|delet/i);
+    assert.match(alert, /try again|retry/i);
+    assert.doesNotMatch(alert, /PRIVATE|provider/i);
+    await button.click();
+    await confirm();
+    await settings.evaluate("window.finish(true)");
+    await settings.getByText("Not signed in", { exact: true }).waitFor();
+    assert.equal(await settings.evaluate("window.calls"), 2);
+  });
+
+  await suite.test("a confirmation belongs to the account that opened it", async t => {
+    const { context, settings, button, dialog, saved } = await open();
+    t.after(() => context.close());
+    await button.click();
+    assert(await dialog.isVisible());
+    await settings.evaluate('window.show("visitor")');
+    await settings.getByText("visitor", { exact: true }).waitFor();
+    assert.equal(await dialog.isVisible(), false);
+    assert.match((await saved())!, /private-change/);
+    assert.equal(await settings.evaluate("window.calls"), 0);
+  });
+
+  for (const direct of [false, true]) {
+    await suite.test("an obsolete sample tab cannot restore private edits after sign-out " +
+      (direct ? "from a direct link" : "from Home"), async t => {
+      const { context, canvas, settings, saved } = await open(direct);
+      t.after(() => context.close());
+      await settings.evaluate("window.clearSession()");
+      assert.equal(await saved(), null);
+      await canvas.evaluate("window.unmount()");
+      await settings.evaluate('window.show("visitor"); window.openSample()');
+      const reopened = await saved();
+      assert(reopened);
+      assert.equal(reopened.includes("private-change"), false, "The next account should get a fresh sample");
+    });
+  }
 });

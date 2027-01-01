@@ -61,18 +61,22 @@ export function GitHubConnectionSection() {
   return <GitHubAccount key={currentUser?._id ?? "local"} />;
 }
 
+type GitHubAction =
+  | { kind: "connect"; code?: number }
+  | { kind: "disconnect"; code?: number; message: string };
+
 function GitHubAccount() {
   const { status: visibleStatus, installations = [], error: statusError, refresh, dismiss } = useGithubStatus("settings");
   const [disconnecting, setDisconnecting] = React.useState(false);
-  const [disconnectError, setDisconnectError] = React.useState<{ message: string; code?: number } | null>(null);
+  const [action, setAction] = React.useState<GitHubAction | null>(null);
   const [justConnected, setJustConnected] = React.useState(false);
-  const error = statusError ?? disconnectError;
+  const error = action?.kind === "disconnect" ? action : statusError;
   const loading = !visibleStatus && !error;
   const disconnect = React.useRef<AbortController | null>(null);
   React.useEffect(() => () => disconnect.current?.abort(), []);
 
   function fetchStatus() {
-    setDisconnectError(null);
+    setAction(null);
     return refresh();
   }
 
@@ -95,7 +99,7 @@ function GitHubAccount() {
   }, [refresh]);
 
   const {
-    connect: handleConnect,
+    connect,
     connecting,
     notice,
     error: connectError,
@@ -103,6 +107,17 @@ function GitHubAccount() {
     setJustConnected(result === "connected");
     void fetchStatus();
   }, "/settings");
+
+  // Keep the 403 reconnect button available, but report only the latest action.
+  const hasError = action?.kind === "connect" ? !!connectError : !!error;
+  function handleConnect() {
+    clearIssue("settings");
+    setAction({ kind: "connect" });
+    void connect(response => {
+      rememberResponse("settings", response);
+      setAction({ kind: "connect", code: response.status });
+    });
+  }
 
   const { projects } = useStudioProjects();
   const linkedProjects = projects.filter((project) => project.linkedRepo?.source === "github");
@@ -113,7 +128,8 @@ function GitHubAccount() {
     // A lost write reply can also surface as a gateway error. Check the
     // account again before offering another change.
     dismiss();
-    setDisconnectError({
+    setAction({
+      kind: "disconnect",
       code: res?.status,
       message: res?.status === 401 || res?.status === 429
         ? githubFailure("check your GitHub connection", res)
@@ -127,7 +143,7 @@ function GitHubAccount() {
     disconnect.current = caller;
     clearIssue("settings");
     setDisconnecting(true);
-    setDisconnectError(null);
+    setAction(null);
     setJustConnected(false);
     try {
       const res = await readWithin(caller.signal, GITHUB_WAIT_MS, signal =>
@@ -311,10 +327,10 @@ function GitHubAccount() {
         </p>
       ) : null}
 
-      {error || connectError ? (
+      {hasError ? (
         <p role="alert" className="text-[12px] text-error">
-          {error?.message ?? connectError}
-          {error?.code === 401 && <> <a href="/auth/login?next=/settings" className="shell-focus underline">Sign in</a></>}
+          {action?.kind === "connect" ? connectError : error?.message}
+          {(action ?? statusError)?.code === 401 && <> <a href="/auth/login?next=/settings" className="shell-focus underline">Sign in</a></>}
         </p>
       ) : null}
 
@@ -322,7 +338,7 @@ function GitHubAccount() {
         {visibleStatus?.configured || statusError?.code === 403 ? (
           <button
             type="button"
-            onClick={() => void handleConnect()}
+            onClick={handleConnect}
             disabled={connecting || loading || disconnecting}
             className="inline-flex items-center gap-2 rounded-[4px] bg-accent px-3 py-2 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
           >
@@ -352,14 +368,14 @@ function GitHubAccount() {
         <button
           type="button"
           onClick={() => void fetchStatus()}
-          disabled={loading || disconnecting}
+          disabled={loading || disconnecting || connecting}
           aria-label="Refresh GitHub connection status"
           className="inline-flex items-center gap-1.5 rounded-[4px] border border-border px-2.5 py-2 text-[12px] text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
         >
           <RefreshCw size={12.5} strokeWidth={1.6} className={loading ? "animate-spin motion-reduce:animate-none" : ""} />
           <span>Refresh</span>
         </button>
-        {(error || connectError) && <SendFeedback screen="settings" />}
+        {hasError && <SendFeedback screen="settings" />}
       </div>
     </div>
   );

@@ -36,7 +36,7 @@ export function useGithubConnect(onChange: (result?: "connected") => void, retur
   });
   React.useEffect(() => () => active.current?.abort(), []);
 
-  async function connect() {
+  async function connect(onFailedResponse?: (response: Response) => void) {
     if (active.current) return;
     const controller = new AbortController();
     active.current = controller;
@@ -72,6 +72,7 @@ export function useGithubConnect(onChange: (result?: "connected") => void, retur
       if (typeof data?.authorizeUrl !== "string" || !data.authorizeUrl) {
         finish();
         setError(githubFailure("open GitHub", res));
+        if (!res.ok) onFailedResponse?.(res);
         return;
       }
 

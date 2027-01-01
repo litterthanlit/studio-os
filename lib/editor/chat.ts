@@ -35,6 +35,8 @@ export type ChatDraft<Doc> = {
 export type ChatHost<Doc> = EditorHost<Doc> & {
   /** What is on screen. Cards outside the editor use it. */
   current(): Doc | undefined;
+  /** A selection alone does not require saving before leaving the screen. */
+  hasUnsavedEdits(): boolean;
   /** Remember typed values locally. Pointer gestures stay in memory until release. */
   preview(doc?: Doc): void;
   /** Include an in-progress gesture when checking whether it is safe to leave. */
@@ -351,6 +353,7 @@ export function chatHost<Doc>(
       return { doc: mine, revision, dark: dark?.() ?? false };
     },
     current: () => mine,
+    hasUnsavedEdits: () => !!unconfirmed || !!steps().length || (!!live && !same(base, kind.strip(live))),
     flushDraft: leavePage,
     preview(doc) {
       live = doc;

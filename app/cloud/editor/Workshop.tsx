@@ -59,7 +59,9 @@ function ProjectNav({ visit, host, notice, problem, conflict, warning, checking,
     try {
       if (target) {
         const doc = host.current();
-        if (doc) await host.settle(doc);
+        // A confirmed edit is safe to leave even if the network has just
+        // dropped. Keep and Write still check the latest revision.
+        if (doc && host.hasUnsavedEdits()) await host.settle(doc);
         navigateEditor(target);
       } else await host.retry();
     } catch {

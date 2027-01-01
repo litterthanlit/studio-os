@@ -16,8 +16,9 @@ export function PlayAccess({ projectId, slug, name, repo }: {
   const [source] = useState(repo); // The parent keys this gate by project and link.
   const [check, recheck] = useState({ afterConnect: false });
   const [access, setAccess] = useState<Match | "connect" | "fork" | "failed" | "unavailable">();
-  const { resync, statuses, ready } = useRepoResync();
+  const { resync, statuses, checkSave, ready } = useRepoResync();
   const status = statuses[slug];
+  const pending = status?.status === "syncing" && status.pending;
   const github = useGithubConnect((result) => {
     setAccess(undefined);
     recheck({ afterConnect: result === "connected" });
@@ -82,12 +83,14 @@ export function PlayAccess({ projectId, slug, name, repo }: {
       <h1>Open {name} in Play</h1>
       <p>Play needs access to <strong>{repo.fullName}</strong> on your personal GitHub account.
         Studio will re-sync {repo.rootPath || "this app"} and ask before running it.</p>
-      <p role="status">{github.error || github.notice || (status?.status === "error" ? status.error.message :
+      <p role="status">{pending || github.error || github.notice || (status?.status === "error" ? status.error.message :
         access === "unavailable" ? "GitHub connection is unavailable on this Studio deployment." :
         access === "failed" ? "Couldn’t check GitHub access." :
         access === "connect" && check.afterConnect ? "Choose this repository in your GitHub App settings." :
         status?.status === "synced" ? "Check access in Settings if the preview doesn’t open." : "")}</p>
-      {access !== "unavailable" && <button className="ce-primary" disabled={busy}
+      {pending ? <button className="ce-primary" onClick={() => checkSave({ id: slug, convexProjectId: projectId })}>
+        Check save
+      </button> : access !== "unavailable" && <button className="ce-primary" disabled={busy}
         onClick={() => {
           if (access === "connect") void github.connect();
           else { setAccess(undefined); recheck({ afterConnect: access !== "failed" }); }

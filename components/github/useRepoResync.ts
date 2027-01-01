@@ -9,7 +9,7 @@ import { RESYNC_SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
 import { resyncProject, type ResyncOptions, type ResyncProjectRef } from "@/lib/repo/resync-project";
 
 export type ResyncStatus =
-  | { status: "syncing" }
+  | { status: "syncing"; pending?: string }
   | { status: "synced"; at: number; warnings?: string[]; treeTruncated?: boolean }
   | { status: "error"; error: SetupError };
 
@@ -19,6 +19,7 @@ export function resyncKey(project: ResyncProjectRef, ownerId?: string) {
 }
 
 type Entry = { ownerId?: string; slug: string; status: ResyncStatus };
+const SAVE_WAIT_MS = 30_000;
 
 /** "synced just now", "synced 3 min ago", "synced 2 h ago", "synced 4 d ago"; null when never. */
 export function syncedLabel(syncedAt: number | undefined, now: number): string | null {
@@ -33,8 +34,8 @@ export function syncedLabel(syncedAt: number | undefined, now: number): string |
 
 /**
  * Re-sync for one or more linked projects: per-project status, one run per project (a double click
- * is ignored), and every run aborted when the component unmounts. Runs go one at a time: the
- * capture server takes one capture per user, so a second run alongside would get no new pages.
+ * is ignored). Only one project can capture pages at a time. Once the save starts, the next
+ * project can capture pages while this one waits for confirmation.
  */
 export function useRepoResync(github?: ResyncOptions["github"], projects?: readonly ResyncProjectRef[]) {
   const convex = useConvex();
@@ -44,7 +45,7 @@ export function useRepoResync(github?: ResyncOptions["github"], projects?: reado
   const ownerId = currentUser?._id;
   const [entries, setEntries] = React.useState<Record<string, Entry>>({});
   const controllers = React.useRef(new Map<string, AbortController>());
-  /** Settles when the run started last has finished; the next run waits for it. */
+  /** Settles when the last queued project stops using the capture server. */
   const queue = React.useRef<Promise<void>>(Promise.resolve());
   const [now, setNow] = React.useState(() => Date.now());
 
@@ -81,6 +82,19 @@ export function useRepoResync(github?: ResyncOptions["github"], projects?: reado
     });
   }, [ownerId]);
 
+  // The original request reports its own outcome. Never resubmit a pending save.
+  function checkSave(target: ResyncProjectRef) {
+    const key = resyncKey(target, ownerId);
+    if (!controllers.current.has(key)) return;
+    const time = new Date().toLocaleTimeString();
+    setEntries(all => {
+      const entry = all[key];
+      if (entry?.status.status !== "syncing" || !entry.status.pending) return all;
+      const pending = `Still waiting for the save. Last checked at ${time}. The result will appear here.`;
+      return { ...all, [key]: { ...entry, status: { status: "syncing", pending } } };
+    });
+  }
+
   const resync = React.useCallback(
     async (
       target: ResyncProjectRef,
@@ -98,7 +112,9 @@ export function useRepoResync(github?: ResyncOptions["github"], projects?: reado
       const { promise, resolve: done } = Promise.withResolvers<void>();
       // Removing a queued row must still let the earlier capture finish first.
       queue.current = previous.then(() => promise);
+      let saveTimer: number | undefined;
       controller.signal.onabort = () => {
+        window.clearTimeout(saveTimer);
         dismiss(target);
         done();
       };
@@ -115,6 +131,13 @@ export function useRepoResync(github?: ResyncOptions["github"], projects?: reado
           signal: controller.signal,
           github: githubOverride ?? github,
           applyCanvas,
+          onSaving: () => {
+            done();
+            if (controller.signal.aborted || saveTimer !== undefined) return;
+            saveTimer = window.setTimeout(() => {
+              set({ status: "syncing", pending: "Studio hasn’t confirmed the save. Check your connection. The result will appear here." });
+            }, SAVE_WAIT_MS);
+          },
           onWarnings: (nextWarnings, info) => {
             warnings = nextWarnings;
             treeTruncated = info.treeTruncated;
@@ -137,6 +160,7 @@ export function useRepoResync(github?: ResyncOptions["github"], projects?: reado
       } catch (error) {
         if (!controller.signal.aborted) set({ status: "error", error: setupErrorFrom(error, RESYNC_SIGN_IN_MESSAGE) });
       } finally {
+        window.clearTimeout(saveTimer);
         done();
         if (controllers.current.get(project.id) === controller) controllers.current.delete(project.id);
       }
@@ -148,5 +172,5 @@ export function useRepoResync(github?: ResyncOptions["github"], projects?: reado
   // PlayAccess is already mounted for one project and reads its status by slug.
   const statuses = Object.fromEntries(Object.values(entries)
     .filter(entry => entry.ownerId === ownerId).map(entry => [entry.slug, entry.status]));
-  return { statuses, statusFor, resync, dismiss, now, ready };
+  return { statuses, statusFor, resync, dismiss, checkSave, now, ready };
 }

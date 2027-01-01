@@ -140,10 +140,11 @@ function ProjectSync({ project }: { project: LinkedProject }) {
 
   const { status: githubStatus, checking: checkingGithub, error: checkError,
     refresh: loadGithubStatus, dismiss: dismissCheck } = useGithubStatus("canvas");
-  const { statusFor, resync, dismiss, now, ready } = useRepoResync(githubStatus, [project]);
+  const { statusFor, resync, dismiss, checkSave, now, ready } = useRepoResync(githubStatus, [project]);
   const status = statusFor(project);
   const repo = project.linkedRepo;
   const syncing = status?.status === "syncing";
+  const pending = syncing && status.pending;
 
   const applyCanvas = React.useCallback(
     (merge: (canvas: UnifiedCanvasState) => UnifiedCanvasState) => {
@@ -158,7 +159,7 @@ function ProjectSync({ project }: { project: LinkedProject }) {
   );
 
   const syncedAt = Math.max(repo.lastAnalyzedAt ?? 0, status?.status === "synced" ? status.at : 0) || undefined;
-  const label = checkingGithub ? "Checking GitHub…" : syncing ? "Re-syncing…" : (syncedLabel(syncedAt, now) ?? "not synced yet");
+  const label = checkingGithub ? "Checking GitHub…" : pending ? "Save pending" : syncing ? "Re-syncing…" : (syncedLabel(syncedAt, now) ?? "not synced yet");
   const visible = `${repo.fullName}${repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""} · ${label}`;
   // aria-disabled, not disabled: a disabled button drops keyboard focus to the page.
   const unavailable = syncing || checkingGithub || !isHydrated || !ready;
@@ -194,7 +195,7 @@ function ProjectSync({ project }: { project: LinkedProject }) {
       : { message: checkError.message, action: checkError.code === 403 ? "adjust_access" : "retry" }
     : status?.status === "error" ? status.error : undefined;
 
-  const announcement = checkingGithub ? "Checking GitHub…" : syncing ? `Re-syncing ${repo.fullName}…` : status?.status === "synced" ? `${repo.fullName} synced just now` : "";
+  const announcement = checkingGithub ? "Checking GitHub…" : syncing && !pending ? `Re-syncing ${repo.fullName}…` : status?.status === "synced" ? `${repo.fullName} synced just now` : "";
 
   return (
     <div className="relative hidden min-w-0 md:block">
@@ -213,7 +214,7 @@ function ProjectSync({ project }: { project: LinkedProject }) {
             size={14}
             strokeWidth={1.6}
             aria-hidden="true"
-            className={checkingGithub || syncing ? "shrink-0 animate-spin text-[var(--ed-icon)] motion-reduce:animate-none" : "shrink-0 text-[var(--ed-icon)]"}
+            className={checkingGithub || (syncing && !pending) ? "shrink-0 animate-spin text-[var(--ed-icon)] motion-reduce:animate-none" : "shrink-0 text-[var(--ed-icon)]"}
           />
           <span>{label.charAt(0).toUpperCase() + label.slice(1)}</span>
         </span>
@@ -227,7 +228,12 @@ function ProjectSync({ project }: { project: LinkedProject }) {
       <span className="sr-only" role="status" aria-live="polite">
         {announcement}
       </span>
-      {error ? (
+      {pending ? (
+        <div role="status" className="editor-menu absolute left-0 top-full z-50 mt-2 flex w-[300px] flex-col items-start gap-2 p-3 text-[13px] text-[var(--text-primary)]">
+          <span>{pending}</span>
+          <button type="button" className={SECONDARY_ACTION_BUTTON} onClick={() => checkSave(project)}>Check save</button>
+        </div>
+      ) : error ? (
         <RepoSyncErrorPopover
           error={error}
           projectId={project.id}

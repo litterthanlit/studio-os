@@ -100,7 +100,7 @@ function GitHubAccount() {
 
   const { projects } = useStudioProjects();
   const linkedProjects = projects.filter((project) => project.linkedRepo?.source === "github");
-  const { statusFor, resync, now, ready } = useRepoResync(visibleStatus, linkedProjects);
+  const { statusFor, resync, checkSave, now, ready } = useRepoResync(visibleStatus, linkedProjects);
   const resyncReady = ready && !!visibleStatus && !disconnecting;
 
   async function handleDisconnect() {
@@ -212,6 +212,8 @@ function GitHubAccount() {
               const repo = project.linkedRepo!;
               const state = statusFor(project);
               const syncing = state?.status === "syncing";
+              const pending = syncing && state.pending;
+              const warning = state?.status === "synced" && state.warnings?.[0];
               const syncedAt = Math.max(repo.lastAnalyzedAt ?? 0, state?.status === "synced" ? state.at : 0) || undefined;
               return (
                 <li key={resyncKey(project, project.ownerId)} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
@@ -222,16 +224,23 @@ function GitHubAccount() {
                       {repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""}
                       {repo.rootPath ? ` · ${repo.rootPath}` : ""}
                       {" · "}
-                      {syncing ? "Re-syncing…" : (syncedLabel(syncedAt, now) ?? "not synced yet")}
+                      {pending ? "Save pending" : syncing ? "Re-syncing…" : (syncedLabel(syncedAt, now) ?? "not synced yet")}
                     </div>
                     {/* Only real changes are announced, never the ticking "synced N min ago". */}
                     <span className="sr-only" role="status" aria-live="polite">
-                      {syncing
+                      {pending ? "" : syncing
                         ? `Re-syncing ${project.name}…`
                         : state?.status === "synced"
                           ? `${project.name} synced just now`
                           : ""}
                     </span>
+                    {pending ? (
+                      <p role="status" className="mt-1 text-[12px] text-text-secondary">
+                        {pending}{" "}
+                        <button type="button" className="shell-focus underline" onClick={() => checkSave(project)}>Check save</button>
+                      </p>
+                    ) : null}
+                    {warning ? <p role="status" className="mt-1 text-[12px] text-text-secondary">{warning}</p> : null}
                     {state?.status === "error" ? (
                       <p role="alert" className="mt-1 text-[12px] text-red-500">
                         {state.error.message}
@@ -246,16 +255,16 @@ function GitHubAccount() {
                     }}
                     // aria-disabled, not disabled: a disabled button drops keyboard focus to the page.
                     aria-disabled={syncing || !resyncReady}
-                    aria-label={`${syncing ? "Re-syncing" : "Re-sync"} ${project.name} from ${repo.fullName}`}
+                    aria-label={pending ? `Save pending for ${project.name}` : `${syncing ? "Re-syncing" : "Re-sync"} ${project.name} from ${repo.fullName}`}
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border border-border px-2.5 py-1.5 text-[12px] text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary aria-disabled:opacity-50"
                   >
                     <RefreshCw
                       size={12}
                       strokeWidth={1.6}
                       aria-hidden="true"
-                      className={syncing ? "animate-spin motion-reduce:animate-none" : ""}
+                      className={syncing && !pending ? "animate-spin motion-reduce:animate-none" : ""}
                     />
-                    <span>{syncing ? "Re-syncing…" : "Re-sync"}</span>
+                    <span>{pending ? "Save pending" : syncing ? "Re-syncing…" : "Re-sync"}</span>
                   </button>
                 </li>
               );

@@ -80,7 +80,7 @@ export const recent = query({
       if (!row.component || !allowed(row)) continue;
       const { file, name, edited, activeEdited, route } = row.component;
       recent.push({ file, name, designId: row.designId, updatedAt: row.updatedAt, edited: edited ?? row.revision > 1,
-        ...(edited && activeEdited === false ? { activeEdited } : {}), ...(route ? { route } : {}) });
+        ...(edited && activeEdited === false ? { activeEdited } : {}), ...(route !== undefined ? { route } : {}) });
     }
     return recent;
   },
@@ -279,7 +279,7 @@ async function builtFrom(ctx: MutationCtx, args: Build) {
   if (!sameLink(pinned, args.pin) || source.repo !== pinned.repoKey ||
       source.commit !== pinned.baseSha || source.root !== pinned.rootPath) fail("LINK_CHANGED");
   return { ownerId, ...pinned, file: source.entry.file as string, name: source.entry.name as string, page: args.page,
-    ...(args.drawn ? { drawn: args.drawn } : {}), ...(args.route ? { route: args.route } : {}) };
+    ...(args.drawn ? { drawn: args.drawn } : {}), ...(args.route !== undefined ? { route: args.route } : {}) };
 }
 
 export const create = mutation({

@@ -63,9 +63,13 @@ export function pageRoute(file: string) {
   return "/" + parts.join("/");
 }
 
+/** A missing route can be an older Next.js page. An empty route explicitly
+ * marks a component whose filename alone would otherwise claim a page. */
+export const COMPONENT_ONLY = "";
+
 /** The path a saved design draws whole. A page's file can export smaller parts, and work on one of those isn't the page. */
 export const savedRoute = ({ file, name, route }: { file: string; name: string; route?: string }) =>
-  route ?? (name === "default" ? pageRoute(file) : undefined);
+  route === COMPONENT_ONLY ? undefined : route ?? (name === "default" ? pageRoute(file) : undefined);
 
 /** What people call that page. */
 export function pageName(file: string) {

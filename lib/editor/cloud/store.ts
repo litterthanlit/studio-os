@@ -74,7 +74,7 @@ function snapshot(designId: string, revision: number, doc: EditorDoc): DesignSna
 
 const packed = async (built: Built, state: Omit<DesignState, "doc">) => ({
   page: crypto.randomUUID(), packed: await packedPage(built.html), drawn: drawnKey(built.doc.source.drawn?.props),
-  state: JSON.stringify({ doc: built.doc, ...state }), ...(built.route ? { route: built.route } : {}),
+  state: JSON.stringify({ doc: built.doc, ...state }), ...(built.route !== undefined ? { route: built.route } : {}),
 });
 
 /** A web instance holds no page cache. Each piece and the corresponding design

@@ -365,7 +365,7 @@ async function bundle() {
   return result.outputFiles.find(file => !file.path.endsWith(".css"))!.text;
 }
 
-test("Home deletes the confirmed project and only that project", async suite => {
+async function homeFixture(suite: TestContext) {
   const script = await bundle();
   const browser = await launchBrowser();
   suite.after(() => browser.close());
@@ -385,6 +385,54 @@ test("Home deletes the confirmed project and only that project", async suite => 
     const confirm = () => dialog.getByRole("button", { name: "Delete Project" }).click();
     return { home, dialog, ask, confirm };
   }
+  return open;
+}
+
+test("a replacement account cannot see the previous project in the deletion dialog", async suite => {
+  const open = await homeFixture(suite);
+  for (const phase of ["confirm", "waiting", "cleanup"]) {
+    await suite.test(phase, async t => {
+      const { home, dialog, ask, confirm } = await open();
+      t.after(() => home.context().close());
+      await home.getByRole("textbox", { name: "Search projects" }).fill("Tea");
+      await ask();
+      if (phase === "waiting") {
+        await home.evaluate("window.delay = true");
+        await confirm();
+        await home.waitForFunction("!!window.finishDelete");
+      } else if (phase === "cleanup") {
+        await home.evaluate(() => {
+          const remove = Storage.prototype.removeItem;
+          Storage.prototype.removeItem = function(item) {
+            if (item === "studio-os:canvas-v3:cloud") throw new Error("storage offline");
+            remove.call(this, item);
+          };
+        });
+        await confirm();
+        await dialog.getByRole("alert").waitFor();
+      }
+      await home.evaluate(`window.show({account:"visitor",projects:[
+        {_id:'other', ownerId:'visitor', name:'Cake', slug:'cake', preview:{rects:[]}}]})`);
+      await home.waitForFunction(() => document.body.innerText.includes("Cake") || document.body.innerText.includes("No projects match"));
+      assert.doesNotMatch(await home.locator("body").innerText(), /Tea/);
+      assert.equal(await home.locator('input[placeholder="Search projects"]').inputValue(), "");
+      assert.equal(await dialog.getByRole("button", { name: /Delete Project|Try again/ }).count(), 0);
+      if (phase === "waiting") {
+        await home.evaluate("window.finishDelete()");
+        await home.waitForFunction("window.removed.length === 1");
+      }
+      await home.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      await home.getByRole("button", { name: "Delete Cake" }).click();
+      assert.match(await dialog.innerText(), /Cake/);
+      assert.doesNotMatch(await dialog.innerText(), /Tea/);
+      assert.deepEqual(await home.evaluate("window.attempts"), phase === "confirm" ? [] : ["cloud"]);
+    });
+  }
+});
+
+test("Home deletes the confirmed project and only that project", async suite => {
+  const open = await homeFixture(suite);
   await suite.test("keyboard focus stays in the named Delete dialog and returns to the card on Cancel", async t => {
     const { home, dialog } = await open();
     t.after(() => home.context().close());
@@ -527,13 +575,19 @@ test("Home deletes the confirmed project and only that project", async suite => 
     });
   }
   await suite.test("a sign-out during confirmation leaves the local copy intact", async t => {
-    const { home, ask, confirm, dialog } = await open();
+    const { home, ask, dialog } = await open();
     t.after(() => home.context().close());
     await home.evaluate(() => localStorage.setItem("studio-os:canvas-v3:cloud", "keep"));
     await ask();
+    const confirm = await dialog.getByRole("button", { name: "Delete Project" }).elementHandle();
     await home.evaluate('window.show({fail:false, account:null})');
     await home.getByRole("button", { name: "Delete Tea" }).waitFor({ state: "hidden" });
-    await confirm();
+    // Try even the old button from before the account changed. The new
+    // dialog must not reveal the name or have a destructive control at all.
+    await confirm!.evaluate(button => button.click());
+    assert.doesNotMatch(await dialog.innerText(), /Tea/);
+    assert.equal(await dialog.getByRole("button", { name: "Delete Project" }).count(), 0);
+    assert.deepEqual(await home.evaluate("window.attempts"), []);
     assert.deepEqual(await home.evaluate("window.removed"), []);
     assert.equal(await home.evaluate(() => localStorage.getItem("studio-os:canvas-v3:cloud")), "keep");
     assert.match(await dialog.getByRole("alert").innerText(), /sign in/i);

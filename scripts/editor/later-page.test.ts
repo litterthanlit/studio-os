@@ -25,7 +25,7 @@ after(async () => {
   remove();
 });
 
-type Body = { action: string; later?: string[]; steps?: unknown[] };
+type Body = { action: string; later?: string[]; about?: string[]; steps?: unknown[] };
 async function studio() {
   const { db, auth, project, projectId } = await testStore(commit, "test/tea-shop");
   serveFiles(db);
@@ -116,8 +116,12 @@ test("an edit to a part that came later is back after a reload, even when Studio
   await resize(30);
   await page.getByText("Not saved yet").waitFor();
   await saved(undefined);
+  // Without that answer the edit would be lost on a page it still fits, so nothing opens until it's there.
+  wire.answer = ({ action, about }) => { if (action === "sync" || about) throw new Error("offline"); };
   await page.reload({ waitUntil: "commit" });
+  await page.getByRole("heading", { name: "Couldn’t open this design" }).waitFor();
   wire.answer = undefined;
+  await page.getByRole("button", { name: "Retry opening" }).click();
   await settings.waitFor();
   await expectSize(settings, 30);
   await saved(30);

@@ -1,0 +1,6 @@
+"use client";
+import { Canvas } from "@react-three/fiber";
+import { Float } from "@react-three/drei";
+export function Scene() {
+  return <Canvas className="h-80"><Float><mesh><boxGeometry /><meshNormalMaterial /></mesh></Float></Canvas>;
+}

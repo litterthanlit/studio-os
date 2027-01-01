@@ -378,6 +378,28 @@ test("Keep leaves a shared screen unchecked when only that screen hides the edit
   check();
 });
 
+test("a visible shared style cannot verify words beyond that screen’s scan limit", async t => {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  const { button, check } = await savedScreen(page, {
+    edited: true, shared: true, draw: async () => {},
+    baseline: screen("Orders", false, "long"),
+    built: screen("Tea plans", true, "long"),
+  });
+  await page.getByRole("treeitem", { name: "Card" }).click();
+  const opacity = page.getByRole("textbox", { name: "Opacity value" });
+  await opacity.fill("80");
+  await opacity.press("Tab");
+  await button("Keep").click();
+  await button("Check these places").click();
+  const review = page.locator('.else-review[aria-busy="false"]');
+  const row = review.locator("li").filter({ hasText: "1,500 elements" });
+  assert.equal(await row.getAttribute("data-state", { timeout: 40_000 }), "unchecked");
+  assert.match(await review.innerText(), /Not checked\s+Billing[\s\S]*couldn’t compare “Tea plans”/);
+  assert.doesNotMatch(await review.innerText(), /Changes too|Not checked\s+Card/);
+  check();
+});
+
 test("four unchanged previews cannot speak for an unchecked fifth screen", async t => {
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
   t.after(() => page.close());

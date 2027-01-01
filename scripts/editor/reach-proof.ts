@@ -281,7 +281,21 @@ async function afterFailedRead(browser: Browser, html: string) {
   await page.keyboard.press("Enter");
   const dialog = await at.review();
   assert.match(await dialog.innerText(), /Not checked\s+The rest of your app/);
+  assert.match(await dialog.innerText(), /Compared at 1440 px wide/);
   await button("Approve").click();
+  // Changing the size of the editor cannot change what was approved.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator(".quiet.widths").waitFor({ state: "detached" });
+  await page.evaluate(() => {
+    const widths: number[] = [];
+    new MutationObserver(changes => {
+      for (const change of changes) for (const node of change.addedNodes) {
+        if (node instanceof HTMLIFrameElement && node.getAttribute("aria-hidden") === "true")
+          widths.push(node.clientWidth);
+      }
+      document.body.dataset.comparisons = widths.join(",");
+    }).observe(document.body, { childList: true });
+  });
   await button("Write to my files").click();
   const wrote = page.locator(".else-wrote");
   await button("Undo this change").waitFor();
@@ -294,6 +308,8 @@ async function afterFailedRead(browser: Browser, html: string) {
   await button("Undo this change").click();
   await wrote.getByText("Checked again from your files. It looks as before.", { exact: false }).waitFor();
   assert.deepEqual(it.changed(), []);
+  assert.equal(await page.locator("body").getAttribute("data-comparisons"), "1440,1440,1440,1440",
+    "Recheck the file and Undo at the width of the approved comparison");
   await at.close();
 }
 

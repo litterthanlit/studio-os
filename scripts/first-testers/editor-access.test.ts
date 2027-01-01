@@ -637,6 +637,34 @@ test("quoted layer and inspector names follow typing, Undo, Redo and reload", as
   check();
 });
 
+test("Review keeps the actual comparison width after resizing or changing device", async t => {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  let builds = 0;
+  const { button, check } = await savedScreen(page, { edited: true, onKeep: () => { builds++; } });
+  await button("Keep").click();
+  const review = page.locator('.else-review[aria-busy="false"]');
+  const dimensions = async () => {
+    await review.waitFor();
+    const compared = Number((await review.innerText()).match(/Compared at (\d+) px/)?.[1]);
+    const widths = await Promise.all([0, 1].map(i => page.frameLocator(".pair iframe").nth(i)
+      .locator("h1").evaluate(() => innerWidth)));
+    return { compared, widths };
+  };
+  const original = await dimensions();
+  assert.deepEqual(original, { compared: 816, widths: [816, 816] });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator(".quiet.widths").waitFor({ state: "detached" });
+  const resized = await dimensions();
+  await button("Keep editing").click();
+  await page.setViewportSize({ width: 1366, height: 850 });
+  await button("Phone · 390 px").click();
+  await button("Review").click();
+  const reopened = await dimensions();
+  assert.deepEqual({ resized, reopened, builds }, { resized: original, reopened: original, builds: 1 });
+  check();
+});
+
 test("review waits for the other screens check and replaces an earlier failure after reload", async t => {
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
   t.after(() => page.close());

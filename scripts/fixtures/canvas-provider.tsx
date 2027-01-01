@@ -280,6 +280,33 @@ async function guestBecomesVisitor(doc: RemoteCanvasDocument | null, reloadFirst
   equal(loadUnifiedCanvas(slug).items.some(item => item.id === "guest"), true, "The local guest edit remains recoverable");
 }
 
+async function guestDuringSignIn(identityWasKnown: boolean) {
+  localStorage.clear();
+  server.signedIn = false;
+  session.token = null;
+  server.projectId = "";
+  await publish(undefined);
+  await dispatch({ type: "ADD_ITEM", item: createCodeItem({ id: "guest", x: 51, y: 0 }) });
+  // Sign-in starts before the local save timer. The account query can
+  // temporarily return no user, either before or after identifying them.
+  session.token = "second";
+  server.projectId = "visitor-project";
+  server.ownerId = "visitor";
+  if (identityWasKnown) {
+    server.signedIn = true;
+    await publish(undefined);
+    equal(!!document.querySelector("[data-canvas-probe]"), false, "The guest tab closed on sign-in");
+  }
+  server.signedIn = false;
+  await publish(undefined);
+  equal(document.querySelector("[data-canvas-probe]")?.textContent === "51", false, "Unverified access exposed the guest item");
+  server.signedIn = true;
+  await publish(null);
+  await advance(debounce);
+  equal(server.writes.length, 0, "A fresh identity is not consent to upload the draft");
+  equal(loadUnifiedCanvas(slug).items[0]?.x, 51, "The old tab flushed the guest edit before closing");
+}
+
 // Another tab has removed the copies, but its storage event can arrive
 // after this tab's pagehide or a save acknowledgement.
 function otherTabSignsOut() {
@@ -835,6 +862,35 @@ const cases: Record<string, () => Promise<void>> = {
   "signing in cannot seed a visitor's new online project from a guest edit": () => guestBecomesVisitor(null),
   "signing in cannot merge a guest edit into the visitor's existing project": () => guestBecomesVisitor(remote(22)),
   "a later sign-in cannot seed the visitor's project from a closed guest tab": () => guestBecomesVisitor(null, true),
+  "a sign-in token arriving before the account hides the guest edit": () => guestDuringSignIn(false),
+  "a visitor's account refresh cannot reopen the previous guest's draft": () => guestDuringSignIn(true),
+  async "an unrelated guest draft cannot close a verified visitor's canvas during temporary expiry"() {
+    localStorage.clear();
+    server.signedIn = false;
+    session.token = null;
+    server.projectId = "";
+    await publish(undefined);
+    await dispatch({ type: "ADD_ITEM", item: createCodeItem({ id: "guest", x: 51, y: 0 }) });
+    await act(async () => root.render(null));
+    server.signedIn = true;
+    session.token = "second";
+    server.ownerId = "visitor";
+    server.projectId = "visitor-project";
+    const original = remote(22);
+    await publish(original);
+    equal(current.state.items[0]?.x, 22, "The visitor starts with the online canvas");
+    server.signedIn = false;
+    session.token = null;
+    await publish(undefined);
+    await move(33);
+    server.signedIn = true;
+    session.token = "renewed";
+    await publish(original);
+    await advance(debounce);
+    equal(document.querySelector("[data-canvas-probe]")?.textContent, "33", "The visitor kept their edit");
+    equal(server.writes.map(write => write.state.items[0]?.x), [33], "Only the visitor's work was sent");
+    equal(loadUnifiedCanvas(slug).items[0]?.x, 51, "The guest draft remained private");
+  },
   async "a verified visitor's early edit survives expiry on a reused slug"() {
     await publish(remote(40));
     await act(async () => root.render(null));

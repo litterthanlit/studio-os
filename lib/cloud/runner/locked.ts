@@ -1,0 +1,220 @@
+// What a project's lockfile has installed, and the part of it one app needs. Every version is exact and every download
+// is named by Studio and has a checksum, so an installer has no range, override or peer dependency left to settle.
+import { z } from "zod";
+import { CloudError } from "../edits";
+import { validPath } from "./plan";
+import { refusals } from "./refusals";
+
+export const packageName = /^(?:@[a-zA-Z0-9_-][\w.-]*\/)?[a-zA-Z0-9_-][\w.-]*$/;
+const wanted = z.record(z.string(), z.string()).optional();
+const platforms = z.union([z.string().transform(it => [it]), z.array(z.string())]).optional();
+/** One place in the `packages` map of an npm lockfile, or a package.json. Only these fields are ever read. */
+const entry = z.object({
+  name: z.string().optional(), version: z.string().optional(), resolved: z.string().optional(), integrity: z.string().optional(),
+  link: z.boolean().optional(), inBundle: z.boolean().optional(),
+  bundleDependencies: z.union([z.boolean(), z.array(z.string())]).optional(),
+  dependencies: wanted, devDependencies: wanted, optionalDependencies: wanted, peerDependencies: wanted,
+  peerDependenciesMeta: z.record(z.string(), z.object({ optional: z.boolean().optional() })).optional(),
+  os: platforms, cpu: platforms, libc: platforms,
+});
+type Entry = z.infer<typeof entry>;
+export type Manifest = Pick<Entry, "name" | "version" | "dependencies" | "devDependencies" | "optionalDependencies" | "peerDependencies" | "peerDependenciesMeta">;
+
+/** Where every package sits, in npm's own notation: `node_modules/a/node_modules/b`, or the folder of a linked package. */
+export type Tree = Record<string, unknown>;
+
+/** A package from the public registry. One that arrives inside another package has no download of its own. */
+export type Installed = Pick<Entry, "os" | "cpu" | "libc"> & { name: string; version: string; url?: string; integrity?: string; bundles?: string[]; optional?: boolean };
+/** Why Studio can't install a package: the lockfile doesn't have it, it isn't public, it has no checksum,
+ * or it is a folder of the repository that the workspaces don't name. */
+export type Why = "missing" | "private" | "unchecked" | "folder";
+export type Gap = { name: string; why: Why; /** The folder or package that asks for it. */ by: string };
+type Use = { path: string; optional: boolean };
+export type Layout = {
+  /** The app's folder first, then the folders of the repository it links. "" is where the lockfile is. */
+  folders: string[];
+  packages: Map<string, Installed>;
+  /** Places that are a folder of the repository. */
+  links: Map<string, string>;
+  /** What each folder and package asks for, by name. */
+  uses: Map<string, Map<string, Use>>;
+  gaps: Gap[];
+};
+
+export const readEntry = (value: unknown) => entry.safeParse(value).data;
+
+/** The installation that Node finds from a folder or a package, with a copy of its own before a shared one. */
+export function nearest(tree: Tree, from: string, name: string) {
+  for (;;) {
+    const path = (from ? from + "/" : "") + "node_modules/" + name;
+    if (Object.hasOwn(tree, path)) return path;
+    if (!from) return;
+    const at = from.lastIndexOf("/node_modules/");
+    from = at < 0 ? "" : from.slice(0, at);
+  }
+}
+
+const nameAt = (path: string) => path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length);
+const holderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/node_modules/")));
+
+/** The public registry and the mirrors that Yarn and others write into a lockfile. */
+const PUBLIC = /^https?:\/\/(?:registry\.npmjs\.org|registry\.yarnpkg\.com|registry\.npmmirror\.com|cdn\.npmmirror\.com|registry\.npm\.taobao\.org)\//;
+const VERSION = /^\d+\.\d+\.\d+[\w.+-]*$/;
+
+/** The address is always made from the name and version. A lockfile can't send Studio anywhere else. */
+function download(it: Entry, installed: string): Installed | Why {
+  // An alias sits under the name the code uses, and is published under its own.
+  const name = it.name ?? installed;
+  if (!packageName.test(name) || !it.version || !VERSION.test(it.version) || (it.resolved !== undefined && !PUBLIC.test(it.resolved))) return "private";
+  const integrity = it.integrity?.split(/\s+/).find(hash => /^sha512-[A-Za-z0-9+/]{86}==$/.test(hash));
+  if (!integrity) return "unchecked";
+  const { os, cpu, libc, bundleDependencies } = it;
+  return { name, version: it.version, integrity, os, cpu, libc,
+    url: "https://registry.npmjs.org/" + name + "/-/" + name.split("/").at(-1) + "-" + it.version + ".tgz",
+    ...(Array.isArray(bundleDependencies) && { bundles: bundleDependencies.filter(id => packageName.test(id)) }) };
+}
+
+/** By name, whether doing without it is fine. npm lists an optional package among the required ones too. */
+function asks(it: Manifest, dev: boolean) {
+  const found = new Map<string, { optional: boolean; peer: boolean }>();
+  for (const name of Object.keys({ ...it.dependencies, ...(dev && it.devDependencies) })) found.set(name, { optional: false, peer: false });
+  for (const name of Object.keys(it.peerDependencies ?? {}))
+    if (!found.has(name)) found.set(name, { optional: !!it.peerDependenciesMeta?.[name]?.optional, peer: true });
+  for (const name of Object.keys(it.optionalDependencies ?? {})) found.set(name, { optional: true, peer: false });
+  return found;
+}
+
+const MOST_PACKAGES = 8000, MOST_FOLDERS = 128;
+const tooManyPackages = () => new CloudError(refusals.tooManyPackages, 413);
+
+/** Follows what the app asks for. Only the app and the folders it links can bring in another folder of the repository:
+ * a package from the registry, or a link that nothing declares, never adds a file to what leaves it. */
+export function layOut(tree: Tree, home: string, folder: {
+  /** The folder's own package.json, or nothing when this app may not use the folder. */
+  manifest(path: string, name?: string): Manifest | undefined;
+  /** Names its files mention. They count when they are installed, as they do for the app itself. */
+  mentions?(path: string): Iterable<string>;
+}): Layout {
+  const packages = new Map<string, Installed>(), links = new Map<string, string>();
+  const uses = new Map<string, Map<string, Use>>(), gaps: Gap[] = [];
+  const folders = new Map([[home, folder.manifest(home) ?? {}]]);
+  const entries = new Map<string, Entry | undefined>();
+  const at = (path: string) => {
+    if (!entries.has(path)) entries.set(path, readEntry(tree[path]));
+    return entries.get(path);
+  };
+  /** The package whose own download holds a bundled one. */
+  const bundler = (path: string) => {
+    for (let up = holderOf(path); up; up = holderOf(up)) {
+      const it = at(up);
+      if (!it?.inBundle) return !!it?.bundleDependencies && packages.has(up);
+    }
+    return false;
+  };
+
+  const place = (path: string, from: string): Why | undefined => {
+    const it = at(path), name = nameAt(path);
+    if (!it) return "private";
+    if (it.link) {
+      if (links.has(path)) return;
+      if (!folders.has(from) || !it.resolved) return "folder";
+      const manifest = folders.get(it.resolved) ?? folder.manifest(it.resolved, name);
+      if (!manifest) return "folder";
+      links.set(path, it.resolved);
+      folders.set(it.resolved, manifest);
+      if (folders.size > MOST_FOLDERS) throw tooManyPackages();
+      return;
+    }
+    if (packages.has(path)) return;
+    const found = !packageName.test(name) ? "private"
+      : it.inBundle ? bundler(path) && it.version && VERSION.test(it.version) ? { name: it.name ?? name, version: it.version } : "unchecked"
+      : download(it, name);
+    if (typeof found === "string") return found;
+    packages.set(path, found);
+    if (packages.size > MOST_PACKAGES) throw tooManyPackages();
+  };
+
+  const follow = (from: string, wants: Map<string, { optional: boolean; peer: boolean }>, declared: boolean) => {
+    const own = uses.get(from) ?? uses.set(from, new Map()).get(from)!;
+    for (const [name, { optional, peer }] of wants) {
+      if (own.has(name)) continue;
+      const path = nearest(tree, from, name);
+      const why = path ? place(path, from) : "missing";
+      if (!why) own.set(name, { path: path!, optional });
+      // npm can be told to ignore a missing peer, so the lockfile is right to go without it.
+      else if (declared && !optional && !(peer && why === "missing")) gaps.push({ name, why, by: from });
+    }
+  };
+  for (const [path, manifest] of folders) {
+    follow(path, asks(manifest, path === home), true);
+    if (!folder.mentions) continue;
+    const names = [...folder.mentions(path)].filter(name => packageName.test(name) && name !== manifest.name).sort();
+    const dev = new Map(names.filter(name => manifest.devDependencies?.[name]).map(name => [name, { optional: false, peer: false }]));
+    follow(path, dev, true);
+    // What another folder's packages happen to put within reach. Never another folder.
+    follow(path, new Map(names.filter(name => { const to = nearest(tree, path, name); return to && !at(to)?.link; })
+      .map(name => [name, { optional: true, peer: false }])), false);
+  }
+  for (const path of packages.keys()) follow(path, asks(at(path)!, false), true);
+
+  // A package for another platform can only be passed over when nothing needs it.
+  const firm = new Set<string>(folders.keys());
+  for (const path of firm) for (const { path: to, optional } of uses.get(path)?.values() ?? []) if (!optional) firm.add(to);
+  for (const [path, it] of packages) if (!firm.has(path)) it.optional = true;
+  return { folders: [...folders.keys()], packages, links, uses, gaps };
+}
+
+/** The package.json and package-lock.json files npm needs to put the same packages in the same places. */
+export function npmFiles({ folders, packages, links, uses }: Layout, prefix: string, names: Map<string, string>) {
+  const exact = (name: string, path: string) => {
+    const it = packages.get(path);
+    return !it ? "*" : it.name === name ? it.version : "npm:" + it.name + "@" + it.version;
+  };
+  const asksOf = (path: string) => {
+    const kinds: Record<"dependencies" | "optionalDependencies", Record<string, string>> = { dependencies: {}, optionalDependencies: {} };
+    for (const [name, { path: to, optional }] of uses.get(path) ?? []) kinds[optional ? "optionalDependencies" : "dependencies"][name] = exact(name, to);
+    return Object.fromEntries(Object.entries(kinds).filter(([, it]) => Object.keys(it).length));
+  };
+  const members = folders.filter(Boolean);
+  const root = { private: true, ...(members.length && { workspaces: members }), ...(uses.has("") && asksOf("")) };
+  const files: Record<string, object> = {}, locked: Record<string, object> = { "": root };
+  for (const path of members) {
+    files[path + "/package.json"] = locked[path] = { name: names.get(path), ...asksOf(path) };
+    locked["node_modules/" + names.get(path)] = { link: true, resolved: path };
+  }
+  for (const [path, resolved] of links) locked[path] = { link: true, resolved };
+  for (const [path, { name, version, url, integrity, bundles, os, cpu, libc, optional }] of packages) locked[path] = {
+    ...(name !== nameAt(path) && { name }), version, ...(url ? { resolved: url, integrity } : { inBundle: true }),
+    ...asksOf(path), ...(bundles && { bundleDependencies: bundles }), os, cpu, libc, ...(optional && { optional }),
+  };
+  files[prefix + "package.json"] = root;
+  files[prefix + "package-lock.json"] = { lockfileVersion: 3, packages: locked };
+  return files;
+}
+
+/** `*` and `?` inside one folder name. It only ever goes back to the last star, so no pattern can stall it. */
+function fits<T>(pattern: readonly T[], value: readonly T[], star: (it: T) => boolean, same: (pattern: T, value: T) => boolean) {
+  let p = 0, v = 0, back = -1, from = 0;
+  while (v < value.length) {
+    if (p < pattern.length && star(pattern[p])) { back = p++; from = v; }
+    else if (p < pattern.length && same(pattern[p], value[v])) { p++; v++; }
+    else if (back >= 0) { p = back + 1; v = ++from; }
+    else return false;
+  }
+  while (p < pattern.length && star(pattern[p])) p++;
+  return p === pattern.length;
+}
+const inName = (pattern: string, name: string) => fits([...pattern], [...name], it => it === "*", (a, b) => a === "?" || a === b);
+
+/** The folders a repository declares as its workspaces, such as `apps/*`, `packages/**` and `!packages/old`. */
+export function workspaces(list: string[]) {
+  const rules = list.map(it => {
+    const out = it.startsWith("!"), pattern = it.slice(Number(out)).replace(/^\.?\//, "").replace(/\/+$/, "");
+    return { out, parts: pattern.split("/") };
+  }).filter(({ parts }) => validPath(parts.join("/")));
+  return (path: string) => {
+    const parts = path.split("/");
+    return rules.reduce((inside, { out, parts: pattern }) =>
+      inside === !out || !fits(pattern, parts, it => it === "**", inName) ? inside : !out, false);
+  };
+}

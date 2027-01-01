@@ -367,12 +367,26 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await heading.waitFor();
     assert.equal(built.length, 2, "A page with saved work reopens it");
     // They came from Wholesale and chose Pricing, so Pricing is the screen they go back to.
-    await editor.getByRole("link", { name: "Back to canvas" }).click();
-    await page.getByRole("dialog", { name: "Screen editor" }).waitFor({ state: "detached" });
-    await page.waitForFunction(() => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes("pricing"));
-    await editLink.waitFor();
-    assert.match((await editLink.getAttribute("href"))!, /route=%2Fpricing/, "The page they were editing is selected");
-    await page.waitForFunction(() => document.activeElement?.getAttribute("href")?.includes("pricing"));
+    // Both screens could have changed since this canvas last saw them,
+    // including the Undo all on the page they left first.
+    const switched = Promise.withResolvers<void>();
+    control.recalling = switched.promise;
+    try {
+      await editor.getByRole("link", { name: "Back to canvas" }).click();
+      await page.getByRole("dialog", { name: "Screen editor" }).waitFor({ state: "detached" });
+      await page.waitForFunction(() => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes("pricing"));
+      await editLink.waitFor();
+      assert.match((await editLink.getAttribute("href"))!, /route=%2Fpricing/, "The page they were editing is selected");
+      await page.waitForFunction(() => document.activeElement?.getAttribute("href")?.includes("pricing"));
+      const covered = await checking.evaluateAll(labels => labels.map(label =>
+        label.closest(".canvas-reference")!.querySelector("img")!.alt).sort());
+      assert.deepEqual(covered, ["/pricing", "/wholesale"], "Check every page visited in the editor while keeping focus on the last one");
+    } finally {
+      switched.resolve();
+      control.recalling = undefined;
+    }
+    await checking.first().waitFor({ state: "detached" });
+    assert.equal(await checking.count(), 0, "One current read clears both covers");
     await editLink.click();
     await page.waitForURL(reopened);
     await heading.waitFor();

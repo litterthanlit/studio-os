@@ -83,6 +83,20 @@ test("A failed network request explains recovery without exposing rejected data"
   }
 });
 
+test("Losing the response body does not turn a picture refresh into an access refusal", async context => {
+  for (const status of [200, 401, 403]) {
+    const fetch = context.mock.method(globalThis, "fetch", async () =>
+      new Response(new ReadableStream({ start(controller) { controller.error(new TypeError(sensitive)); } }), { status }));
+    await assert.rejects(ownerRequest({ action: "recent" }, "test"), error => {
+      assert(error instanceof OwnerRequestError);
+      assert.equal(error.status, status === 200 ? 0 : status);
+      assert.doesNotMatch(error.message, technical);
+      return true;
+    });
+    fetch.mock.restore();
+  }
+});
+
 test("The caller's own cancellation is still a cancellation", async context => {
   const stop = new AbortController();
   context.mock.method(globalThis, "fetch", async () => { stop.abort(); throw stop.signal.reason; });

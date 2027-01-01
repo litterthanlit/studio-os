@@ -2,7 +2,7 @@
 
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useConvexAuth, useQuery } from "convex/react";
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { clearUserSessionStorage } from "@/lib/project-store";
@@ -37,8 +37,17 @@ export function SettingsAccountAuth() {
 }
 
 function SettingsAccountAuthInner() {
+  const { signOut } = useAuthActions();
   const { isAuthenticated, isLoading } = useConvexAuth();
   const currentUser = useQuery(api.users.current, {});
+  const ownerId = currentUser?._id;
+  const pending = useRef<{ ownerId: string } | null>(null);
+
+  // The signed-out view can appear before the provider finishes. Only a
+  // replacement account cancels the last cleanup of the previous session.
+  useLayoutEffect(() => {
+    if (ownerId && pending.current?.ownerId !== ownerId) pending.current = null;
+  }, [ownerId]);
 
   if (isLoading || (isAuthenticated && currentUser === undefined)) {
     return (
@@ -79,6 +88,24 @@ function SettingsAccountAuthInner() {
   const primaryLabel = name || "Signed in";
   const secondaryLabel = currentUser.email?.trim() || (name ? null : currentUser._id);
 
+  const eraseAndSignOut = async () => {
+    // Clear private copies before another account can open them. A second
+    // pass catches writes from this session while the provider was pending.
+    const marker = clearUserSessionStorage();
+    const attempt = { ownerId: currentUser._id };
+    pending.current = attempt;
+    let problem = "";
+    try {
+      await signOut();
+    } catch {
+      problem = "Studio cleared the browser copies but couldn’t confirm sign-out. Check your connection and try again before leaving this device.";
+    }
+    if (pending.current !== attempt) return "";
+    pending.current = null;
+    const cleared = clearUserSessionStorage(marker);
+    return cleared ? problem : "";
+  };
+
   return (
     <div className="flex flex-wrap items-center justify-between gap-4">
       <div className="flex min-w-0 items-center gap-3">
@@ -99,13 +126,14 @@ function SettingsAccountAuthInner() {
           ) : null}
         </div>
       </div>
-      <SignOut key={currentUser._id} />
+      <SignOut key={currentUser._id} onConfirm={eraseAndSignOut} />
     </div>
   );
 }
 
-function SignOut() {
-  const { signOut } = useAuthActions();
+const RECOVER_ONLINE_EDITS = "To recover online project edits waiting to sync, sign back in with the same account in this browser.";
+
+function SignOut({ onConfirm }: { onConfirm: () => Promise<string> }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const warning = useId();
   const title = useId();
@@ -119,16 +147,7 @@ function SignOut() {
     setBusy(true);
     setProblem("");
     try {
-      // Remove private copies before another account can open them. Clear
-      // again for writes that may have landed while sign-out was pending.
-      clearUserSessionStorage();
-      try {
-        await signOut();
-      } catch {
-        setProblem("Studio cleared the browser copies but couldn’t confirm sign-out. Check your connection and try again before leaving this device.");
-      } finally {
-        clearUserSessionStorage();
-      }
+      setProblem(await onConfirm());
     } catch {
       setProblem("Studio couldn’t clear all browser copies for sign-out. Allow site data and try again before leaving this device.");
     } finally {
@@ -144,15 +163,15 @@ function SignOut() {
         {busy ? "Signing out…" : "Sign out"}
       </button>
       <p id={warning} className="w-full text-[13px] text-shell-text-secondary">
-        Signing out permanently erases starter canvas edits and other canvas drafts saved only in this browser.
+        Signing out permanently erases browser-only canvas drafts, including starter canvas edits. {RECOVER_ONLINE_EDITS}
       </p>
       {problem && <p role="alert" className="w-full text-[13px] text-error">{problem}</p>}
       <dialog ref={dialog} aria-labelledby={title} aria-describedby={description}
         className="m-auto w-[min(400px,calc(100%-32px))] rounded-sheet bg-shell-surface p-6 text-[14px] text-shell-text shadow-shell-panel backdrop:bg-black/40">
-        <h2 id={title} className="text-[20px] font-medium">Sign out and erase local work?</h2>
+        <h2 id={title} className="text-[20px] font-medium">Sign out and erase canvas drafts?</h2>
         <p id={description} className="mt-3 leading-relaxed">
-          Studio immediately erases starter canvas edits and other browser-only projects and drafts,
-          even if sign-out fails. Projects saved to your account stay there.
+          Studio immediately erases browser-only projects and canvas drafts, including starter canvas
+          edits, even if sign-out fails. Projects saved to your account stay there. {RECOVER_ONLINE_EDITS}
         </p>
         <div className="mt-6 flex flex-wrap justify-end gap-3">
           <button type="button" className="shell-focus min-h-11 rounded-panel px-3 hover:bg-shell-hover"

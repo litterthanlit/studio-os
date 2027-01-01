@@ -106,7 +106,7 @@ export const PROJECT_STATE_UPDATED_EVENT = "project-state-updated";
 export const PROJECT_TASKS_UPDATED_EVENT = "project-tasks-updated";
 
 const PROJECTS_KEY = "studio-os:projects";
-const SESSION_CLEARED_KEY = "studio:session-cleared";
+export const SESSION_CLEARED_KEY = "studio:session-cleared";
 const TASKS_KEY = "studio-os-tasks";
 const EDITOR_THEME_PREFERENCE_KEY = "studio-os:editor-theme-preference";
 const PROFILE_UPDATED_EVENT_NAME = "studio-os:profile-updated";
@@ -552,11 +552,14 @@ export function clearCachedCopies(): number {
   return cleared;
 }
 
-export function clearUserSessionStorage() {
+/** Return the cleanup marker. A delayed second pass belongs to that sign-out
+ * only, even if this tab hasn't seen a newer account or sign-out yet. */
+export function clearUserSessionStorage(expectedMarker?: string) {
   if (typeof window === "undefined") return;
   // Sign-out must see a blocked storage getter so it can stop before the
   // browser changes accounts with the previous user's private copies intact.
   const storage = window.localStorage;
+  if (expectedMarker !== undefined && storage.getItem(SESSION_CLEARED_KEY) !== expectedMarker) return;
 
   const keysToRemove = new Set<string>();
   for (let i = 0; i < storage.length; i += 1) {
@@ -574,7 +577,8 @@ export function clearUserSessionStorage() {
     storage.removeItem(key);
   }
   // No account or project details. Sleeping tabs check this before flushing.
-  storage.setItem(SESSION_CLEARED_KEY, crypto.randomUUID());
+  const marker = crypto.randomUUID();
+  storage.setItem(SESSION_CLEARED_KEY, marker);
 
   emit(PROJECTS_UPDATED_EVENT);
   emit(PROJECT_REFERENCES_UPDATED_EVENT);
@@ -587,6 +591,7 @@ export function clearUserSessionStorage() {
       window.dispatchEvent(new Event(PROFILE_UPDATED_EVENT_NAME));
     }
   }
+  return marker;
 }
 
 function normalizeReference(

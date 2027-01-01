@@ -1954,7 +1954,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
 
       {modal && (
         <div className="scrim" onMouseDown={(e) => !fixing && e.target === e.currentTarget && show("")}>
-          <div ref={dialog} className={"dialog " + modal} role="dialog" aria-modal="true" aria-labelledby="modal-title" onKeyDown={trap}>
+          <div ref={dialog} className={"dialog " + modal} role="dialog" aria-modal="true" aria-labelledby="modal-title"
+            aria-describedby={modal === "review" && kept && !host.approve ? "draft-status" : undefined} onKeyDown={trap}>
             <div className="title">
               <h2 id="modal-title">
                 {{
@@ -2184,6 +2185,11 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
   );
   return (
     <>
+      {!reason && (
+        <p id="draft-status" className="minor">
+          Draft saved in Studio with your repository unchanged. Both previews show the {width} px layout you saw when you chose Keep.
+        </p>
+      )}
       <div className={width === 390 ? "pair portrait-preview" : "pair"}>
         <div>
           <Small html={html} shown={NONE} width={width} title="In the code now" theme={theme} review />
@@ -2258,7 +2264,6 @@ function Review({ kept, parts, html, width, theme, showcode, code, approved, why
       {!approved && reason && (
         <input className="field" value={why} onChange={(e) => reason(e.target.value)} placeholder="Why this version? (optional)" aria-label="Reason" />
       )}
-      {!reason && <p className="minor">Draft only. Your repository is unchanged.</p>}
       <p className="minor">
         {approved
           ? "Approved. Your code hasn’t changed yet, and nothing was published."

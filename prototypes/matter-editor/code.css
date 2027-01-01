@@ -122,10 +122,14 @@
 }
 .code-diff {
   max-height: 44vh;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .code-diff span {
   display: block;
+  /* Keep the + or - in its own column when a long line wraps. */
+  padding-inline-start: 1ch;
+  text-indent: -1ch;
 }
 .code-diff [data-line="in"] {
   color: #17734f;
@@ -353,6 +357,9 @@
   scroll-padding-bottom: 96px;
   scrollbar-width: thin;
   scrollbar-color: var(--darkline) transparent;
+}
+.dialog.review #draft-status {
+  margin: 0 0 12px;
 }
 .dialog.review .foot {
   position: sticky;

@@ -269,6 +269,48 @@ async function oneScreen(browser: Browser, html: string) {
   await phone.close();
 }
 
+/** A single source edit can change several things on one screen, even beyond the phone viewport. */
+async function repeated(browser: Browser, html: string) {
+  const file = "app/plans/page.jsx";
+  const it = project({ [file]: screen("Plans", `
+    <div style={{ display: "flex", gap: 16 }}>
+      {["Taster", "Monthly", "Yearly"].map(plan =>
+        <button key={plan} style={{ borderRadius: 999, minWidth: 180, height: 48 }}>{plan}</button>)}
+    </div>
+    {["Two teas", "Four teas"].map(detail => <p key={detail} style={{ fontSize: 16 }}>{detail}</p>)}`) });
+  const at = await open(browser, html, it, file, { width: 390, height: 844 });
+  const { page, button } = at;
+  await at.pick("Taster");
+  await page.locator(".inshead").getByText(/3 on screen/).waitFor();
+  await page.getByLabel("Corners value", { exact: true }).fill("9");
+  await page.keyboard.press("Enter");
+  const review = await at.review();
+  const built = page.frameLocator(".pair iframe").last().locator("button");
+  await built.last().waitFor();
+  assert.deepEqual(await built.evaluateAll(nodes => nodes.map(el => [
+    getComputedStyle(el).borderTopLeftRadius, el.getBoundingClientRect().left < innerWidth,
+  ])), [["9px", true], ["9px", true], ["9px", false]]);
+  assert.match(await review.innerText(), /1 change in 1 file/);
+  const corners = review.locator(".diffrow", { hasText: "Corners" });
+  assert.match(await corners.innerText(), /3 copies on this screen/);
+  assert.match(await review.locator(".else-review").innerText(), /no other pages or components/i);
+  assert.doesNotMatch(await review.innerText(), /Nothing else in your app/);
+  await at.shot("repeated-phone");
+
+  // The next review must count each edit independently of the current selection.
+  await button("Keep editing").click();
+  await page.setViewportSize({ width: 1366, height: 844 });
+  await at.pick("Two teas");
+  await page.getByLabel("Type size value", { exact: true }).fill("20");
+  await page.keyboard.press("Enter");
+  await at.review();
+  assert.match(await corners.innerText(), /3 copies on this screen/);
+  assert.match(await review.locator(".diffrow", { hasText: "Type size" }).innerText(), /2 copies on this screen/);
+  await at.shot("repeated-desktop");
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
 /** A truncated usage response must not make a local Write claim that zero places matched. */
 async function afterFailedRead(browser: Browser, html: string) {
   const it = project();
@@ -406,7 +448,7 @@ async function main() {
   try {
     const html = await editorPage({ entry: "code.jsx", title: "Reach", connect: "'self'" });
     const only = process.argv[2];
-    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, sharedWords, afterFailedRead, afterFailedDraw, afterHiddenWords })) {
+    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, repeated, sharedWords, afterFailedRead, afterFailedDraw, afterHiddenWords })) {
       if (only && only !== name) continue;
       await run(browser, html);
       console.log("ok", name);

@@ -358,6 +358,58 @@ async function repeated(browser: Browser, html: string) {
   await at.close();
 }
 
+/** The selected button and its neighbour change even when the first copy is already that size. */
+async function repeatedSize(browser: Browser, html: string) {
+  const file = "app/plans/page.jsx";
+  const it = project({
+    [file]: screen("Plans", `<div>{["Taster", "Monthly", "Yearly"].map(plan =>
+      <button key={plan} style={{ display: "block" }}>{plan}</button>)}</div>`),
+    "app/globals.css": app["app/globals.css"] + `@layer base {
+      button { width: 140px; height: 48px; min-width: 80px; min-height: 20px; max-width: 320px; max-height: 96px; }
+      button:first-child { width: 180px; height: 64px; min-width: 90px; min-height: 24px; max-width: 280px; max-height: 80px; aspect-ratio: 16/9; }
+    }`,
+  });
+  const at = await open(browser, html, it, file, { width: 1366, height: 844 });
+  const { page, button } = at;
+  await at.pick("Monthly");
+  await button("All properties").click();
+  const set = async (label: string, value: number) => {
+    const field = page.locator(".editor-inspector").getByLabel(label, { exact: true });
+    await field.fill(String(value));
+    await field.blur();
+  };
+  await set("Width", 180);
+  const review = await at.review();
+  const widths = async (side: number) => {
+    const buttons = page.frameLocator(".pair iframe").nth(side).locator("button");
+    await buttons.last().waitFor();
+    return buttons.evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect().width));
+  };
+  assert.deepEqual(await widths(0), [180, 140, 140]);
+  await at.shot("repeated-width");
+  assert.deepEqual(await widths(1), [180, 180, 180], await review.innerText());
+  assert.match(await review.innerText(), /1 change in 1 file/);
+  assert.match(await review.locator(".diffrow").innerText(), /2 copies on this screen\s+Width\s+140px\s+to\s+180px/);
+  await button("Keep editing").click();
+
+  await set("Height", 64);
+  await button("Min, max and ratio").click();
+  await set("Min width", 90);
+  await set("Min height", 24);
+  await set("Max width", 280);
+  await set("Max height", 80);
+  await page.getByLabel("Aspect ratio", { exact: true }).selectOption("16/9");
+  await at.review();
+  await at.shot("repeated-size");
+  assert.match(await review.innerText(), /7 changes in 1 file/);
+  for (const label of ["Width", "Height", "Min width", "Min height", "Max width", "Max height", "Aspect ratio"]) {
+    const row = review.locator(".diffrow", { hasText: new RegExp(label) });
+    assert.match(await row.innerText(), /2 copies on this screen/, label);
+  }
+  assert.deepEqual(it.changed(), []);
+  await at.close();
+}
+
 /** A truncated usage response must not make a local Write claim that zero places matched. */
 async function afterFailedRead(browser: Browser, html: string) {
   const it = project();
@@ -495,7 +547,7 @@ async function main() {
   try {
     const html = await editorPage({ entry: "code.jsx", title: "Reach", connect: "'self'" });
     const only = process.argv[2];
-    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, repeated, sharedWords, afterFailedRead, afterFailedDraw, afterHiddenWords })) {
+    for (const [name, run] of Object.entries({ everywhere, onlyHere, oneLeftBehind, oneScreen, repeated, repeatedSize, sharedWords, afterFailedRead, afterFailedDraw, afterHiddenWords })) {
       if (only && only !== name) continue;
       await run(browser, html);
       console.log("ok", name);

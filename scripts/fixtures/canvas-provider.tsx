@@ -668,7 +668,7 @@ function resync(name: string): CanvasAction[] {
   ];
 }
 
-async function returnAfterSignOut(change: "none" | "owner" | "project" | "unverified" | "delayed") {
+async function returnAfterSignOut(change: "none" | "owner" | "project" | "unverified" | "delayed" | "lookup" | "replaced" | "signed out again") {
   const url = location.href;
   const render = () => act(async () => root.render(
     <ScreenEditorHost canvas={slug}>
@@ -701,6 +701,7 @@ async function returnAfterSignOut(change: "none" | "owner" | "project" | "unveri
     session.token = "renewed";
     if (change === "owner") server.ownerId = "visitor";
     if (change === "project") server.projectId = "replacement";
+    server.waitingForProject = change === "lookup" || change === "replaced" || change === "signed out again";
     if (change !== "unverified") doc.addEventListener("studio:check-owner", hold);
     server.doc = server.published = remote(65, 3);
     await render();
@@ -711,7 +712,18 @@ async function returnAfterSignOut(change: "none" | "owner" | "project" | "unveri
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     equal(frame.isConnected, false, "Back closed the protected editor");
-    equal(document.querySelector("[data-canvas-probe]")?.textContent, change === "none" || change === "delayed" ? "65" : undefined,
+    if (server.waitingForProject) {
+      equal(!!document.querySelector("[data-canvas-probe]"), false, "Wait for the project lookup");
+      equal(opening(), ["Opening your canvas…"], "The editor returned before the project arrived");
+      await advance(12_000);
+      equal(opening(), ["taking a while"], "The owner can still leave a delayed lookup");
+      if (change === "signed out again") await otherTabSignsOut()();
+      if (change === "replaced") server.projectId = "replacement";
+      server.waitingForProject = false;
+      await render();
+    }
+    const sameProject = change === "none" || change === "delayed" || change === "lookup";
+    equal(document.querySelector("[data-canvas-probe]")?.textContent, sameProject ? "65" : undefined,
       "Only the verified original owner can return to the same project, loaded fresh");
     equal(server.writes.length, 0, "Never restore the signed-out canvas over the new one");
   } finally { history.replaceState(null, "", url); }
@@ -1258,6 +1270,9 @@ const cases: Record<string, () => Promise<void>> = {
   },
   "after recovering a locked edit Back reopens the original canvas": () => returnAfterSignOut("none"),
   "a delayed editor lock can be retried without losing the only copy": () => returnAfterSignOut("delayed"),
+  "return from the recovered editor waits for the project lookup": () => returnAfterSignOut("lookup"),
+  "a late lookup of a replacement project cannot resume a closed canvas": () => returnAfterSignOut("replaced"),
+  "a second sign-out cancels a return while waiting for the project": () => returnAfterSignOut("signed out again"),
   "after sign-out Back waits for the editor to verify its owner": () => returnAfterSignOut("unverified"),
   "after sign-out Back never opens a replacement project with the same slug": () => returnAfterSignOut("project"),
   "after sign-out Back never opens a new owner's canvas": () => returnAfterSignOut("owner"),

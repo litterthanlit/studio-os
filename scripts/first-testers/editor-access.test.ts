@@ -706,6 +706,41 @@ for (const width of [390, 1366]) {
   });
 }
 
+for (const blocked of [false, true]) {
+  test("Copy feedback belongs only to its open review, blocked " + blocked, async t => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    const { button, check } = await savedScreen(page, { edited: true, partial: true });
+    await page.evaluate(blocked => {
+      Object.defineProperty(navigator, "clipboard", { value: { writeText() {
+        return new Promise<void>((done, reject) =>
+          window.addEventListener("reply", () => blocked ? reject(Error("Unavailable")) : done(), { once: true }));
+      } } });
+    }, blocked);
+    const reply = () => page.evaluate(async () => {
+      window.dispatchEvent(new Event("reply"));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    await button("Keep").click();
+    const copy = button("Copy for your coding agent");
+    const message = page.getByText(blocked ? /blocks copying/ : /Copied/);
+    await copy.click();
+    await button("Keep editing").click();
+    await button("Review").click();
+    await copy.waitFor();
+    await reply();
+    assert.equal(await message.count(), 0, "A late clipboard response cannot speak for another review");
+    assert(await button("View code").isVisible(), "A late failure cannot open the next review's code");
+    await copy.click();
+    await reply();
+    assert(await page.getByRole("dialog").getByRole("status").filter({ hasText: blocked ? /blocks copying/ : /Copied/ }).isVisible());
+    if (blocked) assert(await button("Summary").isVisible());
+    await button("Keep editing").click();
+    assert.equal(await message.count(), 0, "A previous copy must not cover the next edit");
+    check();
+  });
+}
+
 test("Keep leaves a shared screen unchecked when only that screen hides the edited heading", async t => {
   const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
   t.after(() => page.close());

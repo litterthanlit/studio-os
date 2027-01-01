@@ -205,6 +205,30 @@ for (const leave of ["reload", "browser Back", "Escape"]) {
   });
 }
 
+test("Back to canvas after a confirmed save works offline without requesting another save", async t => {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });
+  t.after(() => page.close());
+  let disconnected = false;
+  const { read, check } = await savedScreen(page, { offline: () => disconnected });
+  const editor = await overlay(page);
+  await editor.getByRole("treeitem").last().click();
+  const words = editor.getByRole("textbox", { name: "Words", exact: true });
+  await words.fill("Tea plans");
+  await words.press("Tab");
+  await editor.frameLocator(".object iframe").locator("h1").filter({ hasText: "Tea plans" }).waitFor();
+  await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith("studio:pending:")));
+  assert.equal(((await read()).doc as EditorDoc).variants[0].edits[headingId].text, "Tea plans");
+  disconnected = true;
+  await editor.getByRole("link", { name: "Back to canvas" }).click();
+  await page.waitForFunction(() => !document.querySelector("dialog") ||
+    document.querySelector("iframe")?.contentDocument?.body.innerText.includes("haven’t saved"));
+  assert(!new URL(page.url()).searchParams.has("edit"), "Back still requires a network connection after saving");
+  await page.locator('iframe[title="Screen editor"]').waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.hasAttribute("data-screen-editor"));
+  assert(await page.getByRole("link", { name: "Edit" }).evaluate(el => el === document.activeElement));
+  check();
+});
+
 async function twoEditors(t: TestContext, edited = false) {
   const open = async () => {
     const page = await browser.newPage({ viewport: { width: 1366, height: 850 }, reducedMotion: "reduce" });

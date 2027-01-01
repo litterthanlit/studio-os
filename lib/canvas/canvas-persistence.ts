@@ -304,7 +304,9 @@ export function saveCanvasSyncMetadata(
     return true;
   }
 
-  if (evictNonEssentialLocalKeys(projectId) && tryWriteLocalSyncMetadata(key, normalized)) {
+  // These keys can be the only original input to a guest migration.
+  // Never trade them for space to record ownership of the new copy.
+  if (!normalized.guest && evictNonEssentialLocalKeys(projectId) && tryWriteLocalSyncMetadata(key, normalized)) {
     clearSessionSyncMetadata(projectId);
     return true;
   }

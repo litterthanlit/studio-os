@@ -1799,7 +1799,10 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     // A session-only marker cannot protect a shared body in another tab.
     // On the first private write require a matching localStorage binding.
     // Existing bindings can still use the same-tab fallback for revisions.
-    const newBinding = (cloudId || guest) && (cloudId !== stored?.cloudId || guest !== !!stored?.guest);
+    // The guest flag inside the body protects it from another account,
+    // but only the separate record can confirm a particular saved edit.
+    const newBinding = (cloudId || guest) && (cloudId !== stored?.cloudId ||
+      guest !== !!stored?.guest || (guest && !stored?.contentHash));
     // Keep an older body intact if this one doesn't fit. Only clear a
     // newly written body if its ownership cannot be recorded alongside it.
     const cached = canWrite && saveUnifiedCanvas(projectId, state, {

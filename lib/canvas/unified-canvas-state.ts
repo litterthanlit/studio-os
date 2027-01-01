@@ -1275,7 +1275,7 @@ export function syncLocalCanvasCache(
   let storedHash = getSavedUnifiedCanvasHash(projectId);
 
   if (storedHash !== expectedHash) {
-    const saved = saveUnifiedCanvas(projectId, state, { touchSyncMeta: false });
+    const saved = saveUnifiedCanvas(projectId, state, { touchSyncMeta: false, draftBase: meta.guest ? meta : undefined });
     storedHash = saved ? getSavedUnifiedCanvasHash(projectId) : null;
   }
 
@@ -1295,7 +1295,9 @@ export function syncLocalCanvasCache(
     { allowSessionFallback: meta.source === "local" && options?.clearOnFailure === false },
   );
   if (!metaSaved) {
-    if (options?.clearOnFailure !== false) {
+    // Guest writes already carry their ownership inside the matching body.
+    // Keep that copy while the editor retries the separate sync record.
+    if (!meta.guest && options?.clearOnFailure !== false) {
       clearLocalCanvasCache(projectId);
     }
     return false;

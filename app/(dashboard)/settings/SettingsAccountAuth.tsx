@@ -141,7 +141,8 @@ function SettingsAccountAuthInner() {
   );
 }
 
-const RECOVER_ONLINE_EDITS = "To recover online project edits waiting to sync, sign back in with the same account in this browser.";
+const ERASE_CANVAS = "Signing out erases browser-only projects, starter canvas edits, conflict copies and unsynced canvas edits even in online projects.";
+const RECOVER_SCREEN = "For online project edits waiting to sync in the screen editor, sign back in with the same account in this browser.";
 
 function SignOut({ onConfirm }: { onConfirm: () => Promise<string> }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -173,7 +174,7 @@ function SignOut({ onConfirm }: { onConfirm: () => Promise<string> }) {
         {busy ? "Signing out…" : "Sign out"}
       </button>
       <p id={warning} className="w-full text-[13px] text-shell-text-secondary">
-        Signing out permanently erases browser-only canvas drafts, including starter canvas edits. {RECOVER_ONLINE_EDITS}
+        {ERASE_CANVAS} {RECOVER_SCREEN}
       </p>
       {busy && <AccountWait signingOut />}
       {problem && <p role="alert" className="w-full text-[13px] text-error">{problem}</p>}
@@ -181,8 +182,7 @@ function SignOut({ onConfirm }: { onConfirm: () => Promise<string> }) {
         className="m-auto w-[min(400px,calc(100%-32px))] rounded-sheet bg-shell-surface p-6 text-[14px] text-shell-text shadow-shell-panel backdrop:bg-black/40">
         <h2 id={title} className="text-[20px] font-medium">Sign out and erase canvas drafts?</h2>
         <p id={description} className="mt-3 leading-relaxed">
-          Studio immediately erases browser-only projects and canvas drafts, including starter canvas
-          edits, even if sign-out fails. Projects saved to your account stay there. {RECOVER_ONLINE_EDITS}
+          {ERASE_CANVAS} This happens immediately, even if sign-out fails. Saved online projects stay in your account. {RECOVER_SCREEN}
         </p>
         <div className="mt-6 flex flex-wrap justify-end gap-3">
           <button type="button" className="shell-focus min-h-11 rounded-panel px-3 hover:bg-shell-hover"

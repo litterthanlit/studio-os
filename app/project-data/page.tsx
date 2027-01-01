@@ -23,7 +23,8 @@ export default function ProjectData() {
         <h2 className="mb-1 font-semibold">While you edit</h2>
         <p>Studio saves your canvas, images, preview, source needed for editing and draft changes with your project. Connected agents can read the code and edits you share. Keep checks a copy and shows the code change. Your GitHub repository stays unchanged.</p>
         <p className="mt-2">When image analysis is enabled, Studio can send canvas images, including page pictures, to AI providers to identify colors, fonts and tags automatically.</p>
-        <p className="mt-2">Signing out erases projects saved only in this browser, including starter canvas edits. For online projects, this browser can keep a recovery copy of edits waiting to save. Sign back in with the same account here to recover them.</p>
+        <p className="mt-2">Signing out erases projects saved only in this browser, including starter canvas edits. It also erases conflict copies and unsynced canvas edits even in online projects. Wait for the canvas to sync before signing out.</p>
+        <p className="mt-2">The screen editor can keep a separate recovery copy of online edits waiting to save. Sign back in with the same account in this browser to recover them.</p>
       </section>
       <section>
         <h2 className="mb-1 font-semibold">Feedback and deletion</h2>

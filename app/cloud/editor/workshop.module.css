@@ -233,6 +233,7 @@
 .shut .picture { opacity: .5; }
 .pages .shut div:hover .picture { box-shadow: 0 0 0 1px var(--line); }
 .confirm > .picture { margin-bottom: 20px; }
+.confirm form p a { text-decoration: underline; text-underline-offset: 3px; }
 .opening { text-align: center; padding-top: 12px; }
 .opening > .picture { box-shadow: 0 0 0 1px var(--line), 0 16px 48px -16px rgb(0 0 0 / 24%); margin-bottom: 24px; }
 .opening p { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 6px 0; }

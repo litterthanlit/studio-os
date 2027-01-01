@@ -331,6 +331,9 @@ main[data-code] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+[data-code] .inshead .repeat-scope {
+  white-space: normal;
+}
 [data-code] .inshead .state {
   gap: 4px;
   min-height: 28px;

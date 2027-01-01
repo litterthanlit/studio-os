@@ -1722,7 +1722,11 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
                 <span>{partLabel}</span>
                 {ic(ChevronDown, 14)}
               </B>
-              <p>{about(part, look, words)}{seen?.boxes.length > 1 ? ", " + seen.boxes.length + " on screen" : ""}</p>
+              {seen?.boxes.length > 1 ? (
+                <p className="repeat-scope">Edits affect all {seen.boxes.length} on screen</p>
+              ) : (
+                <p>{about(part, look, words)}</p>
+              )}
               {popup === "part" && (
                 <div className="menu left code-path">
                   <small>From the outside in</small>

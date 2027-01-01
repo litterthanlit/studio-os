@@ -385,6 +385,26 @@ test("Home deletes the confirmed project and only that project", async suite => 
     const confirm = () => dialog.getByRole("button", { name: "Delete Project" }).click();
     return { home, dialog, ask, confirm };
   }
+  await suite.test("keyboard focus stays in the named Delete dialog and returns to the card on Cancel", async t => {
+    const { home, dialog } = await open();
+    t.after(() => home.context().close());
+    await home.setViewportSize({ width: 390, height: 844 });
+    const trigger = home.getByRole("button", { name: "Delete Tea" });
+    await trigger.focus();
+    await home.keyboard.press("Enter");
+    await dialog.waitFor();
+    assert.equal(await home.getByRole("dialog", { name: "Delete project?" }).count(), 1);
+    const focused = () => home.evaluate(() => document.activeElement?.textContent?.trim());
+    assert.equal(await focused(), "Cancel");
+    for (const [key, name] of [["Shift+Tab", "Delete Project"], ["Tab", "Cancel"]]) {
+      await home.keyboard.press(key);
+      assert.equal(await focused(), name);
+    }
+    await home.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert(await trigger.evaluate(el => el === document.activeElement));
+    assert.deepEqual(await home.evaluate("window.attempts"), []);
+  });
   for (const phase of ["sign-in", "project list"]) {
     await suite.test("Home never claims an empty account while waiting for " + phase, async t => {
       const { home } = await open();

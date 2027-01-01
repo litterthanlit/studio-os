@@ -18,7 +18,7 @@ import {
 } from "../../lib/canvas/unified-canvas-state";
 import { ownerDraft } from "../../lib/editor/cloud/draft";
 import { newDoc, NO_LOOK } from "../../lib/editor/document";
-import { clearUserSessionStorage, LOCAL_PROJECT_SAVE_ERROR, SESSION_CLEARED_KEY } from "../../lib/project-store";
+import { clearUserSessionStorage, LOCAL_PROJECT_SAVE_ERROR, saveProject, SESSION_CLEARED_KEY } from "../../lib/project-store";
 import { server, session } from "./canvas-provider-convex";
 
 // This script runs once in a disposable browser page. React.act drains effects
@@ -73,6 +73,10 @@ function remote(x = 0, revision = 2): RemoteCanvasDocument {
 }
 
 const slug = "provider-test";
+function projectCard(convexProjectId?: string) {
+  saveProject({ id: slug, name: "Import", brief: "", color: "#4B57DB", createdAt: "2026-01-01", convexProjectId });
+}
+
 let root: Root;
 let current: ReturnType<typeof useCanvas>;
 function Probe() {
@@ -1097,6 +1101,56 @@ const cases: Record<string, () => Promise<void>> = {
   },
   "a competing revision stays online and the owner can recover the disputed draft after reload": () => competingDraft(),
   "a full browser keeps the disputed draft available until the owner can download it": () => competingDraft(true),
+  async "a canvas without sync metadata waits for project identity before accepting edits"() {
+    // A fresh import stores a body without a revision. The project list may be missing too.
+    server.waitingForProject = true;
+    await publish(undefined);
+    equal(!!document.querySelector("[data-canvas-probe]"), false, "Cannot drag an item with no verified owner");
+    await advance(15_000);
+    equal(opening(), ["taking a while"], "The wait has an explanation and a retry");
+    equal(!!findButton("Try again"), true, "The project lookup can be retried");
+    equal(loadCanvasSyncMetadata(slug), null, "Waiting never guesses a revision");
+    server.waitingForProject = false;
+    await publish(undefined);
+    equal(document.querySelector("[data-canvas-probe]")?.textContent, "0", "Can edit while the document loads");
+    await move(41);
+    await advance(550);
+    equal(loadCanvasSyncMetadata(slug)?.cloudId, "project", "The first drag belongs to the verified project");
+    equal(await closeTab(), true, "The draft is safe to leave");
+    await act(async () => root.render(null));
+    await publish(remote());
+    equal(!!findButton("Download draft"), true, "An edit without a confirmed revision is recoverable");
+    const backups = JSON.parse(localStorage.getItem(`studio-os:canvas-conflict-backup:${slug}`) ?? "[]");
+    equal(backups[0]?.draft.items[0]?.x, 41, "Reload kept the original move");
+    equal(server.writes.length, 0, "The disputed edit cannot overwrite the cloud copy");
+  },
+  async "a freshly imported canvas stays private during sign-in and on a reused slug"() {
+    projectCard("project");
+    server.signedIn = false;
+    await publish(undefined);
+    equal(!!document.querySelector("[data-canvas-probe]"), false, "A token alone does not grant access");
+    server.signedIn = true;
+    server.ownerId = "visitor";
+    server.projectId = "visitor-project";
+    await publish(undefined);
+    equal(document.querySelector("[data-canvas-probe]")?.textContent === "0", false, "The visitor cannot see the import");
+    await publish(null);
+    await advance(debounce);
+    equal(server.writes.some(write => write.state.items.length > 0), false, "The visitor cannot inherit the import");
+  },
+  async "a browser-only card remains editable through a stalled project lookup"() {
+    projectCard();
+    server.waitingForProject = true;
+    await publish(undefined);
+    equal(document.querySelector("[data-canvas-probe]")?.textContent, "0", "Local work opens immediately");
+    await move(41);
+    await act(async () => root.render(null));
+    server.waitingForProject = false;
+    server.projectId = "";
+    await publish(undefined);
+    equal(document.querySelector("[data-canvas-probe]")?.textContent, "41", "The browser kept the edit");
+    equal(server.writes.length, 0, "Local work did not upload");
+  },
   async "an early edit on a legacy unbound cache is private to the verified project"() {
     saveCanvasSyncMetadata(slug, { source: "remote", revision: 2, savedAt: 100 });
     await publish(undefined);

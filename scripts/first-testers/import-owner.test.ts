@@ -613,6 +613,7 @@ test("A delayed Open checks the original project ID before changing cards or nav
       await page.evaluate(mode => { Object.assign(window, { check: mode }); }, change);
       await show.click();
       await page.clock.runFor(250);
+      await page.getByRole("alert").waitFor();
       assert.deepEqual(await page.evaluate("window.opened"), []);
       assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), before);
       assert.match(await page.locator("body").innerText(), /project is no longer available.*exit/i);
@@ -641,8 +642,13 @@ test("A delayed Open checks the original project ID before changing cards or nav
         const before = await page.evaluate(() => JSON.stringify(localStorage));
         await page.evaluate("window.completeOpen()");
         await page.clock.runFor(250);
-        if (change === "renamed") assert.equal(await page.evaluate("window.opened.length"), 1);
-        else {
+        // Advancing the page clock doesn't flush React's scheduled render.
+        // Check the outcome before asserting that nothing else changed.
+        if (change === "renamed") {
+          await page.waitForFunction("window.opened.length > 0");
+          assert.equal(await page.evaluate("window.opened.length"), 1);
+        } else {
+          await page.getByRole("alert").waitFor();
           assert.deepEqual(await page.evaluate("window.opened"), []);
           assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), before);
           assert.match(await page.locator("body").innerText(), /project is no longer available.*exit/i);
@@ -662,6 +668,7 @@ test("A delayed Open checks the original project ID before changing cards or nav
       else if (leave === "switch") await page.evaluate('window.show("B")');
       else {
         await page.clock.fastForward(21_000);
+        await page.getByRole(kind === "blank" ? "status" : "alert").filter({ hasText: /check your connection/i }).waitFor();
         assert.match(await page.locator("body").innerText(), /check your connection/i);
       }
       await page.evaluate("window.completeOpen()");
@@ -697,6 +704,7 @@ test("A project removed before the save reply must not reopen or reappear in the
     const before = await page.evaluate(() => JSON.stringify(localStorage));
     await page.evaluate(kind === "blank" ? "window.completeBlank()" : "window.release()");
     await page.clock.runFor(250);
+    await page.getByRole("alert").waitFor();
     assert.deepEqual(await page.evaluate("window.opened"), []);
     assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), before);
     assert.match(await page.locator("body").innerText(), /project is no longer available.*exit/i);
@@ -719,6 +727,7 @@ test("A saved browser import cannot open a replacement with the same name and ti
   });
   await show.click();
   await page.clock.runFor(250);
+  await page.getByRole("alert").waitFor();
   assert.deepEqual(await page.evaluate("window.opened"), []);
   assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), before);
   assert.match(await page.locator("body").innerText(), /project is no longer available.*exit/i);

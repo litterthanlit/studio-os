@@ -539,7 +539,8 @@ function signOutMarker() {
 }
 
 export function CanvasProvider(props: CanvasProps) {
-  return <CanvasSession key={props.projectId} {...props} />;
+  const [visit, reopen] = useReducer((previous: number) => previous + 1, 0);
+  return <CanvasSession key={props.projectId + ":" + visit} {...props} reopen={reopen} />;
 }
 
 const canvasAction = "shell-focus inline-flex min-h-11 items-center underline";
@@ -579,7 +580,7 @@ function CheckingCanvasAccount() {
 
 /** A tab belongs to the account and project that opened it. A temporary
  * loss of the subscription is neither a different owner nor a sign-out. */
-function CanvasSession({ projectId, children }: CanvasProps) {
+function CanvasSession({ projectId, children, reopen }: CanvasProps & { reopen: () => void }) {
   const authToken = useAuthToken();
   const configured = isConvexCanvasSyncConfigured();
   const currentUser = useQuery(api.users.current, configured ? {} : "skip");
@@ -624,6 +625,18 @@ function CanvasSession({ projectId, children }: CanvasProps) {
       window.removeEventListener("pageshow", check);
     };
   }, [changed, sessionEnded]);
+
+  // An editor holding the only copy of an edit can outlive a sign-out.
+  // Back after recovery starts a fresh visit, never revives a revoked cache.
+  useLayoutEffect(() => {
+    if (!closed || !authToken || !ownerId || ownerId !== opened.ownerId || !cloudId || cloudId !== opened.cloudId) return;
+    const resume = (event: Event) => {
+      const request = (event as CustomEvent).detail;
+      if (request?.canvas === projectId && request.projectId === cloudId) reopen();
+    };
+    window.addEventListener("studio:resume-canvas", resume);
+    return () => window.removeEventListener("studio:resume-canvas", resume);
+  }, [closed, authToken, ownerId, cloudId, opened, projectId, reopen]);
 
   if (closed || changed) return <ClosedCanvas />;
 

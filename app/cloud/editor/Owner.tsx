@@ -123,8 +123,16 @@ export function Owner({ query }: { query: string }) {
       lockDraft();
       event.preventDefault();
     };
+    const verify = (event: Event) => {
+      const { token, differentAccount, checking } = auth.current;
+      if (token && token === session.checked && !differentAccount && !checking) event.preventDefault();
+    };
     document.addEventListener("studio:lock-draft", lock);
-    return () => document.removeEventListener("studio:lock-draft", lock);
+    document.addEventListener("studio:check-owner", verify);
+    return () => {
+      document.removeEventListener("studio:lock-draft", lock);
+      document.removeEventListener("studio:check-owner", verify);
+    };
   }, [session, lockDraft]);
   useLayoutEffect(() => {
     let marker: string | null;

@@ -41,18 +41,34 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
   const direct = useRef<string | undefined>(undefined);
   const current = useRef("");
   const owned = useRef(false);
+  const held = useRef(false);
 
   useLayoutEffect(() => {
     if (connected || !query) return;
     const doc = frame.current?.contentDocument;
     if (doc && !backedUp(doc)) {
       // Only a Studio editor that has locked the owner's work may stay visible.
+      held.current = true;
       setLockedOut(doc.dispatchEvent(new Event("studio:lock-draft", { cancelable: true })));
       return;
     }
     current.current = "";
     setQuery("");
   }, [connected, query]);
+
+  const leave = useCallback(() => {
+    if (!canClose(frame.current)) return false;
+    if (held.current) {
+      held.current = false;
+      // Check the editor before removing its document. The canvas separately
+      // checks that this account still has the original project at this address.
+      const doc = frame.current?.contentDocument;
+      if (doc && !doc.dispatchEvent(new Event("studio:check-owner", { cancelable: true }))) {
+        dispatchEvent(new CustomEvent("studio:resume-canvas", { detail: visitIn(new URLSearchParams(current.current)) }));
+      }
+    }
+    return true;
+  }, []);
 
   useEffect(() => {
     function restore() {
@@ -71,7 +87,7 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
     }
     function onHistoryChange() {
       const address = new URL(location.href);
-      if (current.current && address.searchParams.get("edit") !== current.current && !canClose(frame.current)) {
+      if (current.current && address.searchParams.get("edit") !== current.current && !leave()) {
         // Back has already moved the address. Restore the editor entry
         // without replacing the live frame that holds the only copy.
         address.searchParams.set("edit", current.current);
@@ -84,7 +100,7 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
     restore();
     addEventListener("popstate", onHistoryChange);
     return () => removeEventListener("popstate", onHistoryChange);
-  }, [canvas, projectId]);
+  }, [canvas, projectId, leave]);
 
   function open(event: MouseEvent) {
     if (event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -110,7 +126,7 @@ export function ScreenEditorHost({ canvas, children }: { canvas: string; childre
   function back() {
     if (owned.current) return history.back();
     // A pasted address has no preceding canvas entry.
-    if (!canClose(frame.current)) return;
+    if (!leave()) return;
     const addr = new URL(location.href);
     addr.searchParams.delete("edit");
     history.replaceState(null, "", addr);

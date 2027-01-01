@@ -287,10 +287,10 @@ async function delayedSave() {
       } finally { finish.resolve(); host.close(); await delayed; }
     }
     console.log("PASS a timed-out save cannot reverse Undo after a poll or reload");
-    for (const arrivedFirst of [false, true]) {
+    for (const otherEdit of [true, false]) for (const arrivedFirst of [false, true]) {
       // The browser has only a temporary backup. A reload overtakes A's first
-      // request, while B changes only the gap. Recover the Undo without replaying
-      // any uncertain values. Exercise both orders of arrival at the store.
+      // request. Try both orders at the store, with and without B changing the
+      // gap. Just reading the same revision cannot identify a copied tab.
       const { designId } = await store.create({ doc, html: "<h1>Title</h1>" }, pin);
       const saveId = crypto.randomUUID();
       const delayed = { action: "sync" as const, designId, projectId, revision: 1, saveId,
@@ -300,8 +300,8 @@ async function delayedSave() {
       await before.reserve(previous.signal);
       before.save(doc, doc, 1, changed, saveId);
       previous.abort();
-      const gap = applyOps(doc, { op: "style", part: "title", set: { gap: 20 } }).doc;
-      await designSession(store, { action: "sync", designId, projectId, revision: 1,
+      const gap = otherEdit ? applyOps(doc, { op: "style", part: "title", set: { gap: 20 } }).doc : doc;
+      if (otherEdit) await designSession(store, { action: "sync", designId, projectId, revision: 1,
         steps: diff(doc as unknown as Json, gap as unknown as Json) });
       let warning: DraftWarning | undefined;
       const draft = ownerDraft(ownerId, projectId, designId, issue => { warning = issue; });
@@ -318,7 +318,11 @@ async function delayedSave() {
             return designSession(store, designRequest.parse({ action: "sync", designId, projectId, ...args })) as Promise<SyncReply>;
           },
         },
-      }), async () => store.page(designId), { reviewOnly: true });
+      }), async () => {
+        const page = await store.page(designId);
+        await draft.confirmRecovery(page.doc as EditorDoc, page.revision, async () => assert.fail("No preview to restore"));
+        return page;
+      }, { reviewOnly: true });
       try {
         recovered.onRemote(update => recovered.commit(update.onto(recovered.current()!)));
         await recovered.load();

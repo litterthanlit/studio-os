@@ -75,6 +75,8 @@ check("a password the server finds too short says so", async () => {
 check("an unexpected failure never shows its raw text", () => {
   const { title, detail } = describePasswordError(new Error("[CONVEX A(auth:signIn)] [Request ID: 1] Server Error"), "signIn");
   assert.doesNotMatch(`${title} ${detail}`, /CONVEX|Server Error/);
+  assert.match(detail!, /try again.*send feedback/i);
+  assert.doesNotMatch(detail!, /email|password/i, "The service can hide the reason for a timeout");
 });
 
 async function main() {

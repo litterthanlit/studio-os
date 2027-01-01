@@ -756,3 +756,71 @@ test("Re-sync pending saves and warnings", async suite => {
     assert(!(await row.innerText()).includes(warning));
   });
 });
+
+test("Play access checks", async suite => {
+  const { open } = await connectionFixture(suite);
+  for (const step of ["repos", "status"]) for (const stalled of ["headers", "body"]) {
+    await suite.test(step + " stalls during " + stalled + " after the owner asks to re-sync", async t => {
+      const { page, button, request, runs } = await open("play");
+      t.after(() => page.close());
+      await request(0, "repos", personal);
+      const start = button("Re-sync & open Play");
+      await start.click();
+      await request(1, "repos");
+      const index = step === "repos" ? 1 : 2;
+      if (step === "status") {
+        await page.clock.fastForward(12_000);
+        await request(1, "repos", { repos: [] });
+        await request(2, "status");
+      }
+      if (stalled === "body") {
+        await page.evaluate("window.requests[" + index + "].holdBody()");
+        await page.waitForFunction("!!window.requests[" + index + "].finish");
+      }
+      await page.clock.fastForward(step === "status" ? 9_000 : 21_000);
+      assert(await page.evaluate("window.requests[" + index + "].signal.aborted"));
+      assert.match(await page.getByRole("status").innerText(), /check GitHub access/i);
+      assert.deepEqual(await runs(), []);
+      await button("Try again").click();
+      await request(index + 1, "repos", personal);
+      await start.waitFor();
+      // The old answer could start a re-sync or replace the healthy grant with a fork prompt.
+      const late = step === "repos" ? personal : { installations: [{ accountLogin: "shop", accountType: "Organization" }] };
+      if (stalled === "body") await page.evaluate("window.requests[" + index + "].finish(" + JSON.stringify(late) + ")");
+      else await request(index, step, late);
+      await page.clock.runFor(100);
+      assert(await start.isEnabled());
+      assert.deepEqual(await runs(), []);
+      await start.click();
+      await request(index + 2, "repos", personal);
+      await page.waitForFunction("window.runs.length === 1");
+      assert.deepEqual(await runs(), [["tea", 7, true, true]]);
+    });
+  }
+
+  await suite.test("a late unavailable response cannot replace a successful retry", async t => {
+    const { page, button, request, runs } = await open("play");
+    t.after(() => page.close());
+    await request(0, "repos");
+    await page.clock.fastForward(21_000);
+    assert(await page.evaluate("window.requests[0].signal.aborted"));
+    await button("Try again").click();
+    await request(1, "repos", personal);
+    await button("Re-sync & open Play").waitFor();
+    await request(0, "repos", { error: privateText }, 501);
+    await page.clock.runFor(100);
+    assert(await button("Re-sync & open Play").isVisible());
+    assert.doesNotMatch(await page.locator("body").innerText(), /unavailable|PRIVATE/);
+    assert.deepEqual(await runs(), []);
+  });
+
+  await suite.test("an organization cannot grant Play access through a different account", async t => {
+    const { page, request, runs } = await open("play");
+    t.after(() => page.close());
+    await request(0, "repos", { repos: [{ ...personal.repos[0], accountLogin: "other" }] });
+    await request(1, "status", { installations: [{ accountLogin: "shop", accountType: "Organization" }] });
+    await page.getByRole("heading", { name: "Play with your own copy" }).waitFor();
+    assert.equal(await page.getByRole("button").count(), 0);
+    assert.deepEqual(await runs(), []);
+  });
+});

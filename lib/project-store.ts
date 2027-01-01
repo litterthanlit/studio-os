@@ -107,6 +107,7 @@ export const PROJECT_TASKS_UPDATED_EVENT = "project-tasks-updated";
 
 const PROJECTS_KEY = "studio-os:projects";
 export const SESSION_CLEARED_KEY = "studio:session-cleared";
+const PENDING_SIGN_OUT = "studio-os:pending-sign-out";
 const TASKS_KEY = "studio-os-tasks";
 const EDITOR_THEME_PREFERENCE_KEY = "studio-os:editor-theme-preference";
 const PROFILE_UPDATED_EVENT_NAME = "studio-os:profile-updated";
@@ -552,6 +553,17 @@ export function clearCachedCopies(): number {
   return cleared;
 }
 
+/** A new canvas can open via a direct link before Settings sees a new
+ * login. Its edits belong to that visit. A sleeping tab's older marker
+ * must not stop a more recent clean-up. */
+export function protectNewCanvas(marker: string | null | undefined) {
+  if (!marker) return;
+  try {
+    const storage = window.localStorage;
+    if (storage.getItem(PENDING_SIGN_OUT) === marker) storage.removeItem(PENDING_SIGN_OUT);
+  } catch { /* Storage is unavailable. */ }
+}
+
 /** Return the cleanup marker. A delayed second pass belongs to that sign-out
  * only, even if this tab hasn't seen a newer account or sign-out yet. */
 export function clearUserSessionStorage(expectedMarker?: string) {
@@ -559,7 +571,10 @@ export function clearUserSessionStorage(expectedMarker?: string) {
   // Sign-out must see a blocked storage getter so it can stop before the
   // browser changes accounts with the previous user's private copies intact.
   const storage = window.localStorage;
-  if (expectedMarker !== undefined && storage.getItem(SESSION_CLEARED_KEY) !== expectedMarker) return;
+  // The first pass removed every card. A new one is never an old write
+  // to a canvas. Opening a fresh direct link also ends this cleanup.
+  if (expectedMarker !== undefined && (storage.getItem(SESSION_CLEARED_KEY) !== expectedMarker ||
+      storage.getItem(PENDING_SIGN_OUT) !== expectedMarker || storage.getItem(PROJECTS_KEY) !== null)) return;
 
   const keysToRemove = new Set<string>();
   for (let i = 0; i < storage.length; i += 1) {
@@ -579,6 +594,7 @@ export function clearUserSessionStorage(expectedMarker?: string) {
   // No account or project details. Sleeping tabs check this before flushing.
   const marker = crypto.randomUUID();
   storage.setItem(SESSION_CLEARED_KEY, marker);
+  if (expectedMarker === undefined) storage.setItem(PENDING_SIGN_OUT, marker);
 
   emit(PROJECTS_UPDATED_EVENT);
   emit(PROJECT_REFERENCES_UPDATED_EVENT);

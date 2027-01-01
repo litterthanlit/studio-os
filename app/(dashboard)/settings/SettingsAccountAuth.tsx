@@ -43,8 +43,9 @@ function SettingsAccountAuthInner() {
   const ownerId = currentUser?._id;
   const pending = useRef<{ ownerId: string } | null>(null);
 
-  // The signed-out view can appear before the provider finishes. Only a
-  // replacement account cancels the last cleanup of the previous session.
+  // The signed-out view can appear before the provider finishes. After
+  // leaving Settings this tab can no longer vouch for the current account.
+  useLayoutEffect(() => () => { pending.current = null; }, []);
   useLayoutEffect(() => {
     if (ownerId && pending.current?.ownerId !== ownerId) pending.current = null;
   }, [ownerId]);

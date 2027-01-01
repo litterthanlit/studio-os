@@ -109,7 +109,7 @@ async function hosted(browser: Browser) {
   const files: Record<string, string> = {
     ...Object.fromEntries(["package.json", "package-lock.json", "index.html"].map((it) => [it, readFileSync(join("scripts/cloud/runner/vite", it), "utf8")])),
     "src/Button.jsx": `export default function Button({ children }) { return <button style={{ borderRadius: 8, padding: 12 }}>{children}</button>; }\n`,
-    ...Object.fromEntries(screens.map((it) => [`src/${it}.jsx`, `import Button from "./Button";\nexport default function ${it}() { return <main><h1>${it}</h1><Button>${it} now</Button></main>; }\n`])),
+    ...Object.fromEntries(screens.map((it) => [`src/${it}.jsx`, `import Button from "./Button";\nconst title = { fontSize: 32 };\nexport default function ${it}() { return <main><h1 style={title}>${it}</h1><Button>${it} now</Button></main>; }\n`])),
     "src/main.jsx": `import { createRoot } from "react-dom/client";\n${screens.map((it) => `import ${it} from "./${it}";\n`).join("")}createRoot(document.getElementById("root")).render(<>${screens.map((it) => `<${it} />`).join("")}</>);\n`,
   };
   const source = Object.fromEntries(Object.entries(files).map(([file, text]) => [`${root}/${file}`, Buffer.from(text)]));
@@ -141,6 +141,8 @@ async function hosted(browser: Browser) {
   await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, words: "checkout" }));
   await page.addScriptTag({ content: js });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Run and open").waitFor();
+  const consent = await page.locator("form").innerText();
   await button("Run and open").click();
   const main = page.frameLocator(".object iframe").locator("button");
   await main.waitFor();
@@ -214,6 +216,26 @@ async function hosted(browser: Browser) {
     "Show where Keep saved the draft and its preview width, and fit long code lines without sideways scrolling");
   assert(fits, "Both shared button previews must fit the screen, even for a desktop layout reviewed on the phone");
   await assert.rejects(send({ action: "draw", designId, change: "not-kept", places: [{ file: "src/Help.jsx", name: "default" }] }), /Keep this version again/);
+  // Keep the first change, then try changing a style defined elsewhere.
+  await button("Keep editing").click();
+  const title = page.frameLocator(".object iframe").locator("h1");
+  await selectInArtboard(page, title);
+  const size = page.getByLabel("Type size value", { exact: true });
+  await size.waitFor();
+  const warning = page.locator(".inspector").getByText(/Keep may leave out/);
+  const before = await warning.isVisible();
+  if (evidence) await page.screenshot({ path: join(evidence, "runtime-styles-phone.png") });
+  await size.fill("24");
+  await size.press("Enter");
+  await button("Keep").click();
+  await dialog.locator(".code-left").waitFor();
+  const partial = (await owner.draft(designId))!.change;
+  assert.equal(partial.diff, diff, "A named style must not overwrite code or remove an earlier edit");
+  assert.equal(partial.unresolved[0].field, "font-size");
+  assert.match(await dialog.locator(".code-left").innerText(), /Checkout.*Type size/);
+  if (evidence) await page.screenshot({ path: join(evidence, "partial-review-phone.png") });
+  assert.deepEqual({ before, draft: /Keep.*draft in Studio.*repository stays unchanged/.test(consent) },
+    { before: true, draft: true }, "Explain Keep outside What runs and warn before editing a style the writer cannot replace");
   assert.deepEqual(errors, []);
   await page.close();
 }

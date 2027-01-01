@@ -401,6 +401,25 @@ async function blockedDraftBinding(guest: boolean) {
   equal(allowed, false, "Warn the original editor before losing an edit that cannot be stored safely");
 }
 
+async function staleTabBinding(guest: boolean) {
+  const state = canvas(51);
+  saveUnifiedCanvas(slug, state, { draftBase: guest
+    ? { revision: 0, guest: true }
+    : { revision: 2, cloudId: "another-project" },
+  });
+  // This tab kept an acknowledgement in sessionStorage while storage
+  // was full. Another visit has since replaced the shared cache.
+  sessionStorage.setItem(`studio-os:canvas-v3-sync:${slug}`, JSON.stringify({
+    revision: 12, source: "remote", savedAt: now, cloudId: "project",
+  }));
+  await publish(undefined);
+  const exposed = current.state.items.some(item => item.x === 51);
+  await publish(null);
+  await advance(debounce);
+  const sent = server.writes.some(write => write.state.items.some(item => item.x === 51));
+  equal({ exposed, sent }, { exposed: false, sent: false }, "The stale tab must honor the shared binding");
+}
+
 // Another tab has removed the copies, but its storage event can arrive
 // after this tab's pagehide or a save acknowledgement.
 function otherTabSignsOut() {
@@ -985,6 +1004,28 @@ const cases: Record<string, () => Promise<void>> = {
   "a visitor's account refresh cannot reopen the previous guest's draft": () => guestDuringSignIn(true),
   "a rejected guest marker cannot expose a draft to a later account": () => blockedDraftBinding(true),
   "a rejected project binding cannot expose an early edit to a later account": () => blockedDraftBinding(false),
+  "a stale tab's higher revision cannot claim another account's shared draft": () => staleTabBinding(false),
+  "a stale tab's higher revision cannot claim a shared guest draft": () => staleTabBinding(true),
+  async "an acknowledgement cannot cache a newer private edit without shared ownership metadata"() {
+    localStorage.clear();
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && key === `studio-os:canvas-v3-sync:${slug}`) {
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+      setItem.call(this, key, value);
+    };
+    try {
+      const release = await startHeldSave();
+      await move(16);
+      await release();
+      equal(server.writes.length, 1, "The later edit has yet to reach the cloud");
+      equal(loadUnifiedCanvas(slug).items.length, 0, "Other tabs have no unbound copy");
+      equal(await closeTab(), false, "The original tab still protects the unsent edit");
+    } finally {
+      Storage.prototype.setItem = setItem;
+    }
+  },
   async "an unrelated guest draft cannot close a verified visitor's canvas during temporary expiry"() {
     localStorage.clear();
     server.signedIn = false;

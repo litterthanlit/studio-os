@@ -120,6 +120,26 @@ test("a hung picture response releases setup with no invented capture", async t 
   assert(network?.aborted);
 });
 
+test("Re-sync explains an incomplete GitHub project without copying file diagnostics", async t => {
+  const analysis = analyzeRepoFiles({
+    source: "github", fullName: target.repo.fullName, ref: "b".repeat(40),
+    githubRepoId: 101, installationId: 7, rootPath: "", defaultBranch: "main",
+    files: [{ path: "app/page.tsx", content: "export default function Cup(){ return <h1>Tea</h1>; }" }],
+  });
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    analysis, treeTruncated: true, warnings: ["GitHub truncated the recursive file tree. Pick a rootPath."],
+  }));
+  const controller = new AbortController();
+  const warnings: string[] = [];
+  const state = await resyncProject({ id: "tea", convexProjectId: "cloud", linkedRepo: analysis.linkedRepo }, {
+    signal: controller.signal, convex: null,
+    onWarnings: items => { warnings.push(...items); controller.abort(); },
+  });
+  assert.equal(state, "aborted");
+  assert.match(warnings[0], /GitHub.*pages.*folder/i);
+  assert.doesNotMatch(warnings.join(" "), /truncated|recursive|rootPath|deployment|routes/i);
+});
+
 for (const stage of ["stalled", "failed", "cancelled"]) {
   test("Re-sync accounts for a " + stage + " picture without dropping finished pages or uploading late", async t => {
     t.mock.timers.enable({ apis: ["setTimeout"] });

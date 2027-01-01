@@ -191,6 +191,12 @@ async function modal(local = false) {
         if (url.endsWith("/analyze-repo")) {
           const target = JSON.parse(opts.body);
           window.analyzed.push(target.fullName ?? target.folderName);
+          if (window.pause === "incomplete" || window.pause === "incomplete-no-details") {
+            return Response.json({
+              analysis:window.analysis, appRoots:[""], previewUrl:"https://preview.invalid", treeTruncated:true,
+              warnings:window.pause === "incomplete" ? ["GitHub truncated the recursive file tree. Pick a rootPath."] : [],
+            });
+          }
           return Response.json(window.mode === "choose"
             ? {analysis:null, appRoots:["private-dashboard", "private-accounts"]}
             : {analysis:window.analysis, appRoots:[""], previewUrl:"https://preview.invalid"});
@@ -382,6 +388,24 @@ test("Saving an import has a deadline without duplicating an uncertain write", a
     assert.equal(await page.evaluate("window.posts"), 0);
     assert.equal(await page.evaluate('window.calls("projects:saveCanvas")'), 0);
     assert.deepEqual(await page.evaluate("window.opened"), []);
+  });
+});
+
+test("A partial GitHub file list is explained before opening even with a good picture", async suite => {
+  for (const stage of ["incomplete", "incomplete-no-details"]) await suite.test(stage, async t => {
+    const { page, button } = await open("saving");
+    t.after(() => page.close());
+    await page.evaluate(stage => { Object.assign(window, { pause: stage }); }, stage);
+    await button("Continue").click();
+    await page.waitForFunction("!!window.savedPictures");
+    await page.clock.runFor(250);
+    assert.deepEqual(await page.evaluate("window.opened"), []);
+    const text = await page.locator("body").innerText();
+    assert.match(text, /GitHub.*pages.*folder/i);
+    assert.doesNotMatch(text, /recursive|truncated|routes|rootPath/i);
+    await button("Open the canvas").click();
+    assert.equal(await page.evaluate("window.opened.length"), 1);
+    assert.equal(await page.evaluate('window.calls("projects:saveCanvas")'), 1);
   });
 });
 

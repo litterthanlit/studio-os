@@ -1,0 +1,14 @@
+"use client";
+import { motion } from "framer-motion";
+import { ArrowRight, Sparkles } from "lucide-react";
+import Link from "next/link";
+import { Button, Ask } from "../components/ui";
+import { Scene } from "../components/scene";
+export default function Home() {
+  return <main className="mx-auto max-w-5xl p-12">
+    <motion.h1 initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-6xl"><Sparkles /> A calmer screen</motion.h1>
+    <p className="mt-4 text-neutral-500">Words people read.</p>
+    <Button tone="brand" asChild><Link href="/pricing">Start <ArrowRight /></Link></Button><Ask />
+    <Scene />
+  </main>;
+}

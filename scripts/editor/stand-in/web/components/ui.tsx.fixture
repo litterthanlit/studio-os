@@ -1,0 +1,12 @@
+"use client";
+import { Slot } from "@radix-ui/react-slot";
+import * as Dialog from "@radix-ui/react-dialog";
+import { cva } from "class-variance-authority";
+import { clsx } from "clsx";
+import { twMerge } from "tailwind-merge";
+const button = cva("rounded-full px-5 py-2", { variants: { tone: { brand: "bg-brand text-white", quiet: "bg-neutral-100" } } });
+export function Button({ tone, asChild, className, ...rest }: any) {
+  const Tag = asChild ? Slot : "button";
+  return <Tag className={twMerge(clsx(button({ tone }), className))} {...rest} />;
+}
+export function Ask() { return <Dialog.Root><Dialog.Trigger asChild><Button tone="quiet">Ask</Button></Dialog.Trigger></Dialog.Root>; }

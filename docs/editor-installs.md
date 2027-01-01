@@ -22,6 +22,8 @@ Vite apps and apps with a `predev` step always use `npm ci`, because their own t
 
 On a stand-in app with 692 lockfile entries, two processor cores and an empty cache, a build with the simulated machine went from 24.4 to 6.0 seconds (two runs each, 31 December 2026). The page was the same byte for byte. A real Vercel Sandbox has not been measured. Run `npx tsx --conditions=import --test scripts/editor/quick-install-proof.ts` to check the fallbacks.
 
+`npm run test:editor:vercel:installs` times both ways on real machines, three times each. It only runs from a Preview build with the owner’s authorization. Add `-- --rehearse` to use local stand-ins.
+
 ## Opening the editor
 
 For Next.js with lucide-react and clsx, a new build with a saved install reached the screen in **4.22 seconds** at the median. Installing every time took **11.09 seconds**. Saving on the first build added **2.66 seconds**. Simply reopening a saved design already avoids the build, so that path gets no speedup from saving packages.

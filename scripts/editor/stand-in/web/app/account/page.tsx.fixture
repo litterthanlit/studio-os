@@ -1,0 +1,4 @@
+"use client";
+import { UserButton } from "@clerk/nextjs";
+import posthog from "posthog-js";
+export default function Account() { return <main onClick={() => posthog.capture("x")}><h1>Account</h1><UserButton /></main>; }

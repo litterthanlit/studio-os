@@ -604,6 +604,24 @@ test("Settings and canvas GitHub status", async suite => {
   });
 });
 
+test("GitHub Settings explains all read permissions before connecting", async t => {
+  const { open } = await connectionFixture(t);
+  const { page, request, button } = await open("settings");
+  await request(0, "status", disconnected);
+  await button("Connect GitHub").waitFor();
+  const text = await page.locator("main").innerText();
+  assert.match(text, /read-only/i);
+  assert.match(text, /files.*project details.*website/i);
+  assert.match(text, /never.*(changes|writes)/i);
+  assert.doesNotMatch(text, /tokens|Tailwind|CSS variables|routes|catalogs|metadata: read/i);
+  const scopes = page.locator("details").filter({ hasText: "GitHub permissions" });
+  await scopes.locator("summary").click();
+  for (const permission of ["contents", "metadata", "deployments"]) {
+    assert((await scopes.innerText()).includes(permission + ": read"));
+  }
+  assert.equal(await page.evaluate("window.requests.length"), 1);
+});
+
 test("GitHub Settings feedback names the screen and contains only the error category and trace", async suite => {
   const { open, account } = await connectionFixture(suite);
   for (const step of ["status", "disconnect"]) await suite.test(step, async t => {

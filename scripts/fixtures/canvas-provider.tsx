@@ -1207,6 +1207,37 @@ const cases: Record<string, () => Promise<void>> = {
     await advance(debounce);
     equal(server.writes.some(write => write.state.items.some(item => item.x === 40)), false, "Never seed the new project from the old copy");
   },
+  async "closing the signed-out canvas protects an embedded edit with no backup"() {
+    const url = location.href;
+    try {
+      const edit = new URLSearchParams({ canvas: slug, projectId: "project", designId: "design" });
+      history.replaceState(null, "", "?" + new URLSearchParams({ edit: edit.toString() }));
+      server.doc = server.published = remote(40);
+      await act(async () => root.render(
+        <CanvasProvider projectId={slug}>
+          <ScreenEditor canvas={slug} projectId="project"><Probe /></ScreenEditor>
+        </CanvasProvider>,
+      ));
+      const frame = document.querySelector<HTMLIFrameElement>("dialog[open] iframe")!;
+      // The fixture only serves a blank document. Stand in for the Workshop's
+      // unsaved-work guard and the sign-in lock that keeps its contents private.
+      if (frame.contentDocument?.URL === "about:blank")
+        await new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+      const page = frame.contentDocument!;
+      let locked = false;
+      page.addEventListener("studio:check-close", event => event.preventDefault());
+      page.addEventListener("studio:lock-draft", event => {
+        event.preventDefault();
+        locked = true;
+      });
+      const notify = otherTabSignsOut();
+      await notify();
+      equal(!!document.querySelector("[data-canvas-probe]"), false, "The old canvas was removed");
+      equal(frame.isConnected && frame.contentDocument === page, true, "The only copy is still in the original frame");
+      equal(locked, true, "The editor requires a new owner check");
+      equal(server.writes.length, 0, "Sign-out cannot send a canvas change");
+    } finally { history.replaceState(null, "", url); }
+  },
   async "sign-out cancels an offline retry and leaves the owner's hosted recovery journal alone"() {
     const url = location.href;
     const controller = new AbortController();

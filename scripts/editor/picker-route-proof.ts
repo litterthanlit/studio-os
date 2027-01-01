@@ -1,13 +1,32 @@
 /** A page chosen by its picture must win over the first 60 search results. */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { hostedSession } from "../../lib/editor/cloud/session";
+import { hostedSession, type Catalog } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { testStore } from "../cloud/test-store";
 import { launchBrowser } from "./browser";
 import { origin, serveOwner } from "./owner-browser";
 import { ownerPage } from "./owner-page";
 import { pageTitle } from "../../lib/editor/cloud/pages";
+
+// Exercise all three app scopes. Only read their manifests and inspect the source text.
+function appFiles(root: string): Record<string, Buffer> {
+  const paths = ["package.json", "package-lock.json"];
+  if (root === "apps/shop") {
+    paths.push("apps/shop/package.json", "packages/content/package.json", "packages/labels/package.json");
+    return Object.fromEntries(paths.map(path => [path, readFileSync("scripts/editor/next-workspace/" + path)]));
+  }
+  const prefix = root && root + "/";
+  const files = Object.fromEntries(paths.map(path => [prefix + path, readFileSync("scripts/editor/fresh-next/" + path)]));
+  if (root === "web") {
+    const pkg = JSON.parse(files["web/package.json"].toString());
+    pkg.scripts.predev = "node prepare.mjs";
+    files["web/package.json"] = Buffer.from(JSON.stringify(pkg));
+    files["web/prepare.mjs"] = Buffer.from('import fs from "node:fs"; fs.readFileSync("../styles/base.css");');
+    files["styles/base.css"] = Buffer.from("body { color: black }");
+  }
+  return files;
+}
 
 async function proof() {
   const bundle = await ownerPage(true);
@@ -21,30 +40,38 @@ async function proof() {
     const first = [candidate("/orders/[id]"), ...Array.from({ length: 59 }, (_, i) => candidate("/p" + i))];
     // The catalog comes from the actual in-scope source list. A missing export must never
     // let the neighboring detail page inherit this click or an earlier permission.
-    const { auth, project, projectId } = await testStore("a".repeat(40));
-    const store = cloudStore(auth as never, project);
     const fixed = "/orders/new";
     const dynamicPage = candidate("/orders/[id]");
-    const manifest = Object.fromEntries(["package.json", "package-lock.json"].map(p => [p, readFileSync("scripts/editor/fresh-next/" + p)]));
     const failures: string[] = [];
-    for (const how of ["saved", "approved", "omitted", "no default", "js", "inline"]) {
-      const files = { ...manifest, [dynamicPage.file]: Buffer.from("export default function Detail() { return <h1>Order</h1> }") };
-      if (how === "inline") files[candidate(fixed).file] = Buffer.from("'use client'; export default function New() { return <h1>New</h1> }");
-      else if (how === "js") files["app/orders/new/page.js"] = Buffer.from("export default function New() { return null }");
-      else if (how === "no default") files[candidate(fixed).file] = Buffer.from("export function New() { return <h1>New</h1> }");
-      else if (how !== "omitted") files["app/orders/new/page.mdx"] = Buffer.from("# New order");
+    for (const root of ["", "web", "apps/shop"]) for (const how of ["saved", "approved", "omitted", "no default", "js", "inline"]) {
+      const { auth, project, projectId } = await testStore("a".repeat(40), "test/shop", root);
+      const store = cloudStore(auth as never, project);
+      const files = appFiles(root);
+      const prefix = root && root + "/";
+      const file = prefix + candidate(fixed).file;
+      files[prefix + dynamicPage.file] = Buffer.from("export default function Detail() { return <h1>Order</h1> }");
+      if (root) files["app/orders/42/page.mdx"] = Buffer.from("# Outside this app");
+      if (how === "inline") files[file] = Buffer.from("'use client'; export default function New() { return <h1>New</h1> }");
+      else if (how === "js") files[prefix + "app/orders/new/page.js"] = Buffer.from("export default function New() { return null }");
+      else if (how === "no default") files[file] = Buffer.from("export function New() { return <h1>New</h1> }");
+      else if (how !== "omitted") files[prefix + "app/orders/new/page.mdx"] = Buffer.from("# New order");
       const page = await browser.newPage();
       const denied = async (): Promise<never> => assert.fail("Route discovery cannot run a build");
       let builds = 0;
       const { check, button } = await serveOwner(page, bundle, async body => {
         const { action, route } = body as { action: string; route?: string };
-        if (action === "catalog") return hostedSession({
-          store, origin, role: "owner", head: denied, build: denied,
-          source: async (_, omitted) => {
-            if (how === "omitted") omitted?.push(candidate(fixed).file);
-            return files;
-          },
-        }, { action, projectId, words: "", route });
+        if (action === "catalog") {
+          const catalog = await hostedSession({
+            store, origin, role: "owner", head: denied, build: denied,
+            source: async (_, omitted) => {
+              if (how === "omitted") omitted?.push(file);
+              return files;
+            },
+          }, { action, projectId, words: "", route }) as Catalog;
+          assert.deepEqual(catalog.sharedFiles, root === "web" ? ["styles/base.css"] : []);
+          assert.deepEqual(catalog.workspaces, root === "apps/shop" ? [root, "packages/content", "packages/labels"] : []);
+          return catalog;
+        }
         if (action === "screens") return { screens: [{ route: dynamicPage.route, image: "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" }] };
         if (action === "recent") return { recent: how === "saved" ? [{
           ...dynamicPage, designId: "orders1234", edited: false, updatedAt: 1,
@@ -82,7 +109,7 @@ async function proof() {
       await page.close();
     }
     assert.deepEqual(failures, []);
-    console.log("PASS a static page always outranks a saved or previously approved detail page");
+    console.log("PASS a static page always outranks a saved or previously approved detail page in root, shared and workspace apps");
     for (const how of ["retry", "early picture", "new search"]) {
       const page = await browser.newPage();
       const loading = Promise.withResolvers<void>();

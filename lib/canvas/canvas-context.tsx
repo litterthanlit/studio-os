@@ -935,6 +935,17 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     const loadedLocal = loadLocalCanvasState();
     initialLocalStateRef.current = loadedLocal;
     initialLocalHashRef.current = null;
+    // Reloading the tab restores its session-only marker, but a fresh
+    // visit would still lose the edit. Resume the local save and exit
+    // warning only for a matching draft of this verified project.
+    if (localMeta?.cloudId && localMeta.source === "local" && localMeta.contentHash &&
+        !hasSharedCanvasDraft(projectId, localMeta, localMeta.contentHash)) {
+      initialLocalHashRef.current = hashCanvasPersistState(loadedLocal);
+      if (initialLocalHashRef.current === localMeta.contentHash) {
+        hasPreReconcileUserEditRef.current = true;
+        localEditSeqRef.current = 1;
+      }
+    }
     applyLoadedState(loadedLocal);
     setOpenedEmpty(loadedLocal.items.length === 0);
     setHydratedProjectId(projectId);

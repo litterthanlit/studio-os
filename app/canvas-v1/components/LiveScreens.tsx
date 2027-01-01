@@ -6,7 +6,7 @@ import { useAuthToken } from "@convex-dev/auth/react";
 import { ScreenEditor } from "./ScreenEditor";
 import { ProjectWave } from "@/components/new-project/ProjectWave";
 import { Play, GripVertical, PanelsTopLeft, Pencil, Redo2, Undo2 } from "lucide-react";
-import { ownerRequest } from "@/app/cloud/editor/request";
+import { OwnerRequestError, ownerRequest } from "@/app/cloud/editor/request";
 import { playBlocked, PlayBlocked } from "@/app/cloud/PlayBlocked";
 import { usePlayCheck } from "@/app/cloud/play-check";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
@@ -406,8 +406,14 @@ function useSavedPages(id: string, token: string) {
         });
         items.clear();
         setLatest({ id, saved });
-      }).catch(() => {
-        if (!signal.aborted) setLatest({ id, saved: [], failed: true, returning: { items: [...items], failed: true } });
+      }).catch(error => {
+        if (signal.aborted) return;
+        // Going offline doesn't mean Undo all. Keep the last confirmed
+        // pictures except for screens just visited, or if access was refused.
+        const transient = error instanceof OwnerRequestError &&
+          (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500);
+        const returning = { items: [...items], failed: true };
+        setLatest(old => ({ id, saved: transient && old?.id === id ? old.saved : [], failed: true, returning }));
       });
     }
     look();

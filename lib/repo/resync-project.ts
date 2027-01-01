@@ -27,7 +27,7 @@ import { ProjectSetupError, findInstalledRepo, repoInputError } from "@/lib/repo
 import type { GithubRepoSummary } from "@/lib/repo/github-app";
 import { mergeRepoVariables } from "@/lib/repo/repo-variables";
 import type { LinkedRepoInfo, RepoAnalysisResult } from "@/lib/repo/repo-types";
-import { analyzeTarget, editorOpens, requestCapture, uploadCapturesAndArtboards, type AnalyzeTarget } from "@/lib/repo/setup-requests";
+import { analyzeTarget, editorOpens, readWithin, requestCapture, uploadCapturesAndArtboards, type AnalyzeTarget } from "@/lib/repo/setup-requests";
 import {
   CAPTURE_ARTBOARD_ID_PREFIX,
   hashDesignTree,
@@ -501,12 +501,12 @@ export async function resolveResyncTarget(
   if (opts.github?.connected !== false) {
     try {
       const doFetch = opts.fetchImpl ?? fetch;
-      const res = await doFetch("/api/integrations/github/repos", {
-        cache: "no-store",
-        signal: opts.signal,
+      const data = await readWithin(opts.signal, 20_000, async signal => {
+        const res = await doFetch("/api/integrations/github/repos", { cache: "no-store", signal });
+        if (!res.ok) return null;
+        return (await res.json().catch(() => ({}))) as { repos?: unknown };
       });
-      if (res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { repos?: unknown };
+      if (data) {
         const repos = Array.isArray(data.repos)
           ? (data.repos as Array<GithubRepoSummary & { installationId?: number }>)
           : [];
@@ -524,7 +524,7 @@ export async function resolveResyncTarget(
         }
       }
     } catch (error) {
-      if (opts.signal.aborted) throw error;
+      if (opts.signal.aborted || error instanceof ProjectSetupError) throw error;
       // Fall back to public access when the installation lookup is unavailable.
     }
   }

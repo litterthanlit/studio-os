@@ -44,7 +44,7 @@ export const LOCAL_CAPTURE_BUDGET = 600_000;
 // A provider can stall while streaming the response or ignore an abort.
 // Release the UI on either deadline or cancellation, and ignore late data.
 const ANALYSIS_WAIT_MS = 90_000;
-async function readWithin<T>(caller: AbortSignal, wait: number, read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+export async function readWithin<T>(caller: AbortSignal, wait: number, read: (signal: AbortSignal) => Promise<T>): Promise<T> {
   caller.throwIfAborted();
   const deadline = new AbortController();
   const signal = AbortSignal.any([caller, deadline.signal]);

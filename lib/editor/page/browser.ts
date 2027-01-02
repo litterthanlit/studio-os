@@ -1,6 +1,6 @@
 // What an app expects of the browser, and a page written into a sealed frame doesn't have: an address of its own, the
 // pages it came from, a window it can fill, and somewhere to remember small things. None of it leaves the page.
-import type { Around } from "./protocol";
+import type { Room } from "./protocol";
 
 /** Nothing is asked of it. It reads like the address a project has while someone works on it. */
 const HOST = "http://localhost:3000";
@@ -37,19 +37,6 @@ function jar() {
       else kept.set(name, pair.slice(at + 1));
     },
   };
-}
-
-/** What `100vh` comes to was settled when the page was built: a laptop's height, or a phone's. In a taller window a page
- *  made to fill it would end above the edge, so that one gets the height of the window itself. It can be longer by a
- *  header. With more than that below, as under a large opening picture, the page keeps the height it is known by. */
-function fill(height: number) {
-  const { style } = document.documentElement;
-  const drawn = document.getElementById("root") ?? document.body;
-  const tall = () => drawn.getBoundingClientRect().height;
-  style.removeProperty("--studio-vh");
-  if (tall() >= height) return;
-  style.setProperty("--studio-vh", `${height / 100}px`);
-  if (tall() > height + 120) style.removeProperty("--studio-vh");
 }
 
 export function browser(at = "/") {
@@ -137,7 +124,7 @@ export function browser(at = "/") {
     },
   });
 
-  real.addEventListener("message", (event: MessageEvent<Around | undefined>) => {
+  real.addEventListener("message", (event: MessageEvent<Room | undefined>) => {
     if (event.source !== real.parent || event.data?.studio !== "window") return;
     event.stopImmediatePropagation();
     fill(event.data.height);
@@ -160,4 +147,16 @@ export function browser(at = "/") {
     Object.defineProperty(navigator, "serviceWorker", { value: Object.assign(new EventTarget(), { controller: null, ready: never, register: () => never, getRegistration: async () => undefined, getRegistrations: async () => [], startMessages() {} }) });
   }
   return { location, scope: [view, view, view, location, history] satisfies Scope };
+}
+
+/** What `100vh` comes to was settled when the page was built: a laptop's height, or a phone's. In a taller window a page
+ *  made to fill it would end above the edge, so that one gets the height of the window itself. It can be longer by a
+ *  header. With more than that below, as under a large opening picture, the page keeps the height it is known by. */
+function fill(height: number) {
+  const { style } = document.documentElement;
+  const length = () => document.getElementById("root")?.scrollHeight || document.body.scrollHeight;
+  style.removeProperty("--studio-vh");
+  if (length() >= height) return;
+  style.setProperty("--studio-vh", `${height / 100}px`);
+  if (length() > height + 120) style.removeProperty("--studio-vh");
 }

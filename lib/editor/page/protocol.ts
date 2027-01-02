@@ -10,7 +10,7 @@ export const AT = "data-studio-at";
 /** At a time. */
 export const MOST_PIECES = 1_000;
 /** Said to the page itself, from before its line is open: how tall the window around it is. */
-export type Around = { studio: "window"; height: number };
+export type Room = { studio: "window"; height: number };
 
 export type Box = { x: number; y: number; w: number; h: number };
 /** One copy of a part on screen, counted from the top of the page. */

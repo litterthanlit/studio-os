@@ -16,9 +16,11 @@ export type Graph = {
   packages: Map<string, Locked>;
 };
 
-type Want = { target: Target; key: string };
+/** `key` tells copies apart. `ids` are all the packages that went into it. */
+type Want = { target: Target; key: string; ids: Set<string> };
 type Named = { name: string; want: Want };
 const keyOf = (target: Target) => "id" in target ? target.id : "folder:" + target.folder;
+const plain = (target: Target): Want => ({ target, key: keyOf(target), ids: new Set([keyOf(target)]) });
 /** More places than any real app fills. Packages that need each other in a circle could go on for ever. */
 const MOST = 40_000;
 
@@ -29,6 +31,7 @@ const MOST = 40_000;
 export function hoist({ folders, packages }: Graph, home: string): Tree {
   const tree: Tree = Object.create(null);
   let places = 0;
+  const short = new Map<string, string>();
   /** What is installed at each level, and the names that something below found above it. Those can't be used there any more. */
   const at = new Map<string, Map<string, string>>(), passed = new Map<string, Set<string>>();
   const levels = (from: string) => {
@@ -41,19 +44,40 @@ export function hoist({ folders, packages }: Graph, home: string): Tree {
   };
 
   const wantsOf = (it: Locked, own?: Named, asker?: Partial<Named> & { wants: Map<string, Want> }) => {
-    const wants = new Map<string, Want>();
-    for (const [name, target] of it.needs) wants.set(name, { target, key: keyOf(target) });
+    const wants = new Map<string, Want>(), given = new Map<string, Want>();
+    for (const [name, target] of it.needs) wants.set(name, plain(target));
     for (const name of it.peers ?? []) {
-      const given = asker?.wants.get(name) ?? (asker?.name === name ? asker.want : undefined);
-      if (given && !wants.has(name)) wants.set(name, given);
+      const want = asker?.wants.get(name) ?? (asker?.name === name ? asker.want : undefined);
+      if (want && !wants.has(name)) given.set(name, want);
     }
-    // Two copies of a package with different peers are different packages. The package that asks can be one of those peers.
-    const peerOf = (name: string) => wants.get(name) ?? (own?.name === name ? own.want : undefined);
-    for (const [name, want] of wants) {
-      const peers = "id" in want.target ? packages.get(want.target.id)?.peers ?? [] : [];
-      if (peers.length) wants.set(name, { ...want, key: keyOf(want.target) + peers.map(peer => "|" + peer + "=" + keyOf(peerOf(peer)?.target ?? { id: "" })).join("") });
-    }
+    // The package that asks can be a peer of what it asks for.
+    if (own && !wants.has(own.name) && !given.has(own.name)) given.set(own.name, own.want);
+    const asked = [...wants].map(([name, want]) => [name, withPeers(name, want, wants, given)] as const);
+    for (const name of it.peers ?? []) if (given.has(name)) wants.set(name, given.get(name)!);
+    for (const [name, want] of asked) wants.set(name, want);
     return wants;
+  };
+  /** Two copies of a package are different packages when anything they reach through their peers is different. */
+  const withPeers = (name: string, want: Want, wants: Map<string, Want>, given: Map<string, Want>): Want => {
+    const peersOf = ({ target }: Want) => "id" in target ? packages.get(target.id)?.peers ?? [] : [];
+    if (!peersOf(want).length) return want;
+    const beside = new Map([[name, want]]), above = new Map<string, Want | undefined>();
+    for (const it of beside.values()) for (const peer of peersOf(it)) {
+      const found = wants.get(peer);
+      if (found) beside.set(peer, found);
+      else above.set(peer, given.get(peer));
+    }
+    const ids = new Set([...beside.values()].map(it => it.key));
+    const parts = [...beside].map(([peer, it]) => peer + "=" + it.key);
+    for (const [peer, it] of above) {
+      // Packages that need each other in a circle would otherwise get a longer key every time round.
+      const part = it && [...it.ids].some(id => ids.has(id)) ? plain(it.target) : it;
+      parts.push(peer + "=" + (part?.key ?? ""));
+      for (const id of part?.ids ?? []) ids.add(id);
+    }
+    const text = want.key + "|" + parts.sort().join("|");
+    if (!short.has(text)) short.set(text, want.key + "#" + short.size);
+    return { target: want.target, key: short.get(text)!, ids };
   };
 
   const queue: { path: string; name?: string; want?: Want; wants: Map<string, Want> }[] = [];

@@ -10,6 +10,15 @@ import { optionals, readYaml, texts } from "./yaml";
 const realName = (range: string) => /^npm:((?:@[^/@]+\/)?[^/@]+)@/.exec(range)?.[1];
 const nameOf = (descriptor: string) => descriptor.slice(0, descriptor.indexOf("@", 1));
 
+/** Packages that the repository's own rules put among those a public package asks for. So a public package can't vouch for them. */
+export const brought = (rules: Record<string, string> = {}, extensions: Record<string, string>[] = []) => new Set([
+  ...Object.entries(rules).flatMap(([rule, to]) => {
+    const name = /^(?:npm|patch):((?:@[^/@]+\/)?[^/@]+)@/.exec(to)?.[1];
+    return name && !("/" + rule.replace(/(?<=[^/])@.*$/, "")).endsWith("/" + name) ? [name] : [];
+  }),
+  ...extensions.flatMap(added => Object.entries(added).flatMap(([name, range]) => [name, realName(range) ?? name])),
+]);
+
 type Asker = { name?: string; version?: string };
 /** Finds the entry a range leads to. An override in package.json puts it under another range. Its rule ends in
  * `name` or `name@range`, and can start with the package it is meant for, such as `debug/ms`. */
@@ -123,7 +132,8 @@ export function yarnTree(bytes: Uint8Array, home: string, manifest: (folder: str
   const target = (name: string, range: string, asker: Asker): Target => {
     const id = find(name, range, asker), folder = id ? /@workspace:(.+)$/.exec(id)?.[1] : folderFor(name, range);
     if (folder !== undefined) return { folder: folder.replace(/^\.$/, "") };
-    return { id: id ?? name + "@" + range };
+    // A bare name is never an entry. With its range it can be one that a rule has just ruled out.
+    return { id: id ?? name };
   };
   const targets = (deps: Record<string, string>, asker: Asker) => new Map(Object.entries(deps).map(([name, range]) => [name, target(name, range, asker)]));
   /** Yarn writes a plain range or a tag such as `latest` down as it is. Without an entry for it, the package.json has changed since. */

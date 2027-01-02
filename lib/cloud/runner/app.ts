@@ -26,11 +26,12 @@ function mentions(files: Files, folder: string) {
 }
 
 /** A package that Yarn 4 has no checksum for is only known by its name, and a company can have a private package of that name.
- * It is the public one when a package with a checksum asks for it, because that one is what the public registry has. */
-function unvouched({ packages, uses }: Layout): Gap[] {
+ * It is the public one when a package with a checksum asks for it, because that one is what the public registry has.
+ * A rule of the repository can change what such a package asks for, so what a rule brings in doesn't count. */
+function unvouched({ packages, uses }: Layout, brought?: Set<string>): Gap[] {
   const vouched = new Set<string>();
   for (const [path, it] of packages) if (it.yarnChecksum) for (const { path: to } of uses.get(path)?.values() ?? []) vouched.add(to);
-  return [...packages].filter(([path, it]) => it.url && !it.yarnChecksum && !vouched.has(path)).map(([by, { name }]) => ({ name, why: "unchecked", by }));
+  return [...packages].filter(([path, it]) => it.url && !it.yarnChecksum && (!vouched.has(path) || brought?.has(it.name))).map(([by, { name }]) => ({ name, why: "unchecked", by }));
 }
 
 /** Nothing when npm installs the app, or when nobody can tell what does. */
@@ -70,7 +71,7 @@ export function readApp(files: Files, root: string, skipped: string[]) {
     }),
     mentions: declared ? path => mentions(files, path) : undefined,
   });
-  if (!read.checked) layout.gaps.push(...unvouched(layout));
+  if (!read.checked) layout.gaps.push(...unvouched(layout, read.brought));
   if (read.stale) layout.gaps.push({ name: read.stale, why: "outdated", by: "" });
   const gap = layout.gaps[0];
   if (gap) throw cannotRun(refusals.gaps[gap.why](gap.name, tool));

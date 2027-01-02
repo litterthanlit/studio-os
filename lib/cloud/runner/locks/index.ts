@@ -5,7 +5,7 @@ import type { RenderInput } from "../../types";
 import { bunTree, everywhere } from "./bun";
 import { pnpmTree, ruled } from "./pnpm";
 import { readYaml, texts } from "./yaml";
-import { yarnTree } from "./yarn";
+import { brought, yarnTree } from "./yarn";
 
 type Files = RenderInput["files"];
 const LARGEST = 20_000_000;
@@ -16,6 +16,7 @@ const registries = z.object({
   npmRegistryServer: z.string().optional(),
   npmScopes: z.record(z.string(), z.object({ npmRegistryServer: z.string().optional() }).nullable().catch(null)).optional(),
 });
+const extensions = z.object({ packageExtensions: z.record(z.string(), z.object({ dependencies: texts, peerDependencies: texts }).partial().catch({})) });
 const catalogs = z.object({ catalog: texts.optional(), catalogs: z.record(z.string(), texts).optional() });
 const resolutions = z.object({ resolutions: z.record(z.string(), z.string()) });
 const rules = z.object({ overrides: texts, resolutions: texts, pnpm: z.object({ overrides: texts }).catch({ overrides: {} }) }).partial();
@@ -108,6 +109,8 @@ export type Read = { tree: Tree;
   catalogs?: unknown;
   /** The rules for versions when the lockfile was written, and the package of one that changed since. */
   rules?: Record<string, string>; stale?: string;
+  /** What the repository's own rules add to public packages. */
+  brought?: Set<string>;
   /** Whether a rule of the repository put `written` in the lockfile in place of what the package called `by` asks for. */
   forced?(by: string | undefined, name: string, range: string, written: string): boolean };
 
@@ -126,7 +129,8 @@ export function readLock(files: Files, lock: Lock, root: string): Read & { check
     const own = everywhere(top?.overrides), other = everywhere(top?.resolutions);
     return { ...recorded(bunTree(bytes), catalog({ ...top, ...top?.workspaces as object }), top, [{ ...other, ...own }, own, other]), checked: true };
   }
-  const shared = catalog(yaml(files[under + ".yarnrc.yml"]));
+  const settings = yaml(files[under + ".yarnrc.yml"]), shared = catalog(settings);
+  const added = Object.values(extensions.safeParse(settings).data?.packageExtensions ?? {}).flatMap(it => [it.dependencies ?? {}, it.peerDependencies ?? {}]);
   const plain = (ranges?: Record<string, string>) => ranges && Object.fromEntries(Object.entries(ranges).map(([name, range]) => [name, shared(name, range) ?? range]));
   const at = (folder: string) => [base, folder, "package.json"].filter(Boolean).join("/");
   const manifest = (folder: string): Manifest & { resolutions?: Record<string, string> } => {
@@ -135,8 +139,8 @@ export function readLock(files: Files, lock: Lock, root: string): Read & { check
       ...resolutions.safeParse(json).data };
   };
   const member = declared && workspaces(declared);
-  return yarnTree(bytes, home, manifest, () => new Map(!member ? [] : Object.keys(files).filter(path => path.endsWith("/package.json")).flatMap(path => {
+  return { brought: brought(manifest("").resolutions, added), ...yarnTree(bytes, home, manifest, () => new Map(!member ? [] : Object.keys(files).filter(path => path.endsWith("/package.json")).flatMap(path => {
     const folder = path.slice(0, -"/package.json".length), name = member(folder) && readJson(files[path])?.name;
     return typeof name === "string" ? [[name, folder] as const] : [];
-  })), ownRegistry(files, lock));
+  })), ownRegistry(files, lock)) };
 }

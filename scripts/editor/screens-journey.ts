@@ -522,10 +522,19 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.setViewportSize({ width: 1440, height: 900 });
     console.log("ok  the page follows a finger on a phone");
 
+    // A link that starts over waits for a press every time, because each one makes another design.
+    const startOver = async (route: string) => {
+      const before = built.length;
+      await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route, fresh: "1" }));
+      const press = page.getByRole("button", { name: "Open", exact: true });
+      await press.waitFor();
+      assert.equal(built.length, before, "A link alone never starts a new design");
+      await press.click();
+    };
     // Newer code that runs the same commands is covered by the yes they gave.
     const standaloneHeading = page.frameLocator(".object iframe").locator("h1");
     control.tip = "b".repeat(40);
-    await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/pricing", fresh: "1" }));
+    await startOver("/pricing");
     await standaloneHeading.waitFor();
     assert.equal(built.length, 3);
     // Once a script they run says something else, neither a link nor a click starts anything.
@@ -590,7 +599,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
 
     // The same repair asks first when the newer code runs something else. Opening saved work never starts commands nobody has seen.
     writeFileSync(home, "export default function Home() { if (Date.now()) throw Error('No key'); return <h1>Never</h1>; }");
-    await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/", fresh: "1" }));
+    await startOver("/");
     await page.getByRole("button", { name: "Build it again" }).waitFor();
     const saved = page.url(), newer = "d".repeat(40);
     writeFileSync(home, good);
@@ -619,7 +628,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     writeFileSync(home, `"use client";
 import { useEffect } from "react";
 export default function Home() { useEffect(() => { setTimeout(() => Promise.reject(Error("No price")), 700); }, []); return <button>Buy tea</button>; }`);
-    await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/", fresh: "1" }));
+    await startOver("/");
     const buy = page.frameLocator(".object iframe").getByRole("button", { name: "Buy tea" });
     await buy.waitFor();
     const small = page.url(), once = built.length;

@@ -26,7 +26,7 @@ import {
   mapConflictToListItem,
   matchProjectsByRepoKey,
 } from "@/components/new-project/ExistingRepoView";
-import { CanvasTheme, grow, Opening, startWait } from "@/app/cloud/editor/Opening";
+import { CanvasTheme, grow, Opening } from "@/app/cloud/editor/Opening";
 import { ownerRequest } from "@/app/cloud/editor/request";
 import { RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
 import { useDialogFocus } from "@/components/new-project/useDialogFocus";
@@ -506,8 +506,7 @@ function ProjectForm({
               back={backToRepos}
               onOpen={(editor, picture) => {
                 if (!editor || setup.opens?.is === "parts") return void setup.openReadyProject(editor);
-                startWait(picture);
-                grow(() => void setup.openReadyProject(true));
+                grow(() => void setup.openReadyProject(true, picture));
               }}
             />
           ) : null}

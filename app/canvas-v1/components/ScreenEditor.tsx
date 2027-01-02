@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useCanvas } from "@/lib/canvas/canvas-context";
+import { CanvasClosed } from "@/lib/canvas/canvas-notice";
 import { cn } from "@/lib/utils";
 import { screenRoute } from "@/lib/cloud/canvas";
 import { CanvasTheme, endWait, Opening, shareWait, startWait } from "@/app/cloud/editor/Opening";
@@ -40,7 +41,9 @@ export function useScreenEditorOpen() {
  * The dialog lives outside the canvas session so closing that session can't
  * discard the only copy of an offline edit. */
 export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; edit?: string; children: ReactNode }) {
-  const [connected, connect] = useState<Connected>();
+  /** Undefined until the canvas says something, and null when it can't open. */
+  const [connected, connect] = useState<Connected | null>();
+  const closeCanvas = useCallback((closed: boolean) => connect(closed ? null : undefined), []);
   const projectId = connected?.id;
   const [query, setQuery] = useState("");
   /** An address that leads into the editor covers the canvas from the first paint, until that can open. */
@@ -59,7 +62,8 @@ export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; e
   const current = useRef("");
   const owned = useRef(false);
   const held = useRef(false);
-  const met = useRef(false);
+  /** Whether the canvas has said that the open page is from its project. */
+  const confirmed = useRef(false);
 
   const attach = useCallback((node: HTMLIFrameElement | null) => {
     frame.current = node;
@@ -72,9 +76,26 @@ export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; e
     setLockedOut(previous => locked ? undefined : previous ? "retry" : "waiting");
   }
 
+  const close = useCallback(() => {
+    current.current = "";
+    earlierPages.current = [];
+    confirmed.current = false;
+    setQuery("");
+    arrive("");
+    setReady(false);
+    setLockedOut(undefined);
+    endWait();
+  }, []);
+
+  // The editor can start on what this browser remembers, but the canvas has the last word on whose project this is.
   useLayoutEffect(() => {
-    if (connected) met.current = true;
-    if (connected || !met.current || !query) return;
+    if (!query || connected === undefined) return;
+    if (connected && matchesCanvas(query, canvas, connected.id)) {
+      confirmed.current = true;
+      return;
+    }
+    // A sign-in that renews loses sight of the project for a moment.
+    if (connected && !connected.id && (confirmed.current || !connected.settled)) return;
     const doc = frame.current?.contentDocument;
     if (doc && !backedUp(doc)) {
       // Only a Studio editor that has locked the owner's work may stay visible.
@@ -82,10 +103,8 @@ export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; e
       lockDraft();
       return;
     }
-    current.current = "";
-    earlierPages.current = [];
-    setQuery("");
-  }, [connected, query]);
+    close();
+  }, [connected, query, canvas, close]);
 
   const leave = useCallback(() => {
     if (!canClose(frame.current)) return false;
@@ -103,18 +122,13 @@ export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; e
 
   const returnToCanvas = useCallback(() => {
     setReturned([...earlierPages.current, visitIn(new URLSearchParams(current.current))]);
-    earlierPages.current = [];
-    current.current = "";
-    setQuery("");
-    arrive("");
-    setReady(false);
-    endWait();
-  }, []);
+    close();
+  }, [close]);
 
   useEffect(() => {
     function restore() {
       const next = new URLSearchParams(location.search).get("edit");
-      if (next && next === current.current && !(projectId && !matchesCanvas(next, canvas, projectId))) return;
+      if (next && next === current.current) return;
       // This browser may remember the project. The editor checks who is asking by itself, so it needn't wait for the canvas.
       if (next && matchesCanvas(next, canvas, projectId ?? getProjectById(canvas)?.convexProjectId)) {
         current.current = next;
@@ -140,7 +154,7 @@ export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; e
   }, [canvas, projectId, leave, returnToCanvas]);
 
   // The project is known by now. Either the editor is on its way, or this address doesn't belong to this canvas.
-  useEffect(() => { if (connected?.settled) arrive(""); }, [connected]);
+  useEffect(() => { if (connected === null || connected?.settled) arrive(""); }, [connected]);
 
   function open(event: MouseEvent) {
     if (event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -219,7 +233,9 @@ export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; e
   }, []);
 
   return <Layer.Provider value={{ connect, editing: !!query, returned: query ? undefined : returned, finish }}>
-    <div className="contents" onClickCapture={open} inert={!!arriving && !query}>{children}</div>
+    <div className="contents" onClickCapture={open} inert={!!arriving && !query}>
+      <CanvasClosed value={closeCanvas}>{children}</CanvasClosed>
+    </div>
     {arriving && !query && <CanvasTheme>
       <div className="fixed inset-0 z-50"><Opening query={arriving} onBack={event => { event.preventDefault(); back(); }} /></div>
     </CanvasTheme>}

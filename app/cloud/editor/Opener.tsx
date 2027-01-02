@@ -55,8 +55,9 @@ export function Opener({ query, visit, post, wanted, chosen, image, onOpened, on
     go({ is: "opening" });
     try {
       const yes = answer.current;
-      const found = suggested && !yes && "file" in wanted
-        ? { catalog: await post({ action: "catalog", projectId, words: wanted.file.slice(0, 200) }) as Catalog }
+      // Values somebody put in the link are the owner's to check, and starting over makes another design every time.
+      const found = !yes && (suggested || (link.fresh && !choice))
+        ? { catalog: await post({ action: "catalog", projectId, ...("route" in wanted ? wanted : { words: wanted.file.slice(0, 200) }) }) as Catalog }
         : await post({ action: "build", projectId, ...("route" in wanted ? wanted : { entry: wanted }), ...(link.fresh ? { fresh: true } : {}), ...yes }) as Opened;
       if (!live.current) return;
       if ("designId" in found) return onOpened(found, called);
@@ -113,7 +114,8 @@ export function Opener({ query, visit, post, wanted, chosen, image, onOpened, on
       {!changed && <div className={card.picture}><Cover projectId={projectId} image={image} /></div>}
       <h1 tabIndex={-1} ref={focus}>{changed ? "What runs has changed" : "Open " + (it.route === "/" && name ? name : called)}</h1>
       {!it.route && <p className={card.file}>{it.file}</p>}
-      {ask && <p id="runs-line">{changed ? "Your app opens with other commands now. It still runs as a private copy, and your GitHub stays as it is." : runsLine}</p>}
+      {link.fresh && <p>This link starts a new design. The ones you have stay as they are.</p>}
+      {ask && <p id="runs-line">{changed ? "Your app needs other commands or files to open now. It still runs as a private copy, and your GitHub stays as it is." : runsLine}</p>}
       <Values props={it.props} given={given} />
       {changed && what}
       <button type="submit" className={card.run} aria-describedby={ask ? "runs-line" : undefined}>{ask && it.route ? "Open my app" : "Open"}</button>

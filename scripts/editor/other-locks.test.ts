@@ -7,6 +7,7 @@ import { join, posix } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { editorInput, prepareEditor } from "../../lib/cloud/runner/editor-plan";
+import { workspaces } from "../../lib/cloud/runner/locked";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import { hoist, type Target } from "../../lib/cloud/runner/locks/hoist";
 import type { WorkshopServices } from "../../lib/editor/cloud/session";
@@ -154,6 +155,20 @@ test("a peer keeps the peers it was given", () => {
   const tree = hoist({ folders: new Map([["", new Map<string, Target>([...to("react@1"), ["two", { folder: "two" }]])], ["two", to("react@2")]]), packages }, "") as Locked;
   const react = (from: string) => tree[["a", "b", "a", "react"].reduce((at, name) => found(tree, at, name), from)].version;
   assert.deepEqual([react(""), react("two")], ["1", "2"]);
+});
+
+test("a repository can list its folders as alternatives", () => {
+  const plan = prepareEditor(text(repository("pnpm"), "pnpm-workspace.yaml", it => it.replace("packages/*", "packages/{ui,words}")), root);
+  assert.deepEqual(plan.workspaces, folders);
+  const inside = workspaces(["{apps,packages/{ui,core-*}}/**", "!packages/ui/{old,tmp}", "tools/{one}"]);
+  for (const path of ["apps/web", "packages/ui/new", "packages/core-a/x", "tools/{one}"]) assert(inside(path), path);
+  for (const path of ["packages/words", "packages/ui/old", "packages/ui/tmp", "tools/one", "other"]) assert(!inside(path), path);
+  // Too many to read. Leaving some out could let in a folder that one of them keeps away.
+  assert(!workspaces(["**", "!" + "{a,b}".repeat(40)])("apps/web"));
+  for (const away of ["!packages/[ab]", "!packages/+(a|b)", "!packages/{1..3}", "!packages/\\\\a"]) assert(!workspaces(["packages/*", away])("packages/a"), away);
+  const start = performance.now();
+  workspaces(["{" + ",".repeat(200_000), "{".repeat(200_000)]);
+  assert(performance.now() - start < 1000);
 });
 
 test("a folder with another React keeps its packages on that very copy", () => {

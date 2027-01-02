@@ -99,7 +99,7 @@ async function main() {
     // Explicitly beginning a new design must still work when Recent is down.
     let recent = 0;
     inject = action => {
-      if (action === "build") return { catalog: single };
+      if (action === "catalog") return single;
       if (action === "recent") { recent++; throw new Error("Service unavailable"); }
     };
     await visitPicker({ fresh: "1", route: "/" });

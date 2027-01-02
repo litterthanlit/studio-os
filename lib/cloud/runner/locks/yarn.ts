@@ -28,8 +28,8 @@ function finder(entries: Map<string, string>, overrides: Record<string, string>,
     const rules = (forced.get(name) ?? []).filter(it => !it.range || it.range === plain(range));
     const meant = rules.filter(it => !it.by || it.by === asker.name && (!it.version || it.version === asker.version))
       .sort((a, b) => Number(!!b.by) - Number(!!a.by));
-    // A rule for somebody else only helps when nothing is under the range itself.
-    for (const it of [...meant.map(rule => rule.to), range, ...rules.map(rule => rule.to)]) {
+    // A rule for somebody else only helps when nothing is under the range itself. It never shows that the lockfile knows this request.
+    for (const it of [...meant.map(rule => rule.to), range, ...(exactly ? [] : rules.map(rule => rule.to))]) {
       const id = entries.get(name + "@" + it) ?? entries.get(name + "@npm:" + it);
       if (id) return id;
     }

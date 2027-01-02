@@ -114,6 +114,8 @@ test("an override for one package leaves the others alone", () => {
   const packages = packagesOf(prepareEditor(files, root));
   const version = (from: string) => packages[found(packages, from, "ms")].version;
   assert.deepEqual([version(found(packages, root, "debug")), version(root)], ["2.0.0", "2.1.3"]);
+  // It doesn't answer for a request of the app's own that the lockfile has never seen.
+  assert.throws(() => prepareEditor(text(files, root + "/package.json", it => it.replace('"ms": "2.1.3"', '"ms": "^999.0.0"')), root), /was written before ms changed|is missing ms/);
 });
 
 test("a folder of the repository comes before a published package with its name", () => {

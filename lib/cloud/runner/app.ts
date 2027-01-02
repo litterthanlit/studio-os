@@ -1,6 +1,7 @@
 // One app of a repository that pnpm, Yarn or Bun installs: the folder someone chose, the folders it links,
 // and the packages its lockfile gives it. Nothing else is read, and nothing else leaves the server.
 import { posix } from "node:path";
+import { CloudError } from "../edits";
 import type { RenderInput } from "../types";
 import { layOut, nearest, npmFiles, readEntry, workspaces, type Layout, type Manifest } from "./locked";
 import { findLock, readLock } from "./locks";
@@ -36,7 +37,7 @@ export function readApp(files: Files, root: string, skipped: string[]) {
   let read: ReturnType<typeof readLock>;
   try { read = readLock(files, lock, root); }
   catch (error) {
-    if (error instanceof Error && error.name === "CloudError") throw error;
+    if (error instanceof CloudError) throw error;
     throw cannotRun(refusals.unreadable[tool]);
   }
 
@@ -75,7 +76,9 @@ export function readApp(files: Files, root: string, skipped: string[]) {
     metadata: npmFiles(layout, under, names),
     workspaces: layout.folders.filter(Boolean),
     sources: Object.fromEntries(Object.entries(files).filter(([path]) => folderPath(path) && inScope(path))) as Files,
-    inScope, checked: read.checked, lock: file, linked: !!declared,
+    inScope, lock: file, linked: !!declared,
+    /** What to check before the install, by place. */
+    yarn: read.checked ? undefined : Object.fromEntries([...layout.packages].flatMap(([path, it]) => it.url ? [[path, it.yarnChecksum!]] : [])),
     /** What has to be there to read all of this again, outside the sources. */
     beside: lock.beside,
     has: (name: string) => layout.packages.has(nearest(read.tree, home, name) ?? ""),

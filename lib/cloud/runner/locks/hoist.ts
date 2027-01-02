@@ -5,7 +5,7 @@ import { refusals } from "../refusals";
 /** What one name leads to: another package, or a folder of the repository. */
 export type Target = { id: string } | { folder: string };
 export type Locked = Manifest & {
-  integrity?: string; os?: string[]; cpu?: string[]; libc?: string[];
+  integrity?: string; yarnChecksum?: string; os?: string[]; cpu?: string[]; libc?: string[];
   needs: Map<string, Target>;
   /** Names it takes from whoever asks for it. pnpm has already put those among its needs. */
   peers?: string[];

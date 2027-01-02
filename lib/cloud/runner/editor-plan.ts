@@ -286,7 +286,7 @@ function installation(files: Files, root: string, skipped: string[]) {
   const { metadata, workspaces, sources, inScope } = linked
     ? workspace(files, root, [dependency, "react", "react-dom"], linked, skipped)
     : standalone(files, root);
-  return { metadata, workspaces, sources, inScope, pkg, dependency, lock, linked: !!linked, checked: true,
+  return { metadata, workspaces, sources, inScope, pkg, dependency, lock, linked: !!linked, yarn: undefined,
     beside: linked ? [manifest, rootLock] : [] };
 }
 
@@ -299,7 +299,7 @@ export function prepareEditor(input: Files, root: string, excluded: string[] = [
   const files = withoutSecrets(input, skipped);
   // A missing root manifest could turn a workspace into a standalone app.
   for (const path of [manifest, prefix + manifest]) if (skipped.includes(path)) throw sensitiveManifest(path);
-  const { metadata, workspaces, sources, inScope, pkg, dependency, lock, linked, checked, beside } = installation(files, root, skipped);
+  const { metadata, workspaces, sources, inScope, pkg, dependency, lock, linked, yarn, beside } = installation(files, root, skipped);
   const generators = preparation(pkg.scripts, sources, prefix);
   // A nested app with its own lock may read individual styles before the
   // build. Keep npm workspace access bound to declared packages.
@@ -311,13 +311,13 @@ export function prepareEditor(input: Files, root: string, excluded: string[] = [
     throw new CloudError("Too many possible secret files to list. Choose a smaller app root before building.", 413);
   const npm = "npm " + installArgs.join(" ");
   const install = dependency !== "next" || generators.length ? npm
-    : "Studio unpacks the public packages this page needs from your lockfile" + (checked ? ", checks each one" : "") + " and runs no install scripts.\nIf that can’t work: " + npm;
+    : "Studio unpacks the public packages this page needs from your lockfile, checks each one and runs no install scripts.\nIf that can’t work: " + npm;
   // What the owner lets Studio run. Pages, styles and package versions come and go without changing it:
   // installing runs none of a package's own scripts, and the build has no network.
   const commands = digest([dependency, installArgs, generators, scripts(sources, prefix, dependency, generators)
     .map(path => [path, createHash("sha256").update(sources[path]).digest("hex")])]);
   return { kind: "component" as const, route: "/", prefix, framework: dependency, sources, workspaces, sharedFiles, omitted,
-    metadata, generators, install, commands, lock, beside };
+    metadata, generators, install, commands, lock, yarn, beside };
 }
 
 /** Keep the root manifests on the server for revalidation, never in the

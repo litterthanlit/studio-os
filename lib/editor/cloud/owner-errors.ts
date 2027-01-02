@@ -33,8 +33,10 @@ const messages: [RegExp, string][] = [
   [/^(App source exceeds|Pinned source exceeds|Choose a smaller app root|Too many shared styles)/, "This app is too large to preview. Import a smaller app folder."],
   [/^Choose a smaller component|^These screens are too large/, "This preview is too large. Choose a smaller part of the page."],
   [/^(This app needs an up-to-date npm|Studio couldn’t match this app to the workspaces)/, "Studio needs an up-to-date list of public packages. Ask the developer to update the project’s dependencies, then try again."],
+  [/^This app’s yarn\.lock comes from/, "This app uses Yarn 2 or 3, and Studio can only check packages from Yarn 1 or Yarn 4. Ask the developer to move to Yarn 4, then open this project again."],
   ...Object.entries({ "pnpm-lock.yaml": "pnpm", "yarn.lock": "Yarn", "bun.lock": "Bun" }).map(([file, tool]): [RegExp, string] =>
     [new RegExp("^(?:Studio can’t read this app’s|This app’s) " + file), "This app’s " + file + " is out of date, or Studio can’t read it. Ask the developer to install the packages with " + tool + " again and commit the file, then open this project again."]),
+  [/^Studio couldn’t match this app’s packages/, "A package of this app didn’t match its yarn.lock, or couldn’t be downloaded, so Studio stopped. Try again. If it happens again, ask the developer to check yarn.lock."],
   [/^Studio can’t read bun\.lockb/, "This app lists its packages in bun.lockb, which Studio can’t read. Ask the developer to commit a bun.lock instead, then open this project again."],
   [/^This app uses more packages/, "This app uses more packages than Studio can add. Import a smaller app folder."],
   [/^This app installs a package without a checksum/, "Studio can’t check one of this app’s packages. Ask the developer to install the packages again and commit the new list."],

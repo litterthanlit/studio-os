@@ -30,8 +30,14 @@ export async function buildEditorRunner(root: string) {
       `,
     },
   }).outputFiles[0].contents;
-  const output = join(root, "build", "editor-runner.mjs");
+  const check = buildSync({
+    ...common, platform: "node", target: "node24", format: "esm", entryPoints: ["lib/cloud/runner/tools/editor/yarn-packages.mjs"],
+    banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url), __dirname = import.meta.dirname;' },
+  }).outputFiles[0].contents;
   mkdirSync(join(root, "build"), { recursive: true });
-  writeFileSync(output + "." + process.pid, script);
-  renameSync(output + "." + process.pid, output);
+  for (const [name, content] of [["editor-runner.mjs", script], ["yarn-packages.mjs", check]] as const) {
+    const output = join(root, "build", name);
+    writeFileSync(output + "." + process.pid, content);
+    renameSync(output + "." + process.pid, output);
+  }
 }

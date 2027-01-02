@@ -1,8 +1,11 @@
 /** Apps that pnpm, Yarn or Bun installs. Every lockfile here was written by the tool itself, for the same small repository. */
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import { editorInput, prepareEditor } from "../../lib/cloud/runner/editor-plan";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
 import type { WorkshopServices } from "../../lib/editor/cloud/session";
@@ -66,7 +69,8 @@ for (const tool of tools) {
     for (const [path, it] of Object.entries(packages)) {
       if (!it.version) continue;
       assert.match(it.resolved!, /^https:\/\/registry\.npmjs\.org\//, path);
-      if (tool === "yarn-4") assert.equal(it.integrity, undefined);
+      // Yarn 4's are checked on the machine, and every package has to be among them.
+      if (tool === "yarn-4") assert.match(plan.yarn![path], it.os ? /^(?:10c0\/[a-f0-9]{128})?$/ : /^10c0\/[a-f0-9]{128}$/, path);
       else assert.match(it.integrity!, /^sha512-/, path);
     }
     assert.doesNotMatch(JSON.stringify(plan.metadata), /never run this|workspace:/);
@@ -102,6 +106,14 @@ test("an app with a lockfile of its own stands alone", () => {
   }
 });
 
+test("an override for one package leaves the others alone", () => {
+  // What Yarn 4 writes: the package it is for still asks for the old range, and both versions are there.
+  const files = text(repository("yarn-4"), "package.json", it => it.replace('"scheduler": "0.26.0"', '"scheduler": "0.26.0", "debug/ms": "2.0.0"'));
+  const packages = packagesOf(prepareEditor(files, root));
+  const version = (from: string) => packages[found(packages, from, "ms")].version;
+  assert.deepEqual([version(found(packages, root, "debug")), version(root)], ["2.0.0", "2.1.3"]);
+});
+
 test("only public packages and declared folders, each with a reason the owner can use", () => {
   const pnpm = repository("pnpm"), yarn = repository("yarn-4"), classic = repository("yarn-1"), bun = repository("bun");
   const ms = /(ms@2\.1\.3:\n {4}resolution: \{)integrity: [^}]+\}/;
@@ -115,6 +127,8 @@ test("only public packages and declared folders, each with a reason the owner ca
     ["a folder nobody declared", text(pnpm, "pnpm-workspace.yaml", it => it.replace("packages/*", "packages/ui")), /workspaces don’t name: @shop\/words/],
     ["a lockfile older than package.json", text(pnpm, "apps/shop/package.json", it => it.replace('"debug"', '"brand-new": "1.0.0",\n    "debug"')), /pnpm-lock\.yaml is missing brand-new/],
     ["a lockfile with a merge conflict", text(yarn, "yarn.lock", it => "<<<<<<< HEAD\n" + it), /can’t read this app’s yarn\.lock/],
+    ["a lockfile from Yarn 3", text(yarn, "yarn.lock", it => it.replace("cacheKey: 10c0", "cacheKey: 8")), /comes from Yarn 2 or 3/],
+    ["a checksum Studio can't read", text(yarn, "yarn.lock", it => it.replace(/(resolution: "ms@npm:2\.1\.3"\n  checksum: )10c0/, (_, before) => before + "8")), /without a checksum: ms/],
     ["a pnpm lockfile Studio doesn't know", text(pnpm, "pnpm-lock.yaml", it => it.replace("'9.0'", "'5.4'")), /can’t read this app’s pnpm-lock\.yaml/],
     ["Bun's old lockfile", { ...Object.fromEntries(Object.entries(bun).filter(([path]) => path !== "bun.lock")), "bun.lockb": Buffer.from([0]) }, /can’t read bun\.lockb/],
     ["an app without React", text(classic, "apps/shop/package.json", it => it.replace(/.*"(?:react|@shop).*\n/g, "").replace('"npm:ms@2.0.0",', '"npm:ms@2.0.0"')), /React app/],
@@ -128,6 +142,30 @@ test("only public packages and declared folders, each with a reason the owner ca
   }, what);
   // A scope of one's own only matters to the packages in it.
   prepareEditor({ ...yarn, ".yarnrc.yml": Buffer.from('npmScopes:\n  acme:\n    npmRegistryServer: "https://npm.example.invalid"\n') }, root);
+});
+
+test("Yarn 4 packages are checked before they are installed", async t => {
+  await buildEditorRunner(process.cwd());
+  const dir = mkdtempSync(join(tmpdir(), "studio-yarn-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const plan = prepareEditor(repository("yarn-4"), root), packages = packagesOf(plan), yarn = plan.yarn!;
+  const ms = found(packages, root, "ms"), native = Object.keys(packages).find(path => path.endsWith("@esbuild/linux-x64"))!;
+  /** Another package arrives in place of this one. */
+  const swapped = (name: string) => "data:text/javascript," + encodeURIComponent(
+    `const real = fetch; globalThis.fetch = (url, init) => real(String(url).includes(${JSON.stringify("/" + name + "/-/")}) ? "https://registry.npmjs.org/ms/-/ms-2.0.0.tgz" : url, init);`);
+  const check = async (sums: Record<string, string>, swap?: string) => {
+    const target = join(dir, "list.json");
+    writeFileSync(target, JSON.stringify({ packages: [ms, native].map(path => ({ path, url: packages[path].resolved })), links: [] }));
+    writeFileSync(join(dir, "sums.json"), JSON.stringify(sums));
+    await promisify(execFile)(process.execPath, [...(swap ? ["--import", swapped(swap)] : []), "build/yarn-packages.mjs", target, join(dir, "sums.json")],
+      { env: { ...process.env, NODE_USE_ENV_PROXY: "1" } });
+    return (JSON.parse(readFileSync(target, "utf8")) as { packages: { integrity: string }[] }).packages.map(it => it.integrity);
+  };
+  const pnpm = Object.values(packagesOf(prepareEditor(repository("pnpm"), root)));
+  assert.deepEqual(await check(yarn), [ms, native].map(path => pnpm.find(it => it.resolved === packages[path].resolved)!.integrity), "What pnpm's lockfile says about the same downloads");
+  await assert.rejects(check({ ...yarn, [ms]: yarn[ms].replace(/.$/, last => last === "0" ? "1" : "0") }), /Wrong checksum for .*ms-2\.1\.3/);
+  await assert.rejects(check(yarn, "ms"), /Wrong checksum for .*ms-2\.1\.3/);
+  await assert.rejects(check(yarn, "@esbuild/linux-x64"), /Wrong checksum for .*linux-x64/, "npm's signature is for other bytes");
 });
 
 test("a design opens, changes and is kept in an app of every tool", { timeout: 400_000 }, async t => {

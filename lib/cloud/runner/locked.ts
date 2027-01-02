@@ -15,6 +15,7 @@ const entry = z.object({
   dependencies: wanted, devDependencies: wanted, optionalDependencies: wanted, peerDependencies: wanted,
   peerDependenciesMeta: z.record(z.string(), z.object({ optional: z.boolean().optional() })).optional(),
   os: platforms, cpu: platforms, libc: platforms,
+  yarnChecksum: z.string().optional(),
 });
 type Entry = z.infer<typeof entry>;
 export type Manifest = Pick<Entry, "name" | "version" | "dependencies" | "devDependencies" | "optionalDependencies" | "peerDependencies" | "peerDependenciesMeta">;
@@ -23,7 +24,8 @@ export type Manifest = Pick<Entry, "name" | "version" | "dependencies" | "devDep
 export type Tree = Record<string, unknown>;
 
 /** A package from the public registry. One that arrives inside another package has no download of its own. */
-export type Installed = Pick<Entry, "os" | "cpu" | "libc"> & { name: string; version: string; url?: string; integrity?: string; bundles?: string[]; optional?: boolean };
+export type Installed = Pick<Entry, "os" | "cpu" | "libc"> & { name: string; version: string; url?: string; integrity?: string; bundles?: string[]; optional?: boolean;
+  /** Yarn 4's checksum of its own zip. Empty when Yarn has none. yarn-packages.mjs checks it before the install. */ yarnChecksum?: string };
 /** Why Studio can't install a package: the lockfile doesn't have it, it isn't public, it has no checksum,
  * or it is a folder of the repository that the workspaces don't name. */
 export type Why = "missing" | "private" | "unchecked" | "folder";
@@ -69,9 +71,9 @@ function download(it: Entry, installed: string, checked: boolean): Installed | W
   const hashes = it.integrity?.split(/\s+/) ?? [];
   // Old packages can have nothing better than SHA-1.
   const integrity = hashes.find(hash => /^sha512-[A-Za-z0-9+/]{86}==$/.test(hash)) ?? hashes.find(hash => /^sha1-[A-Za-z0-9+/]{27}=$/.test(hash));
-  if (!integrity && (checked || hashes.length)) return "unchecked";
+  if (checked ? !integrity : it.yarnChecksum && !/^10(?:c\d)?\/[a-f0-9]{128}$/.test(it.yarnChecksum)) return "unchecked";
   const { os, cpu, libc, bundleDependencies } = it;
-  return { name, version: it.version, integrity, os, cpu, libc,
+  return { name, version: it.version, integrity, os, cpu, libc, ...(!checked && { yarnChecksum: it.yarnChecksum ?? "" }),
     url: "https://registry.npmjs.org/" + name + "/-/" + name.split("/").at(-1) + "-" + it.version + ".tgz",
     ...(Array.isArray(bundleDependencies) && { bundles: bundleDependencies.filter(id => packageName.test(id)) }) };
 }
@@ -96,7 +98,7 @@ export function layOut(tree: Tree, home: string, folder: {
   manifest(path: string, name?: string): Manifest | undefined;
   /** Names its files mention. They count when they are installed, as they do for the app itself. */
   mentions?(path: string): Iterable<string>;
-  /** Whether this kind of lockfile has checksums of the public downloads. */
+  /** Whether this kind of lockfile has checksums of the public downloads. Yarn 4's are of something else. */
   checked: boolean;
 }): Layout {
   const packages = new Map<string, Installed>(), links = new Map<string, string>();

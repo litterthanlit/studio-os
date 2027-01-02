@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { CloudError } from "../../edits";
 import type { Manifest } from "../locked";
+import { refusals } from "../refusals";
 import { hoist, type Graph, type Locked, type Target } from "./hoist";
 import { optionals, readYaml, texts } from "./yaml";
 
@@ -8,21 +10,26 @@ const realName = (range: string) => /^npm:((?:@[^/@]+\/)?[^/@]+)@/.exec(range)?.
 const nameOf = (descriptor: string) => descriptor.slice(0, descriptor.indexOf("@", 1));
 const allOf = (it: Manifest) => ({ ...it.devDependencies, ...it.optionalDependencies, ...it.dependencies });
 
+type Asker = { name?: string; version?: string };
 /** Finds the entry a range leads to. An override in package.json puts it under another range. Its rule ends in
- * `name` or `name@range`, and can start with the packages it is meant for. */
+ * `name` or `name@range`, and can start with the package it is meant for, such as `debug/ms`. */
 function finder(entries: Map<string, string>, overrides: Record<string, string>) {
-  const only = new Map<string, string | null>(), forced = new Map<string, { range: string; to: string }[]>();
+  const only = new Map<string, string | null>(), forced = new Map<string, { range: string; to: string; by?: string; version?: string }[]>();
   for (const [descriptor, id] of entries) {
     const name = nameOf(descriptor), known = only.get(name);
     only.set(name, known === undefined || known === id ? id : null);
   }
+  const plain = (range = "") => range.replace(/^npm:/, "");
   for (const [rule, to] of Object.entries(overrides)) {
-    const [, name, range = ""] = /((?:@[^/@]+\/)?[^/@]+)(?:@(.+))?$/.exec(rule) ?? [];
-    if (name) forced.set(name, [...forced.get(name) ?? [], { range: range.replace(/^npm:/, ""), to }]);
+    const [, by, version, name, range] = /(?:((?:@[^/@]+\/)?[^/@]+)(?:@([^/]+))?\/)?((?:@[^/@]+\/)?[^/@]+)(?:@(.+))?$/.exec(rule.replace(/^(?:\*\*\/)+/, "")) ?? [];
+    if (name) forced.set(name, [...forced.get(name) ?? [], { range: plain(range), to, by, version: version && plain(version) }]);
   }
-  return (name: string, range: string) => {
-    const rules = (forced.get(name) ?? []).filter(it => !it.range || it.range === range.replace(/^npm:/, ""));
-    for (const it of [range, ...rules.map(rule => rule.to)]) {
+  return (name: string, range: string, asker: Asker) => {
+    const rules = (forced.get(name) ?? []).filter(it => !it.range || it.range === plain(range));
+    const meant = rules.filter(it => !it.by || it.by === asker.name && (!it.version || it.version === asker.version))
+      .sort((a, b) => Number(!!b.by) - Number(!!a.by));
+    // A rule for somebody else only helps when nothing is under the range itself.
+    for (const it of [...meant.map(rule => rule.to), range, ...rules.map(rule => rule.to)]) {
       const id = entries.get(name + "@" + it) ?? entries.get(name + "@npm:" + it);
       if (id) return id;
     }
@@ -74,8 +81,9 @@ function classic(text: string) {
   return { entries, packages };
 }
 
+const metadata = z.object({ cacheKey: z.string() });
 const berry = z.record(z.string(), z.object({
-  version: z.string(), resolution: z.string(), conditions: z.string().optional(),
+  version: z.string(), resolution: z.string(), checksum: z.string().optional(), conditions: z.string().optional(),
   dependencies: texts.optional(), dependenciesMeta: optionals, peerDependencies: texts.optional(), peerDependenciesMeta: optionals,
 }));
 /** `os=linux & (cpu=x64 | cpu=arm64) & libc=glibc` */
@@ -84,12 +92,14 @@ const conditions = (text: string, field: string) => {
   return found.length ? found : undefined;
 };
 
-/** Yarn 2 and later. Its checksums are of Yarn's own copies, so there is none for the public download. */
+/** Yarn 4. Its checksums are of the zips that Yarn makes from the public downloads. */
 function modern(bytes: Uint8Array) {
   const { __metadata, ...raw } = readYaml(bytes) as Record<string, unknown>;
-  void __metadata;
+  // Yarn 2 and 3 made their zips in another way, which Studio can't repeat.
+  if (!/^10(?:c\d)?$/.test(metadata.parse(__metadata).cacheKey)) throw new CloudError(refusals.oldYarn, 422);
   const entries = new Map<string, string>();
-  const packages = Object.entries(berry.parse(raw)).flatMap(([keys, { version, resolution, dependenciesMeta, dependencies = {}, conditions: only = "", ...it }]) => {
+  const locked = berry.parse(raw), sums = new Map(Object.values(locked).map(it => [it.resolution, it.checksum]));
+  const packages = Object.entries(locked).flatMap(([keys, { version, resolution, dependenciesMeta, dependencies = {}, conditions: only = "", checksum: _, ...it }]) => {
     for (const key of keys.split(", ")) entries.set(key.replace(/::.*$/, ""), resolution);
     const installed = nameOf(resolution), from = resolution.slice(installed.length + 1);
     if (from.startsWith("workspace:")) return [];
@@ -97,7 +107,7 @@ function modern(bytes: Uint8Array) {
     const patched = /^patch:(.+?)@(?:npm(?::|%3A))?([^#@]+)#/.exec(from);
     const plain = patched ? decodeURIComponent(patched[1]) : /^npm:[^:]+$/.test(from) ? installed : undefined;
     const optional = (name: string) => !!dependenciesMeta?.[name]?.optional;
-    return [{ id: resolution, name: plain, version: plain && version, ...it,
+    return [{ id: resolution, name: plain, version: plain && version, yarnChecksum: sums.get(plain + "@npm:" + version), ...it,
       dependencies: Object.fromEntries(Object.entries(dependencies).filter(([name]) => !optional(name))),
       optionalDependencies: Object.fromEntries(Object.entries(dependencies).filter(([name]) => optional(name))),
       os: conditions(only, "os"), cpu: conditions(only, "cpu"), libc: conditions(only, "libc") }];
@@ -111,15 +121,15 @@ export function yarnTree(bytes: Uint8Array, home: string, manifest: (folder: str
   const lock = old ? classic(text) : modern(bytes);
   const find = finder(lock.entries, manifest("").resolutions ?? {});
   const named = members();
-  const target = (name: string, range: string): Target => {
-    const id = find(name, range), folder = id ? /@workspace:(.+)$/.exec(id)?.[1] : named.get(name);
+  const target = (name: string, range: string, asker: Asker): Target => {
+    const id = find(name, range, asker), folder = id ? /@workspace:(.+)$/.exec(id)?.[1] : named.get(name);
     if (folder !== undefined) return { folder: folder.replace(/^\.$/, "") };
     return { id: id ?? name + "@" + range };
   };
-  const targets = (deps: Record<string, string>) => new Map(Object.entries(deps).map(([name, range]) => [name, target(name, range)]));
+  const targets = (deps: Record<string, string>, asker: Asker) => new Map(Object.entries(deps).map(([name, range]) => [name, target(name, range, asker)]));
   const graph: Graph = {
-    folders: new Map(["", home, ...named.values()].map(folder => [folder, targets(allOf(manifest(folder)))])),
-    packages: new Map(lock.packages.map(({ id, ...it }) => [id, { ...it, needs: targets({ ...it.dependencies, ...it.optionalDependencies }),
+    folders: new Map(["", home, ...named.values()].map(folder => [folder, targets(allOf(manifest(folder)), manifest(folder))])),
+    packages: new Map(lock.packages.map(({ id, ...it }) => [id, { ...it, needs: targets({ ...it.dependencies, ...it.optionalDependencies }, it),
       ...("peerDependencies" in it && { peers: Object.keys(it.peerDependencies ?? {}) }) }])),
   };
   if (!old) for (const it of graph.packages.values()) if (it.name && elsewhere(it.name)) it.version = undefined;

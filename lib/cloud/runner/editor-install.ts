@@ -42,6 +42,9 @@ async function optional<T>(call: () => Promise<T>) {
 /** Studio's own installer, which takes the place of npm for a lock that has already been checked. */
 export const installer = () => readFile(join(base(), "packages.mjs"));
 
+/** Checks what a Yarn 4 lockfile installs, before either of them runs. */
+export const yarnCheck = () => readFile(join(process.cwd(), "build/yarn-packages.mjs"));
+
 export async function builderFiles(tools: string) {
   return Promise.all(["package.json", "package-lock.json"].map(async name => ({
     path: tools + "/" + name, content: await readFile(join(base(), name)),

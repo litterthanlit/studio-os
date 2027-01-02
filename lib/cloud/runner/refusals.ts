@@ -8,6 +8,7 @@ const unreadable = (tool: Tool) => "Studio can’t read this app’s " + files[t
 /** Why Studio can't install an app that pnpm, Yarn or Bun installs. */
 export const refusals = {
   binary: "Studio can’t read bun.lockb. Ask the developer to run bun install --save-text-lockfile and commit bun.lock, then open this project again.",
+  oldYarn: "This app’s yarn.lock comes from Yarn 2 or 3, and Studio can only check the packages of Yarn 1 and Yarn 4. Ask the developer to move to Yarn 4, then open this project again.",
   unreadable: { pnpm: unreadable("pnpm"), Yarn: unreadable("Yarn"), Bun: unreadable("Bun") },
   tooManyPackages: "This app uses more packages than Studio can install. Import a smaller app folder.",
   gaps: {

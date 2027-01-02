@@ -24,12 +24,12 @@ On a stand-in app with 692 lockfile entries, two processor cores and an empty ca
 
 ### pnpm, Yarn and Bun
 
-An npm lockfile comes first when it covers the app. Without one, Studio reads `pnpm-lock.yaml` (versions 6 and 9), `yarn.lock` (Yarn 1 and later) or `bun.lock`. It works out which package goes where and writes a `package.json` and `package-lock.json` with [exact versions](../lib/cloud/runner/locked.ts) for the install above. It never runs pnpm, Yarn or Bun. Every download address is built from the name and version, so a lockfile can't point Studio away from the public npm registry. Only the app and the repository folders it links go into the sandbox.
+An npm lockfile comes first when it covers the app. Without one, Studio reads `pnpm-lock.yaml` (versions 6 and 9), `yarn.lock` (Yarn 1 and 4) or `bun.lock`. It works out which package goes where and writes a `package.json` and `package-lock.json` with [exact versions](../lib/cloud/runner/locked.ts) for the install above. It never runs pnpm, Yarn or Bun. Every download address is built from the name and version, so a lockfile can't point Studio away from the public npm registry. Only the app and the repository folders it links go into the sandbox.
 
-- **Checksums.** pnpm and Bun record the same checksums as npm. Yarn 1 records SHA-512 or, for some old packages, SHA-1. Yarn 2 and later only records checksums of its own zip copies, so Studio can't check those downloads against the lockfile. **What runs** then leaves out “checks each one”.
-- **Private names.** Studio refuses a Yarn package whose name belongs to a registry set in the repository’s `.yarnrc.yml`. It can't see settings that live only on a developer’s computer.
+- **Checksums.** pnpm and Bun record the same checksums as npm. Yarn 1 records SHA-512 or, for some old packages, SHA-1. Yarn 4 records checksums of the zip it makes from each download. So [a fixed program](../lib/cloud/runner/tools/editor/yarn-packages.mjs) makes the same zip with Yarn's own library before the install, and compares. Yarn 4 has no checksum for most packages made for one kind of computer. For those, the program checks npm's signature. It then writes down the SHA-512 of each download it checked, and the installer accepts nothing else.
+- **Private names.** Studio refuses a Yarn 4 package whose name belongs to a registry set in the repository’s `.yarnrc.yml`. It can't see settings that live only on a developer’s computer.
 - **Patches.** Studio installs the published package without the changes that a pnpm or Yarn patch makes.
-- **Refused.** `bun.lockb`, older pnpm lockfiles, and packages from GitHub, a URL or a private registry.
+- **Refused.** `bun.lockb`, lockfiles from Yarn 2 and 3, older pnpm lockfiles, and packages from GitHub, a URL or a private registry.
 
 Play still needs an npm lockfile. Run `npx tsx --conditions=import --test scripts/editor/other-locks.test.ts` to install, open, edit and keep a small app with each tool.
 

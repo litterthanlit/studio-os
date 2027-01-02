@@ -19,7 +19,7 @@ import { installArgs, port, validPath } from "./plan";
 import { previewRuntime } from "./preview";
 import { prepareEditor } from "./editor-plan";
 import { choosePackages, packageList } from "./editor-packages";
-import { appEnvironment, asBuilder, builderFiles, builderInstall, driveParent, editorInstall, installer, MissingInstallDrive, sandboxImage, type EditorInstall } from "./editor-install";
+import { appEnvironment, asBuilder, builderFiles, builderInstall, driveParent, editorInstall, installer, MissingInstallDrive, sandboxImage, yarnCheck, type EditorInstall } from "./editor-install";
 
 const home = "/vercel/sandbox";
 const project = home + "/project";
@@ -396,11 +396,28 @@ export async function runIsolated(
       }
       if (runtime.kind !== "static" && !restored) {
         const from = runtime.kind !== "scene" && runtime.workspaces.length ? project : app;
-        const npm = () => asApp(["npm", ...installArgs], false, from);
         const quick = home + "/packages.mjs", wanted = home + "/packages.json", ours = home + "/builder.json";
+        const check = home + "/yarn-packages.mjs", checksums = home + "/checksums.json";
+        const yarn = runtime.kind === "component" ? runtime.yarn : undefined;
+        if (yarn) await session.writeFiles([
+          { path: check, content: await yarnCheck(), mode: 0o644 },
+          { path: checksums, content: Buffer.from(JSON.stringify(yarn)), mode: 0o644 },
+        ], { signal });
+        /** The check writes what it found into the file that the installer reads, so that one can't take anything else. */
+        const checked = async (file: string, next: () => Promise<void>) => {
+          if (yarn) {
+            const before = reason;
+            reason = "Studio couldn’t match this app’s packages to its yarn.lock.";
+            await asApp(["node", check, file, checksums], false, from);
+            reason = before;
+          }
+          await next();
+        };
+        const npm = () => checked(from + "/package-lock.json", () => asApp(["npm", ...installArgs], false, from));
         if (chosen) await session.writeFiles([
           { path: quick, content: await installer(), mode: 0o644 },
-          { path: wanted, content: Buffer.from(JSON.stringify(chosen.list)), mode: 0o644 },
+          // The check runs as the app's own user, and writes into it.
+          { path: wanted, content: Buffer.from(JSON.stringify(chosen.list)), mode: yarn ? 0o666 : 0o644 },
           { path: ours, mode: 0o644, content: Buffer.from(JSON.stringify(
             packageList(JSON.parse(builder.find(it => it.path.endsWith("package-lock.json"))!.content.toString()).packages))) },
         ], { signal });
@@ -418,7 +435,7 @@ export async function runIsolated(
         };
         const install = async () => {
           if (!chosen) return npm();
-          if (!await orNpm(() => asApp(["node", quick, wanted], false, from), npm)) left = [];
+          if (!await orNpm(() => checked(wanted, () => asApp(["node", quick, wanted], false, from)), npm)) left = [];
         };
         const builderNpm = () => run("env", builderInstall(tools), tools);
         if (nextComponent) {

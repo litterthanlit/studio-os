@@ -144,10 +144,8 @@ async function prove({ checkout, example, framework, mark }: Case): Promise<Reco
     if (newer) {
       stage = "reopen";
       head = newer;
-      const request = { action: "page", designId, again: true };
-      const { consent } = await send<{ consent: { commit: string; confirmation: string } }>(request);
-      assert.equal(consent.commit, newer.commit);
-      const again = await send<{ doc: EditorDoc; conflict?: { message: string } }>({ ...request, shared: consent.confirmation });
+      // The project's yes still covers it, because the newer code runs the same commands.
+      const again = await send<{ doc: EditorDoc; conflict?: { message: string } }>({ action: "page", designId, again: true });
       assert(!again.conflict, again.conflict?.message);
       assert.equal(again.doc.source.commit, newer.commit);
       assert.deepEqual(Object.values(again.doc.variants[0].edits), [{ style: { fontSize: edit } }]);

@@ -700,5 +700,19 @@ export async function emptyCanvasJourney(page: Page, base: string, convexUrl: st
     assert.equal(await start.count(), 0, "It is saved with the canvas");
     assert.equal(built.length, 1, "A picture needs no build of its own");
     console.log("ok  an empty canvas opens the app and fills with its picture");
+
+    const seen = await home.getAttribute("src");
+    await page.goto(base + "/home");
+    const card = page.getByRole("link", { name: "Open Flora Seeds", exact: true });
+    await card.waitFor();
+    assert.equal(await page.getByRole("listitem").first().locator("img").getAttribute("src"), seen, "Home starts with the app used last");
+    await card.click();
+    await heading.waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("project"), slug);
+    assert.equal(built.length, 1, "It goes on where they left it");
+    await editor.getByText(/^(Opening|Still opening) /).waitFor({ state: "hidden" });
+    await editor.getByRole("link", { name: "Back to canvas" }).click();
+    await home.waitFor();
+    console.log("ok  a project on Home opens the app where they left it");
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }

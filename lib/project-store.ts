@@ -124,6 +124,7 @@ const COMFORT_ZOOM_PREFIX = "studio-os:comfort-zoom-v2:";
 const FIT_ON_OPEN_PREFIX = "studio-os:fit-on-open:";
 /** With the project's id behind it, the pages of its app that Studio has pictured. Signing out clears it like everything here. */
 export const PICTURED_PREFIX = "studio-os:pictured:";
+const OPENED_PREFIX = "studio-os:opened:";
 
 function getStorage(): Storage | null {
   if (typeof window === "undefined") return null;
@@ -327,6 +328,18 @@ export function subscribeToProjects(onChange: () => void) {
 
 export function getProjectById(projectId: string): StoredProject | null {
   return getProjects().find((project) => project.id === projectId) ?? null;
+}
+
+/** The page of its app that was on screen last in this browser, and when it came. Home leads back to it. */
+export type OpenedPage = { route: string; at: number };
+export function noteOpened(projectId: string, route: string) {
+  try { getStorage()?.setItem(OPENED_PREFIX + projectId, JSON.stringify({ route, at: Date.now() } satisfies OpenedPage)); } catch { /* A full browser only forgets the place. */ }
+}
+export function openedPage(projectId: string): OpenedPage | undefined {
+  try {
+    const { route, at } = JSON.parse(getStorage()?.getItem(OPENED_PREFIX + projectId) ?? "{}") as Partial<OpenedPage>;
+    return typeof route === "string" && typeof at === "number" ? { route, at } : undefined;
+  } catch { return undefined; }
 }
 
 type LocalIdentity = Pick<StoredProject, "createdAt" | "localId">;
@@ -542,6 +555,7 @@ export function deleteProject(projectId: string, scope?: { local: LocalIdentity 
     storage.removeItem(`${COMFORT_ZOOM_PREFIX}${id}`);
     storage.removeItem(`${FIT_ON_OPEN_PREFIX}${id}`);
     storage.removeItem(`${PICTURED_PREFIX}${id}`);
+    storage.removeItem(`${OPENED_PREFIX}${id}`);
   }
 
   const tasks = getAllTasks();

@@ -69,6 +69,8 @@ Mark a shell surface with `data-surface="shell"`. The dashboard layout does it o
 
 Shell type is Geist only. Titles are 20 to 24px at weight 500, body is 14px and secondary copy is 13px. Use sentence case, and no uppercase IBM Plex Mono labels in shell chrome (mono stays for code). The primary action is a black button (`shell-button-primary`), fields are filled (`shell-field`), and focus is a soft accent ring (`shell-focus`). Touch targets are 44px on mobile. `npm run proof:repo-invariants` checks `text`, `textSecondary` and the accent text at 4.5:1 on every shell surface in both themes.
 
+Home is a page of pictures. The project they used last has the large place and the only black button. Every other project is a picture with its name below it. A press anywhere on a card opens the page in its picture, and the picture grows into the window where that page comes alive. Other ways in, such as **Canvas**, are quiet links.
+
 ## Editor (split)
 
 This section is the canvas. The editor on a real component has its own look, built from Matter UI’s Matte parts. See [Editor look for UI work](docs/editor-look.md).

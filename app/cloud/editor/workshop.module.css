@@ -88,13 +88,14 @@
 .stage .status [role] > button:first-of-type { background: var(--ink); color: var(--panel); padding-inline: 16px; }
 .status > button { margin: 8px 0 -8px -8px; color: var(--secondary); }
 .stage .status > button { background: none; font-weight: 400; }
-.stage h1, .box h2 { color: var(--ink); font-weight: 550; letter-spacing: -.025em; margin: 0; }
-.stage h1 { font-size: 18px; line-height: 1.35; }
+/* Plain words on the stage. A card that stands on it has its own, whichever styles load first. */
+:where(.stage) h1, .box h2 { color: var(--ink); font-weight: 550; letter-spacing: -.025em; margin: 0; }
+:where(.stage) h1 { font-size: 18px; line-height: 1.35; }
 /* It takes focus so a screen reader starts here. It can't be used, so it has no ring. */
 .stage h1:focus-visible { outline: none; }
 .box h2 { font-size: 13px; margin: 20px 0 6px; color: var(--secondary); }
-.stage p, .list small { color: var(--secondary); }
-.stage p { margin: 12px 0; }
+:where(.stage) p, .list small { color: var(--secondary); }
+:where(.stage) p { margin: 12px 0; }
 .box .search { margin: 20px 0; }
 .stage button, .search input, .value :is(input, select, textarea), .search > div {
   box-sizing: border-box;

@@ -1,13 +1,14 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { assertServiceSecret } from "./authHelpers";
-import { authorizeCloud, chargeStart, cloudLink } from "./cloudSessions";
+import { assertServiceSecret, getCurrentUser, getSessionProjectScope } from "./authHelpers";
+import { authorizeCloud, chargeStart, cloudLink, linkOf } from "./cloudSessions";
 import { isCapturedPageReference } from "../lib/canvas/reference-selection";
 import { decodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import type { CanvasItem } from "../lib/canvas/unified-canvas-state";
 import { screenRoute } from "../lib/cloud/canvas";
 import { sameApp, sameLink, type CloudLink } from "../lib/cloud/store";
+import { savedRoute } from "../lib/editor/cloud/pages";
 import { activeOf, covers, linesOf, rememberKept, type EditorDoc } from "../lib/editor/document";
 import { MAX_LATER, PIECE } from "../lib/editor/workshop";
 
@@ -81,6 +82,32 @@ export const recent = query({
         ...(edited && activeEdited === false ? { activeEdited } : {}), ...(route !== undefined ? { route } : {}), ...(app !== undefined ? { app } : {}) });
     }
     return recent;
+  },
+});
+
+/** What Home knows about each app of this account, in any browser: the page with their newest work, and when they last changed something. */
+export const lastWork = query({
+  args: {},
+  returns: v.array(v.object({
+    projectId: v.id("projects"),
+    page: v.optional(v.object({ route: v.string(), at: v.number() })),
+    editedAt: v.optional(v.number()),
+  })),
+  handler: async ctx => {
+    const user = await getCurrentUser(ctx);
+    if (!user || await getSessionProjectScope(ctx)) return [];
+    const projects = await ctx.db.query("projects").withIndex("by_owner", q => q.eq("ownerId", user._id)).collect();
+    return (await Promise.all(projects.map(async ({ _id: projectId, status, linkedRepo }) => {
+      const app = status === "active" ? linkOf(linkedRepo) : undefined;
+      let page: { route: string; at: number } | undefined, editedAt: number | undefined;
+      for (const { component, updatedAt, revision } of app ? await byUpdated(ctx, projectId) : []) {
+        if (!component || component.ownerId !== user._id || !sameApp(component, app!)) continue;
+        const route = savedRoute(component);
+        if (route !== undefined) page ??= { route, at: updatedAt };
+        if (component.activeEdited ?? component.edited ?? revision > 1) editedAt ??= updatedAt;
+      }
+      return page || editedAt ? [{ projectId, page, editedAt }] : [];
+    }))).flat();
   },
 });
 

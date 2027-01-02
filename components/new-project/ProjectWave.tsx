@@ -1,3 +1,6 @@
+/** What sets the shape of an app's wave: its repository, and its folder in there. */
+export const appIdentity = (repo?: { fullName?: string; rootPath?: string }) => [repo?.fullName, repo?.rootPath].filter(Boolean).join("/");
+
 /** A small, deterministic loading mark. The project path sets the shape.
  * It carries no screenshot or claim about the contents of the project. */
 export function ProjectWave({ identity, playing = false }: { identity: string; playing?: boolean }) {

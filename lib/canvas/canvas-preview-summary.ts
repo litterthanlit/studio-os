@@ -1,3 +1,4 @@
+import { screenRoute } from "../cloud/canvas";
 import { getNodeTree } from "./canvas-item-conversion";
 import { decodeStoredCanvasState } from "./canvas-state-codec";
 import { isCapturedPageReference } from "./reference-selection";
@@ -18,6 +19,8 @@ export type ProjectPreviewRect = {
 export type ProjectPreviewSummary = {
   /** Public HTTP(S) cover image URL derived from canvas items only (never private captures or data URLs). */
   coverImageUrl?: string;
+  /** The app's pages with their pictures, the cover's first. Unset on one from before Studio noted them. */
+  pages?: { route: string; image: string }[];
   screenCount: number;
   frameCount: number;
   refCount: number;
@@ -31,6 +34,7 @@ const PREVIEW_VIEW_W = 320;
 const PREVIEW_VIEW_H = 200;
 const PREVIEW_PAD = 20;
 const MAX_PREVIEW_RECTS = 24;
+const MAX_PREVIEW_PAGES = 12;
 const MAX_COVER_URL_LENGTH = 2048;
 const MAX_PALETTE_COLORS = 6;
 const MAX_COLOR_LENGTH = 64;
@@ -130,6 +134,18 @@ function pickPublicCoverImageUrl(items: LooseCanvasItem[]): string | undefined {
     if (url) return url;
   }
   return undefined;
+}
+
+function pictureByPage(items: LooseCanvasItem[]) {
+  const pages = new Map<string, string>();
+  for (const item of items) {
+    // Older canvases don't say what kind of picture this is.
+    const route = isLooseCapturedPage(item) ? screenRoute({ ...item, referenceKind: "current-screen" } as CanvasItem) : undefined;
+    const image = sanitizePreviewImageUrl(item.imageUrl);
+    if (route && image && !pages.has(route)) pages.set(route, image);
+  }
+  return [...pages].map(([route, image]) => ({ route, image }))
+    .sort((a, b) => Number(b.route === "/") - Number(a.route === "/")).slice(0, MAX_PREVIEW_PAGES);
 }
 
 function buildCompactPreviewRects(items: LooseCanvasItem[]): ProjectPreviewRect[] {
@@ -309,6 +325,7 @@ export function buildProjectPreviewSummary(
   }
 
   const coverImageUrl = pickPublicCoverImageUrl(items);
+  const pages = pictureByPage(items);
   const rects = buildCompactPreviewRects(items);
   const palette =
     sanitizePreviewPalette(opts.palette) ??
@@ -316,6 +333,7 @@ export function buildProjectPreviewSummary(
 
   return {
     ...(coverImageUrl ? { coverImageUrl } : {}),
+    ...(pages.length > 0 ? { pages } : {}),
     screenCount: capturedScreens.length + uncapturedArtboards,
     frameCount,
     refCount,

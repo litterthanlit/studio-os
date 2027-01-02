@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { assertServiceSecret, requireUnscopedUser } from "./authHelpers";
 import { installationBlock } from "../lib/repo/installation-access";
 import { recordApproval } from "./approvals";
@@ -29,6 +29,27 @@ function fail(code: string): never {
   throw new ConvexError({ code });
 }
 
+/** The app that a project is linked to. Its designs and sessions belong to exactly this one. */
+export function linkOf(source: Doc<"projects">["linkedRepo"]) {
+  if (
+    source?.source !== "github" ||
+    !source.installationId ||
+    !source.githubRepoId ||
+    !source.lastSyncedRef ||
+    !/^[0-9a-f]{40}$/.test(source.lastSyncedRef) ||
+    !source.defaultBranch
+  )
+    return;
+  return {
+    repoKey: source.fullName.toLowerCase(),
+    baseSha: source.lastSyncedRef,
+    rootPath: source.rootPath || "",
+    installationId: source.installationId,
+    branch: source.defaultBranch,
+    repoId: source.githubRepoId,
+  };
+}
+
 // The web server is the sole writer. Browser requests also carry the signed-in,
 // unscoped owner identity. OAuth/MCP can never act as that browser.
 async function authorize(
@@ -47,36 +68,20 @@ async function authorize(
     user.status === "disabled"
   )
     fail("FORBIDDEN");
-  const source = project.linkedRepo;
-  if (
-    source?.source !== "github" ||
-    !source.installationId ||
-    !source.githubRepoId ||
-    !source.lastSyncedRef ||
-    !/^[0-9a-f]{40}$/.test(source.lastSyncedRef) ||
-    !source.defaultBranch
-  )
-    fail("SYNC_REQUIRED");
+  const pinned = linkOf(project.linkedRepo);
+  if (!pinned) fail("SYNC_REQUIRED");
   // The same installation can be linked independently by multiple Studio accounts.
   const [installation, duplicate] = await ctx.db
     .query("githubInstallations")
-    .withIndex("by_user_installation", (q) => q.eq("userId", ownerId).eq("installationId", source.installationId!))
+    .withIndex("by_user_installation", (q) => q.eq("userId", ownerId).eq("installationId", pinned.installationId))
     .take(2);
   if (
     !installation || duplicate ||
     installation.userId !== ownerId ||
     installationBlock(installation) ||
-    source.fullName.split("/")[0].toLowerCase() !== installation.accountLogin.toLowerCase()
+    pinned.repoKey.split("/")[0] !== installation.accountLogin.toLowerCase()
   )
     fail("RECONNECT_REQUIRED");
-  const pinned = {
-    repoKey: source.fullName.toLowerCase(),
-    baseSha: source.lastSyncedRef,
-    rootPath: source.rootPath || "",
-    installationId: source.installationId,
-    branch: source.defaultBranch,
-    repoId: source.githubRepoId,
-  };
   return { ownerId, pinned };
 }
 

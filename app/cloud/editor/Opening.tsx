@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEventHandler, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ArrowLeft } from "lucide-react";
-import { ProjectWave } from "@/components/new-project/ProjectWave";
+import { appIdentity, ProjectWave } from "@/components/new-project/ProjectWave";
 import { projectAnchor } from "@/lib/editor/cloud/link";
 import { pageTitle } from "@/lib/editor/cloud/pages";
 import { EDITOR_THEME_STORAGE_KEY, readEditorThemePreference, resolveEditorEffectiveTheme } from "@/lib/editor-theme-preference";
@@ -18,6 +18,8 @@ import styles from "./opening.module.css";
 let wait: { since: number; picture?: string; alone?: boolean } | undefined;
 export function startWait(picture?: string, alone?: boolean) { wait = { since: Date.now(), picture, alone }; }
 export function endWait() { wait = undefined; }
+/** The time a question took them is no part of the wait. */
+export function resumeWait() { if (wait) wait.since = Date.now(); }
 function current() {
   if (wait) return wait;
   const shared = (window.frameElement as HTMLElement | null)?.dataset;
@@ -33,21 +35,30 @@ export function shareWait(frame: HTMLElement) {
   frame.dataset.since = String(since);
   if (picture) frame.dataset.picture = picture;
   if (alone) frame.dataset.alone = "true";
+  if (introduced) frame.dataset.app = JSON.stringify(introduced);
 }
 
-/** The picture on the card, or the one they pressed, grows into the window that the page opens in. */
-export function grow(change: () => void, pressed?: HTMLElement) {
+/** What Home said about the app. A browser that didn't import it has nothing of its own to go by. */
+type App = { id: string; name: string; path: string };
+let introduced: App | undefined;
+export function introduce(app: App) { introduced = app; }
+
+/** The picture on the card, or the one they pressed, grows into the window that the page opens in.
+ *  It ends at once if something takes the place of that window, so whoever wants to do that waits for it. */
+export async function grow(change: () => void, pressed?: HTMLElement) {
   if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
   const names = [...document.getElementsByClassName(styles.page)] as HTMLElement[];
   // Only one thing can be that picture. A window that is still waiting for another page gives way to it.
   if (pressed) for (const it of names) it.style.viewTransitionName = "none";
   pressed?.classList.add(styles.page);
-  // A second press or a hidden tab skips the movement. The change itself always happens.
-  document.startViewTransition(() => {
+  const movement = document.startViewTransition(() => {
     for (const it of names) it.style.viewTransitionName = "";
     pressed?.classList.remove(styles.page);
     flushSync(change);
-  }).ready.catch(() => {});
+  });
+  // A second press or a hidden tab skips the movement. The change itself always happens.
+  movement.ready.catch(() => {});
+  await movement.finished;
 }
 
 const never = () => () => {};
@@ -75,9 +86,11 @@ export function CanvasTheme({ children }: { children: ReactNode }) {
   </div>;
 }
 
-function appOf(projectId: string) {
+function appOf(projectId: string): { name?: string; path: string } {
   const app = getProjects().find(it => it.convexProjectId === projectId);
-  return { name: app?.name, path: [app?.linkedRepo?.fullName ?? projectId, app?.linkedRepo?.rootPath].filter(Boolean).join("/") };
+  if (app) return { name: app.name, path: appIdentity(app.linkedRepo) || projectId };
+  introduced ??= JSON.parse((window.frameElement as HTMLElement | null)?.dataset.app ?? "null") as App | null ?? undefined;
+  return introduced?.id === projectId ? introduced : { path: projectId };
 }
 /** What people call the app, once this browser has seen the project. */
 export const useAppName = (projectId: string) => useBrowser() ? appOf(projectId).name : undefined;
@@ -120,13 +133,32 @@ function wantedTitle(params: URLSearchParams) {
   return route ? pageTitle(route) : name && name !== "default" ? name : params.get("file")?.split("/").pop()!.replace(/\.\w+$/, "");
 }
 
+/** After this long, they want to hear that it is still going, and then that they can leave it. */
+const LONG = [15_000, 60_000];
+function Waiting({ page = "your page" }: { page?: string }) {
+  const ready = useBrowser();
+  const [patience, lose] = useState(() => ready ? LONG.filter(after => current().since + after <= Date.now()).length : 0);
+  useEffect(() => {
+    const { since } = current();
+    const timers = LONG.map((after, i) => setTimeout(() => lose(i + 1), since + after - Date.now()));
+    return () => timers.forEach(clearTimeout);
+  }, []);
+  return <>
+    <i className={styles.line} aria-hidden />
+    <p role="status">{[`Opening ${page}…`, `Still opening ${page}. The first time takes longest.`,
+      "This is taking longer than usual. You can go back and open it again later."][patience]}</p>
+  </>;
+}
+
 /** What stands where the page will be, from the press until it draws. Every step looks the same, so nothing jumps. */
-export function Opening({ query, title, image, whole = new URLSearchParams(query).has("route"), done, onBack, pages }: {
+export function Opening({ query, title, image, whole = new URLSearchParams(query).has("route"), done, onBack, pages, children: question }: {
   query: string; title?: string; image?: string; done?: boolean; onBack?: MouseEventHandler<HTMLAnchorElement>;
   /** A whole page has the window to itself. A part of one stands in the middle, and nobody can say yet how large. */
   whole?: boolean;
   /** The app's other pages. Their place is kept unless there are none. */
   pages?: ReactNode;
+  /** What they have to answer first. The page waits behind it. */
+  children?: ReactNode;
 }) {
   const params = new URLSearchParams(query), visit = visitIn(params);
   const ready = useBrowser(), page = title ?? wantedTitle(params), app = useAppName(visit.projectId);
@@ -135,18 +167,13 @@ export function Opening({ query, title, image, whole = new URLSearchParams(query
   // Several parts of Studio draw this in turn. Every animation counts from the press, so nobody sees them change over.
   useLayoutEffect(() => {
     root.current!.style.setProperty("--rail", railWidth());
+    if (question) return;
     const start = Number(document.timeline.currentTime) - (Date.now() - current().since);
     for (const it of root.current!.getAnimations({ subtree: true }))
       if (it instanceof CSSAnimation && it.timeline === document.timeline) it.startTime = start;
   });
-  const [patience, lose] = useState(0);
-  useEffect(() => {
-    const { since } = current();
-    const timers = [15_000, 60_000].map((after, i) => setTimeout(() => lose(i + 1), since + after - Date.now()));
-    return () => timers.forEach(clearTimeout);
-  }, []);
   return <main ref={root} className={styles.opening} data-whole={whole || undefined} data-alone={alone || undefined}
-    data-done={done || undefined} suppressHydrationWarning>
+    data-asks={!!question || undefined} data-done={done || undefined} suppressHydrationWarning>
     {whole && !ready && <script dangerouslySetInnerHTML={{ __html: railBeforePaint }} />}
     <Top visit={visit} title={page} onBack={onBack}>
       {whole && app && <span className={styles.name}><span>{page}</span></span>}
@@ -154,10 +181,8 @@ export function Opening({ query, title, image, whole = new URLSearchParams(query
     </Top>
     {whole && pages}
     <div className={styles.window}>
-      <Cover projectId={visit.projectId} image={image ?? (ready ? current().picture : undefined)} playing={!done} live={whole} />
-      <i className={styles.line} aria-hidden />
-      <p role="status">{[`Opening ${page ?? "your page"}…`, `Still opening ${page ?? "your page"}. The first time takes longest.`,
-        "This is taking longer than usual. You can go back and open it again later."][patience]}</p>
+      <Cover projectId={visit.projectId} image={image ?? (ready ? current().picture : undefined)} playing={!done && !question} live={whole} />
+      {question ?? <Waiting page={page} />}
     </div>
   </main>;
 }

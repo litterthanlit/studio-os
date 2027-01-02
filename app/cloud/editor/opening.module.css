@@ -15,7 +15,8 @@
 .opening[data-done] { display: none; opacity: 0; pointer-events: none; }
 /* The editor has words of its own in these places. Two texts over each other can't be read, even for a moment. */
 .opening[data-done] .state { color: transparent; }
-.opening[data-done] .window p { visibility: hidden; }
+.opening[data-done] .window > p { visibility: hidden; }
+.opening[data-asks] .state { visibility: hidden; }
 .top {
   position: absolute;
   inset: 18px 20px auto;
@@ -58,7 +59,7 @@ html:has(.page)::view-transition-old(page), html:has(.page)::view-transition-new
   background: var(--panel);
   box-shadow: 0 0 0 1px var(--line), 0 14px 36px -12px rgb(0 0 0 / 17%);
 }
-.window p {
+.window > p {
   position: absolute;
   left: 50%;
   bottom: 24px;

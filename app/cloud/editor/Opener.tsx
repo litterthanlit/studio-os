@@ -3,7 +3,7 @@ import { changedSelection } from "@/lib/editor/cloud/owner-errors";
 import { pageTitle } from "@/lib/editor/cloud/pages";
 import { cn } from "@/lib/utils";
 import type { Candidate, Catalog, Opened } from "@/lib/editor/cloud/session";
-import { Cover, endWait, grow, Opening, Top, useAppName } from "./Opening";
+import { Cover, endWait, grow, Opening, resumeWait, Top, useAppName } from "./Opening";
 import { ownerReason } from "./request";
 import { Status } from "./Shell";
 import { readValues, Values, type Given } from "./Values";
@@ -63,13 +63,13 @@ export function Opener({ query, visit, post, wanted, chosen, image, pages, onOpe
         : await post({ action: "build", projectId, ...("route" in wanted ? wanted : { entry: wanted }), ...(link.fresh ? { fresh: true } : {}), ...yes }) as Opened;
       if (!live.current) return;
       if ("designId" in found) return onOpened(found, called);
-      endWait();
       const { catalog } = found;
       const it = catalog.candidates.find(c => "route" in wanted ? c.id === catalog.requestedPage : c.file === wanted.file && c.name === wanted.name);
       if (it && !it.problem) {
         choose({ catalog, it });
         return go({ is: "asking" });
       }
+      endWait();
       if ("route" in wanted) return onList({ catalog, route: wanted.route, page: it });
       go({ is: "stuck", why: it?.problem ?? changedSelection });
     } catch (error) {
@@ -94,6 +94,7 @@ export function Opener({ query, visit, post, wanted, chosen, image, pages, onOpe
     give(answer.current.props);
     grow(() => {
       agreed.current = false;
+      resumeWait();
       void open();
     });
   }
@@ -110,19 +111,20 @@ export function Opener({ query, visit, post, wanted, chosen, image, pages, onOpe
   const { catalog, it } = choice!;
   const ask = catalog.allowed !== "yes", changed = catalog.allowed === "changed";
   const what = ask && <WhatRuns runs={catalog} open={changed} />;
-  return <main className={styles.stage}>
-    <Top visit={visit} title={called} />
-    <form ref={form} className={cn(card.card, styles.asking)} onSubmit={agree}>
-      {!changed && <div className={card.picture}><Cover projectId={projectId} image={image} /></div>}
-      <h1 tabIndex={-1} ref={focus}>{changed ? "What runs has changed" : "Open " + (it.route === "/" && name ? name : called)}</h1>
-      {!it.route && <p className={card.file}>{it.file}</p>}
-      {link.fresh && <p>This link starts a new design. The ones you have stay as they are.</p>}
-      {ask && <p id="runs-line">{changed ? "Your app needs other commands or files to open now. It still runs as a private copy, and your GitHub stays as it is." : runsLine}</p>}
-      <Values props={it.props} given={given} />
-      {changed && what}
-      <button type="submit" className={card.run} aria-describedby={ask ? "runs-line" : undefined}>{ask && it.route ? "Open my app" : "Open"}</button>
-      {!changed && what}
-      {chosen && <button type="button" className={card.quiet} onClick={() => onList({ catalog })}>Choose another page</button>}
-    </form>
-  </main>;
+  const over = !!it.route && !it.props.length && !suggested;
+  const question = <form ref={form} className={cn(card.card, over ? card.over : styles.asking)} onSubmit={agree}>
+    {!over && !changed && <div className={card.picture}><Cover projectId={projectId} image={image} /></div>}
+    <h1 tabIndex={-1} ref={focus}>{changed ? "What runs has changed" : "Open " + (it.route === "/" && name ? name : called)}</h1>
+    {!it.route && <p className={card.file}>{it.file}</p>}
+    {link.fresh && <p>This link starts a new design. The ones you have stay as they are.</p>}
+    {ask && <p id="runs-line">{changed ? "Your app needs other commands or files to open now. It still runs as a private copy, and your GitHub stays as it is." : runsLine}</p>}
+    <Values props={it.props} given={given} />
+    {changed && what}
+    <button type="submit" className={card.run} aria-describedby={ask ? "runs-line" : undefined}>{ask && it.route ? "Open my app" : "Open"}</button>
+    {!changed && what}
+    {chosen && <button type="button" className={card.quiet} onClick={() => onList({ catalog })}>Choose another page</button>}
+  </form>;
+  // A page waits behind its question. A part, or a page that needs values, has more to ask and a card to itself.
+  return over ? <Opening query={query} title={called} image={image} whole pages={pages}>{question}</Opening>
+    : <main className={styles.stage}><Top visit={visit} title={called} />{question}</main>;
 }

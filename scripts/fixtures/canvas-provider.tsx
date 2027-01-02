@@ -828,7 +828,7 @@ async function returnAfterSignOut(change: "none" | "owner" | "project" | "unveri
     await render();
     const frame = document.querySelector<HTMLIFrameElement>("dialog[open] iframe")!;
     if (frame.contentDocument?.URL === "about:blank")
-      await new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+      await act(async () => { await new Promise(resolve => frame.addEventListener("load", resolve, { once: true })); });
     const doc = frame.contentDocument!;
     const hold = (event: Event) => event.preventDefault();
     doc.addEventListener("studio:check-close", hold);
@@ -1643,7 +1643,7 @@ const cases: Record<string, () => Promise<void>> = {
       // The fixture only serves a blank document. Stand in for the Workshop's
       // unsaved-work guard and the sign-in lock that keeps its contents private.
       if (frame.contentDocument?.URL === "about:blank")
-        await new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+        await act(async () => { await new Promise(resolve => frame.addEventListener("load", resolve, { once: true })); });
       const page = frame.contentDocument!;
       let locked = false;
       page.addEventListener("studio:check-close", event => event.preventDefault());

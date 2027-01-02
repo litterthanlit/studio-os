@@ -814,6 +814,16 @@ function resync(name: string): CanvasAction[] {
   ];
 }
 
+/** The open editor, once its page has loaded. A load that came later would change the state outside act. */
+async function editorFrame() {
+  const frame = document.querySelector<HTMLIFrameElement>("dialog[open] iframe");
+  if (!frame) throw new Error("The screen editor is open");
+  const doc = frame.contentDocument;
+  if (doc?.URL === "about:blank" || doc?.readyState !== "complete")
+    await act(async () => { await new Promise(resolve => frame.addEventListener("load", resolve, { once: true })); });
+  return frame;
+}
+
 async function returnAfterSignOut(change: "none" | "owner" | "project" | "unverified" | "delayed" | "lookup" | "replaced" | "signed out again") {
   const url = location.href;
   const render = () => act(async () => root.render(
@@ -826,9 +836,7 @@ async function returnAfterSignOut(change: "none" | "owner" | "project" | "unveri
     history.replaceState(null, "", "?" + new URLSearchParams({ edit: edit.toString() }));
     server.doc = server.published = remote(40);
     await render();
-    const frame = document.querySelector<HTMLIFrameElement>("dialog[open] iframe")!;
-    if (frame.contentDocument?.URL === "about:blank")
-      await act(async () => { await new Promise(resolve => frame.addEventListener("load", resolve, { once: true })); });
+    const frame = await editorFrame();
     const doc = frame.contentDocument!;
     const hold = (event: Event) => event.preventDefault();
     doc.addEventListener("studio:check-close", hold);
@@ -1639,11 +1647,9 @@ const cases: Record<string, () => Promise<void>> = {
           <CanvasProvider projectId={slug}><ScreenEditor projectId="project" /><Probe /></CanvasProvider>
         </ScreenEditorHost>,
       ));
-      const frame = document.querySelector<HTMLIFrameElement>("dialog[open] iframe")!;
+      const frame = await editorFrame();
       // The fixture only serves a blank document. Stand in for the Workshop's
       // unsaved-work guard and the sign-in lock that keeps its contents private.
-      if (frame.contentDocument?.URL === "about:blank")
-        await act(async () => { await new Promise(resolve => frame.addEventListener("load", resolve, { once: true })); });
       const page = frame.contentDocument!;
       let locked = false;
       page.addEventListener("studio:check-close", event => event.preventDefault());
@@ -1673,7 +1679,7 @@ const cases: Record<string, () => Promise<void>> = {
           <CanvasProvider projectId={slug}><ScreenEditor projectId="project" /><Probe /></CanvasProvider>
         </ScreenEditorHost>,
       ));
-      equal(!!document.querySelector("dialog[open] iframe"), true, "The screen editor is open");
+      await editorFrame();
       const doc = newDoc({
         repo: null, commit: "a", root: "", entry: { file: "page.tsx", name: "Page" }, files: {}, look: NO_LOOK,
       }, { title: { name: "Title", tag: "h1", file: "page.tsx", line: 1, parent: null, words: true } });

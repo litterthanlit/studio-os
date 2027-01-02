@@ -7,6 +7,7 @@ import { likelySecretPath } from "../../repo/repo-file-filter";
 import { CloudError, digest } from "../edits";
 import { withoutSecrets } from "../secret-files";
 import type { RenderInput } from "../types";
+import { readApp } from "./app";
 import { importsOf } from "./editor-packages";
 import { editorStyles, viteConfig } from "./editor-styles";
 import { appPackage, cannotRun, checkTarball, installArgs, lockProblem, npmEntry, packageName, preparation, prepare, readJson, supported, validPath } from "./plan";
@@ -17,7 +18,7 @@ type Metadata = Record<string, object>;
 const rootLock = "package-lock.json";
 const manifest = "package.json";
 const publicOnly = () => new CloudError("This app needs an up-to-date npm lockfile with only public packages. Run npm install, commit package-lock.json and re-sync.", 422);
-const otherLocks = { "pnpm-lock.yaml": "pnpm", "yarn.lock": "Yarn", "bun.lock": "Bun", "bun.lockb": "Bun" };
+const noReact = () => new CloudError("Choose a React app with Vite or Next.js in its npm lockfile.", 422);
 const invalidLink = () => new CloudError("Studio couldn’t match this app to the workspaces in the top package.json and npm lockfile. Run npm install at the top of the repository, commit both files and re-sync.", 422);
 const sensitiveManifest = (path: string) => new CloudError(
   "Studio left out " + path + " because it may contain credentials. Remove them and re-sync the project.", 422,
@@ -120,7 +121,7 @@ function workspace(files: Files, root: string, needs: string[], list: string[], 
   for (const name of needs) {
     const key = installed(packages, root, name);
     if (!key || !external.has(key))
-      throw needs.length > 1 ? new CloudError("Choose a React app with Vite or Next.js in its npm lockfile.", 422) : publicOnly();
+      throw needs.length > 1 ? noReact() : publicOnly();
   }
   const tool = installed(packages, root, needs[0])!;
   // Rebuild a minimal v3 lock. npm ci sees neither sibling manifests nor
@@ -242,12 +243,18 @@ function standalone(files: Files, root: string) {
   const sources = Object.fromEntries(Object.entries(files).filter(([path]) => inScope(path) && clean(path)));
   // Validate *every* original registry URL, integrity and dependency first.
   // Keep the original files for the offline build.
-  const full = prepare(sources, root);
-  if (!full.lock.packages["node_modules/react"] || !full.lock.packages["node_modules/react-dom"])
-    throw new CloudError("Choose a React app with Vite or Next.js in its npm lockfile.", 422);
+  const full = prepare(sources, root, true);
+  if (!full.lock.packages["node_modules/react"] || !full.lock.packages["node_modules/react-dom"]) throw noReact();
   const { pkg, lock } = clientInstall(full, sources) ?? full;
   const metadata: Metadata = { [prefix + manifest]: pkg, [prefix + rootLock]: lock };
   return { metadata, workspaces: [] as string[], sources, inScope };
+}
+
+/** The folders of the repository under every name the code can use. One can be installed under a name that isn't its own. */
+function foldersByName(metadata: Record<string, unknown>, workspaces: string[], sources: Files): [name: string, path: string][] {
+  const links = z.object({ packages: z.record(z.string(), z.object({ link: z.boolean().optional(), resolved: z.string().optional() })) }).safeParse(metadata[rootLock]).data?.packages ?? {};
+  return [...workspaces.map((path): [string, string] => [String(readJson(sources[path + "/" + manifest])?.name), path]),
+    ...Object.entries(links).flatMap(([at, { link, resolved }]): [string, string][] => link && resolved ? [[at.slice(at.lastIndexOf("node_modules/") + 13), resolved]] : [])];
 }
 
 const ending = /\.[cm]?[jt]sx?$/;
@@ -279,7 +286,7 @@ function targets(map: object, name: string): string[] {
 
 /** The owner's own code that the commands run: the preparation scripts, Vite's settings, and whatever those import.
  * A name can stand for several files, and each tool picks by its own rules. So every one of them counts. */
-function scripts(sources: Files, prefix: string, framework: string, generators: string[], workspaces: string[]) {
+function scripts(sources: Files, prefix: string, framework: string, generators: string[], folders: [name: string, path: string][]) {
   const config = framework === "vite" ? viteConfig(sources, prefix) : undefined;
   const found = new Set([...generators.map(script => prefix + script), ...(config ? [config] : [])]);
   const code = Object.keys(sources).filter(path => ending.test(path));
@@ -288,7 +295,6 @@ function scripts(sources: Files, prefix: string, framework: string, generators: 
     const name = path.replace(ending, "");
     named.set(name, [...named.get(name) ?? [], path]);
   }
-  const packages = new Map(workspaces.map(path => [readJson(sources[path + "/" + manifest])?.name, path]));
   for (const path of found) {
     const { home, pkg } = packageOf(sources, path);
     const own = (id: string) => pkg?.exports && pkg.name && (id === pkg.name || id.startsWith(pkg.name + "/"));
@@ -300,15 +306,42 @@ function scripts(sources: Files, prefix: string, framework: string, generators: 
     for (const id of imported(path, Buffer.from(sources[path]).toString())) {
       const names = id.startsWith("#") || own(id) ? mapped(id).map(it => [home, it]) : [[posix.dirname(path), id]];
       for (const [from, name] of names) {
-        const at = name.startsWith(".") ? posix.join(from, name) : packages.get(/^(?:@[^/]+\/)?[^/]+/.exec(name)?.[0] ?? "");
-        if (at === undefined) continue;
-        for (const it of [at, at.replace(ending, ""), at + "/index"]) named.get(it)?.forEach(file => found.add(file));
-        // A package says itself which of its files it starts with.
-        if (Object.hasOwn(sources, at + "/" + manifest)) for (const it of code) if (it.startsWith(at + "/")) found.add(it);
+        const meant = /^(?:@[^/]+\/)?[^/]+/.exec(name)?.[0];
+        for (const at of name.startsWith(".") ? [posix.join(from, name)] : folders.filter(([it]) => it === meant).map(([, folder]) => folder)) {
+          for (const it of [at, at.replace(ending, ""), at + "/index"]) named.get(it)?.forEach(file => found.add(file));
+          // A package says itself which of its files it starts with.
+          if (Object.hasOwn(sources, at + "/" + manifest)) for (const it of code) if (it.startsWith(at + "/")) found.add(it);
+        }
       }
     }
   }
   return [...found].sort();
+}
+
+/** The app as npm installs it, or as pnpm, Yarn or Bun does when npm has no lockfile for it. */
+function installation(files: Files, root: string, skipped: string[]) {
+  const prefix = root ? root + "/" : "";
+  const byNpm = files[prefix + rootLock] || (files[rootLock] && workspaceOf(files, root));
+  const other = byNpm ? undefined : readApp(files, root, skipped);
+  if (!other && readJson(files[prefix + manifest])?.workspaces)
+    throw new CloudError("Select the app folder inside this workspace.", 422);
+  const { pkg, dependency, skipped: left } = appPackage(files[prefix + manifest], { ranges: !other, editor: true });
+  if (other) {
+    if (![dependency, "react", "react-dom"].every(other.has)) throw noReact();
+    return { ...other, pkg, dependency, left };
+  }
+  // npm ignores a leftover app lock when this folder is a root workspace.
+  // An independent app elsewhere in the same repository still uses its own.
+  const linked = workspaceOf(files, root);
+  const lock = linked ? rootLock : prefix + rootLock;
+  if (skipped.includes(lock)) throw sensitiveManifest(lock);
+  if (!files[rootLock] && !files[prefix + rootLock]) throw cannotRun(lockProblem());
+  if (root && !linked && !files[prefix + rootLock]) throw invalidLink();
+  const { metadata, workspaces, sources, inScope } = linked
+    ? workspace(files, root, [dependency, "react", "react-dom"], linked, skipped)
+    : standalone(files, root);
+  return { metadata, workspaces, sources, inScope, pkg, dependency, left, lock, linked: !!linked, yarn: undefined,
+    beside: linked ? [manifest, rootLock] : [] };
 }
 
 /** Shared by catalog, initial build, reopen and Keep. Only metadata goes into
@@ -320,22 +353,7 @@ export function prepareEditor(input: Files, root: string, excluded: string[] = [
   const files = withoutSecrets(input, skipped);
   // A missing root manifest could turn a workspace into a standalone app.
   for (const path of [manifest, prefix + manifest]) if (skipped.includes(path)) throw sensitiveManifest(path);
-  if (readJson(files[prefix + manifest])?.workspaces)
-    throw new CloudError("Select the app folder inside this workspace.", 422);
-  const { pkg, dependency } = appPackage(files[prefix + manifest]);
-  // npm ignores a leftover app lock when this folder is a root workspace.
-  // An independent app elsewhere in the same repository still uses its own.
-  const linked = workspaceOf(files, root);
-  const lock = linked ? rootLock : prefix + rootLock;
-  if (skipped.includes(lock)) throw sensitiveManifest(lock);
-  if (!files[rootLock] && !files[prefix + rootLock]) {
-    const other = Object.entries(otherLocks).find(([lock]) => files[lock] || files[prefix + lock])?.[1];
-    throw cannotRun(other ? "This app gets its packages with " + other + "." : lockProblem());
-  }
-  if (root && !linked && !files[prefix + rootLock]) throw invalidLink();
-  const { metadata, workspaces, sources, inScope } = linked
-    ? workspace(files, root, [dependency, "react", "react-dom"], linked, skipped)
-    : standalone(files, root);
+  const { metadata, workspaces, sources, inScope, pkg, dependency, left, lock, linked, yarn, beside } = installation(files, root, skipped);
   const generators = preparation(pkg.scripts, sources, prefix);
   // A nested app with its own lock may read individual styles before the
   // build. Keep npm workspace access bound to declared packages.
@@ -350,18 +368,18 @@ export function prepareEditor(input: Files, root: string, excluded: string[] = [
     : "Studio unpacks the public packages this page needs from your lockfile, checks each one and runs no install scripts.\nIf that can’t work: " + npm;
   // What the owner says yes to: the commands, the code they run, and the folders and files that come along.
   // Other commits don't change it, not even one to Tailwind's or PostCSS's settings. No package runs its own scripts, and the build has no network.
-  const commands = digest([dependency, installArgs, generators, [...workspaces].sort(), sharedFiles, scripts(sources, prefix, dependency, generators, workspaces)
+  const commands = digest([dependency, installArgs, generators, [...workspaces].sort(), sharedFiles, scripts(sources, prefix, dependency, generators, foldersByName(metadata, workspaces, sources))
     .map(path => [path, createHash("sha256").update(sources[path]).digest("hex")])]);
   return { kind: "component" as const, route: "/", prefix, framework: dependency, sources, workspaces, sharedFiles, omitted,
-    metadata, generators, install, commands };
+    metadata, generators, /** What the dev script also does, and Studio doesn't. */ skipped: left, install, commands, lock, yarn, beside };
 }
 
 /** Keep the root manifests on the server for revalidation, never in the
  * workspace source upload. The catalog and build must see the same scope. */
 export function editorInput(files: Files, root: string, omitted: string[]) {
   const plan = prepareEditor(files, root, omitted);
-  const { sources, workspaces } = plan;
-  const snapshot = workspaces.length ? { ...sources, [manifest]: files[manifest], [rootLock]: files[rootLock] } : sources;
+  const snapshot = { ...plan.sources };
+  for (const path of plan.beside) if (files[path]) snapshot[path] = files[path];
   return { files: snapshot, plan };
 }
 

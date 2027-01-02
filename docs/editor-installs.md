@@ -22,6 +22,25 @@ Vite apps and apps with a `predev` step always use `npm ci`, because their own t
 
 On a stand-in app with 692 lockfile entries, two processor cores and an empty cache, a build with the simulated machine went from 24.4 to 6.0 seconds (two runs each, 31 December 2026). The page was the same byte for byte. A real Vercel Sandbox has not been measured. Run `npx tsx --conditions=import --test scripts/editor/quick-install-proof.ts` to check the fallbacks.
 
+### pnpm, Yarn and Bun
+
+An npm lockfile comes first when it covers the app. Without one, Studio reads `pnpm-lock.yaml` (versions 6 and 9), `yarn.lock` (Yarn 1 and 4) or `bun.lock`. It works out which package goes where and writes a `package.json` and `package-lock.json` with [exact versions](../lib/cloud/runner/locked.ts) for the install above. It never runs pnpm, Yarn or Bun. Every download address is built from the name and version, so a lockfile can't point Studio away from the public npm registry. Only the app and the repository folders it links go into the sandbox.
+
+- **Checksums.** pnpm and Bun record the same checksums as npm. Yarn 1 records SHA-512 or, for some old packages, SHA-1. Yarn 4 records checksums of the zip it makes from each download. So [a fixed program](../lib/cloud/runner/tools/editor/yarn-packages.mjs) makes the same zip with Yarn's own library before the install, and compares. Yarn 4 has no checksum for most packages made for one kind of computer. For those, the program checks npm's signature. Studio only accepts them when a package with a checksum asks for them. A package that the repository's own `resolutions` or `packageExtensions` put there doesn't count. It then writes down the SHA-512 of each download it checked, and the installer accepts nothing else.
+- **Private names.** Studio refuses a Yarn 4 package whose name belongs to a registry set in the repository’s `.yarnrc.yml`. When the registry is only set on a developer’s computer, the checksum of a private package doesn't match the public one, and the install stops.
+- **Patches.** Studio installs the published package without the changes that a pnpm or Yarn patch makes.
+- **Refused.** `bun.lockb`, lockfiles from Yarn 2 and 3, older pnpm lockfiles, and packages from GitHub, a URL or a private registry.
+
+Play still needs an npm lockfile. Run `npx tsx --conditions=import --test scripts/editor/other-locks.test.ts` to install, open, edit and keep a small app with each tool.
+
+## The dev script
+
+The editor builds the page itself and never runs the `dev` script. [It reads the script](../lib/cloud/runner/start.ts) only to learn whether the app uses Vite or Next.js. So the script can set a port or an environment value, call another script, or start other commands beside the app, for example `concurrently "contentlayer dev" "next dev"`.
+
+“What runs” lists the commands and settings that Studio leaves out. A command shows only its program, common words such as `dev` or `build`, names of files and of the app's own scripts. The first other word ends it with “…”, because it can be a password. A setting shows only its name. The list isn't part of what the owner says yes to, because none of it runs. A page that needs one of those commands may not open.
+
+Studio refuses a script that starts Vite with another config file, starts the app in another folder, or starts something other than Vite or Next.js, such as `turbo run dev`. A `predev` step still has to be one that Studio can run. Play runs the app's own tool, so it still needs a plain `vite` or `next dev`.
+
 ## Opening the editor
 
 For Next.js with lucide-react and clsx, a new build with a saved install reached the screen in **4.22 seconds** at the median. Installing every time took **11.09 seconds**. Saving on the first build added **2.66 seconds**. Simply reopening a saved design already avoids the build, so that path gets no speedup from saving packages.

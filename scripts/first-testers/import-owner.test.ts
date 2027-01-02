@@ -451,7 +451,7 @@ test("Picture failures preserve completed uploads and explain missing pages befo
 
 const runs = {
   key: "k".repeat(64), allowed: "no", repo: fullName, root: "", commit: "a".repeat(40), prepare: [],
-  install: "npm ci --ignore-scripts", workspaces: [], sharedFiles: [], omitted: [], next: true,
+  install: "npm ci --ignore-scripts", workspaces: [], sharedFiles: [], omitted: [], skipped: [], next: true,
 };
 const screen = (route: string, more = {}) => ({ id: route, file: `app${route}/page.tsx`, name: "default", route, props: [], ...more });
 const part = { id: "card", file: "components/Card.tsx", name: "Card", props: [] };
@@ -502,7 +502,7 @@ test("An import ends on what the editor can open, and runs nothing before a pres
   });
 
   for (const [status, error, why] of [
-    [422, "This app gets its packages with pnpm.", /gets its packages with pnpm/],
+    [422, "Studio can’t read this app’s pnpm-lock.yaml.", /This app’s pnpm-lock\.yaml is out of date/],
     [413, "Too many app files", /./],
   ] as const) await suite.test("the exact reason, when the app itself can’t open · " + status, async t => {
     const { page, button, card, opened, asked } = await imported([status, { error }]);

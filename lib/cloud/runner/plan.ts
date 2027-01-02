@@ -5,6 +5,7 @@ import { z } from "zod";
 import { CloudError, digest } from "../edits";
 import type { RenderInput } from "../types";
 import { sharedImports } from "./shared";
+import { startOf } from "./start";
 
 export type LaunchPlan = { command: string; install: string; digest: string; basePath?: string; editablePaths?: string[]; fixedFrame?: true };
 export const port = 4137;
@@ -168,7 +169,7 @@ export function preparation(
   const steps = scripts.predev.trim().split(/\s*&&\s*/);
   if (steps.length > 6) throw cannotRun("Too many app preparation steps.");
   return steps.map((step) => {
-    const alias = /^npm run (?:-s )?([\w:-]+)$/.exec(step);
+    const alias = /^(?:npm|pnpm|yarn|bun) run (?:-s )?([\w:-]+)$/.exec(step);
     const command = alias ? scripts[alias[1]] : step;
     const script = /^node (?:\.\/)?([\w-]+(?:\/[\w.-]+)*\.[cm]?js)$/.exec(command ?? "")?.[1];
     if (
@@ -186,22 +187,25 @@ export function preparation(
 /** 422 means that this version of the app can't run here. Trying again won't help. */
 export const cannotRun = (reason: string) => new CloudError(reason, 422);
 
-export function appPackage(pkgBytes: Uint8Array | undefined) {
+/** `ranges`: pnpm, Yarn and Bun can name a version in ways of their own, such as `workspace:*`. Their lockfile says what it is.
+ * `editor`: the editor never runs the dev script, so it can have more in it than Play can start. */
+export function appPackage(pkgBytes: Uint8Array | undefined, { ranges = true, editor = false } = {}) {
   const pkg = manifest.safeParse(readJson(pkgBytes));
   if (!pkg.success)
     throw cannotRun("Studio found no app to start in this folder. Import the folder whose package.json has a dev script.");
-  if (!supported(pkg.data))
+  if (ranges && !supported(pkg.data))
     throw cannotRun("This app installs a package that isn’t on the public npm registry. Studio can only install public ones.");
   const dev = pkg.data.scripts.dev.trim();
-  const next = /^next dev( --(turbo|turbopack|webpack))?$/.test(dev);
+  const start = editor ? startOf(pkg.data.scripts) : undefined;
+  const next = editor ? start?.framework === "next" : /^next dev( --(turbo|turbopack|webpack))?$/.test(dev);
   const dependency = next ? "next" : "vite";
-  if (!next && !viteDev.test(dev)) {
-    throw cannotRun("Studio can start apps whose dev script is plain “vite” or “next dev”. This one runs “" +
-      (dev.length > 60 ? dev.slice(0, 59) + "…" : dev) + "”.");
+  if (editor ? !start : !next && !viteDev.test(dev)) {
+    throw cannotRun((editor ? "Studio can open apps whose dev script starts Vite or Next.js in this folder." : "Studio can start apps whose dev script is plain “vite” or “next dev”.") +
+      " This one runs “" + (dev.length > 60 ? dev.slice(0, 59) + "…" : dev) + "”.");
   }
   if (!pkg.data.dependencies?.[dependency] && !pkg.data.devDependencies?.[dependency])
     throw cannotRun("Add " + (next ? "Next.js" : "Vite") + " to this app’s package.json, then re-sync.");
-  return { pkg: pkg.data, dev, next, dependency };
+  return { pkg: pkg.data, dev, next, dependency, skipped: start?.skipped ?? [] };
 }
 
 /** The same public npm checks apply to hoisted and workspace-local packages. */
@@ -251,12 +255,12 @@ export function lockProblem(bytes?: Uint8Array) {
 }
 
 /** Only an app with its own complete public npm lock is eligible. No shell or install hooks. */
-export function prepare(files: RenderInput["files"], rootPath: string) {
+export function prepare(files: RenderInput["files"], rootPath: string, editor = false) {
   if (rootPath && !validPath(rootPath)) throw new CloudError("Choose a valid app root.");
   const prefix = rootPath ? rootPath + "/" : "";
   const pkgBytes = files[prefix + "package.json"];
   const lockBytes = files[prefix + "package-lock.json"];
-  const app = appPackage(pkgBytes);
+  const app = appPackage(pkgBytes, { editor });
   const { pkg, dependency } = app;
   const lock = lockSchema.safeParse(readJson(lockBytes));
   if (

@@ -652,7 +652,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pa
       onLinks?.(message.links);
       // An address can lead on to another by itself, and is still the one they chose. Only someone who uses the app goes elsewhere.
       if (!landed.current || !used.current) landed.current = message.at;
-      locate({ at: (message.at === landed.current && at) || message.at });
+      if (onSeen) locate({ at: (message.at === landed.current && at) || message.at });
     }
     if (message.type === "problem" || (message.type === "size" && !message.waiting)) onDrawn?.(message.type === "size");
     if (message.type === "size") {
@@ -723,14 +723,14 @@ function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pa
   };
 
   // A change shows wherever the app uses that part, and only the page knows whether it does here.
-  const changed = onSeen && address ? Object.keys(variant.edits).join("\n") : "";
-  const tell = useStable({ seen: (parts) => onSeen(address.at, parts) });
+  const edited = address ? Object.keys(variant.edits).join("\n") : "";
+  const told = useStable({ seen: (parts) => onSeen(address.at, parts) });
   effect(() => {
-    if (!changed || gesture) return;
-    let over = false;
-    void line.current?.has(changed.split("\n")).then((parts) => !over && parts.length && tell.seen(parts));
-    return () => { over = true; };
-  }, [changed, address, !!gesture, size?.height, tell]);
+    if (!edited || gesture) return;
+    let here = true;
+    void line.current?.has(edited.split("\n")).then((parts) => here && parts.length && told.seen(parts));
+    return () => { here = false; };
+  }, [edited, address, !!gesture, size?.height, told]);
 
   /* The layers list. Groups live in the document, so undo and saving work as they do for any edit. */
 

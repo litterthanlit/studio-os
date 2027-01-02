@@ -242,7 +242,7 @@ function standalone(files: Files, root: string) {
   const sources = Object.fromEntries(Object.entries(files).filter(([path]) => inScope(path) && clean(path)));
   // Validate *every* original registry URL, integrity and dependency first.
   // Keep the original files for the offline build.
-  const full = prepare(sources, root);
+  const full = prepare(sources, root, true);
   if (!full.lock.packages["node_modules/react"] || !full.lock.packages["node_modules/react-dom"]) throw noReact();
   const { pkg, lock } = clientInstall(full, sources) ?? full;
   const metadata: Metadata = { [prefix + manifest]: pkg, [prefix + rootLock]: lock };
@@ -271,10 +271,10 @@ function installation(files: Files, root: string, skipped: string[]) {
   const other = byNpm ? undefined : readApp(files, root, skipped);
   if (!other && readJson(files[prefix + manifest])?.workspaces)
     throw new CloudError("Select the app folder inside this workspace.", 422);
-  const { pkg, dependency } = appPackage(files[prefix + manifest], !other);
+  const { pkg, dependency, skipped: left } = appPackage(files[prefix + manifest], { ranges: !other, editor: true });
   if (other) {
     if (![dependency, "react", "react-dom"].every(other.has)) throw noReact();
-    return { ...other, pkg, dependency };
+    return { ...other, pkg, dependency, left };
   }
   // npm ignores a leftover app lock when this folder is a root workspace.
   // An independent app elsewhere in the same repository still uses its own.
@@ -286,7 +286,7 @@ function installation(files: Files, root: string, skipped: string[]) {
   const { metadata, workspaces, sources, inScope } = linked
     ? workspace(files, root, [dependency, "react", "react-dom"], linked, skipped)
     : standalone(files, root);
-  return { metadata, workspaces, sources, inScope, pkg, dependency, lock, linked: !!linked, yarn: undefined,
+  return { metadata, workspaces, sources, inScope, pkg, dependency, left, lock, linked: !!linked, yarn: undefined,
     beside: linked ? [manifest, rootLock] : [] };
 }
 
@@ -299,7 +299,7 @@ export function prepareEditor(input: Files, root: string, excluded: string[] = [
   const files = withoutSecrets(input, skipped);
   // A missing root manifest could turn a workspace into a standalone app.
   for (const path of [manifest, prefix + manifest]) if (skipped.includes(path)) throw sensitiveManifest(path);
-  const { metadata, workspaces, sources, inScope, pkg, dependency, lock, linked, yarn, beside } = installation(files, root, skipped);
+  const { metadata, workspaces, sources, inScope, pkg, dependency, left, lock, linked, yarn, beside } = installation(files, root, skipped);
   const generators = preparation(pkg.scripts, sources, prefix);
   // A nested app with its own lock may read individual styles before the
   // build. Keep npm workspace access bound to declared packages.
@@ -317,7 +317,7 @@ export function prepareEditor(input: Files, root: string, excluded: string[] = [
   const commands = digest([dependency, installArgs, generators, scripts(sources, prefix, dependency, generators)
     .map(path => [path, createHash("sha256").update(sources[path]).digest("hex")])]);
   return { kind: "component" as const, route: "/", prefix, framework: dependency, sources, workspaces, sharedFiles, omitted,
-    metadata, generators, install, commands, lock, yarn, beside };
+    metadata, generators, /** What the dev script also does, and Studio doesn't. */ skipped: left, install, commands, lock, yarn, beside };
 }
 
 /** Keep the root manifests on the server for revalidation, never in the

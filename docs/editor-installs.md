@@ -33,6 +33,14 @@ An npm lockfile comes first when it covers the app. Without one, Studio reads `p
 
 Play still needs an npm lockfile. Run `npx tsx --conditions=import --test scripts/editor/other-locks.test.ts` to install, open, edit and keep a small app with each tool.
 
+## The dev script
+
+The editor builds the page itself and never runs the `dev` script. [It reads the script](../lib/cloud/runner/start.ts) only to learn whether the app uses Vite or Next.js. So the script can set a port or an environment value, call another script, or start other commands beside the app, for example `concurrently "contentlayer dev" "next dev"`.
+
+“What runs” lists the commands and settings that Studio leaves out. Values of settings are hidden. The list isn't part of what the owner says yes to, because none of it runs. A page that needs one of those commands may not open.
+
+Studio refuses a script that starts Vite with another config file, starts the app in another folder, or starts something other than Vite or Next.js, such as `turbo run dev`. A `predev` step still has to be one that Studio can run. Play runs the app's own tool, so it still needs a plain `vite` or `next dev`.
+
 ## Opening the editor
 
 For Next.js with lucide-react and clsx, a new build with a saved install reached the screen in **4.22 seconds** at the median. Installing every time took **11.09 seconds**. Saving on the first build added **2.66 seconds**. Simply reopening a saved design already avoids the build, so that path gets no speedup from saving packages.

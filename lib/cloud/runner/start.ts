@@ -1,0 +1,68 @@
+// What an app's dev script starts. The editor builds the page with Vite by itself and never runs this script,
+// so all it needs to know is which framework the app uses. Play runs the script's tool, and has a stricter rule in plan.ts.
+type Scripts = Record<string, string | undefined>;
+export type Start = { framework: "next" | "vite"; /** The rest of the script, in the owner's words. Values of settings are left out. */ skipped: string[] };
+
+/** One command as a shell would split it. Quoted text stays together. */
+const words = (command: string) => [...command.matchAll(/(?:[^\s"']+|"(?:[^"\\]|\\.)*"|'[^']*')+/g)].map(([it]) => it.replace(/\\?["']/g, ""));
+/** The commands of a script, whether they run one after another or side by side. */
+function commands(script: string) {
+  const found = [""];
+  for (const [it] of script.matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'|&&|\|\||[&|;\n]|[^"'&|;\n]+|["']/g))
+    if (/^(?:&&|\|\||[&|;\n])$/.test(it)) found.push("");
+    else found[found.length - 1] += it;
+  return found.map(it => it.trim()).filter(Boolean);
+}
+
+const SETTING = /^([A-Za-z_]\w*)=/;
+const settingless = (command: string) => command.replace(/(^|\s)([A-Za-z_]\w*)=(?:"[^"]*"|'[^']*'|\S*)/g, "$1$2=…");
+const RUN = /^(?:npm|pnpm|yarn|bun)$/, EXEC = /^(?:npx|bunx|pnpx)$/, SEVERAL = /^(?:run-p|run-s|npm-run-all2?)$/;
+/** These take the next word as their value, in `next dev`, `vite` or `concurrently`. */
+const TAKES = /^(?:-p|--port|-H|--hostname|--host|-l|--logLevel|-m|--mode|--base|-f|--filter|--experimental-[\w-]+-(?:key|cert|ca)|-n|--names|-c|--prefix-colors|--prefix|--success|--kill-signal|--restart-tries|--restart-after)$/;
+
+/** What is left of a command's words without its flags and their values. */
+const plain = (args: string[]) => args.filter((it, i) => !it.startsWith("-") && !TAKES.test(args[i - 1] ?? ""));
+const elsewhere = (args: string[]) => plain(args).some(it => it !== "." && it !== "./");
+
+export function startOf(scripts: Scripts, script = scripts.dev ?? "", depth = 0): Start | undefined {
+  let framework: Start["framework"] | undefined;
+  const skipped: string[] = [];
+  const take = (found: Start | undefined, text: string) => {
+    if (found && (!framework || framework === found.framework)) {
+      framework = found.framework;
+      skipped.push(...found.skipped);
+    } else skipped.push(settingless(text));
+  };
+  for (const command of commands(script)) {
+    const list = words(command), set: string[] = [];
+    while (list.length && (SETTING.test(list[0]) || /^cross-env(?:-shell)?$/.test(list[0]))) set.push(...SETTING.exec(list.shift()!)?.slice(1, 2) ?? []);
+    if (EXEC.test(list[0] ?? "") || (RUN.test(list[0] ?? "") && /^(?:exec|dlx|x)$/.test(list[1] ?? ""))) {
+      list.splice(0, EXEC.test(list[0]) ? 1 : 2);
+      while (/^(?:--|-y|--yes|--bun|--no-install)$/.test(list[0] ?? "")) list.shift();
+    }
+    const [tool, ...args] = list;
+    const settings = set.map(name => name + "=…");
+    if (tool === "next" && args[0] === "dev" && !elsewhere(args.slice(1))) {
+      take({ framework: "next", skipped: settings }, command);
+    } else if (tool === "vite" && !args.some(it => /^(?:-c|--config)(?:=|$)/.test(it)) &&
+        !elsewhere(/^(?:dev|serve)$/.test(args[0] ?? "") ? args.slice(1) : args)) {
+      take({ framework: "vite", skipped: settings }, command);
+    } else if (depth < 4 && tool === "concurrently") {
+      for (const it of plain(args)) take(startOf({ ...scripts, dev: undefined }, it.replace(/^(npm|pnpm|yarn|bun):/, "$1 run "), depth + 1), it);
+      skipped.push(...settings);
+    } else if (depth < 4 && SEVERAL.test(tool ?? "")) {
+      for (const it of plain(args)) {
+        const named = new RegExp("^" + it.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\*/g, "[^:]*") + "$");
+        const names = Object.keys(scripts).filter(name => named.test(name));
+        for (const name of names.length ? names : [it]) take(startOf(scripts, scripts[name] ?? "", depth + 1), name);
+      }
+      skipped.push(...settings);
+    } else if (depth < 4 && RUN.test(tool ?? "")) {
+      const name = plain(args).find(it => it !== "run");
+      const inner = name !== undefined && !args.some(it => /^(?:-C|--dir|--cwd|--filter|-F|-w|--workspace|--prefix|-r|--recursive)(?:=|$)/.test(it)) ? scripts[name] : undefined;
+      const found = inner === undefined ? undefined : startOf(scripts, inner, depth + 1);
+      take(found && { ...found, skipped: [...found.skipped, ...settings] }, command);
+    } else take(undefined, command);
+  }
+  return framework && { framework, skipped: [...new Set(skipped)] };
+}

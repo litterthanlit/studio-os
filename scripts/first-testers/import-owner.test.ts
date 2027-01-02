@@ -447,7 +447,7 @@ test("Picture failures preserve completed uploads and explain missing pages befo
 
 const runs = {
   key: "k".repeat(64), allowed: "no", repo: fullName, root: "", commit: "a".repeat(40), prepare: [],
-  install: "npm ci --ignore-scripts", workspaces: [], sharedFiles: [], omitted: [], next: true,
+  install: "npm ci --ignore-scripts", workspaces: [], sharedFiles: [], omitted: [], skipped: [], next: true,
 };
 const screen = (route: string, more = {}) => ({ id: route, file: `app${route}/page.tsx`, name: "default", route, props: [], ...more });
 const part = { id: "card", file: "components/Card.tsx", name: "Card", props: [] };

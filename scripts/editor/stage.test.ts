@@ -57,7 +57,10 @@ const home = { file: "src/App.jsx", name: "default" };
 const picture = "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='1440' height='900'><rect width='1440' height='900' fill='tan'/></svg>");
 
 const { build, remove } = laterApp();
-const site = ownerPage(true);
+/** Studio's own font. The names and buttons in its top row are as wide as they are because of it. */
+const font = readFileSync("node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2").toString("base64");
+const site = ownerPage(true).then(({ html, ...rest }) => ({ ...rest, html: html +
+  `<style>@font-face { font-family: GeistSans; font-weight: 100 900; src: url(data:font/woff2;base64,${font}) format("woff2") }</style>` }));
 let browser: Promise<Browser> | undefined;
 after(async () => {
   await (await browser)?.close();
@@ -157,8 +160,7 @@ test("long names end before what comes after them, and stay where they are when 
         const [app, title, dot, layers, next, soon, later, starting] = parts.map(it => it!.getBoundingClientRect());
         cover.setAttribute("data-done", "true");
         const moves = [[app, soon], [title, later]].flatMap(([a, b]) => [a.left - b.left, a.right - b.right]).concat(dot.left - starting.left);
-        // The cover counts on buttons as wide as they are in Studio's own font, which isn't here.
-        return { apart: next.left - layers.right >= 12, moved: moves.some(it => Math.abs(it) > 4) && moves };
+        return { apart: next.left - layers.right >= 12, moved: moves.some(it => Math.abs(it) > 1) && moves };
       });
       await until(`${name} at ${width}`, names, { apart: true, moved: false });
     }

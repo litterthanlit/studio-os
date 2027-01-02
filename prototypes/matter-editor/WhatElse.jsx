@@ -264,11 +264,11 @@ export function WhatElse({ Live, reach: { reach, pages, waits, cost, show, drawi
 }
 
 /** Builds every place with the kept change in it, and compares each with what was on screen. One at a time, so a screen shows up as soon as it is checked. */
-export async function checkPlaces({ host, doc, title, change, unresolved, before, reach, pages, width, tell, previous }) {
+export async function checkPlaces({ host, doc, title, at, change, unresolved, before, reach, pages, width, tell, previous }) {
   const parts = reach.parts;
   const shown = written(doc, unresolved);
   const rows = [
-    { id: "here", title, here: true, before, after: change.html, width },
+    { id: "here", title, at, here: true, before, after: change.html, width },
     ...reach.places.map((place, i) => {
       // A retry only reuses rows from this same ordered set and change.
       const last = previous?.[i + 1];
@@ -291,7 +291,7 @@ export async function checkPlaces({ host, doc, title, change, unresolved, before
     }
   }
   for (const row of rows) {
-    if (!row.state) Object.assign(row, row.before && row.after ? await checkPlace({ before: row.before, after: row.after, here: row.here, shown, parts, width, later: host.later }) : { state: "unchecked", words: "Studio couldn’t build it." });
+    if (!row.state) Object.assign(row, row.before && row.after ? await checkPlace({ before: row.before, after: row.after, at: row.at, here: row.here, shown, parts, width, later: host.later }) : { state: "unchecked", words: "Studio couldn’t build it." });
     tell(rows.map((r) => ({ ...r })));
   }
   return rows;
@@ -308,7 +308,7 @@ export async function recheck({ host, rows, html, want }) {
   for (const row of open) {
     const now = row.here ? { ok: true, html } : made[others.indexOf(row)];
     if (!now?.ok) continue;
-    const said = await checkPlace({ before: row[want], after: now.html, width: row.width, recheck: true, later: host.later });
+    const said = await checkPlace({ before: row[want], after: now.html, at: row.at, width: row.width, recheck: true, later: host.later });
     if (said.state === "unchecked") {
       if (row.here) uncheckedHere = said.words;
       continue;

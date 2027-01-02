@@ -36,7 +36,9 @@ createRoot(document.getElementById("root")).render(<App />);
   "src/App.jsx": `import { Badge } from "./Badge";
 const titles = { "/": "Fresh tea every week", "/orders": "Your orders" };
 export default function App() {
-  return ${screen("{titles[location.pathname] ?? \"No such page\"}", "\n      <Badge />")};
+  return ${screen("{titles[location.pathname] ?? \"No such page\"}", `
+      <Badge />
+      {location.pathname === "/orders" && <h3 style={{ margin: 24, fontSize: 16 }}>Delivered on Friday</h3>}`)};
 }
 `,
 });
@@ -94,11 +96,11 @@ async function studio({ files = routed, routes = ["/", "/orders", "/gone"], entr
       await page.locator("main[data-done]").waitFor({ state: "attached" });
     },
     at: () => Object.fromEntries(new URL(page.url()).searchParams),
-    async resize(size: number) {
-      await selectInArtboard(page, heading("Tea shop"));
+    async resize(size: number, part = heading("Tea shop")) {
+      await selectInArtboard(page, part);
       await ui.field.fill(String(size));
       await page.keyboard.press("Enter");
-      await expectSize(heading("Tea shop"), size);
+      await expectSize(part, size);
     },
     /** The size that Studio holds for the name of the shop, in this design. */
     async saved(id = designId) {
@@ -218,6 +220,19 @@ test("another page of an app that draws them all opens from the same build, with
   assert.equal(at().route, "/");
   assert.equal(await pages.getByText("Can’t open yet").count(), 0);
   assert.deepEqual(built, [home.file], "One build draws every address");
+  check();
+  await page.close();
+});
+
+test("Keep checks a change on the page it was made on", async () => {
+  const { page, heading, button, visit, resize, designId, check } = await studio();
+  await visit({ designId, route: "/orders" });
+  await resize(26, heading("Delivered on Friday"));
+  await button("Keep").click();
+  await page.getByText("Built and compared with what you made.", { exact: false }).or(page.getByText("It isn’t on screen when this opens", { exact: false })).waitFor();
+  await page.getByText("Checking", { exact: false }).first().waitFor({ state: "hidden" });
+  assert.equal(await page.getByText("It isn’t on screen when this opens", { exact: false }).count(), 0);
+  assert(await page.getByText("Built and compared with what you made.", { exact: false }).isVisible());
   check();
   await page.close();
 });

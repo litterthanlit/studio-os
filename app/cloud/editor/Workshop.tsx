@@ -337,7 +337,7 @@ export function Workshop({ ownerId, query, post, ...session }: { ownerId: string
     <Top visit={visit} />
     <div className={styles.picker}>
       <Picker {...{ visit, params, post, words, search }} pictures={pages?.pictures ?? none} listed={place.listed} from={place.from}
-        onOpen={(wanted, chosen) => show({ is: "opening", wanted, chosen, given: "file" in wanted && wanted.file === params.get("file") ? suggested(params.get("props")) : {} })} />
+        onOpen={(wanted, chosen) => show({ is: "opening", wanted, chosen, given: chosen && chosen.it.file === params.get("file") ? suggested(params.get("props")) : {} })} />
     </div>
   </main>;
 }

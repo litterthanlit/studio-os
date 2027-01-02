@@ -106,7 +106,7 @@ export function Picker({ visit, params, post, pictures, words, search, listed, f
     // An agent can name a file or some words. When one thing fits, there is nothing to choose.
     if (!request.fromLink || !request.words) return;
     const exact = found.candidates.filter(c => !file || c.file === file);
-    if (exact.length === 1 && !exact[0].problem) open(exact[0], found);
+    if (exact.length === 1 && !exact[0].problem) open(exact[0], found, true);
   });
   useEffect(() => {
     if (catalog) return;
@@ -139,12 +139,12 @@ export function Picker({ visit, params, post, pictures, words, search, listed, f
   /** Work already saved on a page comes back as it was. */
   const savedOn = (page: Candidate) => fresh ? undefined : recent.items?.find(it => it.file === page.file && it.name === page.name && it.route !== COMPONENT_ONLY);
   const app = catalog?.candidates.find(it => it.app), stops = hasStopped((app && savedOn(app)?.designId) ?? "");
-  function open(it: Candidate, catalog: Catalog) {
+  function open(it: Candidate, catalog: Catalog, only?: boolean) {
     const saved = it.route && savedOn(it);
     if (saved) return navigateEditor(pathFrom(returnToPage(it.route), { route: it.route!, designId: saved.designId }));
     // Without the Next.js router, a file's name only hints at its path. The whole app is asked for the paths that it has a picture of.
     const page = it.route && (catalog.next || (app && pictures.has(it.route) && !stops)) ? it.route : undefined;
-    onOpen(page ? { route: page } : { file: it.file, name: it.name }, { catalog, it });
+    onOpen(page ? { route: page } : { file: it.file, name: it.name }, { catalog, it, only });
   }
   /** What to expect of a page, in the few words a card has room for. */
   function about(route: string, page?: Candidate) {

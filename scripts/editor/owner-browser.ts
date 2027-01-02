@@ -12,7 +12,7 @@ export async function serveOwner(page: Page, { html, scripts }: Awaited<ReturnTy
   const loaded = new Set<string>();
   page.on("pageerror", e => {
     // Safari refuses a request that starts while the page is closing, and reports that as an error of the page.
-    if (!e.message.endsWith("/api/cloud/editor due to access control checks.")) errors.push(e.message);
+    if (!e.message.endsWith("/api/cloud/editor due to access control checks.")) errors.push(e.stack || e.message);
   });
   await page.route("**/*", route => {
     const url = route.request().url();

@@ -11,7 +11,7 @@ export const pictured = "relative col-start-1 row-start-1 aspect-[16/10] overflo
 /** Its one button. A press anywhere around it does the same. */
 export const action = "shell-button-primary mt-5 flex h-12 w-full items-center justify-center px-8 text-[15px] after:absolute after:inset-0 lg:inline-flex lg:w-auto lg:min-w-40";
 /** A way to somewhere else, beside the one that the whole card is. */
-export const aside = "shell-focus relative z-10 inline-flex min-h-11 items-center rounded-panel px-2 text-[13px] text-shell-secondary transition-colors duration-(--duration-fast) hover:text-shell-text";
+export const aside = "shell-focus relative z-10 inline-flex min-h-11 min-w-11 items-center justify-center rounded-panel px-2 text-[13px] text-shell-secondary transition-colors duration-(--duration-fast) hover:text-shell-text";
 
 // A return from Studio can arrive before the signed-in project cards have loaded.
 function focusReturningProject(link: HTMLAnchorElement | null) {

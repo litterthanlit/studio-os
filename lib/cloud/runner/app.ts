@@ -3,7 +3,7 @@
 import { posix } from "node:path";
 import { CloudError } from "../edits";
 import type { RenderInput } from "../types";
-import { layOut, nearest, npmFiles, readEntry, workspaces, type Layout, type Manifest } from "./locked";
+import { layOut, nearest, npmFiles, readEntry, workspaces, type Gap, type Layout, type Manifest } from "./locked";
 import { findLock, readLock } from "./locks";
 import { cannotRun, packageName, readJson, validPath } from "./plan";
 import { refusals } from "./refusals";
@@ -23,6 +23,14 @@ function mentions(files: Files, folder: string) {
     for (const [, name] of Buffer.from(bytes).toString().matchAll(/["'`]((?:@[\w-][\w.-]*\/)?[\w-][\w.-]*)(?=["'`/])/g)) found.add(name);
   }
   return found;
+}
+
+/** A package that Yarn 4 has no checksum for is only known by its name, and a company can have a private package of that name.
+ * It is the public one when a package with a checksum asks for it, because that one is what the public registry has. */
+function unvouched({ packages, uses }: Layout): Gap[] {
+  const vouched = new Set<string>();
+  for (const [path, it] of packages) if (it.yarnChecksum) for (const { path: to } of uses.get(path)?.values() ?? []) vouched.add(to);
+  return [...packages].filter(([path, it]) => it.url && !it.yarnChecksum && !vouched.has(path)).map(([by, { name }]) => ({ name, why: "unchecked", by }));
 }
 
 /** Nothing when npm installs the app, or when nobody can tell what does. */
@@ -57,6 +65,7 @@ export function readApp(files: Files, root: string, skipped: string[]) {
     },
     mentions: declared ? path => mentions(files, path) : undefined,
   });
+  if (!read.checked) layout.gaps.push(...unvouched(layout));
   const gap = layout.gaps[0];
   if (gap) throw cannotRun(refusals.gaps[gap.why](gap.name, tool));
 

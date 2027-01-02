@@ -128,6 +128,8 @@ test("only public packages and declared folders, each with a reason the owner ca
     ["a lockfile older than package.json", text(pnpm, "apps/shop/package.json", it => it.replace('"debug"', '"brand-new": "1.0.0",\n    "debug"')), /pnpm-lock\.yaml is missing brand-new/],
     ["a lockfile with a merge conflict", text(yarn, "yarn.lock", it => "<<<<<<< HEAD\n" + it), /can’t read this app’s yarn\.lock/],
     ["a lockfile from Yarn 3", text(yarn, "yarn.lock", it => it.replace("cacheKey: 10c0", "cacheKey: 8")), /comes from Yarn 2 or 3/],
+    // Yarn can know a company's registry from outside the repository. Without a checksum, its package can't be told from a public one.
+    ["a package that nothing public asks for, without a checksum", text(yarn, "yarn.lock", it => it.replace(/(resolution: "ms@npm:2\.1\.3"\n)  checksum: .*\n/, "$1")), /without a checksum: ms/],
     ["a checksum Studio can't read", text(yarn, "yarn.lock", it => it.replace(/(resolution: "ms@npm:2\.1\.3"\n  checksum: )10c0/, (_, before) => before + "8")), /without a checksum: ms/],
     ["a pnpm lockfile Studio doesn't know", text(pnpm, "pnpm-lock.yaml", it => it.replace("'9.0'", "'5.4'")), /can’t read this app’s pnpm-lock\.yaml/],
     ["Bun's old lockfile", { ...Object.fromEntries(Object.entries(bun).filter(([path]) => path !== "bun.lock")), "bun.lockb": Buffer.from([0]) }, /can’t read bun\.lockb/],

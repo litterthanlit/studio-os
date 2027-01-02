@@ -7,14 +7,18 @@ import { ownFile } from "@/packages/instrument/src/app";
 import { newDoc, NO_LOOK, type EditorDoc, type Look, type Part, type PartId } from "../document";
 import { lookOf } from "./css";
 import { nextApp, providersIn, type Around, type With } from "./next";
+import { isPage } from "../cloud/pages";
 import { rootOf } from "./root";
 import { quietServices } from "./services";
+import { served } from "./served";
 import { ComponentIssue } from "./issues";
 import { inspectComponents } from "./props";
 import { designPart, readFile, type ReadPart } from "./read";
 import { cut, inPage, nameIn, startOf, type Chunk, type Piece } from "./pieces";
 import { hashOf } from "./write";
 import { writePage, type PageParts } from "../lock";
+import type { Made } from "../page/runtime";
+import { PHONE, windowed } from "../page/window";
 import { componentsIn, passedOn } from "./exports";
 export { componentsIn } from "./exports";
 
@@ -53,7 +57,7 @@ export type OpenedParts = {
 };
 
 type Plugin = { name: string; enforce?: "pre"; resolveId?(id: string, importer?: string): string | undefined; load?(id: string): string | undefined; transform?(this: { resolve(from: string, by: string): Promise<{ id: string } | null> }, code: string, id: string): Promise<{ code: string; map: null } | undefined> };
-type Config = Record<string, unknown> & { plugins?: unknown[] };
+type Config = Record<string, unknown> & { plugins?: unknown[]; publicDir?: string | false };
 type Output = { type: "asset"; fileName: string; source: string | Uint8Array } | ({ type: "chunk" } & Chunk);
 type Vite = { rolldownVersion?: string; build(config: object): Promise<unknown>; loadConfigFromFile(env: object, file: undefined, root: string): Promise<{ path: string; config: Config; dependencies: string[] } | null> };
 
@@ -140,6 +144,9 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   const first = adapter ? undefined : rootOf(it => existsSync(join(folder, it)) ? readFileSync(join(folder, it), "utf8") : undefined);
   const app = first?.file === file && first.name === entry ? first : undefined;
   const around = adapter?.around ?? { layouts: [], providers: app && tried.way !== "nothing" ? providersIn(folder, app.main, app.around) : [] };
+  /** The app's own page, and not a part of one. Only Next.js says which files those are. */
+  const fills = !!app || (!!adapter && entry === "default" && isPage(file));
+  const shared = adapter ? "public" : theirs.publicDir ?? "public";
 
   const parts = new Map<string, ReadPart>();
   const files: Record<string, string> = {};
@@ -195,6 +202,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
       if (id !== join(folder, "studio-entry.js")) return;
       const ways = waysOf(around);
       tried.around = ways.length > 0;
+      const drawn = ways.length ? "createElement(Within)" : "shown";
       return [
         ...page.styles.map((s) => `import ${JSON.stringify(s)};`),
         `import { createElement } from "react";`,
@@ -203,7 +211,8 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
         `if (!Shown) throw new Error(${JSON.stringify(`${file} has no export called ${entry}.`)});`,
         `const shown = createElement(Shown, ${JSON.stringify(example === undefined ? { ...app?.props, ...props } : {})});`,
         ...(ways.length ? [within(ways)] : []),
-        `createRoot(document.getElementById("root")).render(${ways.length ? "createElement(Within)" : "shown"});`,
+        // An older Next.js app has an element of its own around its pages, and sizes that.
+        `createRoot(document.getElementById("root")).render(${fills && /^(?:src\/)?pages\//.test(file) ? `createElement("div", { id: "__next" }, ${drawn})` : drawn});`,
       ].join("\n");
     },
   };
@@ -215,7 +224,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
     configFile: false,
     mode: "production",
     logLevel: "error",
-    publicDir: false,
+    publicDir: shared,
     plugins: [...(absent.size ? [short] : []), mark, start, quietServices, ...plugins],
     resolve: resolving ?? { alias: aliasesOf(folder) },
     // Next puts the first name in every browser bundle, and code written for it expects it there. A document's own
@@ -223,7 +232,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
     define: { "process.env.NODE_ENV": '"production"', "document.location": "__studio.location", ...(define as object | undefined) },
     ...(css ? { css } : {}), ...(esbuild ? { esbuild } : {}), ...(oxc ? { oxc } : {}),
     build: {
-      write: false, target: "es2022", modulePreload: false, cssCodeSplit: false, cssMinify: false, assetsInlineLimit: 100_000_000, reportCompressedSize: false,
+      write: false, copyPublicDir: false, target: "es2022", modulePreload: false, cssCodeSplit: false, cssMinify: false, assetsInlineLimit: 100_000_000, reportCompressedSize: false,
       // A file that only holds a constant would vanish into the code that uses it, and nobody could tell it was read.
       rollupOptions: { input: { [START]: START }, output, ...(vite.rolldownVersion ? { optimization: { inlineConst: false } } : {}) },
     },
@@ -266,9 +275,17 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, designPart(p, look.tailwind)]));
   const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look, ...(example !== undefined ? { drawn: { example } } : Object.keys(props).length ? { drawn: { props } } : {}) }, table);
   const { html, body, scripts } = page;
+  const main = inPieces ? startOf(all.entry, pieces) : "await " + inPage(pieces[0].code, "async ");
+  const own = `${runtime ?? await buildRuntime()};StudioEditable.start`;
+  const site = served(shared ? resolve(folder, shared) : "", { runtime: own, styles: windowed(adapter ? adapter.css(styles) : styles), main,
+    later: whole ? [] : all.later.map((it) => it.code) }, large);
+  const made: Made = { whole: fills, files: site.files, notes: [
+    ...(adapter?.fontFallback ? ["A Google font is unavailable offline. Preview uses the system font instead."] : []),
+    ...(site.boxes ? ["Some pictures are too large to show here. Gray boxes keep their place."] : []),
+  ] };
   return {
-    reads: madeOf(folder, [...behind, ...chunks.flatMap((it) => it.moduleIds.map((id) => id.split("?")[0]))]),
-    doc, page: { html, body, scripts, styles: [windowed(adapter ? adapter.css(styles) : styles)], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start(${!!runtime || !!adapter},${!!adapter?.fontFallback});`, main: inPieces ? startOf(all.entry, pieces) : "await " + inPage(pieces[0].code, "async ") },
+    reads: madeOf(folder, [...behind, ...site.from, ...chunks.flatMap((it) => it.moduleIds.map((id) => id.split("?")[0]))]),
+    doc, page: { html, body, scripts, styles: [PHONE, ...(adapter && fills ? ["#root{display:contents}"] : []), site.styles], runtime: `${own}(${!!runtime || !!adapter},${JSON.stringify(made)});`, main },
     ...(whole ? {} : { later: all.later.map((it) => {
       const own = drawnBy.get(it.name)!;
       return { ...it, parts: own.map((p) => p.id), files: Object.fromEntries(own.map((p) => [p.file, files[p.file]])), classes: classesOf(own) };
@@ -332,21 +349,6 @@ class Within extends Component {
   componentDidMount() { this.wait(); }
   render() { const { at } = this.state; return at === ways.length - 1 ? shown : createElement(Way, { key: at, at, next: this.next }); }
 }`;
-
-/** The page is as tall as what it draws, so a section sized by the window would stretch it, and stretch with it.
- *  Those units count from the window of a laptop, or of a phone. */
-function windowed(css: string) {
-  let found = false;
-  const parts = css.split(/([{};])/);
-  for (let i = 0; i < parts.length; i += 2) {
-    if (parts[i + 1] === "{" || !parts[i].includes("vh") || parts[i].startsWith("base64,")) continue;
-    parts[i] = parts[i].replace(/(?<![\w.#/+-])(-?(?:\d+\.?\d*|\.\d+))[sld]?vh\b/g, (_, n) => {
-      found = true;
-      return `calc(var(--studio-vh, 9px) * ${n})`;
-    });
-  }
-  return found ? parts.join("") + "\n@media (max-width: 500px) { :root { --studio-vh: 8.44px; } }" : css;
-}
 
 async function buildRuntime() {
   const { build: bundle } = await import("esbuild");

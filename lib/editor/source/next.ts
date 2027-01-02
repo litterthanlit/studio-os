@@ -10,6 +10,7 @@ import { isPage } from "../cloud/pages";
 import { inspectComponents } from "./props";
 import { wrapperOf, type Wrapper } from "./root";
 import { ComponentIssue, serverImport, serverModule, type Issue } from "./issues";
+import { TYPES } from "./served";
 
 // These modules are bundled into the sealed page. Preserve React props, refs
 // and Studio's part markers without prefetch, navigation or an image server.
@@ -35,7 +36,7 @@ const modules: Record<string, string> = {
         else if (width == null) width = Math.round(src.width * height / src.height);
       }
       const box = fill ? {position:"absolute", inset:0, width:"100%", height:"100%"} : {};
-      return {props: {...rest, src: /^(data:image\\/|blob:)/.test(url) ? url : undefined,
+      return {props: {...rest, src: /^(data:image\\/|blob:|\\/(?!\\/))/.test(url) ? url : undefined,
         width, height, style: {...box, objectFit, objectPosition, ...style},
         onLoad(e) { onLoad?.(e); onLoadingComplete?.(e.currentTarget); }}};
     }
@@ -95,18 +96,6 @@ function attributes(program: Program, fonts: FontValues, missing?: Set<string>) 
   }
   visit(program);
   return result;
-}
-
-const mime: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
-  ".ico": "image/x-icon", ".bmp": "image/bmp", ".svg": "image/svg+xml", ".webp": "image/webp", ".avif": "image/avif", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf" };
-
-function publicAsset(folder: string, url: string) {
-  const type = mime[extname(url).toLowerCase()];
-  if (!type || !/^\/(?!\/)/.test(url) || url.split("/").some(part => part.startsWith("."))) return;
-  const dir = join(folder, "public");
-  const path = join(dir, url);
-  if (!existsSync(path) || !realpathSync(path).startsWith(dir + sep)) return;
-  return "data:" + type + ";base64," + readFileSync(path).toString("base64");
 }
 
 // Defer to Vite only for a bare builtin explicitly disabled by its own
@@ -286,7 +275,7 @@ export function nextApp(folder: string, packages: string[] = [], { file: wanted 
       if (virtual.has(id)) return virtual.get(id);
       // Static imports have Next's image data shape. Leave explicit ?url,
       // ?raw and CSS references to Vite. Read only resolved, included files.
-      const type = mime[extname(id).toLowerCase()];
+      const type = TYPES[extname(id).toLowerCase()];
       if (!type?.startsWith("image/") || /[?#]/.test(id) || !existsSync(id)) return;
       const path = realpathSync(id);
       if (!folders.some(dir => path.startsWith(dir + sep))) return;
@@ -308,10 +297,6 @@ export function nextApp(folder: string, packages: string[] = [], { file: wanted 
       let result = code;
       if (code.includes("use server") && serverModule(programOf(code))) stop("server");
       if (code.includes("next/font/")) result = readFonts(programOf(code), id, code).source;
-      result = result.replace(/(\bsrc\s*=\s*\{?\s*)(["'])(\/[^"'\s]+)\2/g, (all, before, quote, url) => {
-        const data = publicAsset(folder, url);
-        return data ? before + quote + data + quote : all;
-      });
       if (around.layouts.includes(id)) result = inBody(result);
       // Next accepts JSX in JavaScript. Compile it here, as Vite does for .jsx.
       // Left to Rolldown, a tsconfig with "jsx": "preserve" would keep the JSX.
@@ -321,8 +306,7 @@ export function nextApp(folder: string, packages: string[] = [], { file: wanted 
       if (result !== code) return { code: result, map: null };
     },
   };
-  const css = (built: string) => [...fonts.css, built.replace(/url\(\s*(['"]?)(\/[^)'"]+)\1\s*\)/g,
-    (all, _, url) => { const data = publicAsset(folder, url); return data ? "url(" + data + ")" : all; })].join("\n");
+  const css = (built: string) => [...fonts.css, built].join("\n");
   // Vite may wrap or replace a plugin's error.
   return { page, around, plugin, css, get fontFallback() { return fonts.fallback; }, failure: () => issue ?? new ComponentIssue("build") };
 }

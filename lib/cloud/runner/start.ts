@@ -41,6 +41,8 @@ export function startOf(scripts: Scripts, script = scripts.dev ?? "", depth = 0)
       while (/^(?:--|-y|--yes|--bun|--no-install)$/.test(list[0] ?? "")) list.shift();
     }
     const [tool, ...args] = list;
+    // What comes next starts in another folder.
+    if (!framework && /^(?:cd|pushd)$/.test(tool ?? "") && elsewhere(args)) return undefined;
     const settings = set.map(name => name + "=…");
     if (tool === "next" && args[0] === "dev" && !elsewhere(args.slice(1))) {
       take({ framework: "next", skipped: settings }, command);

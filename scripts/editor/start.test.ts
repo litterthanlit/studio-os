@@ -20,13 +20,14 @@ test("a dev script says which framework it starts, and what else it does", () =>
     ["run-p db:file dev:*", "next", ["db:file", "dev:db"]],
     ["pnpm icons:dev & next dev --port 4000", "next", ["pnpm icons:dev"]],
     ["pnpm prisma:generate && concurrently --kill-others \"next dev --port 8888\"", "next", ["pnpm prisma:generate"]],
+    ["concurrently \"cd api && node server.js\" \"cd . && vite\"", "vite", ["cd api && node server.js", "cd ."]],
     ["API_KEY=secret_token node seed.js && vite", "vite", ["API_KEY=… node seed.js"]],
   ] as [string, string, string[]?][]) assert.deepEqual(start(dev), { framework, skipped }, dev);
 });
 
 test("a script that starts something else, or another folder or config, is not guessed at", () => {
   for (const dev of ["turbo run dev", "node server.js", "next start", "next dev apps/web", "vite build --watch", "vite ./site", "vite --config other.config.ts", "vite -c other.config.ts",
-    "pnpm --filter web dev", "echo 'next dev'", "npm run loop", "npm run nothing", "remix vite:dev", ""]) assert.equal(start(dev), undefined, dev);
+    "pnpm --filter web dev", "cd apps/web && next dev", "npm run db; cd web && npm run web", "echo 'next dev'", "npm run loop", "npm run nothing", "remix vite:dev", ""]) assert.equal(start(dev), undefined, dev);
 });
 
 test("the editor opens such an app under the same permission, and Play keeps its own rule", () => {

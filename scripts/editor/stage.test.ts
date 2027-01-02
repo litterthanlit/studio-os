@@ -119,7 +119,7 @@ test("a page opens in the window exactly where its picture was, with and without
     for (const [width, height] of [[1440, 900], [1280, 800], [1920, 1080], [1280, 720], [1000, 800], [820, 1180]]) {
       await page.setViewportSize({ width, height });
       const beside = routes.length > 1 && width >= 1180;
-      assert.equal(await pages.isVisible(), beside);
+      await until("The other pages are beside it", () => pages.isVisible(), beside);
       const window = [20, height <= 750 ? 56 : 64, width - 20 - (beside ? 320 : 0)];
       await until(`the window, the page and its picture at ${width} by ${height}${beside ? " beside other pages" : ""}`, () => page.evaluate(() => {
         // The cover goes when the page is there. Here it comes back to be compared with it.
@@ -146,11 +146,13 @@ test("long names end before what comes after them, and stay where they are when 
     for (const width of [1440, 1280, 1100, 1000, 820]) {
       await page.setViewportSize({ width, height: 800 });
       const names = () => page.evaluate(() => {
+        const parts = [".app", ".brand", ".live-dot", "[data-layers-toggle]", innerWidth < 1100 ? ".actions" : ".ways",
+          "main[data-whole] strong", "main[data-whole] strong + span", "main[data-whole] strong + span + span"].map(it => document.querySelector(it));
+        // The row follows the window a moment later.
+        if (parts.includes(null)) return;
         const cover = document.querySelector<HTMLElement>("main[data-whole]")!;
         cover.removeAttribute("data-done");
-        const [app, title, dot, layers, next, soon, later, starting] = [".app", ".brand", ".live-dot", "[data-layers-toggle]",
-          innerWidth < 1100 ? ".actions" : ".ways", "main[data-whole] strong", "main[data-whole] strong + span", "main[data-whole] strong + span + span"]
-          .map(it => document.querySelector(it)!.getBoundingClientRect());
+        const [app, title, dot, layers, next, soon, later, starting] = parts.map(it => it!.getBoundingClientRect());
         cover.setAttribute("data-done", "true");
         const moves = [[app, soon], [title, later]].flatMap(([a, b]) => [a.left - b.left, a.right - b.right]).concat(dot.left - starting.left);
         // The cover counts on buttons as wide as they are in Studio's own font, which isn't here.

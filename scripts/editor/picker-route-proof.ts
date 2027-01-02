@@ -111,7 +111,7 @@ async function staticPages(browser: Browser, bundle: Awaited<ReturnType<typeof o
     else if (how !== "omitted") files[prefix + "app/orders/new/page.mdx"] = Buffer.from("# New order");
     const built: string[] = [];
     const draw = (commit: string) => ({ html: "<h1>Order</h1>", doc: newDoc({ repo: "test/shop", commit, root, entry: { file: detail.file, name: "default" },
-      files: { [detail.file]: "0".repeat(64) }, look: NO_LOOK, route: detail.route }, { title: { name: "Title", tag: "h1", file: detail.file, line: 1, parent: null } }) });
+      files: { [detail.file]: "0".repeat(64) }, look: NO_LOOK, route: detail.route }, { [detail.file + "#Detail.h1.1"]: { name: "Title", tag: "h1", file: detail.file, line: 1, parent: null } }) });
     const services: WorkshopServices = {
       store, origin, role: "owner", head: async link => link.baseSha,
       source: async (_, omitted) => {
@@ -139,6 +139,7 @@ async function staticPages(browser: Browser, bundle: Awaited<ReturnType<typeof o
       await page.goto(picker + "&route=/orders/42");
       await button("Open my app").click();
       await page.waitForURL(url => url.searchParams.has("designId"));
+      await page.locator(".object iframe").waitFor();
       assert.deepEqual(built.splice(0), [detail.file]);
     }
     await page.route(origin + "/canvas", route => route.fulfill({ contentType: "text/html",
@@ -253,9 +254,9 @@ async function linkAsks(browser: Browser, bundle: Awaited<ReturnType<typeof owne
   const it = routed ? candidate("/pricing")
     : { id: "panel", name: "Panel", file: "src/Panel.tsx", props: what === "part" ? [{ name: "title", kind: "text", required: false }] : [] } satisfies Candidate;
   const target = routed ? { route: "/pricing" } : { entry: { file: it.file, name: it.name } };
-  const leads = { page: { route: "/pricing" }, "page's file": { file: it.file }, part: { file: it.file, name: it.name },
-    "only match": { ...(brings === "values" ? { file: it.file } : { words: "Panel" }) } }[what];
-  const link = { projectId: "shop", ...leads,
+  const leads: Record<typeof what, Record<string, string>> = { page: { route: "/pricing" }, "page's file": { file: it.file },
+    part: { file: it.file, name: it.name }, "only match": brings === "values" ? { file: it.file } : { words: "Panel" } };
+  const link = { projectId: "shop", ...leads[what],
     ...(brings === "a new design" ? { fresh: "1" } : brings === "values" ? { props: '{"title":"Sale"}' } : {}) };
   const builds: object[] = [];
   const { check, button } = await serveOwner(page, bundle, async body => {

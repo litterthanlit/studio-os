@@ -28,9 +28,17 @@ export async function serveOwner(page: Page, { html, scripts }: Awaited<ReturnTy
   const title = page.frameLocator(".object iframe").locator("h1");
   const field = page.getByLabel("Type size value", { exact: true });
   const select = async () => {
-    // Let the frame finish fitting before mapping its first line to the outer canvas.
-    await page.waitForTimeout(500);
-    const box = (await page.locator(".object iframe").boundingBox())!;
+    // The frame is 700 tall until the page says how tall it is, which can take a slow browser a while. Then it glides into place.
+    // A page that fills its window stays at 700.
+    const frame = page.locator(".object iframe");
+    await page.locator('.object iframe:not([style*="height: 700px"])').waitFor({ timeout: 3000 }).catch(() => {});
+    for (let was = ""; ;) {
+      const now = JSON.stringify(await frame.boundingBox());
+      if (now === was) break;
+      was = now;
+      await page.waitForTimeout(500);
+    }
+    const box = (await frame.boundingBox())!;
     const point = await title.evaluate(el => {
       const r = el.getBoundingClientRect();
       const line = parseFloat(getComputedStyle(el).lineHeight) || r.height;

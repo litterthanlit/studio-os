@@ -18,7 +18,7 @@ export default function ProjectData() {
       <section>
         <h2 className="mb-1 font-semibold">Before your app runs</h2>
         <p>Studio asks for permission. Check the files and commands, and remove secrets first. Studio installs packages, then blocks network access before building your app in an isolated copy. The preview has no access to your app’s signed-in session.</p>
-        <p className="mt-2">Your permission can cover later choices in this browser on the same code. A changed version or build plan asks again.</p>
+        <p className="mt-2">In the editor, your permission covers the project until the commands it runs, or the scripts they use, change. Play asks again for a changed version or build plan.</p>
       </section>
       <section>
         <h2 className="mb-1 font-semibold">While you edit</h2>

@@ -109,6 +109,17 @@ test("an app with a lockfile of its own stands alone", () => {
   }
 });
 
+test("an app at the top of a repository leaves the folders behind that the repository keeps away", () => {
+  const before = repository("pnpm"), shop = JSON.parse(String(before[root + "/package.json"])), top = JSON.parse(String(before["package.json"]));
+  const files: Files = { ...before, "package.json": Buffer.from(JSON.stringify({ ...shop, ...top, name: "shop" })), "src/App.jsx": before[root + "/src/App.jsx"], "demo/package.json": Buffer.from("{}"), "demo/part.js": Buffer.from("") };
+  for (const path of Object.keys(files)) if (path.startsWith(root + "/")) delete files[path];
+  const moved = text(files, "pnpm-lock.yaml", it => it.replace("  .: {}\n\n", "").replace("  apps/shop:", "  .:").replaceAll("link:../../packages/ui", "link:packages/ui"));
+  const kept = (files: Files) => Object.keys(prepareEditor(files, "").sources).map(path => path.split("/").slice(0, 2).join("/"));
+  const sources = kept(moved);
+  for (const folder of ["src/App.jsx", "packages/ui", "packages/words", "demo/part.js"]) assert(sources.includes(folder), folder);
+  for (const folder of ["packages/old", "apps/other"]) assert(!sources.includes(folder), folder);
+});
+
 test("an override for one package leaves the others alone", () => {
   // What Yarn 4 writes: the package it is for still asks for the old range, and both versions are there.
   const files = text(repository("yarn-4"), "package.json", it => it.replace('"scheduler": "0.26.0"', '"scheduler": "0.26.0", "debug/ms": "2.0.0"'));

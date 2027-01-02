@@ -248,17 +248,30 @@ function alternatives(list: string[], limit = 1000) {
   return out;
 }
 
-/** The folders a repository declares as its workspaces, such as `apps/*`, `packages/**` and `!packages/old`. */
-export function workspaces(list: string[]) {
+/** Reads the folders a repository declares as its workspaces, such as `apps/*`, `packages/**` and `!packages/old`. */
+function patterns(list: string[]) {
   const all = alternatives(list).map(it => {
     const out = it.startsWith("!"), pattern = it.slice(Number(out)).replace(/^\.?\//, "").replace(/\/+$/, "");
     return { out, parts: pattern.split("/"), valid: validPath(pattern) };
   });
-  // `!packages/[ab]` keeps folders away in a way this can't read, so it can't tell which ones are left.
-  if (all.some(({ out, parts, valid }) => out && (!valid || /[[({]/.test(parts.join("/"))))) return () => false;
-  return (path: string) => {
-    const parts = path.split("/"), named = all.filter(it => it.valid && fits(it.parts, parts, part => part === "**", inName));
-    // Keeping a folder away counts wherever it stands in the list, as it does for pnpm.
-    return !!named.length && !named.some(it => it.out);
+  return {
+    // `!packages/[ab]` keeps folders away in a way this can't read, so it can't tell which ones are left.
+    unclear: all.some(({ out, parts, valid }) => out && (!valid || /[[({]/.test(parts.join("/")))),
+    named: (path: string) => all.filter(it => it.valid && fits(it.parts, path.split("/"), part => part === "**", inName)),
   };
+}
+
+export function workspaces(list: string[]) {
+  const { unclear, named } = patterns(list);
+  return (path: string) => {
+    const found = unclear ? [] : named(path);
+    // Keeping a folder away counts wherever it stands in the list, as it does for pnpm.
+    return !!found.length && !found.some(it => it.out);
+  };
+}
+
+/** Whether the repository says that a folder is none of its workspaces. It may be, when that can't be read. */
+export function keptAway(list: string[]) {
+  const { unclear, named } = patterns(list);
+  return (path: string) => unclear || named(path).some(it => it.out);
 }

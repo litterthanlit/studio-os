@@ -17,6 +17,7 @@ export type Graph = {
 };
 
 type Want = { target: Target; key: string };
+type Named = { name: string; want: Want };
 const keyOf = (target: Target) => "id" in target ? target.id : "folder:" + target.folder;
 /** More places than any real app fills. Packages that need each other in a circle could go on for ever. */
 const MOST = 40_000;
@@ -39,17 +40,18 @@ export function hoist({ folders, packages }: Graph, home: string): Tree {
     return list;
   };
 
-  const wantsOf = (it: Locked, parent: Map<string, Want>, self?: { name: string; want: Want }) => {
+  const wantsOf = (it: Locked, own?: Named, asker?: Partial<Named> & { wants: Map<string, Want> }) => {
     const wants = new Map<string, Want>();
     for (const [name, target] of it.needs) wants.set(name, { target, key: keyOf(target) });
     for (const name of it.peers ?? []) {
-      const given = parent.get(name) ?? (self?.name === name ? self.want : undefined);
+      const given = asker?.wants.get(name) ?? (asker?.name === name ? asker.want : undefined);
       if (given && !wants.has(name)) wants.set(name, given);
     }
-    // Two copies of a package with different peers are different packages.
+    // Two copies of a package with different peers are different packages. The package that asks can be one of those peers.
+    const peerOf = (name: string) => wants.get(name) ?? (own?.name === name ? own.want : undefined);
     for (const [name, want] of wants) {
       const peers = "id" in want.target ? packages.get(want.target.id)?.peers ?? [] : [];
-      if (peers.length) wants.set(name, { ...want, key: keyOf(want.target) + peers.map(peer => "|" + peer + "=" + keyOf(wants.get(peer)?.target ?? { id: "" })).join("") });
+      if (peers.length) wants.set(name, { ...want, key: keyOf(want.target) + peers.map(peer => "|" + peer + "=" + keyOf(peerOf(peer)?.target ?? { id: "" })).join("") });
     }
     return wants;
   };
@@ -60,7 +62,7 @@ export function hoist({ folders, packages }: Graph, home: string): Tree {
     const needs = folders.get(folder);
     if (!needs || seen.has(folder)) return;
     seen.add(folder);
-    queue.push({ path: folder, wants: wantsOf({ needs }, new Map()) });
+    queue.push({ path: folder, wants: wantsOf({ needs }) });
   };
   const settle = () => {
     for (let it = queue.shift(); it; it = queue.shift()) {
@@ -94,8 +96,7 @@ export function hoist({ folders, packages }: Graph, home: string): Tree {
         if (++places > MOST) throw new CloudError(refusals.tooManyPackages, 413);
         const { needs, peers, ...entry } = pkg;
         tree[path] = entry;
-        const self = it.name && it.want ? { name: it.name, want: it.want } : undefined;
-        queue.push({ path, name, want, wants: wantsOf(pkg, wants, self) });
+        queue.push({ path, name, want, wants: wantsOf(pkg, { name, want }, it) });
       }
     }
   };

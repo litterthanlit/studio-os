@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import { editorInput, prepareEditor } from "../../lib/cloud/runner/editor-plan";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
+import { hoist } from "../../lib/cloud/runner/locks/hoist";
 import type { WorkshopServices } from "../../lib/editor/cloud/session";
 import { ownerMessage } from "../../lib/editor/cloud/owner-errors";
 import { launchBrowser } from "./browser";
@@ -121,6 +122,15 @@ test("two folders can use one name for different packages", () => {
   files = text(files, "packages/ui/package.json", it => it.replace('"dependencies": {', '"dependencies": { "same": "npm:is-number@2.0.0",'));
   const packages = packagesOf(prepareEditor(files, root));
   assert.deepEqual([root, "packages/ui"].map(from => packages[found(packages, from, "same")].resolved!.split("/")[3]), ["ms", "is-number"]);
+});
+
+test("a package that takes its asker as a peer finds the version that asked", () => {
+  const to = (...ids: string[]) => new Map(ids.map(id => [id.split("@")[0], { id }]));
+  const packages = new Map([["a@1", ["b@1"]], ["a@2", ["b@1"]], ["other@1", ["a@2"]], ["b@1", []]].map(([id, needs]) =>
+    [id as string, { version: (id as string).split("@")[1], needs: to(...needs), ...(id === "b@1" && { peers: ["a"] }) }]));
+  const tree = hoist({ folders: new Map([["", to("a@1", "other@1")]]), packages }, "") as Locked;
+  const asked = (from: string) => tree[found(tree, found(tree, found(tree, from, "a"), "b"), "a")].version;
+  assert.deepEqual([asked(""), asked("node_modules/other")], ["1", "2"]);
 });
 
 test("only public packages and declared folders, each with a reason the owner can use", () => {

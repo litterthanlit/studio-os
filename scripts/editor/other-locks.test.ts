@@ -220,6 +220,7 @@ test("a package.json that changed after its lockfile is not opened with the old 
   for (const tool of tools) {
     for (const [folder, from, to, why] of [
       [root, '"debug": "4.3.4"', '"debug": "^9.0.0"', /debug/], [root, '"old-ms": "npm:ms@2.0.0"', '"old-ms": "npm:ms@2.1.3"', /old-ms/],
+      [root, '"debug": "4.3.4"', '"debug": "latest"', /debug/], [root, '"old-ms": "npm:ms@2.0.0"', '"old-ms": "npm:ms@latest"', /old-ms/],
       ["packages/ui", '"use-sync-external-store": "1.6.0"', '"use-sync-external-store": "^2.0.0"', /use-sync-external-store/],
       [root, tool.startsWith("pnpm") ? '"@shop/ui": "workspace:*"' : '"@shop/ui": "*"', '"@shop/ui": "^999.0.0"', /@shop\/ui/],
       ["packages/words", '"name"', '"dependencies": { "debug": "^9.0.0" },\n  "name"', /debug/],
@@ -236,6 +237,11 @@ test("a package.json that changed after its lockfile is not opened with the old 
     const files = text(repository(tool), root + "/package.json", it => it.replace('"ms": "2.1.3"', '"ms": "2.0.0"'));
     if (!tool.startsWith("yarn")) assert.throws(() => prepareEditor(files, root), /was written before ms changed/, tool);
     else assert.equal(packagesOf(prepareEditor(files, root))["node_modules/ms"].version, "2.0.0");
+  }
+  // A tag that the lockfile has an answer for is fine.
+  for (const [tool, key] of [["yarn-1", "debug@"], ["yarn-4", "debug@npm:"]] as const) {
+    const files = text(text(repository(tool), root + "/package.json", it => it.replace('"debug": "4.3.4"', '"debug": "latest"')), "yarn.lock", it => it.replace(key + "4.3.4", key + "latest"));
+    assert.equal(packagesOf(prepareEditor(files, root))["node_modules/debug"].version, "4.3.4", tool);
   }
   // Yarn 1 writes nothing about folders, so their version decides.
   const ranged = text(repository("yarn-1"), root + "/package.json", it => it.replace('"@shop/ui": "*"', '"@shop/ui": "^1.0.0"'));

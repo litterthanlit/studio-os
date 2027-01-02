@@ -49,6 +49,8 @@ import { spansToPlainText } from "./rich-text";
 import { buildGenerationBaseline } from "./taste-edit-tracker";
 import { isVectorFrameItem, stripVectorBreakoutStyle, unwrapVectorFrameToSvgNode } from "./pen-path";
 import { screenIdForArtboard, type DesignSignal } from "@/lib/taste/preferences";
+import { placePages } from "@/lib/repo/page-pictures";
+import type { UploadedCapture } from "@/lib/repo/setup-steps";
 
 /** A design signal before the reducer stamps its id and time. */
 export type DesignSignalInput = DesignSignal extends infer S ? (S extends DesignSignal ? Omit<S, "id" | "at"> : never) : never;
@@ -115,6 +117,7 @@ import {
   canUndo as historyCanUndo,
   canRedo as historyCanRedo,
   rebaseHistoryStack,
+  rebaseItems,
   type HistoryStack,
   type RemoteRebase,
 } from "./history";
@@ -162,6 +165,8 @@ export type CanvasAction =
       finalPositions: Array<{ itemId: string; x: number; y: number }>;
     }
   | { type: "REORDER_ITEM"; itemId: string; newZIndex: number }
+  /** Pictures that Studio took of the app's pages by itself. Undo steps over them. */
+  | { type: "PLACE_PAGES"; pictures: UploadedCapture[]; commit: string | null }
 
   // Artboard node editing
   | {
@@ -1289,7 +1294,7 @@ const AI_PREVIEW_SAFE_ACTIONS = new Set([
   "SET_PROMPT", "SET_SITE_TYPE", "TOGGLE_PROMPT_PANEL", "SET_SPLIT_RATIO",
   "SET_PROMPT_STATUS", "ADD_PROMPT_HISTORY", "REPLACE_SITE", "RESTORE_SITE",
   "ADD_AGENT_DIRECTION", "UPDATE_AGENT_DIRECTION", "REMOVE_AGENT_DIRECTION", "CLEAR_RESOLVED_AGENT_DIRECTIONS",
-  "APPEND_DIRECTION_MESSAGE", "REQUEST_MORE_LIKE_OPTION", "PICK_BRAINSTORM_OPTION",
+  "APPEND_DIRECTION_MESSAGE", "REQUEST_MORE_LIKE_OPTION", "PICK_BRAINSTORM_OPTION", "PLACE_PAGES",
 ]);
 
 export function canvasReducer(
@@ -1328,7 +1333,7 @@ function canvasReducerInner(
       "SELECT_NODE", "DESELECT_ALL", "ESCAPE",
       "UPDATE_MASTER_NODE", "UPDATE_MASTER_NODE_STYLE",
       "COMMIT_MASTER_EDIT", "CANCEL_MASTER_EDIT",
-      "ENTER_MASTER_EDIT",
+      "ENTER_MASTER_EDIT", "PLACE_PAGES",
     ]);
     if (!ALLOWED_DURING_MASTER_EDIT.has(action.type)) {
       return state;
@@ -1381,6 +1386,22 @@ function canvasReducerInner(
       return {
         ...state,
         items: [...state.items, action.item],
+        updatedAt: now(),
+      };
+    }
+
+    case "PLACE_PAGES": {
+      const items = placePages(state.items, action.pictures, action.commit);
+      const rebase = { baseItems: state.items, remoteItems: items, baseComponents: state.components, remoteComponents: state.components };
+      const { masterEditSavedHistory: saved } = state.history;
+      return {
+        ...state,
+        items,
+        history: {
+          ...rebaseHistoryStack(state.history, rebase),
+          ...(saved && { masterEditSavedHistory: rebaseHistoryStack(saved, rebase) }),
+        },
+        aiPreview: state.aiPreview && { ...state.aiPreview, beforeItems: rebaseItems(state.aiPreview.beforeItems, rebase) },
         updatedAt: now(),
       };
     }

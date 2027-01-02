@@ -1141,7 +1141,19 @@ async function checkDecideRequest() {
   assert.equal(await site(req("https://b.test/", "document", { redirects: 3 })), "fetch", "public-site: 3-hop redirect allowed");
   assert.equal(await site(req("https://b.test/", "document", { redirects: 6 })), "fetch", "public-site: 6-hop redirect allowed");
   assert.equal(await site(req("https://b.test/", "document", { redirects: 7 })), "redirect-limit", "public-site: >6 redirects refused");
-  log("10. decideRequest: design/public-assets unchanged; public-site fetches GET documents, scripts, styles, images, fonts, XHR and fetch from public https only; blocks http, private, loopback, metadata, credentials, file:, blob:, data: documents, POST, websocket, eventsource, media; redirect hops are checked and capped");
+
+  // sealed: the page came with everything it needs. Not even a public address is reached for it.
+  const sealed = (r: ReturnType<typeof req>) => decide("sealed", r);
+  for (const type of ["document", "script", "stylesheet", "image", "font", "xhr", "fetch", "websocket", "other"]) {
+    assert.equal(await sealed(req("https://a.test/x", type)), "block", `sealed: public ${type}`);
+    assert.equal(await sealed(req("https://fonts.googleapis.com/css2?family=X", type)), "block", `sealed: font host as ${type}`);
+  }
+  assert.equal(await sealed(req("data:text/html,<script>1</script>", "document")), "block", "sealed: no data: documents");
+  assert.equal(await sealed(req("blob:https://a.test/1", "image")), "block", "sealed: no blob: image");
+  assert.equal(await sealed(req("data:image/png;base64,AAAA", "image")), "continue", "sealed: data: image");
+  assert.equal(await sealed(req("data:font/woff2;base64,AAAA", "font")), "continue", "sealed: data: font");
+  assert.equal(await sealed(req("about:blank", "document")), "continue", "sealed: about:blank");
+  log("10. decideRequest: design/public-assets unchanged; sealed loads data: URLs only; public-site fetches GET documents, scripts, styles, images, fonts, XHR and fetch from public https only; blocks http, private, loopback, metadata, credentials, file:, blob:, data: documents, POST, websocket, eventsource, media; redirect hops are checked and capped");
 }
 
 // 10b. A public-site page (scripts on) served from a public address cannot reach loopback.

@@ -6,9 +6,11 @@ import { CanvasClosed } from "@/lib/canvas/canvas-notice";
 import { cn } from "@/lib/utils";
 import { screenRoute } from "@/lib/cloud/canvas";
 import { CanvasTheme, endWait, Opening, shareWait, startWait } from "@/app/cloud/editor/Opening";
+import { CANVAS_PAGES, type CanvasPages } from "@/app/cloud/editor/CanvasBridge";
 import { matchesCanvas, opensPage, returnScreen, visitIn, type Visit } from "@/app/cloud/editor/visit";
 import { SendFeedback } from "@/components/modals/send-feedback";
 import { getProjectById } from "@/lib/project-store";
+import type { OpenPage } from "@/lib/repo/page-pictures";
 
 const editor = "/cloud/editor";
 const selector = "a[data-screen-editor]";
@@ -29,10 +31,18 @@ const Layer = createContext<{
   editing: boolean;
   returned?: Visit[];
   finish: (target: string | undefined, switched: boolean) => void;
+  opened?: OpenPage;
+  answer: (pages: CanvasPages) => void;
 } | null>(null);
 
 export function useScreenEditorOpen() {
   return !!useContext(Layer)?.editing;
+}
+
+/** The last page that was open in the editor, also once they have left it. `answer` tells the editor what the canvas shows of its app. */
+export function useOpenPage() {
+  const { opened, answer } = useContext(Layer) ?? {};
+  return { opened, answer };
 }
 
 /** Keep the canvas mounted and its shortcuts out of reach. The editor needs
@@ -53,6 +63,7 @@ export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; e
   const [slow, setSlow] = useState(false);
   const [lockedOut, setLockedOut] = useState<"waiting" | "retry">();
   const [returned, setReturned] = useState<Visit[]>();
+  const [opened, report] = useState<OpenPage>();
   // Switching pages replaces one history entry. Keep the earlier locations
   // in this tab only until Back can refresh their pictures together.
   const earlierPages = useRef<Visit[]>([]);
@@ -199,9 +210,11 @@ export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; e
       const source = frame.current?.contentWindow;
       if (!source || event.origin !== location.origin || event.source !== source || !current.current) return;
       if (event.data === "studio:back") return back();
-      if (event.data !== "studio:editor") return;
+      const page = event.data?.studio === "page" ? event.data.page as OpenPage : undefined;
+      if (!page && event.data !== "studio:editor") return;
       const child = source.location;
       if (child.pathname !== editor || !matchesCanvas(child.search, canvas, new URLSearchParams(query).get("projectId") ?? undefined)) return;
+      if (page) return report(page);
       clearTimeout(timeout);
       setSlow(false);
       setReady(true);
@@ -222,6 +235,10 @@ export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; e
 
   useEffect(() => { if (ready) frame.current?.focus(); }, [ready]);
 
+  const answer = useCallback((detail: CanvasPages) => {
+    frame.current?.contentDocument?.dispatchEvent(new CustomEvent(CANVAS_PAGES, { detail }));
+  }, []);
+
   const finish = useCallback((target: string | undefined, switched: boolean) => {
     const previous = !switched && opener.current?.isConnected ? opener.current : null;
     const button = previous ?? Array.from(document.querySelectorAll<HTMLAnchorElement>(selector))
@@ -232,7 +249,7 @@ export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; e
     setSlow(false);
   }, []);
 
-  return <Layer.Provider value={{ connect, editing: !!query, returned: query ? undefined : returned, finish }}>
+  return <Layer.Provider value={{ connect, editing: !!query, returned: query ? undefined : returned, finish, opened, answer }}>
     <div className="contents" onClickCapture={open} inert={!!arriving && !query}>
       <CanvasClosed value={closeCanvas}>{children}</CanvasClosed>
     </div>

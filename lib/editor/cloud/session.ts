@@ -4,6 +4,9 @@ import { editorInput } from "@/lib/cloud/runner/editor-plan";
 import { validPath } from "@/lib/cloud/runner/plan";
 import { getConvexErrorCode } from "@/lib/convex/convex-error";
 import { extractRoutesFromPaths } from "@/lib/repo/analyze-repo";
+import type { CapturedPage } from "@/lib/repo/capture-pages";
+import { AT_ONCE } from "@/lib/repo/page-pictures";
+import { liveRoute } from "@/lib/cloud/canvas";
 import type { CloudLink } from "@/lib/cloud/store";
 import type { RenderInput } from "@/lib/cloud/types";
 import { component } from "../component";
@@ -22,7 +25,8 @@ import { issues, type Issue } from "../source/issues";
 import { placesIn, readable, type Sources } from "../source/places";
 import { quietNote } from "../source/services";
 import { changeFor, hashOf, pathIn } from "../source/write";
-import type { Built } from "../workshop";
+import type { Later } from "../frame";
+import { bring, unpack, type Built } from "../workshop";
 import { drawnKey, type CloudDesignStore, type HostedBuilt, type KeepAttempt } from "./store";
 import type { InstallStore } from "./install";
 
@@ -43,6 +47,8 @@ const ownerInput = z.discriminatedUnion("action", [
   // A page by its path, or a component. `runs` is what the owner says yes to, and `props` is there once they have seen which values it needs.
   z.object({ action: z.literal("build"), projectId, entry: entry.optional(), route: z.string().max(2000).optional(), runs: confirmation.optional(),
     props: propValues.optional(), fresh: z.boolean().optional() }).strict().refine(it => !it.entry !== (it.route === undefined), "Choose a page or a component"),
+  // What these pages look like, for the canvas. It shows the app as its code has it, without the edits.
+  z.object({ action: z.literal("picture"), projectId, designId: pageRequest.shape.designId, routes: z.array(z.string().max(256)).min(1).max(AT_ONCE) }).strict(),
   pageRequest.omit({ page: true, later: true, about: true }).extend({ projectId, again: z.literal(true), at: z.literal(0).default(0),
     without: confirmation.optional(), runs: confirmation.optional() }),
 ]);
@@ -96,6 +102,9 @@ export type WorkshopServices = {
   head(link: CloudLink): Promise<string>;
   installs?(link: CloudLink): InstallStore;
   build(input: { files: Files; rootPath: string; repo: string; commit: string; wanted: Drawing; large?: boolean; signal?: AbortSignal; installs?: InstallStore }): Promise<Built>;
+  /** The top of a page at each of these addresses, as JPEG, and where the app went from there. Only the server that has a browser for it can. */
+  pictures?(page: { html: string; later: Later }, at: (string | undefined)[], signal?: AbortSignal):
+    Promise<{ taken: ({ jpeg: Uint8Array; at?: string } | undefined)[]; width: number; height: number }>;
   signal?: AbortSignal;
 };
 
@@ -573,12 +582,33 @@ async function open(services: WorkshopServices, { entry, route, fresh, props, ru
 
 const NO_FACTS: Facts = { parts: {}, files: {}, classes: {} };
 
+/** A design of the whole app is at each of these addresses in turn. Any other design has only the one page that it draws. */
+async function picture({ store, pictures, role, signal }: WorkshopServices, { designId, routes }: Extract<Input, { action: "picture" }>): Promise<{ pages: CapturedPage[]; commit: string | null }> {
+  if (!pictures) throw new DesignError("This Studio can’t take pictures of pages.", 404);
+  const { doc, page, text } = await ownerPage(store, designId);
+  const { source } = component.parse(doc), own = savedRoute({ ...source.entry, route: source.route });
+  const at = routes.map(route => liveRoute("screen", route));
+  if (at.some(route => !route || (!source.app && (own === undefined || !pageFor([{ route: own }], route)))))
+    throw new DesignError("This design doesn’t draw that page.", 400);
+  const later: Later = async names => {
+    const code = new Map((await bring(names, left => store.later(designId, page, left, MOST_LATER[role]))).map(it => [it.name, it.script]));
+    return names.flatMap(name => code.get(name) ?? []);
+  };
+  const { taken, width, height } = await pictures({ html: await unpack([text]), later }, source.app ? at : [undefined], signal);
+  return { commit: source.commit, pages: routes.map((path, i) => {
+    const shot = taken[i], at = source.app && shot?.at ? liveRoute("screen", shot.at.replace(/(?<=.)\/$/, "")) : undefined;
+    const moved = at !== path && at;
+    return shot ? { path: moved || path, ...(moved ? { requestedPath: path } : {}), ok: true, jpegBase64: Buffer.from(shot.jpeg).toString("base64"), width, height }
+      : { path, ok: false, reason: "timeout" };
+  }) };
+}
+
 export async function hostedSession(services: WorkshopServices, input: Input) {
   const { role, store, origin } = services;
   const { projectId } = input;
   if (input.action === "approve" || input.action === "write" || input.action === "undo")
     throw new DesignError("Hosted component changes are drafts only.", 403);
-  if (input.action === "recent" || input.action === "screens" || input.action === "newer" || input.action === "allow" || input.action === "build" || input.action === "catalog" || input.action === "keep" || input.action === "reach" || input.action === "draw") {
+  if (input.action === "recent" || input.action === "screens" || input.action === "newer" || input.action === "allow" || input.action === "build" || input.action === "catalog" || input.action === "keep" || input.action === "reach" || input.action === "draw" || input.action === "picture") {
     if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
     if (input.action === "recent") return { recent: recentPages(await store.recent()) };
     if (input.action === "screens") return { screens: await store.screens() };
@@ -588,6 +618,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       return {};
     }
     if (input.action === "keep") return keep(services, input);
+    if (input.action === "picture") return picture(services, input);
     if (input.action === "reach" || input.action === "draw") return elsewhere(services, input);
     if (input.action === "catalog") return catalog(await today(services), input.words, undefined, input.route);
     return open(services, input);

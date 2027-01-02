@@ -71,7 +71,8 @@ export default function Delivery() {
 `,
 }).map(([path, text]) => [path, Buffer.from(text)]));
 
-export function laterApp() {
+/** `runtime` is the one a hosted page starts with. Left out, the page is as the local editor builds it. */
+export function laterApp(runtime?: string) {
   const folder = mkdtempSync(join(tmpdir(), "studio-later-"));
   symlinkSync(resolve("node_modules"), join(folder, "node_modules"), "dir");
   const build: WorkshopServices["build"] = async ({ files, repo, commit, rootPath, wanted, large }) => {
@@ -79,7 +80,7 @@ export function laterApp() {
       mkdirSync(dirname(join(folder, path)), { recursive: true });
       writeFileSync(join(folder, path), bytes);
     }
-    const { doc, page, reads, later = [] } = await openParts({ folder, repo, commit, root: rootPath, ...wanted }, undefined, large);
+    const { doc, page, reads, later = [] } = await openParts({ folder, repo, commit, root: rootPath, ...wanted }, runtime, large);
     const sealed = later.map(({ parts, ...it }) => ({ ...it, script: laterScript(it)!,
       parts: Object.fromEntries(Object.keys(it.files).flatMap(file => readFile(Buffer.from(files[file]).toString(), file).parts)
         .filter(part => parts.includes(part.id)).map(part => [part.id, designPart(part, false)])) }));

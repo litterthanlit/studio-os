@@ -75,7 +75,6 @@ import {
   listUserInstallations,
   MAX_INSTALLATION_PAGES,
   parseNextGithubLinkUrl,
-  parsePublicGithubRepo,
   signGithubOAuthState,
   verifyGithubOAuthState,
 } from "../lib/repo/github-app";
@@ -100,7 +99,7 @@ import {
 } from "../lib/repo/repo-picker";
 import { analyzeTarget, setupErrorFrom } from "../lib/repo/setup-requests";
 import { applyAnalysis, applyWarnings, initialSetupState } from "../lib/repo/setup-steps";
-import { normalizeRepoKey, normalizeRootPath } from "../lib/repo/repo-types";
+import { normalizeRepoKey, normalizeRootPath, parsePublicGithubRepo } from "../lib/repo/repo-types";
 import {
   normalizeGitRepoKey,
   readGitOriginRepoKey,

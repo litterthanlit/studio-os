@@ -7,6 +7,8 @@ import type { RepoRouteSummary } from "@/lib/repo/repo-types";
 export const MAX_CAPTURE_PATHS = 6;
 /** Additional static fallback routes sent alongside the primary 6 when live navigation discovery runs. */
 export const MAX_FALLBACK_CAPTURE_PATHS = 18;
+/** Pages of an app that Studio shows by itself. As many as fill one look at the canvas, three to a row. */
+export const MOST_PAGES = 9;
 
 /** An intercepting route segment: `(.)x`, `(..)x`, `(...)x`, `(..)(..)x`. Not a URL of its own. */
 const INTERCEPTING_SEGMENT = /^\(\.{1,3}\)/;

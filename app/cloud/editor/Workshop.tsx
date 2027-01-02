@@ -1,6 +1,6 @@
 "use client";
 
-import { reportEditor } from "./CanvasBridge";
+import { reportEditor, reportPage } from "./CanvasBridge";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefObject } from "react";
 import { LayoutGrid, MessageSquarePlus } from "lucide-react";
 import { useFeedback } from "@/components/modals/send-feedback";
@@ -10,13 +10,17 @@ import { activeOf, knowing, type EditorDoc, type Facts } from "@/lib/editor/docu
 import type { EditorLoad } from "@/lib/editor/host";
 import { ownerDraft, type DraftWarning } from "@/lib/editor/cloud/draft";
 import { hostedDocument } from "@/lib/editor/cloud/known";
+import { savedRoute } from "@/lib/editor/cloud/pages";
 import type { ReopenConflict, Runs } from "@/lib/editor/cloud/session";
+import type { PageLink } from "@/lib/editor/page/protocol";
 import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
 import { endWait, grow, Opening, startWait, Top, useAppName } from "./Opening";
 import { Opener, type Choice, type Listed } from "./Opener";
 import { Picker } from "./Picker";
 import { besides, OtherPages, useAppPages, useCode, type Pictures } from "./Pages";
 import { ownerReason, OwnerRequestError } from "./request";
+import { liveRoute } from "@/lib/cloud/canvas";
+import { linkedPages } from "@/lib/repo/page-pictures";
 import { BackupNotice, ProjectNav, Status, useLeaving, type Notice } from "./Shell";
 import type { Given } from "./Values";
 import { hasStopped, noteStopped, pathFrom, visitIn, visitTo, wantedIn, type Visit, type Wanted } from "./visit";
@@ -38,9 +42,10 @@ const loadInspector = async () => (await import("@/prototypes/matter-editor/Full
  *  A design of the whole `app` draws the others too. */
 type Beside = (here?: string, leaving?: ReturnType<typeof useLeaving>, app?: boolean) => ReactNode;
 
-function Design({ ownerId, query, visit, designId, title, image, post, conflict, initial, fresh = false, onOpened, notice, checking, beside, onDrawn }: DesignInfo & Session & {
+function Design({ ownerId, query, visit, designId, title, image, post, conflict, initial, fresh = false, onOpened, notice, checking, beside, onDrawn, named, onLinks }: DesignInfo & Session & {
   ownerId: string; query: string; visit: Visit; post: Post; initial: RefObject<object | undefined>; beside: Beside;
   onDrawn(app: boolean): void;
+  named?: string[]; onLinks(links: PageLink[]): void;
   /** What stands in for the page until it draws. */
   title?: string; image?: string;
 }) {
@@ -57,8 +62,14 @@ function Design({ ownerId, query, visit, designId, title, image, post, conflict,
   const source = view?.opened.doc.source;
   /** The address it is at, when it draws the whole app. */
   const at = source?.app && route;
-  const [drew, reveal] = useState<string>();
+  const [drew, reveal] = useState<string>(), [sound, trust] = useState<string>();
   const drawn = drew === (at ?? "");
+  // A part of a page isn't a screen of the app, and neither is one that only said what is wrong.
+  const screen = source && sound === (at ?? "") ? route ?? savedRoute({ ...source.entry, route: source.route }) : undefined;
+  const commit = source?.commit ?? null, others = source?.app ? named : undefined;
+  useEffect(() => {
+    if (screen && liveRoute("screen", screen)) reportPage({ projectId, designId, route: screen, commit, others: others?.filter(it => it !== screen) ?? [] });
+  }, [projectId, designId, screen, commit, others]);
   /** The commit on screen, once GitHub has newer code for this page. */
   const [behind, outdate] = useState<string>();
   const newest = useRef(fresh);
@@ -234,10 +245,12 @@ function Design({ ownerId, query, visit, designId, title, image, post, conflict,
       {/* A rejected sign-in can hide the private backup values. It cannot
           make a reload safe if the live editor still holds the only copy. */}
       <div id="app" ref={setRoot}>
-        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend} behind={behind} onDrawn={() => reveal(at ?? "")}
+        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend} behind={behind} onLinks={source?.app ? onLinks : undefined}
+          onDrawn={fine => { reveal(at ?? ""); if (fine) trust(at ?? ""); }}
           app={app} at={at}
           // Until the cover goes, its own column is the one on screen. Here they only have their room.
-          pages={pages === null ? undefined : (drawn && pages) || <></>}
+          // A page names the others before it says it drew, so one that hasn't by then never will.
+          pages={drawn ? pages ?? undefined : pages === null ? undefined : <></>}
           nav={notice === "account" ? undefined : alone => <ProjectNav visit={visit} alone={alone} leaving={leaving} host={view.host} notice={notice} problem={problem}
             conflict={saveConflict} checking={checking} noBackup={warning?.unavailable}
             warning={!checking && !notice ? warning : undefined} />}
@@ -281,8 +294,10 @@ export function Workshop({ ownerId, query, post, ...session }: { ownerId: string
   const initial = useRef<object | undefined>(undefined);
   const route = params.get("route") ?? undefined;
   const pages = useAppPages(visit.projectId, post, place.is === "list" ? "" : route ?? params.get("designId") ?? undefined, place.is !== "list");
+  /** The pages of an app that draws them all. Nobody knows them before it runs, and each page can have links to more. */
+  const [named, name] = useState<string[]>();
   const [reads, read] = useState(false);
-  const code = useCode(visit.projectId, post, reads && !!pages && besides(pages, route).length > 0);
+  const code = useCode(visit.projectId, post, reads && !!pages && besides(pages, named, route).length > 0);
 
   /** One entry in the history stands for all of it, as on the canvas. Reload and the way back go by what is on screen. */
   function follow(path: string) {
@@ -290,24 +305,27 @@ export function Workshop({ ownerId, query, post, ...session }: { ownerId: string
     reportEditor();
     go(path.slice(path.indexOf("?") + 1));
   }
-  const turn = (route: string, image: string, picture: HTMLElement, app?: boolean) => grow(() => {
+  const turn = (route: string, image?: string, picture?: HTMLElement, app?: boolean) => grow(() => {
     startWait(image);
     if (app && place.is === "design") return follow(pathFrom(visitTo(visit, route), { route, designId: place.design.designId }));
     follow(pathFrom(visitTo(visit, route), { route }));
     show({ is: "opening", wanted: { route }, given: {} });
   }, picture);
-  const beside: Beside = (here, leaving, app) => pages && (besides(pages, here).length
-    ? <OtherPages {...{ visit, here }} code={app ? undefined : code} onLeave={leaving?.leave}
+  const beside: Beside = (here, leaving, app) => {
+    if (!pages) return;
+    const routes = besides(pages, named, here);
+    if (!routes.length) return app && !named ? undefined : null;
+    return <OtherPages {...{ visit, routes }} code={app ? undefined : code} onLeave={leaving?.leave}
         pages={{ ...pages, recent: pages.recent.filter(it => it.designId !== params.get("designId")) }}
         onOpen={(route, image, event, own) => {
-          const picture = event.currentTarget.firstElementChild as HTMLElement;
+          const picture = image ? event.currentTarget.firstElementChild as HTMLElement : undefined;
           byKey.current = !event.detail;
           // The whole app keeps its edits from page to page. Any other page is work of its own, so this one is saved first.
           const stays = app && !own, open = () => turn(route, image, picture, stays);
           if (leaving && !stays) void leaving.save(open);
           else open();
-        }} />
-    : null);
+        }} />;
+  };
 
   // The link they pressed is gone from the list, and the page it opened has its name in the first row.
   const byKey = useRef(false);
@@ -318,7 +336,8 @@ export function Workshop({ ownerId, query, post, ...session }: { ownerId: string
   }
 
   const image = route && pages?.pictures.get(route);
-  if (place.is === "design") return <Design key={place.design.designId} image={image} {...place} {...place.design} {...session} {...{ ownerId, query: link, visit, post, initial, beside }} onDrawn={arrive} />;
+  if (place.is === "design") return <Design key={place.design.designId} image={image} {...place} {...place.design} {...session} {...{ ownerId, query: link, visit, post, initial, beside, named }} onDrawn={arrive}
+    onLinks={links => name(known => linkedPages(links, known))} />;
   if (place.is === "opening") {
     const { wanted, chosen, given } = place;
     const route = "route" in wanted ? wanted.route : chosen?.it.route;

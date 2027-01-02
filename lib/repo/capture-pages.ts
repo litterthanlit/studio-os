@@ -71,8 +71,8 @@ export type CapturedPage =
       requestedPath?: string;
       ok: true;
       jpegBase64: string;
-      width: 1440;
-      height: 900;
+      width: number;
+      height: number;
       tree?: DesignNode;
       losses?: number;
       viewportOnly?: boolean;

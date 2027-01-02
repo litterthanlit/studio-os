@@ -122,6 +122,8 @@ const RESPONSIVE_BACKUP_PREFIX = "studio-os:canvas-before-responsive:";
 const CANVAS_CONFLICT_BACKUP_PREFIX = "studio-os:canvas-conflict-backup:";
 const COMFORT_ZOOM_PREFIX = "studio-os:comfort-zoom-v2:";
 const FIT_ON_OPEN_PREFIX = "studio-os:fit-on-open:";
+/** With the project's id behind it, the pages of its app that Studio has pictured. Signing out clears it like everything here. */
+export const PICTURED_PREFIX = "studio-os:pictured:";
 
 function getStorage(): Storage | null {
   if (typeof window === "undefined") return null;
@@ -539,6 +541,7 @@ export function deleteProject(projectId: string, scope?: { local: LocalIdentity 
     storage.removeItem(`${CANVAS_CONFLICT_BACKUP_PREFIX}${id}`);
     storage.removeItem(`${COMFORT_ZOOM_PREFIX}${id}`);
     storage.removeItem(`${FIT_ON_OPEN_PREFIX}${id}`);
+    storage.removeItem(`${PICTURED_PREFIX}${id}`);
   }
 
   const tasks = getAllTasks();

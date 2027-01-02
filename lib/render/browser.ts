@@ -186,8 +186,9 @@ export async function setContentAndWaitForIdle(page: Page, html: string, timeout
  * "design": fonts and images only. "public-assets": also any public https stylesheet.
  * "public-site": a real site loaded by URL, with its scripts on: GET requests for documents,
  * scripts, stylesheets, images, fonts, XHR and fetch, each from a public https address.
+ * "sealed": a page that has everything it needs, with its scripts on. Nothing is fetched for it.
  */
-export type RenderNetworkPolicy = "design" | "public-assets" | "public-site";
+export type RenderNetworkPolicy = "design" | "public-assets" | "public-site" | "sealed";
 
 const FONT_STYLESHEET_HOSTS = new Set(["fonts.googleapis.com", "api.fontshare.com"]);
 /** How long one address check (DNS lookup) may take before the request is refused. */
@@ -232,11 +233,11 @@ export async function decideRequest(
   const { url, resourceType: type } = request;
   const local = url.startsWith("data:") || url === "about:blank";
   let allow = false;
-  if (policy === "public-site") {
+  if (policy === "public-site" || policy === "sealed") {
     // No data: documents: a page or frame of the site's own making, outside every check.
     if (local) allow = url === "about:blank" || type !== "document";
     // `fetchPublicResource` sends a GET with no body: any other method is refused, not rewritten.
-    else allow = request.method === "GET" && SITE_RESOURCE_TYPES.has(type) && (await isPublic(url));
+    else allow = policy === "public-site" && request.method === "GET" && SITE_RESOURCE_TYPES.has(type) && (await isPublic(url));
   } else if (local) allow = true;
   else if (type === "image" || type === "font") allow = await isPublic(url);
   else if (type === "stylesheet") {
@@ -253,7 +254,8 @@ export async function decideRequest(
  * Before any content is loaded: no page scripts, and no request except data: URLs,
  * font stylesheets, fonts, and images from public https addresses. Under "public-site", page
  * scripts run and the page may also load documents, scripts, XHR and fetch (GET only) from
- * public https addresses; no data: documents. `decideRequest` is the filter.
+ * public https addresses; no data: documents. Under "sealed", page scripts run and nothing but
+ * data: URLs loads. `decideRequest` is the filter.
  *
  * The browser itself has no network (`launchRenderBrowser` points all of its traffic at a
  * port where every connection is dropped, loopback included). For each request this filter
@@ -388,8 +390,9 @@ export async function lockDownPage(
     }
   };
 
-  await page.setJavaScriptEnabled(policy === "public-site");
-  if (policy === "public-site") {
+  const scripts = policy === "public-site" || policy === "sealed";
+  await page.setJavaScriptEnabled(scripts);
+  if (scripts) {
     await page.setBypassServiceWorker(true);
     // A response the page would save as a file is refused, not written to the server's disk.
     const session = await page.createCDPSession();

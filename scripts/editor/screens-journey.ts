@@ -10,8 +10,10 @@ import { NextRequest } from "next/server";
 import type { FrameLocator, Page, Route } from "playwright";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import sharp from "sharp";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import { withDecodedCanvasState } from "../../lib/canvas/canvas-state-codec";
 import { createEmptyCanvas } from "../../lib/canvas/unified-canvas-state";
 import { editorRoute } from "../../lib/editor/http";
 import { openComponent } from "../../lib/editor/source/open";
@@ -46,14 +48,18 @@ function withScript(text: string) {
   };
 }
 
-export async function screenFixture(page: Page, base: string, projectId: string, convexUrl: string) {
+async function asOwner(page: Page, convexUrl: string) {
   const auth = await page.evaluate(() =>
     Object.entries(localStorage).find(([key]) => key.startsWith("__convexAuthJWT"))?.[1]);
-  const db = new ConvexHttpClient(convexUrl, { auth });
+  return new ConvexHttpClient(convexUrl, { auth });
+}
+
+export async function screenFixture(page: Page, base: string, projectId: string, convexUrl: string, pictured = true) {
+  const db = await asOwner(page, convexUrl);
   const commit = "a".repeat(40);
   const { _id, slug } = (await db.query(api.projects.listMine, {})).find(project => project._id === projectId)!;
   const saved = await db.query(api.projects.loadCanvas, { projectId: _id });
-  const items = await capture(page);
+  const items = pictured ? await capture(page) : [];
   await db.mutation(api.projects.saveCanvas, {
     projectId: _id as Id<"projects">, expectedRevision: saved?.revision ?? 0, state: JSON.stringify({ ...createEmptyCanvas(), items }),
   });
@@ -90,7 +96,8 @@ export async function screenFixture(page: Page, base: string, projectId: string,
     });
     await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
   });
-  return { slug, folder, built, control };
+  const canvas = async () => JSON.stringify(withDecodedCanvasState(await db.query(api.projects.loadCanvas, { projectId: _id })));
+  return { slug, folder, built, control, canvas };
 }
 
 export async function screensJourney(page: Page, base: string, projectId: string, convexUrl: string) {
@@ -646,5 +653,52 @@ export default function Home() { useEffect(() => { setTimeout(() => Promise.reje
     assert.equal(built.length, once, "A small page that works is never rebuilt by itself");
     assert.equal(await page.getByRole("button", { name: "Build it again" }).count(), 0);
     console.log("ok  a small page that works isn't taken for a stopped one");
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+}
+
+/** An app without a public address comes without pictures. Studio's own server takes them of the page it built, and that part is real here too. */
+export async function emptyCanvasJourney(page: Page, base: string, convexUrl: string) {
+  const projectId = await (await asOwner(page, convexUrl)).mutation(api.projects.upsertBySlug, {
+    slug: "seed-shop", name: "Flora Seeds", linkedRepo: {
+      source: "github", fullName: "flora/seed-shop", githubRepoId: 21, installationId: 17,
+      defaultBranch: "main", lastSyncedRef: "a".repeat(40), rootPath: "",
+    },
+  });
+  const { slug, folder, built, control, canvas } = await screenFixture(page, base, projectId, convexUrl, false);
+  control.tip = "e".repeat(40);
+  const editor = page.frameLocator('iframe[title="Screen editor"]');
+  const heading = editor.frameLocator(".object iframe").locator("h1"), consent = editor.getByRole("button", { name: "Open my app" });
+  const start = page.getByRole("link", { name: "Open my app" }), home = page.getByRole("img", { name: "/", exact: true });
+  const coming = page.getByRole("status", { name: "Studio is taking pictures of your pages" });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(base + "/canvas?project=" + slug);
+    await start.waitFor();
+    assert.deepEqual(await start.locator("xpath=..").locator("a, button").allInnerTexts(), ["Open my app", "Choose another page"], "One next step");
+    await start.click();
+    await consent.click();
+    await heading.waitFor();
+    assert.deepEqual(built, ["app/page.tsx"]);
+    await editor.getByText(/^(Opening|Still opening) /).waitFor({ state: "hidden" });
+    // They go back before the picture is there. Its place is.
+    await editor.getByRole("link", { name: "Back to canvas" }).click();
+    await coming.or(home).first().waitFor();
+    assert.equal(await start.count(), 0);
+    await home.waitFor({ timeout: 60_000 });
+    await coming.waitFor({ state: "detached" });
+    const picture = await home.evaluate(async (image: HTMLImageElement) => {
+      await image.decode();
+      return [image.naturalWidth, image.naturalHeight, new URL(image.src).protocol];
+    });
+    assert.deepEqual(picture, [2048, 1280, new URL(convexUrl).protocol], "A sharp picture, kept with the project");
+    const { entropy } = await sharp(await home.screenshot()).stats();
+    assert(entropy > 0.2, "The picture shows the page");
+    if (evidence) await page.screenshot({ path: join(evidence, "canvas-filled.png") });
+    for (let i = 0; i < 100 && !(await canvas()).includes(control.tip); i++) await page.waitForTimeout(100);
+    await page.reload();
+    await home.waitFor();
+    assert.equal(await start.count(), 0, "It is saved with the canvas");
+    assert.equal(built.length, 1, "A picture needs no build of its own");
+    console.log("ok  an empty canvas opens the app and fills with its picture");
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }

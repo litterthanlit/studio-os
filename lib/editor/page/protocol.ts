@@ -7,6 +7,10 @@ import type { InteractionState } from "@/lib/canvas/interaction-states";
 export const PROTOCOL = 1;
 /** On the page's <html>, the address its app starts at. */
 export const AT = "data-studio-at";
+/** The same page, with its app at another address. */
+export const startingAt = (html: string, at?: string) => at === undefined ? html
+  // The first of two attributes with the same name counts.
+  : html.replace("<html", () => `<html ${AT}="${at.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"`);
 /** At a time. */
 export const MOST_PIECES = 1_000;
 /** Said to the page itself, from before its line is open: how tall the window around it is. */
@@ -18,6 +22,8 @@ export type Spot = { part: PartId; copy: number };
 /** One copy of a part as the browser draws it. Older saved pages don't report visibility. */
 export type Mark = Spot & { box: Box; css: Declarations; text: string; visible?: boolean };
 export type Shown = { part: PartId; css: Declarations; states: [InteractionState, Declarations][]; text?: string };
+/** Where a link leads inside the app. One in its navigation says more about its pages than one in a text. */
+export type PageLink = { to: string; in: "nav" | "main" | "footer" };
 
 export type ToPage =
   /** Everything that differs from the code. `live` is true while a hand is moving, when the app's own easing would lag. */
@@ -60,6 +66,8 @@ export type FromPage =
   | { type: "scan"; seq: number; marks: Mark[]; more: boolean }
   /** Every copy of each watched part. One that isn't on screen is left out. */
   | { type: "watched"; boxes: Record<PartId, Box[]> }
+  /** Where the app is and its own links, before it first says how large it is, and again when they change. Missing from a page saved before it could. */
+  | { type: "links"; at: string; links: PageLink[] }
   /** The app wants pieces of its own code that the page came without. Only a page too large to send whole asks. */
   | { type: "later"; names: string[] }
   /** `blank` says whether nothing but the reason is on the page. Pages built before it was sent leave it out. */
@@ -78,6 +86,7 @@ const isPiece = (it: unknown): it is string => typeof it === "string" && /^[\w-]
 const isHex = (it: unknown): it is string => typeof it === "string" && /^#[\dA-F]{6}$/.test(it);
 const isBox = (it: unknown): it is Box => plain(it) && [it.x, it.y, it.w, it.h].every(Number.isFinite);
 const isSpot = (it: unknown): it is Plain & Spot & { box: Box } => plain(it) && short(it.part) && Number.isInteger(it.copy) && isBox(it.box);
+const isLink = (it: unknown): it is PageLink => plain(it) && short(it.to) && (it.in === "nav" || it.in === "main" || it.in === "footer");
 const isMark = (it: unknown): it is Mark => isSpot(it) && short(it.text) && table(it.css, (v) => short(v))
   && (it.visible === undefined || typeof it.visible === "boolean");
 const isLook = (it: unknown): boolean => table(it, (v) => short(v) || Number.isFinite(v) || table(v, (inner) => Number.isFinite(inner)));
@@ -97,6 +106,7 @@ export function fromPage(it: unknown): FromPage | undefined {
     pan: () => Number.isFinite(it.x) && Number.isFinite(it.y),
     scan: () => count(it.seq) && list(it.marks, isMark) && typeof it.more === "boolean",
     watched: () => table(it.boxes, (v) => list(v, isBox)),
+    links: () => short(it.at) && list(it.links, isLink),
     later: () => list(it.names, isPiece) && it.names.length <= MOST_PIECES,
     problem: () => short(it.message, 10_000),
   } satisfies Record<FromPage["type"], () => boolean>;

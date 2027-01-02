@@ -4,7 +4,7 @@ import type { Style } from "../style";
 import { arrivals } from "./arrivals";
 import { browser } from "./browser";
 import { pieces } from "./pieces";
-import { AT, PROTOCOL, type Box, type FromPage, type Mark, type Shown, type Spot, type ToPage, type Room } from "./protocol";
+import { AT, PROTOCOL, type Box, type FromPage, type Mark, type PageLink, type Room, type Shown, type Spot, type ToPage } from "./protocol";
 import { windowHeight } from "./window";
 
 const PART = "data-studio-part";
@@ -576,6 +576,24 @@ export function start(hosted = false, { whole = false, files = {}, notes = [] }:
       .filter(([, found]) => found.length));
   }
 
+  let linked = "", address: string | undefined;
+  let still: ReturnType<typeof setTimeout> | undefined;
+  /** An app that draws every page itself has no files named after them. Its links say which ones there are. */
+  function tellLinks() {
+    const links = [...document.querySelectorAll("a[href]")].slice(0, 200).flatMap((a): PageLink[] => {
+      const href = a.getAttribute("href")!, box = a.getBoundingClientRect();
+      if (!box.width || !box.height || visible(a) === false || !URL.canParse(href, location.href)) return [];
+      const to = new URL(href, location.href);
+      if (to.origin !== location.origin || to.search || to.pathname.length > 300) return [];
+      const place = a.closest("footer,[role=contentinfo]") ? "footer" : a.closest("header,nav,aside,[role=navigation],[role=banner]") ? "nav" : "main";
+      return [{ to: to.pathname, in: place }];
+    });
+    address = location.pathname;
+    const message = { type: "links" as const, at: address, links }, text = JSON.stringify(message);
+    if (text !== linked) say(message);
+    linked = text;
+  }
+
   /** Says where the selected part is now, if anything about that is new. */
   function look() {
     if (!port) return;
@@ -593,8 +611,14 @@ export function start(hosted = false, { whole = false, files = {}, notes = [] }:
     if (window.innerWidth && height !== undefined) {
       const now = { type: "size" as const, width: root.scrollWidth, height, ...(code.busy() ? { waiting: true as const } : {}) };
       const dimensions = JSON.stringify(now);
+      if (!now.waiting && address !== location.pathname) tellLinks();
       if (dimensions !== size) {
         size = dimensions;
+        if (!now.waiting) {
+          // The rest of a page can come a moment later. This looks at every link, so not while a hand is moving.
+          clearTimeout(still);
+          still = setTimeout(tellLinks, 1000);
+        }
         say(now);
       }
     }

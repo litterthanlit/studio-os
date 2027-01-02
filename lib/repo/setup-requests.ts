@@ -303,13 +303,12 @@ export async function requestCapture(
  * LOCAL_CAPTURE_BUDGET characters are dropped, so localStorage keeps room for the canvas. An abort
  * stops the uploads that are running (their pages are dropped) and starts no more.
  */
-export async function uploadCaptures(
+export async function uploadPictures(
   pages: CapturedPage[],
-  baseUrl: string,
   convex: ConvexReactClient | null,
   projectId: Id<"projects"> | null,
   signal: AbortSignal,
-): Promise<ReferenceItem[]> {
+): Promise<UploadedCapture[]> {
   const transport: CanvasAssetTransport | null =
     convex && projectId
       ? {
@@ -356,10 +355,18 @@ export async function uploadCaptures(
       uploads.push(local);
     }
   }
-  return buildCaptureReferences(
-    uploads.filter((u): u is UploadedCapture => u !== null),
-    baseUrl,
-  );
+  return uploads.filter((u): u is UploadedCapture => u !== null);
+}
+
+/** The same, as the references they become on the canvas. */
+export async function uploadCaptures(
+  pages: CapturedPage[],
+  baseUrl: string,
+  convex: ConvexReactClient | null,
+  projectId: Id<"projects"> | null,
+  signal: AbortSignal,
+): Promise<ReferenceItem[]> {
+  return buildCaptureReferences(await uploadPictures(pages, convex, projectId, signal), baseUrl);
 }
 
 /**

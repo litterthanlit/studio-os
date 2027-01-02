@@ -223,6 +223,8 @@ export type ReferenceItem = BaseCanvasItem & {
   sourceUrl?: string;
   /** Path inside the app, independent of the deployment prefix and editable title. */
   captureSourceRoute?: string;
+  /** The commit that Studio built the page from, when it took this picture itself. */
+  captureCommit?: string;
   annotation?: string;
   extracted?: { colors: string[]; fonts: string[]; tags: string[] };
   isStyleRef?: boolean;

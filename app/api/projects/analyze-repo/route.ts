@@ -5,7 +5,6 @@ import { analyzeGithubRepo } from "@/lib/repo/analyze-github";
 import {
   getGithubAuthMode,
   listUserGithubInstallationsFromConvex,
-  parsePublicGithubRepo,
 } from "@/lib/repo/github-app";
 import {
   INSTALLATION_BLOCKED_CODE,
@@ -19,7 +18,7 @@ import {
   REPO_MAX_TOTAL_BYTES,
   sanitizeRelativeRepoPath,
 } from "@/lib/repo/repo-file-filter";
-import type { RepoFileInput } from "@/lib/repo/repo-types";
+import { parsePublicGithubRepo, type RepoFileInput } from "@/lib/repo/repo-types";
 import { readGuardedJson } from "@/lib/security/api-guard";
 
 export const dynamic = "force-dynamic";

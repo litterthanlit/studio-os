@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import dynamic from "next/dynamic";
 import type { LoadPage } from "@/app/canvas-v1/components/SavedScreen";
 import { pageFor, pageTitle, savedPageFor, savedRoute } from "@/lib/editor/cloud/pages";
 import type { Catalog, Recent, Screen } from "@/lib/editor/cloud/session";
+import { CANVAS_PAGES, type CanvasPages } from "./CanvasBridge";
 import { hasStopped, pathFrom, plain, visitTo, type Visit } from "./visit";
 import type { Post } from "./Workshop";
 import others from "./others.module.css";
@@ -38,9 +39,9 @@ export function Picture({ image, saved }: { image?: string; saved?: Saved }) {
   </span>;
 }
 
-/** How the app's pages look today, and the work that is saved on them. */
-export type AppPages = { pictures: Pictures; recent: Recent[] };
-const unknown: AppPages = { pictures: new Map(), recent: [] };
+/** How the app's pages look today, and the work that is saved on them. `coming` are the ones whose picture is on its way. */
+export type AppPages = { pictures: Pictures; recent: Recent[]; coming: ReadonlySet<string> };
+const unknown: AppPages = { pictures: new Map(), recent: [], coming: new Set() };
 
 /** Nothing until it is known. Studio works without it too, so a failure stays quiet and keeps what was there.
  *  It is read again for every `place`, because the page they just left can have new work on it. */
@@ -57,11 +58,20 @@ export function useAppPages(projectId: string, post: Post, place: string | undef
       if (!signal.aborted) show((was = unknown) => ({
         pictures: screens ? new Map(screens.screens.map(it => [it.route, it.image])) : was.pictures,
         recent: saved?.recent ?? was.recent,
+        coming: was.coming,
       }));
     });
     return () => controller.abort();
   }, [projectId, post, place, withWork]);
-  return pages;
+  // The canvas behind the editor is ahead of what it has saved.
+  const [canvas, hear] = useState<CanvasPages>();
+  useEffect(() => {
+    const listen = (event: Event) => hear((event as CustomEvent<CanvasPages>).detail);
+    document.addEventListener(CANVAS_PAGES, listen);
+    return () => document.removeEventListener(CANVAS_PAGES, listen);
+  }, []);
+  return useMemo(() => pages && canvas
+    ? { ...pages, pictures: new Map([...pages.pictures, ...canvas.pictures]), coming: new Set(canvas.coming) } : pages, [pages, canvas]);
 }
 
 /** What the app's code has, read once. It takes a moment, so it waits for a page to be on screen. */
@@ -82,8 +92,9 @@ export function useCode(projectId: string, post: Post, wanted: boolean) {
   return code;
 }
 
-/** The pages to choose from beside the one that is open. */
-export const besides = (pages: AppPages, here?: string | null) => [...pages.pictures].filter(([route]) => route !== here);
+/** The pages to choose from beside the one that is open. Those the app has `named` keep their order while their pictures come in. */
+export const besides = ({ pictures }: AppPages, named: string[] = [], here?: string | null) =>
+  [...new Set([...named, ...pictures.keys()])].filter(route => route !== here);
 
 /** What to expect of a page, when that isn't simply the page. A link to one that can't open leads nowhere, so there is none. */
 function outlook(route: string, code: Catalog | undefined, saved?: { designId: string; edited?: boolean }) {
@@ -100,11 +111,20 @@ function outlook(route: string, code: Catalog | undefined, saved?: { designId: s
 let scrolled = 0, came = 0;
 const FADE = 200;
 
+/** A page by its picture. One that is on its way has its place already, so nothing moves when it comes. */
+function Card({ image }: { image?: string }) {
+  const [early] = useState(!image);
+  return <span className={others.picture}>
+    {/* eslint-disable-next-line @next/next/no-img-element -- A capture from the project's own storage, already the right size. */}
+    {image && <img src={image} alt="" decoding={early ? "async" : "sync"} draggable={false} className={early ? others.arrives : undefined} />}
+  </span>;
+}
+
 /** The app's other pages, beside the open one. One press puts any of them in its place. */
-export function OtherPages({ visit, here, pages, code, onOpen, onLeave }: {
-  visit: Visit; here?: string | null; pages: AppPages; code?: Catalog;
+export function OtherPages({ visit, routes, pages, code, onOpen, onLeave }: {
+  visit: Visit; routes: string[]; pages: AppPages; code?: Catalog;
   /** `own` is for a page with saved work of its own. */
-  onOpen(route: string, image: string, event: MouseEvent<HTMLAnchorElement>, own: boolean): void;
+  onOpen(route: string, image: string | undefined, event: MouseEvent<HTMLAnchorElement>, own: boolean): void;
   onLeave?(event: MouseEvent<HTMLAnchorElement>): void;
 }) {
   const saved = pages.recent.flatMap(it => {
@@ -119,16 +139,16 @@ export function OtherPages({ visit, here, pages, code, onOpen, onLeave }: {
   }, []);
   return <nav className={others.pages} aria-label="Pages" ref={list} onScroll={event => { scrolled = event.currentTarget.scrollTop; }}>
     <ul>
-      {besides(pages, here).map(([route, image]) => {
+      {routes.map(route => {
+        const image = pages.pictures.get(route), pictured = image || pages.coming.has(route);
         const own = savedPageFor(saved, route), { note, closed } = outlook(route, code, own);
         return <li key={route}>
-          <a href={closed ? undefined : pathFrom(visitTo(visit, route), { route })} onClick={event => {
+          <a href={closed ? undefined : pathFrom(visitTo(visit, route), { route })} className={pictured ? undefined : others.named} onClick={event => {
             if (closed || !plain(event)) return;
             event.preventDefault();
             onOpen(route, image, event, !!own);
           }}>
-            {/* eslint-disable-next-line @next/next/no-img-element -- A capture from the project's own storage, already the right size. */}
-            <span className={others.picture}><img src={image} alt="" decoding="sync" draggable={false} /></span>
+            {pictured && <Card image={image} />}
             <span>{pageTitle(route)}{note && <small>{note}</small>}</span>
           </a>
         </li>;

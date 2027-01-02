@@ -109,7 +109,7 @@ async function project(extra: LaterCode[] = []) {
     files: (await ctx.db.system.query("_storage").collect()).length,
     pieces: (await ctx.db.query("editorCode").collect()).map(row => Object.keys(JSON.parse(row.pieces ?? "{}"))),
   }));
-  return { db, auth, projectId, owner, agent, built, push, send, open, docOf, resize, keep, again, ask, stored };
+  return { db, auth, projectId, services, owner, agent, built, push, send, open, docOf, resize, keep, again, ask, stored };
 }
 const read = async ({ text }: { text: string }) => JSON.parse(await unpack([text])) as LaterCode;
 const packedSize = (bytes: number): string => randomBytes(bytes * 3 / 4).toString("base64");
@@ -240,6 +240,47 @@ test("a push to anything the page is made of is noticed, and nothing else", asyn
   await open();
   assert.equal(built.length, builds + 1, "Choosing the page again draws the newest code");
   assert.equal(await newer(), false);
+});
+
+test("an app is pictured at each of its addresses, with the code that each one needs", async () => {
+  const { services, open, push, send } = await project();
+  push(second, { "index.html": '<div id="root"></div><script type="module" src="/src/main.jsx"></script>', "src/main.jsx": `import { createRoot } from "react-dom/client";
+import { App } from "./App";
+createRoot(document.getElementById("root")).render(<App />);
+` });
+  const designId = await open(), jpeg = Buffer.from("a picture");
+  const picture = (routes: string[], role?: WorkshopServices["role"]) => send({ action: "picture", designId, routes }, role);
+  await assert.rejects(picture(["/"]), /can’t take pictures/, "The editor's own address has no browser");
+
+  const went = ["/help/", "/help", undefined], asked: unknown[] = [];
+  services.pictures = async ({ html, later }, at) => {
+    asked.push([html, at, await later(["Settings.js"])]);
+    return { taken: at.map((_, i) => went[i] === undefined ? undefined : { jpeg, at: went[i] }), width: 2048, height: 1280 };
+  };
+  const shot = { ok: true, jpegBase64: jpeg.toString("base64"), width: 2048, height: 1280 };
+  assert.deepEqual(await picture(["/help", "/", "/orders"]), { commit: second, pages: [
+    { path: "/help", ...shot }, { path: "/help", requestedPath: "/", ...shot }, { path: "/orders", ok: false, reason: "timeout" },
+  ] });
+  assert.deepEqual(asked, [[app["src/App.jsx"], ["/help", "/", "/orders"], [app["src/Settings.jsx"]]]]);
+  for (const routes of [["//else.where"], ["https://else.where/"], [], ["/a", "/b", "/c", "/d"]]) await assert.rejects(picture(routes));
+  await assert.rejects(picture(["/"], "agent"), /signed-in owner/);
+  assert.equal(asked.length, 1);
+});
+
+test("a page that is built by itself is pictured at its own address only", async () => {
+  const { services, push, send } = await project();
+  push(second, { "src/pages/orders.jsx": "export default function Orders() { return <h1>Orders</h1>; }\n" });
+  const { key } = await send<Catalog>({ action: "catalog" });
+  const { designId } = await send<{ designId: string }>({ action: "build", entry: { file: "src/pages/orders.jsx", name: "default" }, runs: key });
+  const asked: unknown[] = [];
+  services.pictures = async (_, at) => {
+    asked.push(at);
+    return { taken: [{ jpeg: Buffer.from("x"), at: "/" }], width: 2048, height: 1280 };
+  };
+  const { pages } = await send<{ pages: { path: string; requestedPath?: string }[] }>({ action: "picture", designId, routes: ["/orders"] });
+  assert.deepEqual([asked, pages.map(it => [it.path, it.requestedPath])], [[[undefined]], [["/orders", undefined]]]);
+  await assert.rejects(send({ action: "picture", designId, routes: ["/"] }), /doesn’t draw that page/);
+  await assert.rejects(send({ action: "picture", designId, routes: ["/orders", "/help"] }), /doesn’t draw that page/);
 });
 
 test("what a build said about the code is never rewritten", async () => {

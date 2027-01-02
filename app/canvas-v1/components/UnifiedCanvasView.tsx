@@ -11,7 +11,7 @@
 import { screenRoute } from "@/lib/cloud/canvas";
 import { pageFor } from "@/lib/editor/cloud/pages";
 import { useReferenceXray } from "../hooks/useReferenceXray";
-import { LiveCanvasStart, LiveScreenRow } from "./LiveScreens";
+import { ComingPages, LiveCanvasStart, LiveScreenRow, useComingPages } from "./LiveScreens";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
@@ -887,6 +887,9 @@ export function UnifiedCanvasView({
   React.useEffect(() => {
     itemsRef.current = items;
   }, [items]);
+  const coming = useComingPages();
+  const comingRef = React.useRef(coming);
+  React.useLayoutEffect(() => { comingRef.current = coming; }, [coming]);
   const activeBreakpointRef = React.useRef(state.activeBreakpoint);
   React.useEffect(() => {
     activeBreakpointRef.current = state.activeBreakpoint;
@@ -1415,7 +1418,7 @@ export function UnifiedCanvasView({
   const chosenRef = React.useRef(selectedItemIds);
   React.useLayoutEffect(() => { chosenRef.current = selectedItemIds; }, [selectedItemIds]);
   const fitOverview = React.useCallback((screensOnly: boolean) => {
-    const currentItems = itemsRef.current;
+    const currentItems = [...itemsRef.current, ...comingRef.current];
     const visibleItems = currentItems.filter((i) => i.kind !== "sketch" || i.visible !== false);
     const screens = visibleItems.filter((i) => i.kind === "reference" && isCapturedPageReference(i));
     const primary = screensOnly && screens.length ? screens : [
@@ -1514,10 +1517,10 @@ export function UnifiedCanvasView({
   // Starter canvas from onboarding: fit once on first open (zoomToFit caps zoom at 1), so the
   // captured references are framed rather than under the Layers panel. Marks comfort zoom done.
   React.useEffect(() => {
-    if (items.length === 0 || !containerRef.current || !takeFitOnOpen(projectId)) return;
+    if ((items.length === 0 && coming.length === 0) || !containerRef.current || !takeFitOnOpen(projectId)) return;
     writeCanvasPreference(`studio-os:comfort-zoom-v2:${projectId}`, "done");
     fitScreens();
-  }, [items, projectId, containerRef, fitScreens]);
+  }, [items, coming, projectId, containerRef, fitScreens]);
 
   // Open on the screens rather than in the corner of the first one. Checked when the local copy
   // loads and again when the synced one does, unless the person has moved the view or begun work.
@@ -2300,6 +2303,7 @@ export function UnifiedCanvasView({
       {/* Quiet empty canvas onboarding cue */}
       {savedCanvasLoaded &&
         items.length === 0 &&
+        coming.length === 0 &&
         pendingDirectionCount === 0 &&
         activeTool !== "frame" &&
         activeTool !== "text" &&
@@ -2383,6 +2387,7 @@ export function UnifiedCanvasView({
           </div>
         )}
           <LiveScreenRow />
+        <ComingPages />
         <IdeaLinks
           directions={state.agentDirections}
           items={items}

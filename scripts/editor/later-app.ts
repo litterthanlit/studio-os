@@ -58,6 +58,17 @@ ${Array.from({ length: 820 }, (_, i) => `      <li>Order ${i + 1}</li>`).join("\
   );
 }
 `,
+  // Nothing to see for a moment, like a part that first reads something.
+  "src/Delivery.jsx": `import { useEffect, useState } from "react";
+export default function Delivery() {
+  const [day, setDay] = useState("");
+  useEffect(() => {
+    const soon = setTimeout(() => setDay("Tuesday"), 400);
+    return () => clearTimeout(soon);
+  }, []);
+  return day && <h2 style={{ fontSize: 24 }}>Next delivery on {day}</h2>;
+}
+`,
 }).map(([path, text]) => [path, Buffer.from(text)]));
 
 export function laterApp() {

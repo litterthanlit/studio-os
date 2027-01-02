@@ -53,6 +53,8 @@ type Entry = z.infer<typeof entry>;
 export type Candidate = Entry & { label?: string; id: string; props: Prop[]; problem?: string;
   /** The path this page answers. A part of a page has none. */
   route?: string;
+  /** It is the whole app, which draws every other path too. */
+  app?: true;
   /** What is missing from a page that does open, because it comes from a sign-in or data service. */
   note?: string;
   /** For a page that can't open, the parts it is made of that can. */
@@ -71,6 +73,8 @@ export type Runs = {
   /** The app's own scripts, which run before the build. */
   prepare: string[];
   install: string; workspaces: string[]; sharedFiles: string[]; omitted: string[]; next: boolean;
+  /** What the app's dev script also does, and Studio doesn't. */
+  skipped: string[];
 };
 export type Catalog = Runs & {
   candidates: Candidate[];
@@ -126,23 +130,39 @@ function pagesIn({ sources, omitted, prefix, framework }: Plan) {
   }
   // The mounted app includes the header and frame around an index component.
   // Decide which one draws Home before a search or exact build hides the other.
-  const mounted = next ? undefined : rootOf(file => sources[prefix + file] && Buffer.from(sources[prefix + file]).toString());
+  const text = (file: string) => sources[prefix + file] && Buffer.from(sources[prefix + file]).toString();
+  const mounted = next ? undefined : rootOf(text);
   const main = mounted && entry.safeParse({ file: mounted.file, name: mounted.name }).success &&
     components(mounted.file)?.names.includes(mounted.name) ? mounted : undefined;
-  function routeOf({ file, name }: Entry) {
-    if (file === main?.file && name === main.name) return "/";
+  // Studio starts a router that the entry file holds at Home, whatever the page's address is.
+  const stays = mounted && /\b(?:Browser|Hash|Memory)Router\b/.test(text(mounted.main) ?? "");
+  function placeOf({ file, name }: Entry): { route?: string; app?: true } {
+    if (file === main?.file && name === main.name) return { route: "/", ...(!stays && { app: true }) };
     const route = name === "default" ? routes.get(file) : undefined;
-    return main && route === "/" ? undefined : route;
+    return !route || (main && route === "/") ? {} : { route };
   }
-  return { routes, routeOf, components };
+  return { routes, placeOf, components };
 }
 
-const routeToSave = (part: Entry, route?: string) => route ?? (savedRoute(part) ? COMPONENT_ONLY : undefined);
+/** The place a design keeps. A file that would claim a page by its name has to say that it isn't one. */
+const placeToSave = (part: Entry & { route?: string; app?: true }) => ({ app: part.app, route: part.route ?? (savedRoute(part) ? COMPONENT_ONLY : undefined) });
+
+/** Only mounting could have assigned "/" to a file or export that isn't an index. */
+const isMounted = (it: Recent) => savedRoute(it) === "/" && (it.name !== "default" || extractRoutesFromPaths([it.file], "", "vite-react")[0]?.path !== "/");
+
+/** The pages that saved designs stand for. An app that draws every address draws the others too, with all that it puts around
+ * them. Next to it, a page that was opened alone stands for its path only when someone has worked on it. */
+function recentPages(items: Recent[]) {
+  const pages = oneHome(items);
+  // One from before Studio noted it can be either, until its next build.
+  const whole = (it: Recent) => isMounted(it) && it.app !== false;
+  return !pages.some(whole) ? pages : pages.map(it => whole(it) || it.edited || savedRoute(it) === undefined ? it : { ...it, route: COMPONENT_ONLY });
+}
 
 /** Older builds could save both the app and its index as Home. Keep Recent
  * newest-first and all designs accessible. Compare only the newest version of
  * each component, so a fresh design still replaces an older one of its own. */
-function recentPages(items: Recent[]) {
+function oneHome(items: Recent[]) {
   const homes = new Map<string, Recent>();
   for (const item of items) {
     if (savedRoute(item) !== "/") continue;
@@ -153,10 +173,8 @@ function recentPages(items: Recent[]) {
   const choices = [...homes.values()];
   const edited = choices.filter(item => item.activeEdited ?? item.edited);
   const eligible = edited.length ? edited : choices;
-  // When both have edits (or neither does), prefer the mounted app. Only
-  // mounting could have assigned "/" to a file or export that isn't an index.
-  const home = eligible.find(item => item.name !== "default" ||
-    extractRoutesFromPaths([item.file], "", "vite-react")[0]?.path !== "/") ?? eligible[0];
+  // When both have edits (or neither does), prefer the mounted app.
+  const home = eligible.find(isMounted) ?? eligible[0];
   return items.map(item => savedRoute(item) === "/" && (item.file !== home.file || item.name !== home.name)
     ? { ...item, route: COMPONENT_ONLY } : item);
 }
@@ -170,7 +188,7 @@ function runsOf(plan: Plan, link: CloudLink, agreed: (string | null | undefined)
   return { key, allowed: agreed.includes(key) ? "yes" : agreed.some(Boolean) ? "changed" : "no",
     repo: link.repoKey, root: link.rootPath, commit: link.baseSha,
     prepare: plan.generators, install: plan.install, workspaces: plan.workspaces, sharedFiles: plan.sharedFiles,
-    omitted: plan.omitted, next: plan.framework === "next" };
+    omitted: plan.omitted, next: plan.framework === "next", skipped: plan.skipped };
 }
 
 // The owner alone can enumerate a private repo. Search is static. No npm, Vite,
@@ -179,7 +197,7 @@ function catalog({ plan, link, runs }: Today, words: string, exact?: Entry, rout
   const { rootPath: root } = link;
   const { prefix, sources } = plan;
   const candidates: Omit<Candidate, "props">[] = [];
-  const { routes, routeOf, components } = pagesIn(plan);
+  const { routes, placeOf, components } = pagesIn(plan);
   const matched = route && pageFor([...routes.values()].map(route => ({ route })), route);
   for (const path of Object.keys(sources)) {
     if (!path.startsWith(prefix)) continue;
@@ -192,8 +210,7 @@ function catalog({ plan, link, runs }: Today, words: string, exact?: Entry, rout
       if ((exact && name !== exact.name) || !entry.safeParse({ file, name }).success) continue;
       const label = name === "default" ? defaultLabel : undefined;
       if (!targets({ file, name, label }, words)) continue;
-      const route = routeOf({ file, name });
-      candidates.push({ file, name, id: file + "#" + name, ...(label ? { label } : {}), ...(route ? { route } : {}) });
+      candidates.push({ file, name, id: file + "#" + name, ...(label ? { label } : {}), ...placeOf({ file, name }) });
     }
   }
   // A page that waits for a server can still be edited piece by piece.
@@ -226,7 +243,7 @@ function catalog({ plan, link, runs }: Today, words: string, exact?: Entry, rout
   const near = new Set([...pieces.values()].flat());
   candidates.sort((a, b) => rank(a) - rank(b) || Number(near.has(b.id)) - Number(near.has(a.id)) || (a.route ?? a.file).length - (b.route ?? b.file).length || a.file.localeCompare(b.file));
   // The page someone asked for is listed with its parts, however many others there are.
-  const asked = matched ? candidates.find(it => it.route === matched.route) : route ? pageFor(candidates, route) : undefined;
+  const asked = !route ? undefined : candidates.find(it => it.app) ?? (matched ? candidates.find(it => it.route === matched.route) : pageFor(candidates, route));
   const wanted = new Set(asked && [asked.id, ...pieces.get(asked.id) ?? []]);
   const problem = (it: (typeof candidates)[number], issue?: Issue) => plan.framework !== "next" ? undefined
     : it.route && sendsOn(read(it.file)) ? "It only sends people on to another page."
@@ -236,7 +253,7 @@ function catalog({ plan, link, runs }: Today, words: string, exact?: Entry, rout
     return { ...it, props, ...(problem(it, issue) ? { problem: problem(it, issue) } : {}),
       ...(notes.has(it.id) ? { note: notes.get(it.id) } : {}), ...(pieces.get(it.id)?.length ? { parts: pieces.get(it.id) } : {}) };
   });
-  return { ...runs, candidates: listed, ...(matched && { requestedPage: asked?.id ?? null }), more: candidates.length > listed.length };
+  return { ...runs, candidates: listed, ...((asked || matched) && { requestedPage: asked?.id ?? null }), more: candidates.length > listed.length };
 }
 
 /** The app as it is on GitHub now. Opening a page asks for it, and never the work done on one since. */
@@ -312,12 +329,12 @@ function madeOf(code: Code, reads: string[], steps: string[]) {
 
 type How = Pick<Plan, "omitted" | "generators" | "metadata" | "workspaces" | "prefix"> & {
   keep?: KeepAttempt;
-  /** The path it answers, when it is opened as a page. */
-  route?: string;
+  /** The path it answers, when it is opened as a page, and whether that is every path. */
+  route?: string; app?: true;
   /** One file, for a page nobody can send the rest to. */
   alone?: boolean;
 };
-async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, { omitted, generators, keep, route, alone, ...plan }: How): Promise<HostedBuilt> {
+async function build(services: WorkshopServices, link: CloudLink, files: Files, wanted: Drawing, { omitted, generators, keep, route, app, alone, ...plan }: How): Promise<HostedBuilt> {
   const { store, signal } = services;
   signal?.throwIfAborted();
   await store.start(link, keep);
@@ -339,6 +356,8 @@ async function build(services: WorkshopServices, link: CloudLink, files: Files, 
   // The app's own code can't say which page it is.
   if (route === undefined) delete source.route;
   else source.route = route;
+  if (app) source.app = app;
+  else delete source.app;
   return { doc, html: built.html, ...(built.later ? { later: built.later } : {}),
     ...(built.reads ? { made: madeOf({ files, plan }, built.reads, generators.map(step => pathIn(link.rootPath, step))) } : {}) };
 }
@@ -385,7 +404,7 @@ function missingEdits(record: DesignRecord, next: EditorDoc, link: CloudLink, me
 }
 
 /** Builds a saved component from the project's commit now, and puts the edits made so far on it. */
-async function reopen(services: WorkshopServices, designId: string, link: CloudLink, built: HostedBuilt, without?: string) {
+async function reopen(services: WorkshopServices, designId: string, link: CloudLink, built: HostedBuilt, { without, unmoved }: { without?: string; unmoved?: boolean } = {}) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const record = await services.store.read(designId);
     if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
@@ -399,7 +418,7 @@ async function reopen(services: WorkshopServices, designId: string, link: CloudL
       const conflict = missingEdits(record, doc, link, left);
       if (without !== conflict.confirmation) return { conflict };
     }
-    const saved = await services.store.reopen(record, { ...built, doc }, link);
+    const saved = await services.store.reopen(record, { ...built, doc }, link, unmoved);
     if (saved) return { initial: saved.initial };
   }
   throw new DesignError("The design is changing quickly. Try again.", 409);
@@ -512,32 +531,44 @@ async function open(services: WorkshopServices, { entry, route, fresh, props, ru
   const pages = route === undefined || fresh ? [] : recentPages(await store.recent());
   const same = route !== undefined && savedPageFor(pages.map(it => ({ ...it, route: savedRoute(it) ?? COMPONENT_ONLY })), route);
   if (same) return { designId: same.designId };
+  const home = pages.find(isMounted);
+  if (home?.app) return { designId: home.designId };
   const now = await today(services, runs);
-  const { link, files, plan } = now;
+  let { link, files, plan } = now;
   const list = catalog(now, "", entry, route);
   const chosen = entry ? list.candidates[0] : list.candidates.find(it => it.id === list.requestedPage);
   if (entry && !chosen) throw new DesignError("The component changed. Choose it again.", 409);
   if (entry && chosen?.problem) throw new DesignError(chosen.problem, 422);
+  // A design of the whole app from before it could draw more than Home gets a new build, with every edit kept.
+  const beyond = !!chosen?.app && route !== undefined && route !== "/";
   const saved = chosen && pages.find(it => it.file === chosen.file && it.name === chosen.name);
-  if (saved) return { designId: saved.designId };
+  if (saved && !beyond) return { designId: saved.designId };
   if (!chosen || chosen.problem || now.runs.allowed !== "yes" || (!props && chosen.props.some(it => it.required))) return { catalog: list };
   const wanted = { file: chosen.file, name: chosen.name };
   // The same component keeps the work already done on it, as it does on a computer.
   const before = fresh ? undefined : await store.latest({ ...wanted, props: props ?? {} });
   const record = before ? await store.read(before) : undefined;
+  let unmoved = false;
   if (record) {
-    const { designId, doc } = record, { source } = component.parse(doc);
+    const { designId } = record, doc = component.parse(record.doc), { source } = doc;
     // Nothing moved, so there is nothing to build. Nor does a push elsewhere throw a kept draft away.
-    if (source.commit === link.baseSha || (await store.draft(designId) && !await moved(services, designId, source, { files, plan }))) return { designId };
+    if (source.commit === link.baseSha || (await store.draft(designId) && !await moved(services, designId, source, { files, plan }))) {
+      if (source.app || !beyond) return { designId };
+      unmoved = true;
+      if (source.commit !== link.baseSha) {
+        link = await openedAt(services, doc);
+        ({ files, plan } = await ownerSource(services, link));
+      }
+    }
   }
   const built = await build(services, link, files, { ...wanted, ...(props && Object.keys(props).length ? { props } : {}) },
-    { ...plan, route: routeToSave(chosen, chosen.route) });
+    { ...plan, ...placeToSave(chosen) });
   // Reuse the exact bytes just committed instead of fetching them again.
   if (!before) {
     const { designId, initial } = await store.create(built, link, !fresh);
     return { designId, initial };
   }
-  return { designId: before, ...await reopen(services, before, link, built) };
+  return { designId: before, ...await reopen(services, before, link, built, { unmoved }) };
 }
 
 const NO_FACTS: Facts = { parts: {}, files: {}, classes: {} };
@@ -572,10 +603,8 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       const saved = component.parse(record.doc);
       if (runs.allowed !== "yes") return { consent: runs };
       const wanted = drawing(saved);
-      const route = routeToSave(wanted, pagesIn(plan).routeOf(wanted));
-      const built = await build(services, link, files, wanted, { ...plan, route });
-      const { conflict, initial } = await reopen(services, input.designId, link, built,
-        "without" in input ? input.without : undefined);
+      const built = await build(services, link, files, wanted, { ...plan, ...placeToSave({ ...wanted, ...pagesIn(plan).placeOf(wanted) }) });
+      const { conflict, initial } = await reopen(services, input.designId, link, built, { without: "without" in input ? input.without : undefined });
       return conflict ? { conflict } : { ...initial };
     }
     if (role === "owner" && !input.page && !input.at) return ownerPage(store, input.designId);

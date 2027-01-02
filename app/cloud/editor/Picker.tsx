@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChevronRight, CircleAlert, History, Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { StudioButton } from "@/components/ui/studio-button";
-import { pagePath, pageRoute, pageTitle } from "@/lib/editor/cloud/pages";
+import { COMPONENT_ONLY, pageFor, pagePath, pageRoute, pageTitle, savedRoute } from "@/lib/editor/cloud/pages";
 import { targets } from "@/lib/editor/cloud/search";
 import type { Candidate, Catalog, Recent } from "@/lib/editor/cloud/session";
 import { relativeProjectTime } from "@/lib/studio-projects";
@@ -69,8 +69,9 @@ function RecentList({ returnToPage, words, catalog, catalogFailed, shown, recent
         const designs = matches.filter(other => other.file === item.file && other.name === item.name);
         const tied = designs.filter(other => other.edited === item.edited);
         const iso = new Date(item.updatedAt).toISOString();
+        const page = savedRoute(item);
         return <li key={item.designId}>
-          <a className={styles.row} href={pathFrom(returnToPage(item.route ?? pageRoute(item.file)), { designId: item.designId })}>
+          <a className={styles.row} href={pathFrom(returnToPage(item.route ?? pageRoute(item.file)), { ...(page && { route: page }), designId: item.designId })}>
             <History size={16} aria-hidden />
             <span>{title(item)}<small>{item.file}</small>
               {designs.length > 1 && <small>Edited <time dateTime={iso}>{item.edited}</time></small>}
@@ -136,11 +137,14 @@ export function Picker({ visit, params, post, pictures, words, search, listed, f
   }
 
   /** Work already saved on a page comes back as it was. */
-  const savedOn = (page: Candidate) => fresh ? undefined : recent.items?.find(it => it.file === page.file && it.name === page.name);
+  const savedOn = (page: Candidate) => fresh ? undefined : recent.items?.find(it => it.file === page.file && it.name === page.name && it.route !== COMPONENT_ONLY);
+  const app = catalog?.candidates.find(it => it.app), stops = hasStopped((app && savedOn(app)?.designId) ?? "");
   function open(it: Candidate, catalog: Catalog, only?: boolean) {
     const saved = it.route && savedOn(it);
-    if (saved) return navigateEditor(pathFrom(returnToPage(it.route), { designId: saved.designId }));
-    onOpen(it.route ? { route: it.route } : { file: it.file, name: it.name }, { catalog, it, only });
+    if (saved) return navigateEditor(pathFrom(returnToPage(it.route), { route: it.route!, designId: saved.designId }));
+    // Without the Next.js router, a file's name only hints at its path. The whole app is asked for the paths that it has a picture of.
+    const page = it.route && (catalog.next || (app && pictures.has(it.route) && !stops)) ? it.route : undefined;
+    onOpen(page ? { route: page } : { file: it.file, name: it.name }, { catalog, it, only });
   }
   /** What to expect of a page, in the few words a card has room for. */
   function about(route: string, page?: Candidate) {
@@ -158,8 +162,12 @@ export function Picker({ visit, params, post, pictures, words, search, listed, f
     .sort((a, b) => Number(!!a.problem) - Number(!!b.problem)) ?? [];
   const partial = !!catalog && (catalog.more || !!request.words) && words !== request.words;
   // The pictures come before the code is read, so there is something to choose from at once.
-  const pages: { route: string; page?: Candidate }[] = catalog ? matches.filter(c => c.route && !c.problem).map(page => ({ route: page.route!, page }))
-    : error ? [] : [...pictures.keys()].filter(path => (pageTitle(path) + path).toLowerCase().includes(words.trim().toLowerCase())).map(route => ({ route }));
+  const pictured = [...pictures.keys()].filter(path => (pageTitle(path) + path).toLowerCase().includes(words.trim().toLowerCase())).map(route => ({ route }));
+  const pages: { route: string; page?: Candidate }[] = catalog ? [
+    ...matches.filter(c => c.route && !c.problem).map(page => ({ route: page.route!, page })),
+    // A whole app has a router, which knows pages that no file is named after.
+    ...(app ? pictured.filter(({ route }) => !pageFor(catalog.candidates, route)) : []),
+  ] : error ? [] : pictured;
   const parts = matches.filter(c => !c.route);
   const design = (page?: Candidate) => {
     const saved = page && savedOn(page);

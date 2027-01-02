@@ -1,7 +1,7 @@
 // The editor's end of the line to a running component. See page/protocol.ts for what is said on it.
 import { activeOf, type EditorDoc, type PartId } from "./document";
 import { cssOf, stateCss, type Style } from "./style";
-import { AT, PROTOCOL, fromPage, type FromPage, type Shown, type ToPage } from "./page/protocol";
+import { AT, PROTOCOL, fromPage, type FromPage, type Room, type Shown, type ToPage } from "./page/protocol";
 
 export type Live = {
   send(message: ToPage): void;
@@ -14,6 +14,8 @@ export type Live = {
   scan(shown: Shown[]): Promise<Scan>;
   /** Hear where these parts are, until the next call. A page saved before it could say stays quiet. */
   watch(parts: PartId[]): void;
+  /** How tall the window around the page is. A page made to fill its window then fills this one. */
+  fill(height: number): void;
   close(): void;
 };
 export type Values = Extract<FromPage, { type: "read" }>["values"];
@@ -82,6 +84,7 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   let sent = 0;
   let soon: ReturnType<typeof setTimeout> | undefined;
   let next: { shown: Shown[]; live: boolean } | undefined;
+  let room: Room | undefined;
   const waiting: ToPage[] = [];
   const asked = new Map<number, (path: Path) => void>();
   const reading = new Map<number, (values: Values) => void>();
@@ -140,6 +143,8 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
     if (!event.source || event.source !== frame.contentWindow || event.data?.studio !== "editable") return;
     view.removeEventListener("message", greet);
     if (event.data.protocol !== PROTOCOL) return hear({ type: "problem", message: "This component was opened by another version of Studio. Open it again." });
+    // It comes first, so the page's first size is the one it keeps.
+    if (room) frame.contentWindow!.postMessage(room, "*");
     hand(frame, { studio: "edit" }, [channel.port2]);
   };
   view.addEventListener("message", greet);
@@ -173,6 +178,10 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
     watch(parts) {
       watching = parts;
       if (watches) port.postMessage({ type: "watch", parts } satisfies ToPage);
+    },
+    fill(height) {
+      room = { studio: "window", height };
+      frame.contentWindow?.postMessage(room, "*");
     },
     close() {
       closed = true;

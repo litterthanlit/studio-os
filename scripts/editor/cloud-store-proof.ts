@@ -485,7 +485,7 @@ async function proof() {
   (next as unknown as EditorDoc).variants[0].edits.notice = { style: { gap: 8 } };
   await designSession(owner(), { projectId, action: "sync", designId, revision: 1, steps: diff(record.doc, next) });
   const [last, previous] = await owner().recent();
-  assert.deepEqual(last, { ...entry, designId, updatedAt: last.updatedAt, edited: true });
+  assert.deepEqual(last, { ...entry, app: false, designId, updatedAt: last.updatedAt, edited: true });
   assert.equal(previous.edited, false, "Opening something isn't editing it");
   const { revision, doc: edited } = (await owner().read(another.designId))!;
   const more = structuredClone(edited);

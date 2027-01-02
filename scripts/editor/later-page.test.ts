@@ -76,6 +76,7 @@ test("the page opens with what it needs first, and the rest can be edited as soo
   assert.equal(await app.locator("html").evaluate(() => innerWidth), 1440, "An app's own page is as wide as a laptop");
   await shot("later-page");
 
+  await button("Layers (L)").click();
   await page.getByRole("treeitem", { name: "Settings", exact: true, expanded: false }).click();
   await page.getByRole("treeitem", { name: "“Delivery settings”" }).waitFor();
   await resize(30);

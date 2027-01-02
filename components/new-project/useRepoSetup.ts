@@ -145,7 +145,7 @@ export function useRepoSetup({
   const [entering, setEntering] = React.useState<string | null>(null);
   const [checkingOpen, setCheckingOpen] = React.useState(false);
   const published = React.useRef<PublishedProject | null>(null);
-  const opening = React.useRef<{ editor: boolean; picture?: string } | null>(null);
+  const opening = React.useRef<Parameters<typeof openReadyProject> | null>(null);
   const allowDuplicateRef = React.useRef(false);
   const abortRef = React.useRef<AbortController | null>(null);
   const saving = React.useRef<ReturnType<typeof watchSave> | null>(null);
@@ -292,17 +292,17 @@ export function useRepoSetup({
   }
 
   function retry() {
-    if (readyProjectId) return void openReadyProject(opening.current?.editor, opening.current?.picture);
+    if (readyProjectId) return void openReadyProject(...opening.current ?? []);
     if (saving.current && !saving.current.signal.aborted) return saving.current.check();
     if (target) void start(target, rootPath, { allowDuplicateRepo: allowDuplicateRef.current });
   }
 
   /** Goes on to the project that the card shows, if it is still that one: to its canvas, or to the editor over it.
-   * `picture` stands there until the page does. */
-  async function openReadyProject(editor = false, picture?: string) {
+   * `picture` stands there until the page does, and `alone` says that there is none of another page. */
+  async function openReadyProject(editor = false, picture?: string, alone?: boolean) {
     const signal = abortRef.current?.signal;
     if (!readyProjectId || !signal || signal.aborted || checkingOpen) return;
-    opening.current = { editor, picture };
+    opening.current = [editor, picture, alone];
     setCheckingOpen(true);
     setError(null);
     const saved = published.current;
@@ -312,7 +312,7 @@ export function useRepoSetup({
     const query = editor && cloudId
       ? pathFrom({ projectId: cloudId, canvas: readyProjectId, screen: route }, route ? { route } : {}).split("?")[1] : null;
     if (route && query) {
-      startWait(picture);
+      startWait(picture, alone);
       setEntering(query);
     }
     // Pressing the button under the line says yes to it. If that can't be kept, the editor asks by itself.

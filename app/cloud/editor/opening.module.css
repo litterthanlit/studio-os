@@ -2,6 +2,7 @@
    so the page arrives in place. */
 .opening {
   composes: colors from "./colors.module.css";
+  --rail: 296px;
   position: fixed;
   inset: 0;
   z-index: 2;
@@ -12,6 +13,9 @@
   transition: opacity 200ms ease-out, display 200ms allow-discrete;
 }
 .opening[data-done] { display: none; opacity: 0; pointer-events: none; }
+/* The editor has words of its own in these places. Two texts over each other can't be read, even for a moment. */
+.opening[data-done] .state { color: transparent; }
+.opening[data-done] .window p { visibility: hidden; }
 .top {
   position: absolute;
   inset: 18px 20px auto;
@@ -35,12 +39,16 @@
 .top > a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .top > a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .top strong { font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The name of the page, where the editor has it in a menu. */
+.name { display: none; }
 .state { display: flex; align-items: center; gap: 8px; margin-left: 10px; color: var(--secondary); font-size: 13px; }
 .state i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: breathe 1.4s ease-in-out infinite alternate; }
 
 /* The picture on a card and the window a page opens in are one thing to the eye. Both take their name from here. */
 .page { view-transition-name: page; }
 html:has(.page)::view-transition-group(page) { animation-duration: 450ms; animation-timing-function: cubic-bezier(.22, 1, .32, 1); }
+/* The small picture has a frame of its own, which looks heavy drawn large. So it goes at once. */
+html:has(.page)::view-transition-old(page), html:has(.page)::view-transition-new(page) { animation-duration: 160ms; }
 .window {
   composes: page;
   position: absolute;
@@ -79,12 +87,46 @@ html:has(.page)::view-transition-group(page) { animation-duration: 450ms; animat
 .cover img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .cover > div { width: min(64%, 520px); }
 .window img { opacity: .72; }
+/* Between its edges, a picture of a page is as large as the page will be. */
+@media (min-width: 820px) {
+  .opening[data-whole] { --top: 64px; }
+  /* Long names end where they do in the editor, which has its buttons after them. */
+  .opening[data-whole] .top { inset: 10px 302px auto 20px; line-height: 1.4; letter-spacing: -.01em; }
+  .opening[data-whole] .name {
+    display: flex;
+    min-width: 0;
+    margin-left: -2px;
+    color: var(--secondary);
+    font-size: 15px;
+    font-weight: 450;
+  }
+  .name span { overflow: hidden; max-width: 260px; margin: 0 28px 0 8px; text-overflow: ellipsis; white-space: nowrap; }
+  .opening[data-whole] .state { flex: none; width: 58px; margin-left: 28px; }
+  .opening[data-whole] .name + .state { margin-left: 0; }
+  .opening[data-whole] .window { inset: var(--top) 20px 20px; transition: right 300ms cubic-bezier(.22, 1, .32, 1); }
+  .live { display: flex; flex-direction: column; place-items: stretch; opacity: .72; }
+  .window .live img { z-index: 1; flex: none; height: auto; opacity: 1; mask-image: linear-gradient(to top, transparent, #000 120px); }
+  /* A tall window shows more of the page than its picture has. So the picture fades into the page's own background,
+     which is its last pixel drawn very large. */
+  .live i { flex: 1; margin-top: -120px; background: 100% 100% / 3000000px 3000000px no-repeat; }
+}
+@media (min-width: 820px) and (max-height: 750px) {
+  .opening[data-whole] { --top: 56px; }
+  .opening[data-whole] .top { top: 6px; }
+}
+@media (min-width: 1100px) {
+  .opening[data-whole] .top { right: calc(50% + 198px); }
+}
+/* The app's other pages have a column of their own. */
+@media (min-width: 1180px) {
+  .opening[data-whole]:not([data-alone]) .window { right: calc(var(--rail) + 44px); }
+}
 
 @keyframes breathe { to { opacity: .4; } }
 @keyframes reach { from { transform: scaleX(0); } to { transform: scaleX(.94); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .opening { transition: none; }
+  .opening, .opening[data-whole] .window { transition: none; }
   .state i, .line { animation: none; }
   .line { opacity: .4; }
 }

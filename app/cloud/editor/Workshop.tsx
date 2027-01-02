@@ -1,21 +1,23 @@
 "use client";
 
 import { reportEditor } from "./CanvasBridge";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefObject } from "react";
+import { LayoutGrid, MessageSquarePlus } from "lucide-react";
+import { useFeedback } from "@/components/modals/send-feedback";
 import { chatHost, type SyncReply } from "@/lib/editor/chat";
 import { chatCodeHost, type ChatCodeHost } from "@/lib/editor/chat-code";
 import { activeOf, knowing, type EditorDoc, type Facts } from "@/lib/editor/document";
 import type { EditorLoad } from "@/lib/editor/host";
 import { ownerDraft, type DraftWarning } from "@/lib/editor/cloud/draft";
 import { hostedDocument } from "@/lib/editor/cloud/known";
-import type { ReopenConflict, Runs, Screen } from "@/lib/editor/cloud/session";
+import type { ReopenConflict, Runs } from "@/lib/editor/cloud/session";
 import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
-import { endWait, Opening, Top } from "./Opening";
+import { endWait, grow, Opening, startWait, Top, useAppName } from "./Opening";
 import { Opener, type Choice, type Listed } from "./Opener";
 import { Picker } from "./Picker";
-import type { Pictures } from "./Pages";
+import { besides, OtherPages, useAppPages, useCode, type Pictures } from "./Pages";
 import { ownerReason, OwnerRequestError } from "./request";
-import { BackupNotice, ProjectNav, Status, type Notice } from "./Shell";
+import { BackupNotice, ProjectNav, Status, useLeaving, type Notice } from "./Shell";
 import type { Given } from "./Values";
 import { hasStopped, noteStopped, pathFrom, visitIn, visitTo, wantedIn, type Visit, type Wanted } from "./visit";
 import { AskAgain } from "./WhatRuns";
@@ -32,8 +34,13 @@ const SHOW_ANYWAY = 8_000;
 const loadParts = () => import("@/prototypes/matter-editor/parts");
 const loadInspector = async () => (await import("@/prototypes/matter-editor/FullInspector")).FullInspector;
 
-function Design({ ownerId, query, visit, designId, title, image, post, conflict, initial, fresh = false, onOpened, notice, checking }: DesignInfo & Session & {
-  ownerId: string; query: string; visit: Visit; post: Post; initial: RefObject<object | undefined>;
+/** The app's other pages, to stand beside this one. None at all is `null`, and not knowing yet is `undefined`.
+ *  A design of the whole `app` draws the others too. */
+type Beside = (here?: string, leaving?: ReturnType<typeof useLeaving>, app?: boolean) => ReactNode;
+
+function Design({ ownerId, query, visit, designId, title, image, post, conflict, initial, fresh = false, onOpened, notice, checking, beside, onDrawn }: DesignInfo & Session & {
+  ownerId: string; query: string; visit: Visit; post: Post; initial: RefObject<object | undefined>; beside: Beside;
+  onDrawn(app: boolean): void;
   /** What stands in for the page until it draws. */
   title?: string; image?: string;
 }) {
@@ -46,12 +53,19 @@ function Design({ ownerId, query, visit, designId, title, image, post, conflict,
   const [warning, warn] = useState<DraftWarning>();
   const [saveConflict, setSaveConflict] = useState(false);
   useEffect(() => view?.host.onStatus(status => setSaveConflict(status === "conflict")), [view]);
-  const [drawn, reveal] = useState(false);
+  const route = new URLSearchParams(query).get("route") ?? undefined;
+  const source = view?.opened.doc.source;
+  /** The address it is at, when it draws the whole app. */
+  const at = source?.app && route;
+  const [drew, reveal] = useState<string>();
+  const drawn = drew === (at ?? "");
   /** The commit on screen, once GitHub has newer code for this page. */
   const [behind, outdate] = useState<string>();
   const newest = useRef(fresh);
   /** A saved page can come from a Studio that couldn't show it yet. That is worth one new build, with every edit kept. */
   const mend = () => {
+    // One page of an app says nothing about the rest of it.
+    if (at && at !== "/") return false;
     const worth = !newest.current && !hasStopped(designId);
     newest.current = true;
     if (!worth) noteStopped(designId);
@@ -59,14 +73,21 @@ function Design({ ownerId, query, visit, designId, title, image, post, conflict,
   };
   const [asking, ask] = useState<{ runs: Runs; answer(yes: boolean): void }>();
   const [recovery, showRecovery] = useState<{ answer(restore: boolean): void }>();
+  const app = useAppName(projectId);
+  const feedback = useFeedback("editor");
+  const leaving = useLeaving(view?.host);
   const question = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (recovery) question.current?.focus(); }, [recovery]);
+  const arrived = useEffectEvent(() => onDrawn(!!source?.app));
   useEffect(() => {
     if (!view) return;
-    if (drawn) return endWait();
-    const timer = setTimeout(() => reveal(true), SHOW_ANYWAY);
+    if (drawn) {
+      endWait();
+      return arrived();
+    }
+    const timer = setTimeout(() => reveal(at ?? ""), SHOW_ANYWAY);
     return () => clearTimeout(timer);
-  }, [view, drawn]);
+  }, [view, drawn, at]);
   useEffect(() => {
     let closed = false;
     let openedByOwner = onOpened;
@@ -204,7 +225,8 @@ function Design({ ownerId, query, visit, designId, title, image, post, conflict,
     <button onClick={() => recovery.answer(false)}>Use saved version</button>{" "}
     <button onClick={() => recovery.answer(true)}>Restore edits</button>
   </Status>;
-  const cover = <Opening query={query} title={title} image={image} done={drawn} />;
+  const pages = beside(route ?? source?.route, leaving, source?.app);
+  const cover = <Opening key={route} query={query} title={route ? undefined : title} image={image} done={drawn} pages={pages} />;
   if (!view) return cover;
   return <div className={styles.editor}>
     {/* Owner supplies a separate sign-in screen while the editor is private. Nobody can use it while it is covered. */}
@@ -212,38 +234,29 @@ function Design({ ownerId, query, visit, designId, title, image, post, conflict,
       {/* A rejected sign-in can hide the private backup values. It cannot
           make a reload safe if the live editor still holds the only copy. */}
       <div id="app" ref={setRoot}>
-        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend} behind={behind} onDrawn={() => reveal(true)}
-          nav={notice === "account" ? undefined : <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem}
+        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend} behind={behind} onDrawn={() => reveal(at ?? "")}
+          app={app} at={at}
+          // Until the cover goes, its own column is the one on screen. Here they only have their room.
+          pages={pages === null ? undefined : (drawn && pages) || <></>}
+          nav={notice === "account" ? undefined : alone => <ProjectNav visit={visit} alone={alone} leaving={leaving} host={view.host} notice={notice} problem={problem}
             conflict={saveConflict} checking={checking} noBackup={warning?.unavailable}
-            warning={!checking && !notice ? warning : undefined} />} />}
+            warning={!checking && !notice ? warning : undefined} />}
+          more={<>
+            <a className="b" href={pathFrom(visit)} onClick={leaving.leave}><LayoutGrid size={17} strokeWidth={1.8} aria-hidden />All pages and parts</a>
+            <button type="button" className="b" aria-haspopup="dialog" onClick={feedback.show}><MessageSquarePlus size={17} strokeWidth={1.8} aria-hidden />Send feedback</button>
+          </>} />}
       </div>
     </div>
     {!checking && !notice && !problem && !saveConflict && warning && <div role="alert" className={styles.warning}>
       <BackupNotice warning={warning} />
     </div>}
     {asking && !checking && notice !== "account" && <AskAgain key={asking.runs.key} {...asking} />}
+    {feedback.dialog}
     {cover}
   </div>;
 }
 
 const none: Pictures = new Map();
-
-/** The pages as they look today. Choosing still works without them, so a failure stays quiet. */
-function usePictures(projectId: string, post: Post, wanted: boolean) {
-  const [pictures, show] = useState(none);
-  useEffect(() => {
-    if (!wanted) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    queueMicrotask(async () => {
-      if (signal.aborted) return;
-      const { screens } = await post({ action: "screens", projectId }, signal).catch(() => ({ screens: [] })) as { screens: Screen[] };
-      if (!signal.aborted) show(new Map(screens.map(it => [it.route, it.image])));
-    });
-    return () => controller.abort();
-  }, [projectId, post, wanted]);
-  return pictures;
-}
 
 /** The values in an agent's link. */
 function suggested(text: string | null): Given {
@@ -253,41 +266,77 @@ function suggested(text: string | null): Given {
   } catch { return {}; }
 }
 
-type Place = { is: "design"; design: DesignInfo; title?: string; image?: string } |
+type Place = { is: "design"; design: DesignInfo; title?: string } |
   { is: "opening"; wanted: Wanted; chosen?: Choice; given: Given } | { is: "list"; listed?: Listed; from?: string };
 
 export function Workshop({ ownerId, query, post, ...session }: { ownerId: string; query: string; post: Post } & Session) {
-  const params = new URLSearchParams(query);
-  const [visit, go] = useState(() => visitIn(params));
+  /** The link that leads to what is on screen. It starts as the one that they came with. */
+  const [link, go] = useState(query);
+  const params = new URLSearchParams(link), visit = visitIn(params);
   const [place, show] = useState<Place>(() => {
     const designId = params.get("designId"), wanted = wantedIn(params);
     return designId ? { is: "design", design: { designId } } : wanted ? { is: "opening", wanted, given: suggested(params.get("props")) } : { is: "list" };
   });
   const [words, search] = useState(() => params.get("words") ?? params.get("file")?.slice(0, 200) ?? "");
   const initial = useRef<object | undefined>(undefined);
-  const pictures = usePictures(visit.projectId, post, place.is !== "design");
-  if (place.is === "design") return <Design {...place} {...place.design} {...session} {...{ ownerId, query, visit, post, initial }} />;
+  const route = params.get("route") ?? undefined;
+  const pages = useAppPages(visit.projectId, post, place.is === "list" ? "" : route ?? params.get("designId") ?? undefined, place.is !== "list");
+  const [reads, read] = useState(false);
+  const code = useCode(visit.projectId, post, reads && !!pages && besides(pages, route).length > 0);
+
+  /** One entry in the history stands for all of it, as on the canvas. Reload and the way back go by what is on screen. */
+  function follow(path: string) {
+    window.history.replaceState(null, "", path);
+    reportEditor();
+    go(path.slice(path.indexOf("?") + 1));
+  }
+  const turn = (route: string, image: string, picture: HTMLElement, app?: boolean) => grow(() => {
+    startWait(image);
+    if (app && place.is === "design") return follow(pathFrom(visitTo(visit, route), { route, designId: place.design.designId }));
+    follow(pathFrom(visitTo(visit, route), { route }));
+    show({ is: "opening", wanted: { route }, given: {} });
+  }, picture);
+  const beside: Beside = (here, leaving, app) => pages && (besides(pages, here).length
+    ? <OtherPages {...{ visit, here }} code={app ? undefined : code} onLeave={leaving?.leave}
+        pages={{ ...pages, recent: pages.recent.filter(it => it.designId !== params.get("designId")) }}
+        onOpen={(route, image, event, own) => {
+          const picture = event.currentTarget.firstElementChild as HTMLElement;
+          byKey.current = !event.detail;
+          // The whole app keeps its edits from page to page. Any other page is work of its own, so this one is saved first.
+          const stays = app && !own, open = () => turn(route, image, picture, stays);
+          if (leaving && !stays) void leaving.save(open);
+          else open();
+        }} />
+    : null);
+
+  // The link they pressed is gone from the list, and the page it opened has its name in the first row.
+  const byKey = useRef(false);
+  function arrive(app: boolean) {
+    read(!app);
+    if (byKey.current && document.activeElement === document.body) document.querySelector<HTMLElement>("#app .brand")?.focus();
+    byKey.current = false;
+  }
+
+  const image = route && pages?.pictures.get(route);
+  if (place.is === "design") return <Design key={place.design.designId} image={image} {...place} {...place.design} {...session} {...{ ownerId, query: link, visit, post, initial, beside }} onDrawn={arrive} />;
   if (place.is === "opening") {
     const { wanted, chosen, given } = place;
-    const route = "route" in wanted ? wanted.route : undefined;
-    const image = route && pictures.get(route);
-    return <Opener key={JSON.stringify(wanted)} {...{ query, visit, post, wanted, chosen, given, image }} fresh={params.has("fresh")}
+    const route = "route" in wanted ? wanted.route : chosen?.it.route;
+    return <Opener key={JSON.stringify(wanted)} {...{ query: link, visit, post, wanted, chosen, given }} fresh={params.has("fresh")}
+      image={route && pages?.pictures.get(route)} pages={beside(route)}
       onList={listed => show({ is: "list", listed, from: chosen?.it.id ?? "" })}
       onOpened={({ initial: page, ...design }, title) => {
-        const from = visitTo(visit, route === params.get("route") ? undefined : route);
-        // Replace the link that opened it, so reload always returns to the saved design.
-        window.history.replaceState(null, "", pathFrom(from, { designId: design.designId }));
-        reportEditor();
-        go(from);
+        // The link that opened it gives way, so reload always returns to the saved design.
+        follow(pathFrom(visitTo(visit, route === params.get("route") ? undefined : route), { ...(route && { route }), designId: design.designId }));
         initial.current = page;
         // Without its page, this is the design they saved earlier.
-        show({ is: "design", design: { ...design, fresh: !!page }, title, image });
+        show({ is: "design", design: { ...design, fresh: !!page }, title });
       }} />;
   }
   return <main className={styles.stage}>
     <Top visit={visit} />
     <div className={styles.picker}>
-      <Picker {...{ visit, params, post, pictures, words, search }} listed={place.listed} from={place.from}
+      <Picker {...{ visit, params, post, words, search }} pictures={pages?.pictures ?? none} listed={place.listed} from={place.from}
         onOpen={(wanted, chosen) => show({ is: "opening", wanted, chosen, given: chosen && chosen.it.file === params.get("file") ? suggested(params.get("props")) : {} })} />
     </div>
   </main>;

@@ -76,9 +76,9 @@ export const recent = query({
     const recent = [];
     for (const row of await byUpdated(ctx, args.projectId)) {
       if (!row.component || !allowed(row)) continue;
-      const { file, name, edited, activeEdited, route } = row.component;
+      const { file, name, edited, activeEdited, route, app } = row.component;
       recent.push({ file, name, designId: row.designId, updatedAt: row.updatedAt, edited: edited ?? row.revision > 1,
-        ...(edited && activeEdited === false ? { activeEdited } : {}), ...(route !== undefined ? { route } : {}) });
+        ...(edited && activeEdited === false ? { activeEdited } : {}), ...(route !== undefined ? { route } : {}), ...(app !== undefined ? { app } : {}) });
     }
     return recent;
   },
@@ -325,7 +325,7 @@ async function builtFrom(ctx: MutationCtx, args: Build) {
   const { source } = JSON.parse(args.state).doc;
   if (!sameApp(pinned, args.pin) || source.repo !== args.pin.repoKey ||
       source.commit !== args.pin.baseSha || source.root !== args.pin.rootPath) fail("LINK_CHANGED");
-  return { ownerId, ...args.pin, file: source.entry.file as string, name: source.entry.name as string, page: args.page,
+  return { ownerId, ...args.pin, file: source.entry.file as string, name: source.entry.name as string, page: args.page, app: !!source.app,
     ...(args.drawn ? { drawn: args.drawn } : {}), ...(args.route !== undefined ? { route: args.route } : {}) };
 }
 
@@ -341,7 +341,8 @@ export const create = mutation({
 
 /** The same component on the code as it is now, with the edits made so far. Returns false when an edit got there first. */
 export const reopen = mutation({
-  args: { ...build, expected: v.number() },
+  // `unmoved` says it was built again from the code it already is on.
+  args: { ...build, expected: v.number(), unmoved: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     const component = await builtFrom(ctx, args);
     const row = await headOf(ctx, { ...args, cloud: true });
@@ -350,10 +351,13 @@ export const reopen = mutation({
     if (row.component.file !== component.file || row.component.name !== component.name || row.component.drawn !== component.drawn) fail("FORBIDDEN");
     if (row.revision !== args.expected) return false;
     const state = withKeeps(JSON.parse(args.state), JSON.parse(body.state).keptFiles);
-    const { page, kept } = row.component;
-    for (const old of [page, ...(kept ? [kept.page] : [])]) await dropPage(ctx, args, old);
+    const { page, kept, baseSha } = row.component;
+    // With the same code and the same edits, what the owner kept is still this exact change.
+    const still = args.unmoved && baseSha === component.baseSha && kept?.revision === row.revision ? kept : undefined;
+    for (const old of [page, ...(kept && !still ? [kept.page] : [])]) await dropPage(ctx, args, old);
     await savePage(ctx, args, args);
-    await ctx.db.patch(row._id, { component: { ...component, ...editStatus(JSON.parse(state).doc) }, revision: row.revision + 1, updatedAt: Date.now() });
+    await ctx.db.patch(row._id, { component: { ...component, ...editStatus(JSON.parse(state).doc), ...(still && { kept: { ...still, revision: row.revision + 1 } }) },
+      revision: row.revision + 1, updatedAt: Date.now() });
     await ctx.db.patch(body._id, { state });
     return true;
   },

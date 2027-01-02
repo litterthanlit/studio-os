@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { ConvexHttpClient } from "convex/browser";
 import { NextRequest } from "next/server";
-import type { Page, Route } from "playwright";
+import type { FrameLocator, Page, Route } from "playwright";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { api } from "../../convex/_generated/api";
@@ -68,8 +68,8 @@ export async function screenFixture(page: Page, base: string, projectId: string,
       .map(it => join(it.parentPath, it.name)).map(path => [relative(app, path), readFileSync(path)]),
   ]);
   const built: string[] = [];
-  const control: { tip: string; files?: Record<string, Buffer>; searches: number; hold?: Promise<void>; reading?: Promise<void>; recalling?: Promise<void>; picture?: Promise<void> } =
-    { tip: commit, searches: 0 };
+  const control: { tip: string; files?: Record<string, Buffer>; hold?: Promise<void>; reading?: Promise<void>; recalling?: Promise<void>; picture?: Promise<void> } =
+    { tip: commit };
   const endpoint = base + "/api/cloud/editor";
   await page.unrouteAll();
   await page.route(endpoint, async route => {
@@ -77,7 +77,6 @@ export async function screenFixture(page: Page, base: string, projectId: string,
     const { action, again } = req.postDataJSON();
     if (action === "recent") await control.recalling;
     if (action === "page" && !again) await control.picture;
-    if (action === "catalog") control.searches += 1;
     if (!again && !["catalog", "build", "reach"].includes(action)) return route.continue();
     await (action === "build" ? control.hold : action === "catalog" ? control.reading : undefined);
     const response = await editorRoute(new NextRequest(req.url(), {
@@ -117,6 +116,11 @@ export async function screensJourney(page: Page, base: string, projectId: string
   const heading = editor.frameLocator(".object iframe").locator("h1");
   const editLink = page.getByTestId("edit-selected-screen").first();
   const screen = (path: string) => page.getByRole("img", { name: path, exact: true }).first();
+  // A whole page keeps the way to everything else in its menu.
+  const chooseAnother = async (root: Page | FrameLocator) => {
+    await root.getByRole("button", { name: /, page menu$/ }).click();
+    await root.locator(".menu").getByRole("link", { name: "All pages and parts" }).click();
+  };
   try {
     // In a new tab the logo plays, which also proves that it would be noticed below.
     await page.emulateMedia({ reducedMotion: "no-preference", colorScheme: "dark" });
@@ -177,7 +181,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.waitForURL(url => currentEditor(url).has("designId"));
     const design = currentEditor(new URL(page.url())).get("designId")!;
     const reopened = (url: URL) => currentEditor(url).get("designId") === design;
-    await editor.locator('.object iframe:not([style*="height: 700px"])').waitFor();
+    await editor.locator(".code-starting").waitFor({ state: "detached" });
     const artboard = editor.locator(".object iframe");
     await page.waitForTimeout(500);
     const at = await artboard.boundingBox();
@@ -272,15 +276,17 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.waitForFunction(() => document.querySelector("[data-testid=edit-selected-screen]")?.getAttribute("href")?.includes("pricing"));
     await page.unroute("**/api/cloud/editor", others);
 
-    // The same page comes back with its edits, without a build and without looking for it in the code again.
-    control.searches = 0;
+    // The same page comes back with its edits, without a build and without waiting for the code to be read again.
+    const code = Promise.withResolvers<void>();
+    control.reading = code.promise;
     await editLink.click();
     await page.waitForURL(reopened);
     await heading.waitFor();
     for (let i = 0; i < 100 && await heading.evaluate(el => getComputedStyle(el).fontSize) !== "80px"; i++) await page.waitForTimeout(30);
     assert.equal(await heading.evaluate(el => getComputedStyle(el).fontSize), "80px");
     assert.equal(built.length, 1);
-    assert.equal(control.searches, 0, "Saved work opens straight from its screen");
+    code.resolve();
+    control.reading = undefined;
     console.log("ok  canvas screen → Edit → its own page → edit → back to that screen → reopened with the edit");
 
     // Browser Back can remove the editor before Words loses focus or a save
@@ -365,6 +371,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await typed.press("Enter");
 
     // Two clicks reach the words from anywhere, so what someone types is never taken for a shortcut.
+    await editor.getByRole("button", { name: "Layers (L)" }).click();
     await editor.getByRole("treeitem").first().click();
     await typed.waitFor({ state: "detached" });
     await selectInArtboard(page, heading, 2, editor);
@@ -389,7 +396,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     // Choosing from the editor: pages by their picture, parts by name.
     const read = Promise.withResolvers<void>();
     control.reading = read.promise;
-    await editor.getByRole("link", { name: "Components", exact: true }).click();
+    await chooseAnother(editor);
     const pages = editor.getByRole("region", { name: "Pages" });
     // The pictures are there before the code is read.
     await pages.locator("img").nth(2).waitFor();
@@ -575,7 +582,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await consent.click();
     await page.getByRole("button", { name: "Build it again" }).waitFor();
     await shot("page-stopped");
-    await page.getByRole("link", { name: "Components", exact: true }).click();
+    await chooseAnother(page);
     await standalonePages.getByRole("button", { name: /Home/ }).getByText("Didn’t open last time").waitFor();
 
     // While the code stays the same, one new build is all it gets, however often it is opened.
@@ -584,7 +591,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     for (let attempt = 0; attempt < 3; attempt++) {
       await standalonePages.getByRole("button", { name: /Home/ }).click();
       await page.getByRole("button", { name: "Build it again" }).waitFor();
-      await page.getByRole("link", { name: "Components", exact: true }).click();
+      await chooseAnother(page);
       await standalonePages.getByRole("button", { name: /Home/ }).getByText("Didn’t open last time").waitFor();
     }
     assert.equal(built.length, tried + 1, "A page that stopped is rebuilt once, not on every opening");

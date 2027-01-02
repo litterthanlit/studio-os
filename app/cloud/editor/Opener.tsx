@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { changedSelection } from "@/lib/editor/cloud/owner-errors";
 import { pageTitle } from "@/lib/editor/cloud/pages";
 import { cn } from "@/lib/utils";
@@ -27,8 +27,8 @@ type Yes = { runs?: string; props: Given };
 type Step = { is: "opening" } | { is: "asking" } | { is: "stuck"; why: string };
 
 /** From one press to the page. It stops on the way only when the owner has something to agree to or to fill in. */
-export function Opener({ query, visit, post, wanted, chosen, image, onOpened, onList, ...link }: {
-  query: string; visit: Visit; post: Post; wanted: Wanted; chosen?: Choice; image?: string;
+export function Opener({ query, visit, post, wanted, chosen, image, pages, onOpened, onList, ...link }: {
+  query: string; visit: Visit; post: Post; wanted: Wanted; chosen?: Choice; image?: string; pages?: ReactNode;
   /** Values an agent put in the link. The owner sees them, and can change them, before anything runs. */
   given: Given; fresh?: boolean;
   onOpened(result: Extract<Opened, { designId: string }>, title: string): void;
@@ -48,7 +48,8 @@ export function Opener({ query, visit, post, wanted, chosen, image, onOpened, on
   const sending = useRef(false), agreed = useRef(false);
   const live = useRef(true);
   const name = useAppName(projectId);
-  const called = choice ? title(choice.it) : "route" in wanted ? pageTitle(wanted.route) : title(wanted);
+  // The whole app draws any page, so it can't say which one they asked for.
+  const called = choice && !("route" in wanted && choice.it.app) ? title(choice.it) : "route" in wanted ? pageTitle(wanted.route) : title(wanted);
 
   async function open() {
     if (sending.current) return;
@@ -97,7 +98,7 @@ export function Opener({ query, visit, post, wanted, chosen, image, onOpened, on
     });
   }
 
-  if (step.is === "opening") return <Opening query={query} title={called} image={image} />;
+  if (step.is === "opening") return <Opening query={query} title={called} image={image} whole={"route" in wanted || !!choice?.it.route} pages={pages} />;
   if (step.is === "stuck") return <Status alert visit={visit}>
     <h1>{called} didn’t open</h1>
     <p>{step.why}</p>

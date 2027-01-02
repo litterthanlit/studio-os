@@ -41,6 +41,10 @@ export const pathFrom = (visit: Visit, params: Record<string, string> = {}) =>
 export const canvasPath = (visit: Visit) =>
   "/canvas?" + new URLSearchParams({ project: visit.canvas!, ...place(visit) });
 
+/** With a key held, a link opens in a place of its own. */
+export const plain = (event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }) =>
+  !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
+
 /** A page by its path, or a component by the code that draws it. */
 export type Wanted = { route: string } | { file: string; name: string };
 export function wantedIn(params: URLSearchParams): Wanted | undefined {

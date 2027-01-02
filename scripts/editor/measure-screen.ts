@@ -60,12 +60,15 @@ export async function screenTiming(owner: Page, base: string, convexUrl: string)
     await page.waitForURL(url => url.pathname === "/canvas" && !url.searchParams.has("edit"));
     await page.getByText("Edited in Studio, not in your code yet").first().waitFor();
     await edit.waitFor();
-    const before = control.searches;
+    // Saved work opens without waiting for the code to be read.
+    const code = Promise.withResolvers<void>();
+    control.reading = code.promise;
     await edit.click();
     const reopened = await painted(heading, 52);
+    code.resolve();
+    control.reading = undefined;
     const repeat = await start();
     assert.deepEqual(built, ["app/pricing/page.tsx"]);
-    assert.equal(control.searches, before);
     await hit.click({ trial: true });
     await selectInArtboard(page, heading, 1, editor);
     await field.waitFor();

@@ -504,9 +504,9 @@ function ProjectForm({
                 error: github.error,
               }}
               back={backToRepos}
-              onOpen={(editor, picture) => {
+              onOpen={(editor, picture, alone) => {
                 if (!editor || setup.opens?.is === "parts") return void setup.openReadyProject(editor);
-                grow(() => void setup.openReadyProject(true, picture));
+                grow(() => void setup.openReadyProject(true, picture, alone));
               }}
             />
           ) : null}

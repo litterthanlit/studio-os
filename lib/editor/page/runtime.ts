@@ -1,9 +1,11 @@
 // Runs in the component's page, before its first script. It draws edits over the running component and says where
 // things are. It never reads or writes the project, and it reaches nothing but the editor that opened it.
 import type { Style } from "../style";
+import { arrivals } from "./arrivals";
 import { browser } from "./browser";
 import { pieces } from "./pieces";
-import { AT, PROTOCOL, type Box, type FromPage, type Mark, type Shown, type Spot, type ToPage } from "./protocol";
+import { AT, PROTOCOL, type Box, type FromPage, type Mark, type Shown, type Spot, type ToPage, type Room } from "./protocol";
+import { windowHeight } from "./window";
 
 const PART = "data-studio-part";
 const USE = "data-studio-use";
@@ -16,14 +18,25 @@ const LOOKS = ["display", "flex-direction", "flex-wrap", "align-items", "justify
   ...["top-left", "top-right", "bottom-right", "bottom-left"].map((corner) => `border-${corner}-radius`),
   "width", "height", "min-width", "min-height", "max-width", "max-height", "aspect-ratio", "flex-grow", "flex-shrink"];
 const MOST = 1500;
+/** A page that wants more than this has most likely grown with its frame. */
+const TALLEST = 20_000;
 const PSEUDO = { hover: ":hover", active: ":active", focus: ":focus-visible" };
 
-export function start(hosted = false, fontFallback = false) {
-  if (fontFallback) addEventListener("DOMContentLoaded", () => {
+/** What a build says about the page it made. */
+export type Made = {
+  /** It is the app's own page, which fills a window. A part of one is as tall as what it draws. */
+  whole?: boolean;
+  /** The app's public files that go with it, by address. */
+  files?: Record<string, string>;
+  /** What isn't the way a browser would show it. */
+  notes?: string[];
+};
+export function start(hosted = false, { whole = false, files = {}, notes = [] }: Made = {}) {
+  if (notes.length) addEventListener("DOMContentLoaded", () => {
     const note = document.createElement("div");
     note.setAttribute("role", "status");
     note.style.cssText = "position:fixed;bottom:8px;right:8px;z-index:2147483646;pointer-events:none;padding:6px 10px;border-radius:6px;background:#252525;color:white;font:12px/1.4 system-ui";
-    note.textContent = "A Google font is unavailable offline. Preview uses the system font instead.";
+    note.textContent = notes.join(" ");
     document.body.append(note);
   }, { once: true });
   let port: MessagePort | undefined;
@@ -36,7 +49,18 @@ export function start(hosted = false, fontFallback = false) {
   let where = "";
   let size = "";
   const say = (message: FromPage) => port?.postMessage(message);
-  const { location, scope } = browser(document.documentElement.getAttribute(AT) ?? undefined);
+  /** The page kept growing with its frame, so its app hears of a window that stays as it is. */
+  let steady = false;
+  /** How tall the page's own window is. It is a laptop's or a phone's, unless the page fills the taller one it is in. */
+  let filled = 0;
+  const tall = () => filled || windowHeight(window.innerWidth);
+  const { location, scope } = browser(document.documentElement.getAttribute(AT) ?? undefined, () => steady ? tall() : innerHeight);
+  window.addEventListener("message", (event: MessageEvent<Room | undefined>) => {
+    if (event.source !== window.parent || event.data?.studio !== "window") return;
+    event.stopImmediatePropagation();
+    fill(event.data.height);
+  });
+  const asWritten = arrivals(files, location);
   const code = pieces(scope, (names) => say({ type: "later", names }));
   Object.defineProperty(globalThis, "__studio", { value: Object.freeze({ ...code.page, location, scope }) });
   let stopped = false;
@@ -52,8 +76,56 @@ export function start(hosted = false, fontFallback = false) {
     return body.display === "block" ? Math.max(0, Math.ceil(drawn.top + window.scrollY - parseFloat(body.paddingTop))) : 0;
   }
 
+  let width = 0;
+  const fitted = document.createElement("style");
+  /** An app that counts the height of its <html> from the window means one of a normal height, and not this frame. */
+  function fit() {
+    if (!whole || width === window.innerWidth) return;
+    width = window.innerWidth;
+    fitted.textContent = "";
+    const html = document.documentElement, height = tall();
+    // What isn't drawn says what it was asked to be, and not how tall that is here.
+    const probe = html.appendChild(document.createElement("i"));
+    probe.style.cssText = "display:none;height:inherit;min-height:inherit";
+    const style = getComputedStyle(probe), wants = { height: style.height, "min-height": style.minHeight };
+    probe.remove();
+    const heights = Object.entries(wants).flatMap(([property, asked]) => {
+      const now = asked.replace(/^(?:stretch|-(?:webkit|moz)-[\w-]*available)$/, "100%").replace(/([\d.]+)%/g, (_, share) => `${height * share / 100}px`);
+      return now === asked ? [] : [`${property}:${now}!important`];
+    });
+    // Nothing is cut off when the body is what scrolls.
+    const scrolls = [html, document.body].every((it) => /auto|scroll/.test(getComputedStyle(it).overflowY));
+    fitted.textContent = `:root{${heights.join(";")}}${scrolls ? "body{overflow:visible!important}" : ""}`;
+  }
+
+  /** How far a browser would scroll this page, which is at least its window. */
+  function length() {
+    const html = document.documentElement, { body } = document;
+    const cut = [html, body].some((it) => /hidden|clip/.test(getComputedStyle(it).overflowY));
+    const end = Math.max(html.getBoundingClientRect().bottom, cut ? 0 : body.getBoundingClientRect().top + body.clientTop + body.scrollHeight);
+    return Math.max(windowHeight(window.innerWidth), Math.ceil(end + window.scrollY));
+  }
+
   /** An app can need a moment before it draws something. */
   const starting = () => !stopped && performance.now() - (emptySince ||= performance.now()) < 800;
+
+  /** In a taller window than a laptop's, a page made to fill its window would end above the edge. So that one gets the
+   *  height of the window itself. It can be longer by a header. With more than that below, as under a large opening
+   *  picture, the page keeps the height it is known by. */
+  function fill(height: number) {
+    const count = (from: number) => {
+      const { style } = document.documentElement;
+      filled = from;
+      if (from) style.setProperty("--studio-vh", `${from / 100}px`);
+      else style.removeProperty("--studio-vh");
+      width = 0;
+      fit();
+    };
+    count(0);
+    if (length() >= height) return;
+    count(height);
+    if (length() > height + 120) count(0);
+  }
 
   // An error may arrive before the MessagePort, or a component can return
   // null without an error. Leave the explanation visible until content appears.
@@ -61,7 +133,7 @@ export function start(hosted = false, fontFallback = false) {
   function heightOf(drawn: HTMLElement) {
     const box = drawn.getBoundingClientRect();
     const height = Math.ceil(box.height);
-    if (!hosted) return height || !starting() ? height + above(box) : undefined;
+    if (!hosted) return !height && starting() ? undefined : whole ? length() : height + above(box);
     // A fixed dialog has a zero-height parent. Collapsing its viewport would
     // hide the dialog, even though React mounted it successfully.
     const visible = (el: Element) => {
@@ -71,8 +143,8 @@ export function start(hosted = false, fontFallback = false) {
     // A global min-height rule on #root is not evidence that React rendered.
     // A client wrapper can return its children as a bare string. Check
     // actual text boxes so whitespace and an empty styled root still fail.
-    const content = height && ([...drawn.children].some(visible) || [...drawn.childNodes].some(node => {
-      if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim() || !visible(drawn)) return false;
+    const content = (whole || height) && ([...drawn.children].some(visible) || [...drawn.childNodes].some(node => {
+      if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim() || !visible(whole ? document.body : drawn)) return false;
       const range = document.createRange();
       range.selectNodeContents(node);
       const box = range.getBoundingClientRect();
@@ -85,6 +157,7 @@ export function start(hosted = false, fontFallback = false) {
         notice = undefined;
         say({ type: "problem", message: "" });
       }
+      if (whole) return length();
       if (!height || height === window.innerHeight) return window.innerHeight;
       // The root's box excludes the spacing supplied by a global body rule.
       // Using body.scrollHeight here would pin the artboard at its old height
@@ -412,7 +485,7 @@ export function start(hosted = false, fontFallback = false) {
       const e = every(part)[0];
       if (!e) return [];
       const style = getComputedStyle(e);
-      return [[part, Object.fromEntries(properties.map((p) => [p, style.getPropertyValue(p)]))]];
+      return [[part, Object.fromEntries(properties.map((p) => [p, asWritten(style.getPropertyValue(p))]))]];
     }));
     still.remove();
     return values;
@@ -466,7 +539,7 @@ export function start(hosted = false, fontFallback = false) {
       const style = getComputedStyle(e);
       const text = [...e.childNodes].flatMap((n) => (n.nodeType === 3 ? [(n as Text).data] : [])).join(" ").trim().slice(0, 2000);
       const box = boxOf(e);
-      const it = { box, visible: visible(e) && within(e, box), css: Object.fromEntries(LOOKS.map((p) => [p, style.getPropertyValue(p).slice(0, 1000)])), text };
+      const it = { box, visible: visible(e) && within(e, box), css: Object.fromEntries(LOOKS.map((p) => [p, asWritten(style.getPropertyValue(p)).slice(0, 1000)])), text };
       return [PART, USE, LENT].flatMap((name) => {
         const part = e.getAttribute(name);
         if (!part) return [];
@@ -506,10 +579,16 @@ export function start(hosted = false, fontFallback = false) {
   /** Says where the selected part is now, if anything about that is new. */
   function look() {
     if (!port) return;
+    fit();
     const root = document.documentElement;
     // The app's page is often as tall as its window. What it drew says how tall this one has to be.
     const drawn = document.getElementById("root") ?? document.body;
     const height = heightOf(drawn);
+    if (whole && !steady && height && height > TALLEST) {
+      steady = true;
+      window.dispatchEvent(new Event("resize"));
+      return;
+    }
     // A frame that is hidden has no room, so what it measures would cut the page off when it is shown.
     if (window.innerWidth && height !== undefined) {
       const now = { type: "size" as const, width: root.scrollWidth, height, ...(code.busy() ? { waiting: true as const } : {}) };
@@ -655,7 +734,7 @@ export function start(hosted = false, fontFallback = false) {
   }, { passive: true });
   addEventListener("touchcancel", () => { finger = null; }, { passive: true });
 
-  document.head.append(sheet, forced);
+  document.head.append(sheet, forced, fitted);
   const problem = (message: string) => {
     stopped = true;
     say({ type: "problem", message: hosted ? failed : message, blank: !!notice });

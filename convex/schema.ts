@@ -199,6 +199,8 @@ export default defineSchema({
       activeEdited: v.optional(v.boolean()),
       // The path it answers, for a page whose file name doesn't say.
       route: v.optional(v.string()),
+      // Whether it draws every address of the app. Unset on one saved before Studio asked.
+      app: v.optional(v.boolean()),
     })),
   }).index("by_project_and_design", ["projectId", "designId"])
     .index("by_project_and_updated", ["projectId", "updatedAt"]),

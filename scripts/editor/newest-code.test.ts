@@ -24,6 +24,10 @@ const panel = (note: string) => `export function Panel() {
 }
 `;
 
+/** What the browser starts with. */
+const starts = (root: string) => ({ "index.html": '<div id="root"></div><script type="module" src="/src/main.jsx"></script>',
+  "src/main.jsx": 'import { createRoot } from "react-dom/client";\nimport { Panel } from "./Panel";\ncreateRoot(document.getElementById("root")).render(' + root + ');' });
+
 type Files = Record<string, string | undefined>;
 type Kept = { kept: Change | NoChange };
 type Opened = { designId: string; catalog?: Catalog; initial?: { page: string; text: string } };
@@ -125,22 +129,25 @@ test("only the owner can say what runs, and can say so before choosing a page", 
 
 test("one request goes from a page's address to the page, or to what has to be settled first", async () => {
   const { push, list, builds, send, resize } = await app();
-  push(second, { "index.html": '<div id="root"></div><script type="module" src="/src/main.jsx"></script>',
-    "src/main.jsx": 'import { createRoot } from "react-dom/client";\nimport { Panel } from "./Panel";\ncreateRoot(document.getElementById("root")).render(<Panel />);' });
+  push(second, starts("<Panel />"));
   const home = (more: object = {}) => send<Opened>({ action: "build", route: "/", ...more });
   const asked = await home();
   assert.equal(asked.catalog?.requestedPage, file + "#Panel");
   const { designId, initial } = await home({ runs: asked.catalog.key });
   assert(designId && initial?.text, "The page comes with the answer");
   await resize(designId, 32);
-  const missing = await send<Opened>({ action: "build", route: "/gone" });
-  assert(missing.catalog?.allowed === "yes" && !missing.catalog.requestedPage && missing.catalog.candidates.length, "A page that isn't there leads to the ones that are");
+  assert.deepEqual(await send<Opened>({ action: "build", route: "/gone" }), { designId }, "The app itself says what is at any other address");
   push(third, { [file]: panel("Due tomorrow") });
   assert.deepEqual(await home(), { designId }, "Work on a page opens as it was left");
   assert.deepEqual(builds, [second]);
   for (const wrong of [{}, { entry, route: "/" }, { route: "/", runs: "yes" }])
     assert(!hostedRequest.safeParse({ action: "build", projectId: "p", ...wrong }).success, JSON.stringify(wrong));
   assert.equal((await list()).allowed, "yes");
+
+  const inFiles = await app();
+  inFiles.push(second, starts("<BrowserRouter><Panel /></BrowserRouter>"));
+  const { catalog } = await inFiles.send<Opened>({ action: "build", route: "/gone" });
+  assert(catalog?.candidates.length && !catalog.requestedPage, "With a file for each page, one that isn't there leads to the ones that are");
 });
 
 test("a change to the scripts Studio runs asks once more", async () => {
@@ -280,4 +287,32 @@ test("when GitHub won't name the newest commit, the person hears why and what he
       return true;
     });
   }
+});
+
+test("what the owner kept is still there after a design of the app learns its other addresses", async () => {
+  const { db, push, owner, send, list, resize, keep, builds, commitOf } = await app();
+  push(second, starts("<Panel />"));
+  const { key } = await list();
+  const { designId } = await send<Opened>({ action: "build", route: "/", runs: key });
+  // As a Studio that only showed Home saved it.
+  await db.run(async ctx => {
+    const row = (await ctx.db.query("editorDesigns").collect())[0], body = (await ctx.db.query("editorDesignStates").collect())[0];
+    await ctx.db.patch(row._id, { component: { ...row.component!, app: undefined } });
+    const state = JSON.parse(body.state);
+    delete state.doc.source.app;
+    await ctx.db.patch(body._id, { state: JSON.stringify(state) });
+  });
+  await resize(designId, 32);
+  assert((await keep(designId)).ok);
+  const { change } = (await owner.draft(designId))!;
+  push(third, { "src/Other.jsx": "export function Other() { return <p>New</p>; }" });
+  builds.length = 0;
+  for (let i = 0; i < 2; i++) assert.equal((await send<Opened>({ action: "build", route: "/orders" })).designId, designId);
+  assert.deepEqual(builds, [second], "One new build, of the code it was opened from");
+  assert.equal(await commitOf(designId), second);
+  assert.deepEqual((await owner.draft(designId))!.change, change);
+
+  // An edit makes it a draft of something else, as always.
+  await resize(designId, 40);
+  assert(!await owner.draft(designId));
 });

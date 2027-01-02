@@ -23,6 +23,7 @@ async function code() {
       // Nothing is known of the project until the canvas says so.
       window.connect = known => flushSync(() => root.render(<ScreenEditorHost canvas="shop" edit={edit}>
         {known && <ScreenEditor {...known} />}<button>On the canvas</button>
+        <a data-screen-editor data-picture="data:image/gif;base64," data-alone href="/cloud/editor?projectId=a&route=%2F&canvas=shop&screen=%2F">Edit</a>
       </ScreenEditorHost>));
       window.connect();
     `, resolveDir: process.cwd(), loader: "tsx" },
@@ -35,15 +36,16 @@ async function code() {
   return new Map(outputFiles.map(file => [file.path.split(".").pop()!, file.text]));
 }
 
-async function arrive(query: string, remembered?: string) {
+/** `loads` is what arrives in the editor's frame. Without it, the editor stays on its way. */
+async function arrive(query: string, remembered?: string, loads?: string) {
   browser ??= await launchBrowser();
   const files = await (bundle ??= code());
   const page = await browser.newPage();
   page.setDefaultTimeout(5_000);
   await page.route("**/*", route => {
     const { pathname } = new URL(route.request().url());
-    // The editor's own page stays on its way, so what covers the wait is the canvas's.
-    if (pathname === "/cloud/editor") return;
+    // While the editor's own page is on its way, what covers the wait is the canvas's.
+    if (pathname === "/cloud/editor") return loads && route.fulfill({ contentType: "text/html", body: loads });
     return route.fulfill({ contentType: "text/html", body: pathname === "/canvas" ? `<style>${files.get("css")}</style><main></main>` : "" });
   });
   await page.addInitScript(id => {
@@ -113,4 +115,32 @@ test("the canvas by itself, or the list of pages, has no cover", async t => {
     await canvas.click();
     assert.equal(await cover.count(), 0);
   }
+});
+
+test("the editor shows once it can draw, and anything else that loads in its place shows at once", async t => {
+  const { page, cover, frame } = await arrive(edit("a"), "a", '<div data-canvas-theme="light">Its picture isn’t here yet</div>');
+  t.after(() => page.close());
+  await frame.waitFor({ state: "attached" });
+  const inside = (await (await frame.elementHandle())!.contentFrame())!;
+  await inside.waitForURL("**/cloud/editor?*");
+  await inside.waitForLoadState("load");
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert(await cover.isVisible(), "the picture stays until the editor has one of its own");
+  assert(await frame.evaluate(el => el.classList.contains("invisible")));
+  await inside.evaluate(() => parent.postMessage("studio:editor", location.origin));
+  await cover.waitFor({ state: "detached" });
+
+  const other = await arrive(edit("a"), "a", "<h1>This page could not be found.</h1>");
+  t.after(() => other.page.close());
+  await other.cover.waitFor({ state: "detached" });
+});
+
+test("an app without a picture of another page has the whole window from the press on", async t => {
+  const { page, connect } = await arrive("");
+  t.after(() => page.close());
+  await connect({ projectId: "a", settled: true });
+  await page.getByRole("link", { name: "Edit" }).click();
+  await page.locator("main[data-whole][data-alone]").waitFor();
+  const passed = () => page.locator('iframe[title="Screen editor"]').evaluate(el => ({ ...(el as HTMLElement).dataset }));
+  assert.equal((await passed()).alone, "true", "the editor goes on with it");
 });

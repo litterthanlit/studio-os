@@ -1038,7 +1038,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pa
       if (changedSince()) return;
       let checked = null;
       if (result.ok && result.html) {
-        const look = (it) => checkChange(mineNow, it, html, it.html, pageWidth, host.later);
+        const look = (it) => checkChange(mineNow, it, html, it.html, pageWidth, { later: host.later, at });
         checked = await look(result);
         if (changedSince()) return;
         if (checked.lost.length) {
@@ -1102,7 +1102,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pa
       }
       const pages = await others.draw(reach.places.slice(0, 12));
       if (!active()) return;
-      const checked = await checkPlaces({ host, doc, title, change, unresolved, before: html, reach, pages, width: pageWidth, tell, previous });
+      const checked = await checkPlaces({ host, doc, title, at, change, unresolved, before: html, reach, pages, width: pageWidth, tell, previous });
       // Another batch costs more builds. Wait for a click, even when only
       // the changed copy is missing. Bind it to this exact review.
       if (active() && checked.some(row => row.retry)) offer(reach, checked);
@@ -1110,7 +1110,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pa
       // Even if other screens are unreachable, the current screen is
       // already built. Check it now and keep both versions for Write and Undo.
       const failed = { id: "failed", title: "The rest of your app", state: "unchecked", words: error.message };
-      await checkPlaces({ host, doc, title, change, unresolved, before: html, width: pageWidth,
+      await checkPlaces({ host, doc, title, at, change, unresolved, before: html, width: pageWidth,
         reach: { parts: Object.keys(activeOf(doc).edits), places: [] }, tell: (rows) => tell([...rows, failed]) });
     }
   };

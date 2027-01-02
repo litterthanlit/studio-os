@@ -36,7 +36,9 @@ createRoot(document.getElementById("root")).render(<App />);
   "src/App.jsx": `import { Badge } from "./Badge";
 const titles = { "/": "Fresh tea every week", "/orders": "Your orders" };
 export default function App() {
-  return ${screen("{titles[location.pathname] ?? \"No such page\"}", "\n      <Badge />")};
+  return ${screen("{titles[location.pathname] ?? \"No such page\"}", `
+      <Badge />
+      {location.pathname === "/orders" && <h3 style={{ margin: 24, fontSize: 16 }}>Delivered on Friday</h3>}`)};
 }
 `,
 });
@@ -55,7 +57,10 @@ const home = { file: "src/App.jsx", name: "default" };
 const picture = "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='1440' height='900'><rect width='1440' height='900' fill='tan'/></svg>");
 
 const { build, remove } = laterApp();
-const site = ownerPage(true);
+/** Studio's own font. The names and buttons in its top row are as wide as they are because of it. */
+const font = readFileSync("node_modules/geist/dist/fonts/geist-sans/Geist-Variable.woff2").toString("base64");
+const site = ownerPage(true).then(({ html, ...rest }) => ({ ...rest, html: html +
+  `<style>@font-face { font-family: GeistSans; font-weight: 100 900; src: url(data:font/woff2;base64,${font}) format("woff2") }</style>` }));
 let browser: Promise<Browser> | undefined;
 after(async () => {
   await (await browser)?.close();
@@ -94,11 +99,11 @@ async function studio({ files = routed, routes = ["/", "/orders", "/gone"], entr
       await page.locator("main[data-done]").waitFor({ state: "attached" });
     },
     at: () => Object.fromEntries(new URL(page.url()).searchParams),
-    async resize(size: number) {
-      await selectInArtboard(page, heading("Tea shop"));
+    async resize(size: number, part = heading("Tea shop")) {
+      await selectInArtboard(page, part);
       await ui.field.fill(String(size));
       await page.keyboard.press("Enter");
-      await expectSize(heading("Tea shop"), size);
+      await expectSize(part, size);
     },
     /** The size that Studio holds for the name of the shop, in this design. */
     async saved(id = designId) {
@@ -155,8 +160,7 @@ test("long names end before what comes after them, and stay where they are when 
         const [app, title, dot, layers, next, soon, later, starting] = parts.map(it => it!.getBoundingClientRect());
         cover.setAttribute("data-done", "true");
         const moves = [[app, soon], [title, later]].flatMap(([a, b]) => [a.left - b.left, a.right - b.right]).concat(dot.left - starting.left);
-        // The cover counts on buttons as wide as they are in Studio's own font, which isn't here.
-        return { apart: next.left - layers.right >= 12, moved: moves.some(it => Math.abs(it) > 4) && moves };
+        return { apart: next.left - layers.right >= 12, moved: moves.some(it => Math.abs(it) > 1) && moves };
       });
       await until(`${name} at ${width}`, names, { apart: true, moved: false });
     }
@@ -218,6 +222,19 @@ test("another page of an app that draws them all opens from the same build, with
   assert.equal(at().route, "/");
   assert.equal(await pages.getByText("Can’t open yet").count(), 0);
   assert.deepEqual(built, [home.file], "One build draws every address");
+  check();
+  await page.close();
+});
+
+test("Keep checks a change on the page it was made on", async () => {
+  const { page, heading, button, visit, resize, designId, check } = await studio();
+  await visit({ designId, route: "/orders" });
+  await resize(26, heading("Delivered on Friday"));
+  await button("Keep").click();
+  await page.getByText("Built and compared with what you made.", { exact: false }).or(page.getByText("It isn’t on screen when this opens", { exact: false })).waitFor();
+  await page.getByText("Checking", { exact: false }).first().waitFor({ state: "hidden" });
+  assert.equal(await page.getByText("It isn’t on screen when this opens", { exact: false }).count(), 0);
+  assert(await page.getByText("Built and compared with what you made.", { exact: false }).isVisible());
   check();
   await page.close();
 });

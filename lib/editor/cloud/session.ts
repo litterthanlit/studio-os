@@ -157,11 +157,13 @@ const placeToSave = (part: Entry & { route?: string; app?: true }) => ({ app: pa
 /** Only mounting could have assigned "/" to a file or export that isn't an index. */
 const isMounted = (it: Recent) => savedRoute(it) === "/" && (it.name !== "default" || extractRoutesFromPaths([it.file], "", "vite-react")[0]?.path !== "/");
 
-/** The pages that saved designs stand for. The mounted app draws the others too, with all that it puts around them. Next
- * to it, a page that was opened alone stands for its path only when someone has worked on it. */
+/** The pages that saved designs stand for. An app that draws every address draws the others too, with all that it puts around
+ * them. Next to it, a page that was opened alone stands for its path only when someone has worked on it. */
 function recentPages(items: Recent[]) {
   const pages = oneHome(items);
-  return !pages.some(isMounted) ? pages : pages.map(it => isMounted(it) || it.edited || savedRoute(it) === undefined ? it : { ...it, route: COMPONENT_ONLY });
+  // One from before Studio noted it can be either, until its next build.
+  const whole = (it: Recent) => isMounted(it) && it.app !== false;
+  return !pages.some(whole) ? pages : pages.map(it => whole(it) || it.edited || savedRoute(it) === undefined ? it : { ...it, route: COMPONENT_ONLY });
 }
 
 /** Older builds could save both the app and its index as Home. Keep Recent
@@ -409,7 +411,7 @@ function missingEdits(record: DesignRecord, next: EditorDoc, link: CloudLink, me
 }
 
 /** Builds a saved component from the project's commit now, and puts the edits made so far on it. */
-async function reopen(services: WorkshopServices, designId: string, link: CloudLink, built: HostedBuilt, without?: string) {
+async function reopen(services: WorkshopServices, designId: string, link: CloudLink, built: HostedBuilt, { without, unmoved }: { without?: string; unmoved?: boolean } = {}) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const record = await services.store.read(designId);
     if (!record) throw new DesignError("That design no longer exists. Open a new one.", 404);
@@ -423,7 +425,7 @@ async function reopen(services: WorkshopServices, designId: string, link: CloudL
       const conflict = missingEdits(record, doc, link, left);
       if (without !== conflict.confirmation) return { conflict };
     }
-    const saved = await services.store.reopen(record, { ...built, doc }, link);
+    const saved = await services.store.reopen(record, { ...built, doc }, link, unmoved);
     if (saved) return { initial: saved.initial };
   }
   throw new DesignError("The design is changing quickly. Try again.", 409);
@@ -536,10 +538,10 @@ async function open(services: WorkshopServices, { entry, route, fresh, props, ru
   const pages = route === undefined || fresh ? [] : recentPages(await store.recent());
   const same = route !== undefined && savedPageFor(pages.map(it => ({ ...it, route: savedRoute(it) ?? COMPONENT_ONLY })), route);
   if (same) return { designId: same.designId };
-  const mounted = pages.find(isMounted), whole = mounted && await store.read(mounted.designId);
-  if (whole && component.parse(whole.doc).source.app) return { designId: whole.designId };
+  const home = pages.find(isMounted);
+  if (home?.app) return { designId: home.designId };
   const now = await today(services, runs);
-  const { link, files, plan } = now;
+  let { link, files, plan } = now;
   const list = catalog(now, "", entry, route);
   const chosen = entry ? list.candidates[0] : list.candidates.find(it => it.id === list.requestedPage);
   if (entry && !chosen) throw new DesignError("The component changed. Choose it again.", 409);
@@ -553,10 +555,18 @@ async function open(services: WorkshopServices, { entry, route, fresh, props, ru
   // The same component keeps the work already done on it, as it does on a computer.
   const before = fresh ? undefined : await store.latest({ ...wanted, props: props ?? {} });
   const record = before ? await store.read(before) : undefined;
+  let unmoved = false;
   if (record) {
-    const { designId, doc } = record, { source } = component.parse(doc);
+    const { designId } = record, doc = component.parse(record.doc), { source } = doc;
     // Nothing moved, so there is nothing to build. Nor does a push elsewhere throw a kept draft away.
-    if ((source.app || !beyond) && (source.commit === link.baseSha || (await store.draft(designId) && !await moved(services, designId, source, { files, plan })))) return { designId };
+    if (source.commit === link.baseSha || (await store.draft(designId) && !await moved(services, designId, source, { files, plan }))) {
+      if (source.app || !beyond) return { designId };
+      unmoved = true;
+      if (source.commit !== link.baseSha) {
+        link = await openedAt(services, doc);
+        ({ files, plan } = await ownerSource(services, link));
+      }
+    }
   }
   const built = await build(services, link, files, { ...wanted, ...(props && Object.keys(props).length ? { props } : {}) },
     { ...plan, ...placeToSave(chosen) });
@@ -565,7 +575,7 @@ async function open(services: WorkshopServices, { entry, route, fresh, props, ru
     const { designId, initial } = await store.create(built, link, !fresh);
     return { designId, initial };
   }
-  return { designId: before, ...await reopen(services, before, link, built) };
+  return { designId: before, ...await reopen(services, before, link, built, { unmoved }) };
 }
 
 const NO_FACTS: Facts = { parts: {}, files: {}, classes: {} };
@@ -621,8 +631,7 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
       if (runs.allowed !== "yes") return { consent: runs };
       const wanted = drawing(saved);
       const built = await build(services, link, files, wanted, { ...plan, ...placeToSave({ ...wanted, ...pagesIn(plan).placeOf(wanted) }) });
-      const { conflict, initial } = await reopen(services, input.designId, link, built,
-        "without" in input ? input.without : undefined);
+      const { conflict, initial } = await reopen(services, input.designId, link, built, { without: "without" in input ? input.without : undefined });
       return conflict ? { conflict } : { ...initial };
     }
     if (role === "owner" && !input.page && !input.at) return ownerPage(store, input.designId);

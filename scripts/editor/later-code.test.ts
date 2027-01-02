@@ -42,7 +42,7 @@ const updated = (name: string) => {
 type Files = Record<string, string | undefined>;
 type Piece = { name: string; text: string };
 type Later = { code: Piece[]; missing: string[] };
-type Again = { consent?: { confirmation: string }; conflict?: { confirmation: string }; doc?: EditorDoc };
+type Again = { consent?: { key: string }; conflict?: { confirmation: string }; doc?: EditorDoc };
 
 async function project(extra: LaterCode[] = []) {
   const { db, auth, project, projectId } = await testStore(first, "test/later");
@@ -89,8 +89,8 @@ async function project(extra: LaterCode[] = []) {
     { ...services, role, store: role === "owner" ? owner : agent },
     hostedRequest.parse({ projectId, ...body })) as Promise<T>;
   const open = async () => {
-    const { candidates } = await send<Catalog>({ action: "catalog" });
-    return (await send<{ designId: string }>({ action: "build", entry, pin: candidates.find(it => it.name === "App")!.pin })).designId;
+    const { key } = await send<Catalog>({ action: "catalog" });
+    return (await send<{ designId: string }>({ action: "build", entry, runs: key })).designId;
   };
   const docOf = async (designId: string) => (await owner.read(designId))!.doc as unknown as EditorDoc;
   const resize = async (designId: string, part: string, value: number, role?: WorkshopServices["role"]) =>
@@ -100,7 +100,7 @@ async function project(extra: LaterCode[] = []) {
   const again = async (designId: string, without?: string) => {
     const request = { action: "page", designId, again: true, without };
     const { consent } = await send<Again>(request);
-    return send<Again>({ ...request, ...(consent && { shared: consent.confirmation }) });
+    return send<Again>({ ...request, ...(consent && { runs: consent.key }) });
   };
   const ask = (designId: string, later: string[], role?: WorkshopServices["role"], page?: string) =>
     send<Later>({ action: "page", designId, later, ...(page && { page }) }, role);

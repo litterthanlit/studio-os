@@ -141,9 +141,9 @@ async function hosted(browser: Browser) {
   await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, words: "checkout" }));
   await page.addScriptTag({ content: js });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
-  await button("Run and open").waitFor();
+  await button("Open my app").waitFor();
   const consent = await page.locator("form").innerText();
-  await button("Run and open").click();
+  await button("Open my app").click();
   const main = page.frameLocator(".object iframe").locator("button");
   await main.waitFor();
   const designId = new URL(page.url()).searchParams.get("designId")!;
@@ -234,8 +234,8 @@ async function hosted(browser: Browser) {
   assert.equal(partial.unresolved[0].field, "font-size");
   assert.match(await dialog.locator(".code-left").innerText(), /Checkout.*Type size/);
   if (evidence) await page.screenshot({ path: join(evidence, "partial-review-phone.png") });
-  assert.deepEqual({ before, draft: /Keep.*draft in Studio.*repository stays unchanged/.test(consent) },
-    { before: true, draft: true }, "Explain Keep outside What runs and warn before editing a style the writer cannot replace");
+  assert.deepEqual({ before, untouched: /private copy.*Your GitHub stays as it is/.test(consent) },
+    { before: true, untouched: true }, "Say what happens to their GitHub beside the button, and warn before editing a style the writer cannot replace");
   assert.deepEqual(errors, []);
   await page.close();
 }

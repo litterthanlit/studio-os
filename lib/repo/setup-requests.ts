@@ -228,10 +228,12 @@ export const editorOpens = ({ framework, linkedRepo }: Pick<RepoAnalysisResult, 
   !!linkedRepo.installationId && editable(framework);
 
 /** Explain limits before setup closes. A failed screenshot says nothing
- * about whether the source editor can build the page. */
+ * about whether the source editor can build the page. `checked` once that
+ * editor has said what it can open, which then needs no pointing to. */
 export function importNotice(
   { framework, linkedRepo }: Pick<RepoAnalysisResult, "framework" | "linkedRepo">,
   pages: SetupPage[],
+  checked = false,
 ): string {
   if (linkedRepo.source === "folder-upload")
     return "A folder gives you a canvas only. To change the running app, connect your personal GitHub repository.";
@@ -243,9 +245,11 @@ export function importNotice(
   if (missed.length) {
     const reasons = missed.slice(0, 3).map(({ path, reason }) =>
       path + (reason === "login_wall" ? " needs sign-in" : reason === "timeout" ? " took too much time" : " didn’t load"));
-    return "Studio opens pages signed out. " + reasons.join(", ") + ". Check Details for the full list. You can still try Edit in Studio from your projects.";
+    const more = missed.length - reasons.length;
+    return "Studio opens pages signed out. " + reasons.join(", ") + (more ? ` and ${more} more` : "") + "." +
+      (checked ? "" : " You can still try Edit in Studio from your projects.");
   }
-  return pages.some(page => page.status === "captured") ? ""
+  return checked || pages.some(page => page.status === "captured") ? ""
     : "Studio couldn’t get page pictures. If Edit in Studio is available on your project, choose a page there to try opening it from code.";
 }
 

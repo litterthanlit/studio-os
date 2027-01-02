@@ -14,11 +14,10 @@ import { fileStore } from "../../lib/editor/files";
 import type { Json } from "../../lib/editor/patch";
 import { designSession } from "../../lib/editor/session";
 import { test } from "node:test";
-import { hostedRequest, hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
+import { hostedRequest, hostedSession, type Catalog, type Runs, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import { pageTitle, savedPageFor, savedRoute } from "../../lib/editor/cloud/pages";
 import { carry, MAX_VARIANTS, newDoc, NO_LOOK, rememberKept, type EditorDoc } from "../../lib/editor/document";
-import { agree, hasAgreed } from "../../app/cloud/editor/visit";
 import { testStore } from "../cloud/test-store";
 
 const file = "src/Panel.jsx", first = "a".repeat(40), second = "b".repeat(40);
@@ -50,11 +49,11 @@ for (const captured of [false, true]) test("reopen after losing only a " + (capt
     build: async ({ commit }) => ({ doc: newDoc({ ...source, commit }, { title }), html: "<h1>New</h1>" }),
   };
   const open = async (without?: string, role: WorkshopServices["role"] = "owner") => {
-    const send = (shared?: string) => hostedSession({ ...services, role },
-      hostedRequest.parse({ action: "page", projectId, designId, again: true, without, shared })) as
-      Promise<{ consent?: { confirmation: string }; conflict?: Conflict; doc?: EditorDoc; revision?: number }>;
+    const send = (runs?: string) => hostedSession({ ...services, role },
+      hostedRequest.parse({ action: "page", projectId, designId, again: true, without, runs })) as
+      Promise<{ consent?: { key: string }; conflict?: Conflict; doc?: EditorDoc; revision?: number }>;
     const first = await send();
-    return first.consent ? send(first.consent.confirmation) : first;
+    return first.consent ? send(first.consent.key) : first;
   };
   const before = await store.page(designId);
   const review = (await open()).conflict!;
@@ -92,26 +91,6 @@ for (const captured of [false, true]) test("reopen after losing only a " + (capt
   assert.notEqual((await store.page(designId)).page, before.page);
 });
 
-test("a remembered yes covers only what was shown, shared styles included", () => {
-  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const values = new Map<string, string>();
-  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
-    getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value),
-  } });
-  try {
-    const shown: Catalog = { repo: source.repo, root: "apps/shop", commit: first, candidates: [], prepare: ["a.js"], install: "npm ci",
-      workspaces: ["packages/a"], sharedFiles: ["styles/a.css"], omitted: [".env"], next: true, more: false };
-    agree("owner", "project", shown);
-    assert(hasAgreed("owner", "project", { ...shown, candidates: [], more: true }));
-    assert(!hasAgreed("other", "project", shown));
-    for (const change of [{ commit: second }, { prepare: [] }, { install: "npm install" }, { workspaces: [] },
-      { sharedFiles: ["styles/a.css", "styles/b.css"] }, { omitted: [] }]) assert(!hasAgreed("owner", "project", { ...shown, ...change }), JSON.stringify(change));
-  } finally {
-    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
-    else Reflect.deleteProperty(globalThis, "localStorage");
-  }
-});
-
 test("the one page of a Vite app keeps its path, on newer code too", async () => {
   const { db, auth, project, projectId } = await testStore(first, source.repo);
   const store = cloudStore(auth as never, project);
@@ -123,9 +102,9 @@ test("the one page of a Vite app keeps its path, on newer code too", async () =>
     build: async ({ commit, wanted }) => ({ doc: newDoc({ ...source, commit, entry: wanted as typeof source.entry }, { title }), html: "<h1>New</h1>" }),
   };
   const send = (body: object) => hostedSession(services, hostedRequest.parse({ projectId, ...body }));
-  const { candidates } = await send({ action: "catalog" }) as { candidates: { file: string; name: string; pin: string }[] };
-  for (const { pin, ...entry } of candidates.filter(it => it.file === file))
-    await send({ action: "build", pin, entry: { file: entry.file, name: entry.name } });
+  const { candidates, key } = await send({ action: "catalog" }) as Catalog;
+  for (const { name } of candidates.filter(it => it.file === file))
+    await send({ action: "build", runs: key, entry: { file, name } });
   const routes = async () => Object.fromEntries((await store.recent()).map(it => [it.name, it.route]));
   assert.deepEqual(await routes(), { Panel: "/", Other: undefined });
   await db.run(async ctx => {
@@ -133,9 +112,7 @@ test("the one page of a Vite app keeps its path, on newer code too", async () =>
     await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: second } });
   });
   const designId = (await store.recent()).find(it => it.name === "Panel")!.designId;
-  const again = { action: "page", designId, again: true };
-  const { consent } = await send(again) as { consent: { confirmation: string } };
-  await send({ ...again, shared: consent.confirmation });
+  await send({ action: "page", designId, again: true });
   assert.equal((await store.read(designId))!.revision, 2);
   assert.deepEqual(await routes(), { Panel: "/", Other: undefined });
 });
@@ -175,11 +152,11 @@ for (const { root, file, route, nextRoute } of [
   const send = (body: object) => hostedSession(services, hostedRequest.parse({ projectId, ...body }));
   const choose = async (path: string) => {
     const catalog = await send({ action: "catalog", route: path }) as Catalog;
-    const page = catalog.candidates.find(it => it.pin === catalog.requestedPage);
+    const page = catalog.candidates.find(it => it.id === catalog.requestedPage);
     assert(page);
     assert.equal(page.file, file);
     assert.equal(page.route, path);
-    return page.pin;
+    return catalog.key;
   };
   const onCanvas = async (path: string) => {
     const [item] = await store.recent();
@@ -189,7 +166,7 @@ for (const { root, file, route, nextRoute } of [
     assert.deepEqual([component.title(doc), doc.source.route], [pageTitle(path), path]);
     return [route, saved?.designId, saved?.activeEdited ?? saved?.edited];
   };
-  const { designId } = await send({ action: "build", pin: await choose(route), entry }) as { designId: string };
+  const { designId } = await send({ action: "build", runs: await choose(route), entry }) as { designId: string };
   await send({ action: "sync", designId, revision: 1, steps: [
     { path: ["variants", "a", "edits", "title", "style", "fontSize"], value: 45 },
   ] });
@@ -199,11 +176,8 @@ for (const { root, file, route, nextRoute } of [
     await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: second } });
   });
   await choose(nextRoute);
-  const again = { action: "page", designId, again: true };
-  const { consent } = await send(again) as { consent: { confirmation: string } };
-  assert.equal(builds, 1, "The new revision still requires consent");
-  await send({ ...again, shared: consent.confirmation });
-  assert.equal(builds, 2);
+  await send({ action: "page", designId, again: true });
+  assert.equal(builds, 2, "A new revision with the same commands never asks again");
   assert.equal((await store.read(designId))!.revision, 3);
   assert.deepEqual([initial, await onCanvas(nextRoute)], [[route, designId, true], [nextRoute, designId, true]]);
 });
@@ -244,7 +218,7 @@ async function viteHome(folder: string, appFile = "src/App.tsx", beforeBuild?: (
   const open = async (entry: typeof app, list: Catalog) => {
     const selected = list.candidates.find(it => it.file === entry.file && it.name === entry.name);
     assert(selected);
-    return (await send({ action: "build", entry, pin: selected.pin }) as { designId: string }).designId;
+    return (await send({ action: "build", entry, runs: list.key }) as { designId: string }).designId;
   };
   const edit = (designId: string) => send({ action: "sync", designId, revision: 1, steps: [
     { path: ["variants", "a", "edits", "title", "style", "fontSize"], value: 45 },
@@ -271,8 +245,8 @@ test("A slower first build in another tab cannot hide a saved edit or open its u
       await finish.promise;
     }
   });
-  const { requestedPage } = await catalog();
-  const build = { action: "build", entry: app, pin: requestedPage };
+  const { key } = await catalog();
+  const build = { action: "build", entry: app, runs: key };
   const slower = send(build);
   await Promise.race([started.promise, slower.then(() => assert.fail("Expected a first build"))]);
   const first = await send(build) as { designId: string; initial?: unknown };
@@ -305,7 +279,7 @@ for (const folder of ["routes", "pages"]) {
     const after = await visible();
     await send({ action: "page", designId: part, again: true });
     assert.deepEqual([after, await visible()], [[[id, true]], [[id, true]]]);
-    assert.equal(list.candidates.find(it => it.pin === list.requestedPage)?.file, app.file);
+    assert.equal(list.candidates.find(it => it.id === list.requestedPage)?.file, app.file);
     assert.deepEqual(list.candidates.filter(it => it.route === "/").map(it => it.file), [app.file]);
     assert.deepEqual(filtered.candidates.map(it => [it.file, it.route]), [[body.file, undefined]]);
     assert.equal(filtered.requestedPage, null);
@@ -368,10 +342,10 @@ test("Vite Home does not infer a page from a separately opened pages/index compo
 test("Vite Home still uses the available index when the mounted component cannot be opened", async () => {
   const { body, catalog } = await viteHome("routes", "src/App.ts");
   const list = await catalog();
-  assert.equal(list.candidates.find(it => it.pin === list.requestedPage)?.file, body.file);
+  assert.equal(list.candidates.find(it => it.id === list.requestedPage)?.file, body.file);
 });
 
-for (const scope of ["script", "workspace", "revision"]) test("reopen requires consent before a changed " + scope, async () => {
+for (const scope of ["script", "workspace", "revision"]) test("reopening after a changed " + scope + " asks only for what nobody said yes to", async () => {
   const root = "apps/shop";
   const { db, auth, project, projectId } = await testStore(first, source.repo, root);
   const store = cloudStore(auth as never, project);
@@ -402,25 +376,28 @@ for (const scope of ["script", "workspace", "revision"]) test("reopen requires c
     head: async link => link.baseSha, source: async () => archive,
     build: async ({ commit }) => { builds++; return drawn(commit); },
   };
-  const page = (shared?: string) => hostedSession(services, hostedRequest.parse({
-    action: "page", projectId, designId, again: true, shared,
-  })) as Promise<{ consent?: { commit: string; prepare: string[]; workspaces: string[]; confirmation: string } }>;
+  const page = (runs?: string) => hostedSession(services, hostedRequest.parse({
+    action: "page", projectId, designId, again: true, runs,
+  })) as Promise<{ consent?: Runs }>;
   await pin(second);
   const { consent } = await page();
-  assert.equal(starts, 0, "No build charge before consent for " + scope);
+  assert.equal(starts, 0, "No build charge before the first yes");
   assert.equal(builds, 0);
-  assert.equal(consent?.commit, second);
-  assert.deepEqual(consent.prepare, scope === "script" ? ["generate.js"] : []);
-  assert.deepEqual(consent.workspaces, scope === "workspace" ? [root, "packages/content", "packages/labels"] : []);
+  assert.deepEqual([consent?.commit, consent?.allowed], [second, "no"]);
+  assert.deepEqual(consent!.prepare, scope === "script" ? ["generate.js"] : []);
+  assert.deepEqual(consent!.workspaces, scope === "workspace" ? [root, "packages/content", "packages/labels"] : []);
+  // The branch moves on while the question is open.
   await pin("c".repeat(40));
-  const changed = await page(consent.confirmation);
-  assert.ok(changed.consent);
-  assert.notEqual(changed.consent.confirmation, consent.confirmation);
-  assert.equal(starts, 0);
-  assert.equal(builds, 0);
-  await page(changed.consent.confirmation);
-  assert.equal(starts, 1);
-  assert.equal(builds, 1);
+  if (scope === "script") archive[root + "/generate.js"] = Buffer.from("console.log('something else')");
+  if (scope === "workspace") archive["packages/labels/index.ts"] = Buffer.from("export const label = 'Moved on'");
+  const next = await page(consent!.key);
+  assert.equal(!!next.consent, scope === "script", "A commit alone never makes the answer old, another script does");
+  if (next.consent) {
+    assert.notEqual(next.consent.key, consent!.key);
+    assert.deepEqual([starts, builds], [0, 0]);
+    await page(next.consent.key);
+  }
+  assert.deepEqual([starts, builds], [1, 1]);
   await hostedSession(services, { action: "page", projectId, designId, at: 0 });
   assert.equal(starts, 1, "Opening saved work never starts a build");
 });
@@ -444,9 +421,8 @@ test("owner reopens A without editing after B, hosted handoff cannot silently re
   assert.equal((await chat({ action: "open" })).designId, a.designId);
   const b = await create("Other");
   assert.equal(await agent.latest(), b.designId);
-  const catalog = await hostedSession(services, { action: "catalog", projectId, words: "Panel" }) as { candidates: { pin: string }[] };
-  const chosen = await hostedSession(services, { action: "build", projectId, entry: source.entry,
-    pin: catalog.candidates[0].pin, props: {} }) as { designId: string };
+  const catalog = await hostedSession(services, { action: "catalog", projectId, words: "Panel" }) as Catalog;
+  const chosen = await hostedSession(services, { action: "build", projectId, entry: source.entry, runs: catalog.key, props: {} }) as { designId: string };
   assert.equal(chosen.designId, a.designId);
   await assert.rejects(chat({ action: "open" }), /designId/);
   await assert.rejects(chat({ action: "read" }), /designId/);
@@ -520,11 +496,11 @@ test("same-kind JSX insertions and reorders never move saved edits to a differen
         store, role: "owner", origin: "https://studio.invalid", head: async link => link.baseSha,
         source: async () => ({ ...files, [file]: Buffer.from(built.jsx) }), build: async () => built,
       };
-      const reopen = (shared?: string) => hostedSession(services, hostedRequest.parse({
-        action: "page", designId, projectId, again: true, shared,
-      })) as Promise<{ consent?: { confirmation: string }; conflict?: Conflict }>;
-      const { consent } = await reopen();
-      const { conflict } = await reopen(consent!.confirmation);
+      const reopen = (runs?: string) => hostedSession(services, hostedRequest.parse({
+        action: "page", designId, projectId, again: true, runs,
+      })) as Promise<{ consent?: Runs; conflict?: Conflict }>;
+      const first = await reopen();
+      const { conflict } = first.consent ? await reopen(first.consent.key) : first;
       assert.match(conflict!.values, /Capture “Start”/);
       assert.match(conflict!.values, /Version A/);
       assert.doesNotMatch(conflict!.values, /Still here/);
@@ -715,9 +691,10 @@ for (const scenario of ["after sync", "after a further edit", "after a concurren
     await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: second } });
   });
   const reopen = async () => {
-    const ask = (shared?: string) => request({ action: "page", again: true, shared }) as
-      Promise<{ consent?: { confirmation: string }; conflict?: Conflict; doc?: EditorDoc }>;
-    return ask((await ask()).consent!.confirmation);
+    const ask = (runs?: string) => request({ action: "page", again: true, runs }) as
+      Promise<{ consent?: Runs; conflict?: Conflict; doc?: EditorDoc }>;
+    const first = await ask();
+    return first.consent ? ask(first.consent.key) : first;
   };
   jsx = exact.replace("Plan", "Another heading");
   assert.match((await reopen()).conflict!.values, /45px/);

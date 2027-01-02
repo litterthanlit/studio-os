@@ -84,11 +84,31 @@ async function proof() {
     "packages/colors/token.css", "packages/ui/index.ts", "packages/ui/package.json",
   ]);
   assert.deepEqual(Object.keys(snapshot).sort(), [...Object.keys(plan.sources), "package.json", "package-lock.json"].sort());
-  assert.equal(prepareEditor(files, root).pin, prepareEditor(structuredClone(snapshot), root).pin);
-  assert.equal(prepareEditor(files, root).pin, plan.pin);
-  assert.equal(prepareEditor({ ...files, [root + "/package-lock.json"]: secret }, root).pin, plan.pin);
-  assert.equal(prepareEditor({ ...files, "apps/other/index.ts": secret }, root).pin, plan.pin);
-  assert.notEqual(prepareEditor({ ...files, "packages/ui/index.ts": secret }, root).pin, plan.pin);
+  /** What the machine would get. The list of files left out stays with the owner. */
+  const sent = (app: Record<string, Uint8Array>) => {
+    const { omitted: _, sources, ...rest } = prepareEditor(app, root);
+    return { ...rest, sources: Object.fromEntries(Object.entries(sources).map(([path, bytes]) => [path, Buffer.from(bytes).toString()])) };
+  };
+  for (const same of [files, structuredClone(snapshot), { ...files, [root + "/package-lock.json"]: secret }, { ...files, "apps/other/index.ts": secret }])
+    assert.deepEqual(sent(same), sent(snapshot));
+  const linked = sent({ ...files, "packages/ui/index.ts": secret });
+  assert.notDeepEqual(linked, sent(files));
+  assert.equal(linked.commands, plan.commands, "A change to a linked package is an ordinary commit");
+  const withDependencies = (names: string[]) => {
+    const pkg = { ...ui, dependencies: Object.fromEntries(names.map(name => [name, "*"])) };
+    return prepareEditor({ ...files, "packages/ui/package.json": json(pkg),
+      "package-lock.json": json({ ...lock, packages: { ...packages, "packages/ui": pkg } }) }, root);
+  };
+  const wider = withDependencies(["unneeded", "colors"]);
+  assert.deepEqual(wider.workspaces, [root, "packages/ui", "packages/private", "packages/colors"]);
+  assert.notEqual(wider.commands, plan.commands, "Another folder is copied along only after the owner saw it");
+  assert.equal(withDependencies(["colors", "unneeded"]).commands, wider.commands, "The same folders in another order are no news");
+  const configured = (path: string, text: string) => prepareEditor({ ...files, [root + "/vite.config.js"]: Buffer.from('import ui from "@shop/ui/vite"; export default ui;'),
+    "packages/ui/vite.jsx": Buffer.from('import "colors";'), "packages/colors/index.js": Buffer.from("1"), [path]: Buffer.from(text) }, root).commands;
+  const asked = configured("packages/colors/token.css", ":root{}");
+  assert.equal(configured("packages/colors/token.css", ":root{--accent:blue}"), asked, "Its styles are read, never run");
+  for (const path of ["packages/ui/vite.jsx", "packages/colors/index.js"])
+    assert.notEqual(configured(path, "2"), asked, "The Vite config runs " + path);
   const objectList = prepareEditor({ ...files, "package.json": json({ workspaces: { packages: workspaces } }) }, root);
   assert.deepEqual(objectList.workspaces, plan.workspaces);
   const online = JSON.stringify(plan.metadata);

@@ -28,8 +28,7 @@ export async function refusals(browser: Browser, checkout: Checkout) {
   for (const [file, problem] of [["src/Orders.tsx", issues.async], ["src/Session.tsx", issues.server]]) {
     const item = list.candidates.find(c => c.file === file)!;
     assert.equal(item.problem, problem);
-    await assert.rejects(hostedSession(services, { action: "build", projectId, props: {},
-      entry: { file, name: item.name }, pin: item.pin }), { status: 422, message: problem });
+    await assert.rejects(hostedSession(services, { action: "build", projectId, props: {}, entry: { file, name: item.name } }), { status: 422, message: problem });
   }
 
   // An app with more pages than the list holds still opens the one that was asked for, with its parts.
@@ -42,7 +41,7 @@ export async function refusals(browser: Browser, checkout: Checkout) {
   assert(!(await report()).candidates.some(c => c.route?.startsWith("/reports")));
   const asked = await report("/reports/yearly/2026");
   const found = asked.candidates.find(c => c.route === "/reports/yearly/[year]")!;
-  assert.deepEqual(asked.candidates.filter(c => found.parts?.includes(c.pin)).map(c => c.file), ["src/reports/Total.tsx"], "Only the one it imports");
+  assert.deepEqual(asked.candidates.filter(c => found.parts?.includes(c.id)).map(c => c.file), ["src/reports/Total.tsx"], "Only the one it imports");
   assert.equal(asked.more, true);
 
   // This dependency only becomes apparent when the alias is resolved in Vite.

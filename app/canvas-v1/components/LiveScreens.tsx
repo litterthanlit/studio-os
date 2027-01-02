@@ -63,7 +63,7 @@ const Context = createContext<Bridge | undefined>(undefined);
 const Setup = createContext<string | undefined>(undefined);
 
 export function LiveScreens({ projectId, editorEnabled, overlay, children }: { projectId: string; editorEnabled?: boolean; overlay?: boolean; children: ReactNode }) {
-  const { signedIn, projects, ownerId } = useStudioProjects();
+  const { signedIn, projects, ownerId, loading } = useStudioProjects();
   const project = projects.find((p) => p.id === projectId || p.convexProjectId === projectId);
   const token = useAuthToken();
   const id = signedIn && token && project?.cloudEligible && project.source === "convex"
@@ -79,7 +79,8 @@ export function LiveScreens({ projectId, editorEnabled, overlay, children }: { p
     <BridgeProvider routes={routes} key={projectId} id={id ?? ""} ownerId={ownerId} canvas={opens ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}
       version={project?.linkedRepo?.lastSyncedRef}>
       <Setup.Provider value={setup}>
-        {overlay && editorEnabled && <ScreenEditor projectId={opens ? id : undefined} routes={routes} />}
+        {/* The server knows nobody while an expired sign-in renews, but the token is still here then. */}
+        {overlay && editorEnabled && <ScreenEditor projectId={opens ? id : undefined} settled={!loading && (signedIn || !token)} routes={routes} />}
         {children}
       </Setup.Provider>
     </BridgeProvider>
@@ -495,7 +496,8 @@ export function EditScreen({ item, className, ref }: { item: CanvasItem; classNa
   const designId = waiting ? local : live.saved.find((it) => it.route === route)?.designId;
   const label = local ? "Check edits" : edited ? "Continue editing" : "Edit";
   // Load the editor as a document so its frame-src policy is in effect.
-  return <a ref={ref} data-screen-editor href={live.editPath(route, item.id, designId)} data-testid="edit-selected-screen" aria-label={label + " " + route}
+  return <a ref={ref} data-screen-editor data-picture={item.kind === "reference" ? item.imageUrl : undefined}
+    href={live.editPath(route, item.id, designId)} data-testid="edit-selected-screen" aria-label={label + " " + route}
     onClick={event => {
       if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
       live.leave();

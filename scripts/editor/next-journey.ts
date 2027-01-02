@@ -101,10 +101,12 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, name: example.component ?? name, file, props: JSON.stringify(props) }));
     await page.addScriptTag({ content: js });
     const button = (label: string) => page.getByRole("button", { name: label, exact: true });
-    const run = button("Run and open");
+    const run = page.getByRole("button", { name: /^Open( my app)?$/ });
     await run.waitFor();
     assert.equal(builds.length, 0);
-    if (folders.length > 1) await page.getByText("Included workspaces · " + folders.join(", "), { exact: true }).waitFor();
+    await page.getByText("What runs", { exact: true }).click();
+    if (folders.length > 1) assert.deepEqual((await page.getByRole("list", { name: "Also copied, for this app" })
+      .getByRole("listitem").allTextContents()).filter(path => folders.includes(path)), folders);
     await run.click();
     await page.locator(".object iframe, [role=alert]").first().waitFor({ timeout: 160_000 });
     if (await page.getByRole("alert").count()) assert.fail(await page.getByRole("alert").first().innerText());
@@ -176,7 +178,6 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
       await sizeOf(title, edit);
       await button("Keep").click();
       await button("Open it again").click();
-      await button("Run & share newer code").click();
       await frame.getByText(newer.text).waitFor({ timeout: 160_000 });
       await sizeOf(title, edit);
       assert.deepEqual(builds, [file, file, file]);

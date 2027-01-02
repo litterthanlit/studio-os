@@ -110,6 +110,8 @@ export default defineSchema({
       }),
     ),
     linkedRepoKey: v.optional(v.string()),
+    // What the owner let Studio run to open this app. They are asked again only when it changes.
+    editorRuns: v.optional(v.string()),
     preview: v.optional(
       v.object({
         coverImageUrl: v.optional(v.string()),

@@ -1,309 +1,107 @@
 "use client";
 
-import { importNotice, INCOMPLETE_PROJECT_NOTICE } from "@/lib/repo/setup-requests";
 import * as React from "react";
-import dynamic from "next/dynamic";
-import { AlertTriangle, ChevronDown, ChevronRight, Plug } from "lucide-react";
-import { ProjectWave } from "./ProjectWave";
-import { AnalysisPreview } from "@/components/new-project/AnalysisPreview";
-import type { SetupError, SetupPhase } from "@/components/new-project/useRepoSetup";
+import { ChevronRight } from "lucide-react";
+import { Picture } from "@/app/cloud/editor/Opening";
+import { runsLine, WhatRuns } from "@/app/cloud/editor/WhatRuns";
+import card from "@/app/cloud/editor/card.module.css";
+import type { useRepoSetup } from "@/components/new-project/useRepoSetup";
+import { appName } from "@/lib/editor/cloud/pages";
 import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
-import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
-import {
-  SETUP_STEP_IDS,
-  estimateSecondsLeft,
-  setupProgress,
-  stepLabel,
-  type SetupPage,
-  type SetupState,
-  type SetupStepStatus,
-} from "@/lib/repo/setup-steps";
-import { cn } from "@/lib/utils";
+import { importNotice } from "@/lib/repo/setup-requests";
+import { setupProgress, type SetupState } from "@/lib/repo/setup-steps";
 
-// The agent panel is only loaded when the designer opens it.
-const AgentConnectPanel = dynamic(
-  () => import("@/app/canvas-v1/components/AgentConnectPanel").then((m) => m.AgentConnectPanel),
-  { ssr: false, loading: () => <p className="text-[13px] text-shell-secondary">Loading…</p> },
-);
-
-const FOCUS = "shell-focus";
-const PRIMARY_BUTTON = "shell-button-primary inline-flex h-11 items-center justify-center gap-2 px-5 text-[14px]";
-const STATUS_NAMES: Record<SetupStepStatus, string> = { done: "Done", active: "In progress", todo: "Not started", skipped: "Skipped" };
-
-export function appTitle(path: string) {
-  const name = path.split("/").filter(Boolean).pop() || path;
-  return name.replace(/[-_]+/g, " ").trim().replace(/(^| )\p{Ll}/gu, (c) => c.toUpperCase()) || name;
+/** What Studio is doing, how far the line gets while it does, and in how many seconds. */
+function stepOf({ steps }: SetupState): [words: string, reach: number, seconds: number] {
+  if (steps.read.status === "active") return ["Reading your code…", 0.45, 14];
+  if (steps.capture.status === "active") return ["Taking pictures of your pages…", 0.8, 24];
+  return ["Saving your project…", 0.94, 16];
 }
 
-function Spinner() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="shrink-0 animate-spin [animation-duration:1s] motion-reduce:animate-none">
-      <circle cx="8" cy="8" r="6.5" fill="none" stroke="var(--shell-hairline)" strokeWidth="1.5" />
-      <path d="M8 1.5a6.5 6.5 0 016.5 6.5" fill="none" stroke="var(--accent)" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  );
-}
+type Setup = ReturnType<typeof useRepoSetup>;
 
-const PAGE_STATE: Record<SetupPage["status"], string> = { pending: "capturing…", captured: "captured", failed: "not captured", skipped: "skipped" };
-const FAILURE: Record<NonNullable<SetupPage["reason"]>, string> = { login_wall: "behind a login", http_error: "didn’t load", timeout: "timed out" };
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-}
-
-/** Re-renders every second while `on`, for the seconds-left line. */
-function useNow(on: boolean): number {
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    if (!on) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [on]);
-  return now;
-}
-
-function AnalysisWarningsBanner({
-  warnings,
-  treeTruncated,
-}: {
-  warnings?: string[];
-  treeTruncated?: boolean;
+/** "Which app?" when the repo holds several. Then one card, from reading the code to the button that opens the app. */
+export function RepoSetupProgress({ setup, label, root, headingRef, github, back, onOpen }: {
+  setup: Setup;
+  /** The repo (owner/name) or folder being read, and the app's own folder in it. */
+  label: string;
+  root?: string;
+  headingRef: React.RefObject<HTMLHeadingElement | null>;
+  /** The way to fix access, when that is what stopped the import. */
+  github: { action: { label: string; busy: boolean; onClick: () => void } | null; notice: string | null; error: string | null };
+  back: () => void;
+  /** To the running app, or to the canvas. `picture` shows the page as it was last seen. */
+  onOpen: (editor: boolean, picture?: string) => void;
 }) {
-  const items = warnings?.length ? warnings : treeTruncated ? [INCOMPLETE_PROJECT_NOTICE] : [];
-  if (items.length === 0) return null;
-  return (
-    <div
-      role="status"
-      aria-label="Repository analysis warnings"
-      className="flex items-start gap-2.5 rounded-panel border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[13px] leading-snug text-shell-text"
-    >
-      <AlertTriangle size={15} strokeWidth={1.6} aria-hidden="true" className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
-      <ul className="flex min-w-0 flex-1 flex-col gap-1">
-        {items.map((warning) => (
-          <li key={warning}>{warning}</li>
-        ))}
-      </ul>
+  const { phase, state, analysis, opens, error, checkingOpen } = setup;
+  const heading = { id: "new-project-title", ref: headingRef, tabIndex: -1 } as const;
+  const warnings = state.warnings ?? [];
+
+  if (phase === "choose") return <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-1.5">
+      <h2 {...heading} className="text-[22px] font-medium leading-tight text-shell-text outline-none">Which app?</h2>
+      <p className="text-[14px] text-shell-secondary [overflow-wrap:anywhere]">Pick a project in {label}.</p>
     </div>
-  );
-}
-
-/**
- * The setup view: "Which app?" when the repo holds several, then the reading-your-repo progress
- * (checklist, what was found, captured pages) or the error with its action.
- */
-export function RepoSetupProgress({
-  heading,
-  repoLabel,
-  rootPath,
-  onCancel,
-  onClose,
-  phase,
-  state,
-  analysis,
-  stepStartedAt,
-  captureWaitMs,
-  readyProjectId,
-  checkingOpen,
-  onOpenCanvas,
-  onChooseRoot,
-  connectOpen,
-  onToggleConnect,
-  error,
-  onRetry,
-  githubAction,
-  notice,
-  connectError,
-  back,
-}: {
-  heading: React.ReactNode;
-  /** The repo (owner/name) or folder being read. */
-  repoLabel: string;
-  rootPath?: string;
-  onCancel: () => void;
-  onClose: () => void;
-  phase: SetupPhase;
-  state: SetupState;
-  analysis: RepoAnalysisResult | null;
-  stepStartedAt: number;
-  captureWaitMs: number;
-  readyProjectId: string | null;
-  checkingOpen?: boolean;
-  onOpenCanvas: () => void;
-  onChooseRoot: (root: string) => void;
-  connectOpen: boolean;
-  onToggleConnect: () => void;
-  error: SetupError | null;
-  onRetry: (() => void) | null;
-  githubAction: { label: string; busy: boolean; onClick: () => void } | null;
-  notice: string | null;
-  connectError?: string | null;
-  back: React.ReactNode;
-}) {
-  const ticking = phase === "progress" && state.steps.capture.status === "active";
-  const connectToggleRef = React.useRef<HTMLButtonElement>(null);
-  const now = useNow(ticking);
-  const secondsLeft = estimateSecondsLeft(state, Math.max(0, now - stepStartedAt), captureWaitMs);
-  const [expanded, setExpanded] = React.useState(false);
-  const active = state.steps.read.status === "active" ? "Reading project files…"
-    : state.steps.capture.status === "active" ? "Looking for a preview…"
-    : "Preparing your canvas…";
-  const identity = [repoLabel, rootPath].filter(Boolean).join("/");
-  // One line per step change, so screen readers hear progress without the ticking seconds.
-  const announcement = phase !== "progress" ? "" : checkingOpen ? "Checking your project…" : readyProjectId ? "Your canvas is ready." : active;
-  const limitation = readyProjectId && analysis ? importNotice(analysis, state.pages) : "";
-  const signInRequired = error?.message === SIGN_IN_MESSAGE;
-
-  if (phase === "choose") {
-    return (
-      <div className="flex flex-col gap-6">
-        <div className="flex flex-col gap-1.5">
-          {heading}
-          <p className="text-[14px] text-shell-secondary [overflow-wrap:anywhere]">Pick a project in {repoLabel}.</p>
-        </div>
-        <AnalysisWarningsBanner warnings={state.warnings} treeTruncated={state.treeTruncated} />
-        <ul className="flex flex-col">
-          {(state.appRoots ?? []).map((root) => (
-            <li key={root || "."} className="border-b border-shell-hairline last:border-b-0">
-              <button
-                type="button"
-                onClick={() => onChooseRoot(root)}
-                className={cn("flex min-h-12 w-full items-center justify-between gap-3 rounded-panel px-2 py-2.5 text-left transition-colors hover:bg-shell-hover", FOCUS)}
-              >
-                <span className="min-w-0">
-                  <span className="block truncate text-[14px] font-medium">{root ? appTitle(root) : "Repository root"}</span>
-                  {root && <span className="block truncate text-[12px] text-shell-secondary">{root}</span>}
-                </span>
-                <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-shell-secondary" />
-              </button>
-            </li>
-          ))}
-        </ul>
-        {back}
-      </div>
-    );
-  }
-
-  const progress = Math.round(setupProgress(state) * 100);
-  return (
-    <div className="flex min-w-0 flex-col gap-5">
-      <div className="min-w-0 text-center [overflow-wrap:anywhere]">
-        {heading}
-        <p className="mt-1.5 truncate text-[13px] text-shell-secondary" title={identity}>{identity}</p>
-      </div>
-      {!error && !connectOpen && <ProjectWave identity={identity} playing={!readyProjectId} />}
-      {!error && (
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2 text-[14px]">
-            <span role="status" aria-live="polite" className="flex items-center gap-2">
-              {!readyProjectId && <Spinner />}{announcement}
-            </span>
-            {ticking && secondsLeft !== null && (
-              <span className="shrink-0 text-[12px] tabular-nums text-shell-secondary">About {secondsLeft}s</span>
-            )}
-          </div>
-          <div role="progressbar" aria-label="Project setup" aria-valuenow={progress}
-            className="h-[3px] overflow-hidden rounded-[2px] bg-shell-input">
-            <div className="h-full bg-accent transition-[width] duration-300 motion-reduce:transition-none"
-              style={{ width: `${progress}%` }} />
-          </div>
-        </div>
-      )}
-      <AnalysisWarningsBanner warnings={state.warnings} treeTruncated={state.treeTruncated} />
-      {limitation && <p role="status" className="text-[14px] leading-relaxed text-shell-text [overflow-wrap:anywhere]">{limitation}</p>}
-      {error ? (
-        <div className="flex flex-col items-start gap-3">
-          <p role="alert" className="text-[13px] leading-relaxed text-shell-text">
-            {error.message}{" "}
-            {signInRequired ? (
-              <a href="/auth/login?next=/home" className={cn("text-accent-text hover:underline", FOCUS)}>
-                Sign in
-              </a>
-            ) : null}
-          </p>
-          {onRetry ? (
-            <button type="button" className={PRIMARY_BUTTON} onClick={onRetry}>
-              Try again
-            </button>
-          ) : githubAction ? (
-            <button type="button" className={PRIMARY_BUTTON} disabled={githubAction.busy} onClick={githubAction.onClick}>
-              {githubAction.busy ? "Connecting to GitHub…" : githubAction.label}
-            </button>
-          ) : null}
-          {connectError ? (
-            <p role="alert" className="text-[13px] text-shell-text">
-              {connectError}
-            </p>
-          ) : null}
-          {notice ? (
-            <p role="status" className="text-[13px] text-shell-secondary">
-              {notice}
-            </p>
-          ) : null}
-        </div>
-      ) : readyProjectId ? (
-        <button type="button" className={PRIMARY_BUTTON} disabled={checkingOpen} onClick={onOpenCanvas}>
-          {checkingOpen ? "Checking…" : "Open the canvas"}
+    {!!warnings.length && <div className="text-[14px] leading-relaxed text-shell-text">
+      {warnings.map(note => <p key={note} role="status">{note}</p>)}
+    </div>}
+    <ul className="flex flex-col">
+      {state.appRoots!.map(path => <li key={path || "."} className="border-b border-shell-hairline last:border-b-0">
+        <button type="button" onClick={() => setup.chooseRoot(path)}
+          className="shell-focus flex min-h-12 w-full items-center justify-between gap-3 rounded-panel px-2 py-2.5 text-left transition-colors hover:bg-shell-hover">
+          <span className="min-w-0">
+            <span className="block truncate text-[14px] font-medium">{path ? appName(path) : "Repository root"}</span>
+            {path && <span className="block truncate text-[12px] text-shell-secondary">{path}</span>}
+          </span>
+          <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-shell-secondary" />
         </button>
-      ) : null}
+      </li>)}
+    </ul>
+    <button type="button" onClick={back} className="shell-focus flex min-h-11 items-center self-start rounded-panel px-1 text-[13px] text-shell-secondary hover:text-shell-text">← Back to repos</button>
+  </div>;
 
-      <div className="flex flex-wrap items-center justify-between gap-x-3 text-[13px] text-shell-secondary">
-        <button type="button" className="shell-focus flex min-h-11 items-center gap-1 hover:text-shell-text"
-          aria-expanded={expanded} aria-controls="setup-details" onClick={() => setExpanded(!expanded)}>
-          Details <ChevronDown size={14} aria-hidden="true" className={expanded ? "rotate-180" : ""} />
-        </button>
-        {!error && (
-          <button ref={connectToggleRef} type="button" aria-expanded={connectOpen} aria-controls="setup-connect-sheet"
-            onClick={onToggleConnect} className="shell-focus flex min-h-11 items-center gap-1.5 hover:text-shell-text">
-            <Plug size={14} aria-hidden="true" />{connectOpen ? "Hide agent setup" : "Connect agent"}
-          </button>
-        )}
-        <button type="button" onClick={!error && readyProjectId ? onClose : onCancel} className="shell-focus min-h-11 hover:text-shell-text">
-          {error ? "Back to repos" : readyProjectId ? "Close" : "Cancel"}
-        </button>
-      </div>
-      {connectOpen && (
-        <section id="setup-connect-sheet" aria-label="Connect an agent" className="flex flex-col gap-3">
-          <AgentConnectPanel
-            projectId={readyProjectId ?? undefined}
-            onClose={() => {
-              onToggleConnect();
-              connectToggleRef.current?.focus({ preventScroll: true });
-            }}
-          />
-        </section>
-      )}
-      <section id="setup-details" hidden={!expanded} className="space-y-4 border-t border-shell-hairline pt-4 text-[13px]">
-        <ol className="space-y-2" aria-label="Steps">
-          {SETUP_STEP_IDS.map((id) => {
-            const step = state.steps[id];
-            const stepCount = step.count;
-            return (
-              <li key={id} className="flex items-center justify-between gap-3">
-                <span>{id === "taste" ? "Preparing your canvas" : step.label ?? stepLabel(id)}</span>
-                <span className="text-right text-shell-secondary">{stepCount ?? STATUS_NAMES[step.status]}</span>
-              </li>
-            );
-          })}
-        </ol>
-        {analysis && <AnalysisPreview analysis={analysis} />}
-        {state.previewUrl && <p className="break-all text-shell-secondary">Preview source · {hostOf(state.previewUrl)}</p>}
-        <ul className="space-y-2" aria-label="Your pages">
-          {state.pages.map(page => (
-            <li key={page.path} className="flex items-center gap-2">
-              {page.imageUrl && (
-                // eslint-disable-next-line @next/next/no-img-element -- inline capture thumbnail
-                <img src={page.imageUrl} alt={`Screenshot of ${page.path}`} className="h-10 w-16 rounded-[4px] object-cover object-top" />
-              )}
-              <span className="min-w-0 flex-1 truncate">{page.path}</span>
-              <span className="text-shell-secondary">{page.status === "failed" && page.reason ? FAILURE[page.reason] : PAGE_STATE[page.status]}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
+  const name = analysis?.suggestedName ?? appName(root || label);
+  const working = phase === "progress";
+  const [words, reach, seconds] = stepOf(state);
+  const page = opens?.is === "page" ? opens : undefined;
+  // Only ever the page they are about to see. Another page's picture would promise the wrong one.
+  const picture = state.pages.find(it => it.path === (page?.route ?? "/"))?.imageUrl;
+  const canvas = phase === "ready" && (!opens || opens.is === "nothing");
+  const asks = page && page.runs.allowed !== "yes";
+  const notes = working ? [words] : [
+    page?.why,
+    opens?.is === "parts" && "Its pages get their content from your server, which Studio doesn’t run. You can open the parts they are made of.",
+    opens?.is === "nothing" && opens.why,
+    analysis && importNotice(analysis, state.pages, !!opens),
+    ...warnings,
+  ].filter((note): note is string => !!note);
+
+  return <div className={card.card}>
+    <div className={card.picture}>
+      <Picture image={picture} identity={[label, root].filter(Boolean).join("/")} playing={working} />
+      {working && <i className={card.line} role="progressbar" aria-label="Project setup" aria-valuenow={Math.round(setupProgress(state) * 100)}
+        style={{ "--reach": reach, "--pace": seconds + "s" } as React.CSSProperties} />}
     </div>
-  );
+    <h2 {...heading}>{error ? "Couldn’t open this project" : opens?.is === "nothing" ? `Studio can’t open ${name} yet` : name}</h2>
+    {error ? <p role="alert">{error.message}</p> : <div role="status">
+      {notes.map(note => <p key={note}>{note}</p>)}
+      {asks && <p id="runs-line">{runsLine}</p>}
+    </div>}
+
+    {error ? <>
+      {error.message === SIGN_IN_MESSAGE ? <a className={card.run} href="/auth/login?next=/home">Sign in</a>
+        : error.action === "retry" ? <button type="button" className={card.run} onClick={setup.retry}>Try again</button>
+        : github.action && <button type="button" className={card.run} disabled={github.action.busy} onClick={github.action.onClick}>
+          {github.action.busy ? "Connecting to GitHub…" : github.action.label}</button>}
+      {github.error && <p role="alert">{github.error}</p>}
+      {github.notice && <p role="status">{github.notice}</p>}
+      <button type="button" className={card.quiet} onClick={back}>Back to repos</button>
+    </> : working ? <button type="button" className={card.quiet} onClick={back}>Cancel</button> : <>
+      <button type="button" className={card.run} disabled={checkingOpen} aria-describedby={asks ? "runs-line" : undefined}
+        onClick={() => onOpen(!canvas, picture)}>
+        {checkingOpen ? "Checking…" : canvas ? "Open the canvas" : opens?.is === "parts" ? "Choose a part" : "Open my app"}</button>
+      {asks && <WhatRuns runs={page.runs} />}
+      {!canvas && <button type="button" className={card.quiet} disabled={checkingOpen} onClick={() => onOpen(false)}>Open the canvas instead</button>}
+    </>}
+  </div>;
 }

@@ -136,6 +136,8 @@ export function cloudStore(db: Client, access: Access) {
     recent: () => db.query(api.editorDesigns.recent, access),
     screens: () => db.query(api.editorDesigns.screens, access),
     link: () => db.query(api.editorDesigns.link, access),
+    allowed: () => db.query(api.editorDesigns.allowed, access),
+    async allow(runs: string) { await db.mutation(api.editorDesigns.allow, { ...access, runs }); },
     async start(pin: CloudLink, keep?: KeepAttempt) {
       if (await db.mutation(api.editorDesigns.start, { ...access, pin, keep }) === false)
         throw new DesignError("Studio is already preparing this change. Try Keep again when it finishes or in four minutes.", 409);

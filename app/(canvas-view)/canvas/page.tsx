@@ -16,6 +16,7 @@ export default async function Page({
     welcome?: string | string[];
     item?: string | string[];
     screen?: string | string[];
+    edit?: string | string[];
     node?: string | string[];
     direction?: string | string[];
   }>;
@@ -58,6 +59,7 @@ export default async function Page({
       projectId={params.project}
       cloudEnabled={process.env.STUDIO_CLOUD_ENABLED === "1"}
       editorEnabled={hostedEditorEnabled()}
+      edit={typeof params.edit === "string" ? params.edit : undefined}
       initialFocusItemId={initialFocusItemId}
       initialFocusScreen={screen}
       initialFocusNodeId={initialFocusNodeId}

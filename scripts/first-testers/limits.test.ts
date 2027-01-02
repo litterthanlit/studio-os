@@ -178,9 +178,9 @@ test("Edit and Play share 20 starts per owner across projects and sign-ins. Save
   const open = async (token: string, id: string) => {
     const catalog = await call(token, id, { action: "catalog" });
     assert.equal(catalog.status, 200);
-    const [item] = ((await catalog.json()) as Catalog).candidates;
+    const { candidates: [item], key } = (await catalog.json()) as Catalog;
     assert.equal(item.file, file);
-    const body = { action: "build", entry: { file, name: item.name }, pin: item.pin };
+    const body = { action: "build", entry: { file, name: item.name }, runs: key };
     return (fresh = true, user = token) => call(user, id, { ...body, fresh });
   };
   const laptop = await open("laptop", first);

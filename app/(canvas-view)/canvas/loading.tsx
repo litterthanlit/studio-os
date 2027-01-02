@@ -1,4 +1,22 @@
+"use client";
+
+import { Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import { CanvasTheme, Opening } from "@/app/cloud/editor/Opening";
+import { opensPage } from "@/app/cloud/editor/visit";
+
+/** The build draws this once without an address, and only a boundary lets it. */
 export default function CanvasLoading() {
+  return <Suspense fallback={<CanvasShell />}><Arriving /></Suspense>;
+}
+
+function Arriving() {
+  const edit = useSearchParams().get("edit");
+  if (edit && opensPage(new URLSearchParams(edit))) return <CanvasTheme><Opening query={edit} /></CanvasTheme>;
+  return <CanvasShell />;
+}
+
+function CanvasShell() {
   return (
     <div
       className="canvas-loading-shell flex h-dvh w-full flex-col overflow-hidden"

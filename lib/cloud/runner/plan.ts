@@ -166,7 +166,7 @@ export function preparation(
 ) {
   if (!scripts.predev) return [];
   const steps = scripts.predev.trim().split(/\s*&&\s*/);
-  if (steps.length > 6) throw new CloudError("Too many app preparation steps.");
+  if (steps.length > 6) throw cannotRun("Too many app preparation steps.");
   return steps.map((step) => {
     const alias = /^npm run (?:-s )?([\w:-]+)$/.exec(step);
     const command = alias ? scripts[alias[1]] : step;
@@ -178,7 +178,7 @@ export function preparation(
       script.split("/").some((part) => part.startsWith(".") || part === "node_modules") ||
       !Object.hasOwn(files, prefix + script)
     )
-      throw new CloudError("App preparation requires direct Node scripts with no arguments.");
+      throw cannotRun("App preparation requires direct Node scripts with no arguments.");
     return script;
   });
 }
@@ -240,11 +240,12 @@ export function checkTarball(path: string, dep: z.infer<typeof npmEntry>, parent
   }
 }
 
-function lockProblem(lock: { lockfileVersion?: unknown; packages?: Record<string, { link?: unknown }> } | null) {
-  if (!lock) return "Studio needs a package-lock.json to install this app. Run npm install, commit the file and re-sync.";
-  if (lock.lockfileVersion !== 3)
+export function lockProblem(bytes?: Uint8Array) {
+  if (!bytes) return "Studio needs a package-lock.json to install this app. Run npm install, commit the file and re-sync.";
+  const lock = readJson(bytes) as { lockfileVersion?: unknown; packages?: Record<string, { link?: unknown }> } | null;
+  if (typeof lock?.lockfileVersion === "number" && lock.lockfileVersion !== 3)
     return "The package-lock.json is in an older format. Run npm install --lockfile-version 3, commit the file and re-sync.";
-  if (Object.values(lock.packages ?? {}).some(entry => entry?.link))
+  if (Object.values(lock?.packages ?? {}).some(entry => entry?.link))
     return "This app installs another folder of the repository. Studio can open it once the top package.json lists both folders under workspaces.";
   return "Studio couldn’t read this package-lock.json. Run npm install, commit the file and re-sync.";
 }
@@ -264,7 +265,7 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
     !lock.data.packages["node_modules/" + dependency] ||
     Object.keys(lock.data.packages).length > 4096
   ) {
-    throw cannotRun(lockProblem(readJson(lockBytes)));
+    throw cannotRun(lockProblem(lockBytes));
   }
   for (const [path, dep] of Object.entries(lock.data.packages)) {
     if (!supported(dep)) throw cannotRun("This app installs a package that isn’t on the public npm registry. Studio can only install public ones.");

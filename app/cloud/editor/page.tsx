@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { notFound } from "next/navigation";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { hostedEditorEnabled, MAX_LINK_PROPS } from "@/lib/editor/cloud/enabled";
-import { EDITOR_THEME_STORAGE_KEY } from "@/lib/editor-theme-preference";
+import { CanvasTheme } from "./Opening";
 import { Owner } from "./Owner";
 
 export const dynamic = "force-dynamic";
@@ -23,9 +23,6 @@ export default async function EditorPage({ searchParams }: {
     if (value) query.set(key, value);
   }
   if (!query.has("projectId") || (query.has("designId") && !/^[\w-]{8,64}$/.test(query.get("designId")!))) notFound();
-  // Coming from the canvas, keep its light or dark. It has its own setting, and a flash between them feels like leaving.
-  const canvasTheme = query.has("canvas") && `(function(){var p;try{p=localStorage.getItem(${JSON.stringify(EDITOR_THEME_STORAGE_KEY)})}catch(e){}
-document.currentScript.parentElement.dataset.canvasTheme=p==="light"||p==="dark"?p:matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"})()`;
   // These are the same styles as the embedded editor. Scope its page-wide
   // selectors here so they never affect another route after client navigation.
   const folder = join(process.cwd(), "prototypes/matter-editor");
@@ -35,12 +32,12 @@ document.currentScript.parentElement.dataset.canvasTheme=p==="light"||p==="dark"
     readFileSync(join(folder, "code.css"), "utf8"),
     readFileSync(join(folder, "look.css"), "utf8"),
   ].join("\n");
+  const editor = <>
+    <CanvasBridge />
+    <Owner key={query.toString()} query={query.toString()} />
+  </>;
   return <>
     <style>{"@scope ([data-component-editor]) {\n" + css + "\n}"}</style>
-    <div className="contents" suppressHydrationWarning>
-      {canvasTheme && <script dangerouslySetInnerHTML={{ __html: canvasTheme }} />}
-      <CanvasBridge />
-      <Owner key={query.toString()} query={query.toString()} />
-    </div>
+    {query.has("canvas") ? <CanvasTheme>{editor}</CanvasTheme> : editor}
   </>;
 }

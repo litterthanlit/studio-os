@@ -47,22 +47,25 @@ const packageOf = (id: string) => id.split("/").slice(0, id[0] === "@" ? 2 : 1).
 
 class Unknown extends Error {}
 
-function importsOf(file: string, code: string): string[] {
+/** The names a file imports. `computed` runs for one that is put together while the code runs. */
+export function importsOf(file: string, code: string, computed = (): void => { throw new Unknown(); }): string[] {
   const found: string[] = [];
   const text = (it: Node | null | undefined) => it?.type === "StringLiteral" ? it.value
     : it?.type === "TemplateLiteral" && !it.expressions.length ? it.quasis[0].value.cooked ?? undefined : undefined;
+  const isRequire = (it: Node): boolean => it.type === "Identifier" ? it.name === "require"
+    : it.type === "MemberExpression" && (isRequire(it.object) || isRequire(it.property));
   const visit = (it: Node) => {
     if ((it.type === "ImportDeclaration" || it.type === "ExportNamedDeclaration" || it.type === "ExportAllDeclaration") && it.source) {
       if (("importKind" in it && it.importKind === "type") || ("exportKind" in it && it.exportKind === "type")) return;
       found.push(it.source.value);
     }
     const asked = it.type === "ImportExpression" ? it.source
-      : it.type === "CallExpression" && (it.callee.type === "Import" || (it.callee.type === "Identifier" && it.callee.name === "require")
-        || (it.callee.type === "MemberExpression" && it.callee.object.type === "Identifier" && it.callee.object.name === "require")) ? it.arguments[0] : undefined;
+      : it.type === "TSExternalModuleReference" ? it.expression
+      : it.type === "CallExpression" && (it.callee.type === "Import" || isRequire(it.callee)) ? it.arguments[0] : undefined;
     if (asked) {
-      const id = text(asked as Node);
-      if (id === undefined) throw new Unknown();
-      found.push(id);
+      const id = text(asked);
+      if (id === undefined) computed();
+      else found.push(id);
     }
     for (const value of Object.values(it)) for (const child of Array.isArray(value) ? value : [value])
       if (child && typeof child.type === "string") visit(child);

@@ -63,14 +63,18 @@ function ownRegistry(files: Files, { beside }: Lock) {
   });
 }
 
+export type Read = { tree: Tree;
+  /** What each folder asked for when the lockfile was written. A range is missing when the lockfile can't tell. */
+  asked?: Map<string, Map<string, string | undefined>> };
+
 /** Where everything the app asks for goes, as if npm had installed it. Throws when the file isn't what its name says. */
-export function readLock(files: Files, lock: Lock, root: string): { tree: Tree; checked: boolean } {
+export function readLock(files: Files, lock: Lock, root: string): Read & { checked: boolean } {
   const { base, declared, tool } = lock, bytes = files[lock.file];
   if (bytes.length > LARGEST) throw new Error("Too large");
   // An app with a lockfile of its own is the top of what that file describes.
   const home = base === root ? "" : root;
-  if (tool === "pnpm") return { tree: pnpmTree(bytes, home), checked: true };
-  if (tool === "Bun") return { tree: bunTree(bytes), checked: true };
+  if (tool === "pnpm") return { ...pnpmTree(bytes, home), checked: true };
+  if (tool === "Bun") return { ...bunTree(bytes), checked: true };
   const at = (folder: string) => [base, folder, "package.json"].filter(Boolean).join("/");
   const manifest = (folder: string): Manifest & { resolutions?: Record<string, string> } => {
     const json = readJson(files[at(folder)]);

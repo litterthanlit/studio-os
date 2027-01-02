@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CloudError } from "../../edits";
-import type { Manifest } from "../locked";
+import { rangesOf, type Manifest } from "../locked";
 import { refusals } from "../refusals";
 import { hoist, type Graph, type Locked, type Target } from "./hoist";
 import { optionals, readYaml, texts } from "./yaml";
@@ -8,7 +8,6 @@ import { optionals, readYaml, texts } from "./yaml";
 /** The name of a package, and the real one behind an alias: `npm:string-width@^4.2.0`. */
 const realName = (range: string) => /^npm:((?:@[^/@]+\/)?[^/@]+)@/.exec(range)?.[1];
 const nameOf = (descriptor: string) => descriptor.slice(0, descriptor.indexOf("@", 1));
-const allOf = (it: Manifest) => ({ ...it.devDependencies, ...it.dependencies, ...it.optionalDependencies });
 
 type Asker = { name?: string; version?: string };
 /** Finds the entry a range leads to. An override in package.json puts it under another range. Its rule ends in
@@ -24,7 +23,7 @@ function finder(entries: Map<string, string>, overrides: Record<string, string>,
     const [, by, version, name, range] = /(?:((?:@[^/@]+\/)?[^/@]+)(?:@([^/]+))?\/)?((?:@[^/@]+\/)?[^/@]+)(?:@(.+))?$/.exec(rule.replace(/^(?:\*\*\/)+/, "")) ?? [];
     if (name) forced.set(name, [...forced.get(name) ?? [], { range: plain(range), to, by, version: version && plain(version) }]);
   }
-  return (name: string, range: string, asker: Asker) => {
+  return (name: string, range: string, asker: Asker, exactly = false) => {
     const rules = (forced.get(name) ?? []).filter(it => !it.range || it.range === plain(range));
     const meant = rules.filter(it => !it.by || it.by === asker.name && (!it.version || it.version === asker.version))
       .sort((a, b) => Number(!!b.by) - Number(!!a.by));
@@ -34,7 +33,7 @@ function finder(entries: Map<string, string>, overrides: Record<string, string>,
       if (id) return id;
     }
     // Yarn 1 has no entry for a package that comes from a folder of the repository.
-    return folders.has(name) ? undefined : only.get(name) ?? undefined;
+    return folders.has(name) || exactly ? undefined : only.get(name) ?? undefined;
   };
 }
 
@@ -129,11 +128,14 @@ export function yarnTree(bytes: Uint8Array, home: string, manifest: (folder: str
     return { id: id ?? name + "@" + range };
   };
   const targets = (deps: Record<string, string>, asker: Asker) => new Map(Object.entries(deps).map(([name, range]) => [name, target(name, range, asker)]));
+  /** Yarn writes a plain range down as it is. Without an entry for it, the package.json has changed since. */
+  const asked = (folder: string) => new Map(Object.entries(rangesOf(manifest(folder))).filter(([name, range]) =>
+    named.has(name) || !/^(?:npm:(?:(?:@[^/@]+\/)?[^/@:]+@)?)?[\^~<>=\dv*][^:/]*$/.test(range) || find(name, range, manifest(folder), true)));
   const graph: Graph = {
-    folders: new Map(["", home, ...named.values()].map(folder => [folder, targets(allOf(manifest(folder)), manifest(folder))])),
+    folders: new Map(["", home, ...named.values()].map(folder => [folder, targets(rangesOf(manifest(folder)), manifest(folder))])),
     packages: new Map(lock.packages.map(({ id, ...it }) => [id, { ...it, needs: targets({ ...it.dependencies, ...it.optionalDependencies }, it),
       ...("peerDependencies" in it && { peers: Object.keys(it.peerDependencies ?? {}) }) }])),
   };
   if (!old) for (const it of graph.packages.values()) if (it.name && elsewhere(it.name)) it.version = undefined;
-  return { tree: hoist(graph, home), checked: old };
+  return { tree: hoist(graph, home), asked: new Map([...graph.folders.keys()].map(folder => [folder, asked(folder)])), checked: old };
 }

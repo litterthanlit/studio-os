@@ -94,6 +94,12 @@ async function proof() {
   const linked = sent({ ...files, "packages/ui/index.ts": secret });
   assert.notDeepEqual(linked, sent(files));
   assert.equal(linked.commands, plan.commands, "A change to a linked package is an ordinary commit");
+  const configured = (path: string, text: string) => prepareEditor({ ...files, [root + "/vite.config.js"]: Buffer.from('import ui from "@shop/ui/vite"; export default ui;'),
+    "packages/ui/vite.jsx": Buffer.from('import "colors";'), "packages/colors/index.js": Buffer.from("1"), [path]: Buffer.from(text) }, root).commands;
+  const asked = configured("packages/colors/token.css", ":root{}");
+  assert.equal(configured("packages/colors/token.css", ":root{--accent:blue}"), asked, "Its styles are read, never run");
+  for (const path of ["packages/ui/vite.jsx", "packages/colors/index.js"])
+    assert.notEqual(configured(path, "2"), asked, "The Vite config runs " + path);
   const objectList = prepareEditor({ ...files, "package.json": json({ workspaces: { packages: workspaces } }) }, root);
   assert.deepEqual(objectList.workspaces, plan.workspaces);
   const online = JSON.stringify(plan.metadata);

@@ -13,6 +13,7 @@ export const refusals = {
   tooManyPackages: "This app uses more packages than Studio can install. Import a smaller app folder.",
   gaps: {
     missing: (name, tool) => "This app’s " + files[tool] + " is missing " + name + ". " + again(tool, "the file"),
+    outdated: (name, tool) => "This app’s " + files[tool] + " was written before " + name + " changed in package.json. " + again(tool, "the file"),
     private: name => "This app installs a package that isn’t on the public npm registry: " + name + ".",
     unchecked: name => "This app installs a package without a checksum: " + name + ".",
     folder: name => "This app installs another folder that the workspaces don’t name: " + name + ".",

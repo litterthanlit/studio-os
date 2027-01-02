@@ -213,7 +213,7 @@ function Design({ ownerId, query, visit, designId, title, image, post, conflict,
           make a reload safe if the live editor still holds the only copy. */}
       <div id="app" ref={setRoot}>
         {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend} behind={behind} onDrawn={() => reveal(true)}
-          nav={notice === "account" ? undefined : <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem}
+          nav={() => notice === "account" ? undefined : <ProjectNav visit={visit} host={view.host} notice={notice} problem={problem}
             conflict={saveConflict} checking={checking} noBackup={warning?.unavailable}
             warning={!checking && !notice ? warning : undefined} />} />}
       </div>

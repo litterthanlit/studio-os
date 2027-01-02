@@ -56,9 +56,10 @@ import { B, clamp, ic } from "./controls";
 import { Layers as LayersPanel, layerName } from "./Layers.jsx";
 import { Segmented } from "./Segmented";
 import { changed, isUse, nodeOf, pick, scopesOf } from "./parts.mjs";
+import { inWindow, laidOut, onBench, RAIL } from "./room.mjs";
 import { useGlide, useSelectionGlide, useStable } from "./smooth.mjs";
 import { checkPlaces, PlacesReview, recheck, useReach, WhatElse } from "./WhatElse.jsx";
-import { drawnName, isPage } from "../../lib/editor/cloud/pages";
+import { drawnName, isPage, pageTitle } from "../../lib/editor/cloud/pages";
 
 /** Each corner of the frame, and which way is inward from it. */
 const CORNERS = [
@@ -88,44 +89,51 @@ const withActive = (doc, edits) => ({
 /** Gets code for a page that started without it. Every frame in the editor asks the same one.
  *  @type {React.Context<import("../../lib/editor/local").CodeHost["later"]>} */
 export const Rest = React.createContext(undefined);
+/** The address a whole app is at, when that isn't the one it opens with. */
+const At = React.createContext(undefined);
 
 /** The component itself, running in a page of its own. `line` is how the editor talks to it. */
-function Live({ html, shown, line: lineRef, hear, width, height, title, inert, theme, dragging }) {
+function Live({ html, shown, line: lineRef, hear, width, height, least = 0, title, inert, theme, dragging }) {
   const frame = ref(null);
   const own = ref(null);
   const on = useStable({ hear: hear ?? (() => {}) });
   const rest = React.useContext(Rest);
+  const at = React.useContext(At);
   const [tall, setTall] = state(700);
   const [response, answered] = state(null);
-  const starting = !response || response.html !== html;
+  const starting = !response || response.html !== html || response.at !== at;
   const silent = !starting && response.silent;
   effect(() => {
     const live = openFrame(frame.current, html, (message) => {
       if (message.type === "ready" || message.type === "problem") {
-        answered({ html, silent: message.type === "problem" && message.message === SILENT });
+        answered({ html, at, silent: message.type === "problem" && message.message === SILENT });
       }
       if (message.type === "size") setTall(Math.max(24, message.height));
       on.hear(message);
-    }, { later: rest && ((names) => rest(html, names)) });
+    }, { later: rest && ((names) => rest(html, names)), at });
     own.current = live;
     if (lineRef) lineRef.current = live;
     return () => {
       live.close();
       if (lineRef?.current === live) lineRef.current = null;
     };
-  }, [html, lineRef, on, rest]);
+  }, [html, at, lineRef, on, rest]);
   effect(() => {
     if (!dragging) own.current?.show(shown, false);
-  }, [shown, html, dragging]);
+  }, [shown, html, at, dragging]);
   effect(() => {
     if (theme) own.current?.send({ type: "theme", theme });
-  }, [theme, html]);
+  }, [theme, html, at]);
+  effect(() => {
+    if (least && !dragging) own.current?.fill(least);
+  }, [least, tall, html, at, dragging]);
   return (
     <>
     {starting && <span className="code-starting" role="status">Opening component…</span>}
     {silent && <p className="code-silent" style={{ width }}>{SILENT}</p>}
-    {/* A new build gets a new frame. Replacing the page inside a loaded one adds
+    {/* A new build gets a new frame, and so does another address. Replacing the page inside a loaded one adds
         a browser Back step that reloads the component without its edits. */}
+    <React.Fragment key={at}>
     <iframe
       key={html}
       ref={frame}
@@ -135,13 +143,17 @@ function Live({ html, shown, line: lineRef, hear, width, height, title, inert, t
       tabIndex={inert ? -1 : undefined}
       style={{
         width,
-        height: height ?? tall,
+        height: Math.max(height ?? tall, least),
         pointerEvents: inert ? "none" : "auto",
       }}
     />
+    </React.Fragment>
     </>
   );
 }
+
+/** Another page, built for itself. It has an address of its own. */
+const Elsewhere = (props) => <At.Provider value={undefined}><Live {...props} /></At.Provider>;
 
 function Small({ html, shown, width, title, theme, review }) {
   const holder = ref(null);
@@ -186,6 +198,7 @@ function Small({ html, shown, width, title, theme, review }) {
 }
 
 const NONE = [];
+const CHOSE = "studio:chose";
 
 function SaveStatus({ host }) {
   const [message, show] = state(() => host.saved());
@@ -265,10 +278,12 @@ function framesOf(parts, places) {
     : [around(found.flat())];
 }
 
-/** `nav` is where this page came from. Only a page on Studio's own site has one.
+/** Only Studio's own site knows more than the page itself: what the `app` is called, its other `pages`, where this
+ *  page came from (`nav`, which shows less when a whole page has the window) and what else its menu offers (`more`).
+ *  `at` is the address to show when the design is a whole app.
  *  `behind` is the commit GitHub has newer code for, if that is the one on screen.
  *  `onDrawn` hears when there is something to see, or a reason there isn't.
- *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, nav?: React.ReactNode, mend?: () => boolean, behind?: string, onDrawn?: () => void }} props */
+ *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, app?: string, at?: string, nav?: (whole: boolean) => React.ReactNode, pages?: React.ReactNode, more?: React.ReactNode, mend?: () => boolean, behind?: string, onDrawn?: () => void }} props */
 export function CodeEditor(props) {
   const { host } = props;
   // The document learns what is in the code before the page runs it. Only what shows that has to be drawn again.
@@ -278,17 +293,11 @@ export function CodeEditor(props) {
     learn();
     return scripts;
   }, [host]);
-  return <Rest.Provider value={host.later && rest}><Editor {...props} learned={learned} /></Rest.Provider>;
+  return <Rest.Provider value={host.later && rest}><At.Provider value={props.at}><Editor {...props} learned={learned} /></At.Provider></Rest.Provider>;
 }
 
-function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behind, onDrawn, learned }) {
-  const rail = useRailResize({
-    side: "right",
-    storageKey: "studio-panel-width",
-    defaultWidth: 296,
-    minWidth: 272,
-    maxWidth: 392,
-  });
+function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pages, more, mend, behind, onDrawn, learned }) {
+  const rail = useRailResize({ side: "right", ...RAIL });
   const [html, setHtml] = state(opened.html);
   const [doc, save] = state(opened.doc);
   const current = ref(doc);
@@ -314,7 +323,9 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
   const [zoom, scale] = state(1);
   const [offset, shift] = state([0, 0]);
   const [steps, step] = React.useReducer((n) => n + 1, 0);
+  /** The original shows while it is `"held"`, or from one press to the next. */
   const [orig, hold] = state(false);
+  const letGo = () => hold((was) => was !== "held" && was);
   const [popup, pop] = state(null);
   const openingNote = opened.note ?? opened.reviewHint;
   const [notice, announce] = state(openingNote ?? "");
@@ -342,6 +353,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
   const [frameProblem, setFrameProblem] = state("");
   const [frameRun, restartFrame] = state(0);
   const [blank, setBlank] = state(false);
+  const stopped = blank && !!frameProblem;
   const drawnTall = ref(0);
   const born = ref(0);
   const blankTimer = ref(null);
@@ -367,7 +379,9 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
     return [r.width || innerWidth, r.height || innerHeight, r.left, r.top];
   };
   const [[W, H, L, T], resize] = state(area);
-  const [listed, list] = state(W >= 1100 || !!doc.suggested);
+  const whole = !!doc.source.route || isPage(doc.source.entry.file);
+  // A whole page has the window to itself until someone asks for the list.
+  const [listed, list] = state((W >= 1100 && !whole) || !!doc.suggested);
   const [several, pickSeveral] = state(NONE);
   const [group, holdGroup] = state(null);
   const [naming, nameGroup] = state(null);
@@ -382,23 +396,28 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
   const mobile = W < 560;
   const snug = !mobile && W < 820;
   const railWidth = snug ? 272 : rail.width;
-  // A whole page opens as wide as a laptop, where its desktop layout starts. A part of one needs less room.
-  const whole = !!doc.source.route || isPage(doc.source.entry.file);
-  const desktop = whole ? 1440 : 816;
-  const pageWidth = device ?? (W < 820 ? 390 : desktop);
   const edit = mode === "edit";
   const compare = mode === "compare";
   const listOn = edit && listed;
   const short = H <= 750;
-  const top = mobile ? undefined : short ? 68 : 80;
   const docked = listOn && !mobile;
+  // A whole page fills the window, as it does in a browser. A part of one stands on a bench between its controls.
+  const filling = whole && W >= 820;
+  // The app's other pages stand beside it, and the controls take their place. So choosing something moves nothing.
+  const column = filling && pages && W >= 1180 ? railWidth + 24 : 0;
+  const view = filling && { left: docked ? 268 : 20, top: short ? 56 : 64, right: W - 20 - column, bottom: H - 20 };
+  // It opens as wide as a laptop, where its desktop layout starts. A part needs less room.
+  const desktop = view ? laidOut(view.right - view.left) : whole ? 1440 : 816;
+  const phone = device ? device === "phone" : W < 820;
+  const pageWidth = phone ? 390 : desktop;
+  const top = mobile ? undefined : view?.top ?? (short ? 68 : 80);
   // Below this width the page would be hidden between the list and the inspector, so one shows at a time.
   const single = W < 980;
   const panelOn = edit && !folded && !!spot && !(single && listOn);
   const variant = activeOf(doc);
   const fixing = modal === "words";
   const stale = fixing && (rejected.variant !== variant || rejected.part !== spot?.part);
-  const title = drawnName(doc.source);
+  const title = at ? pageTitle(at) : drawnName(doc.source);
   const styles = React.useMemo(() => new WeakMap(), []);
   const shown = React.useMemo(() => (orig ? NONE : shownIn(doc, styles)), [doc, orig, styles]);
   const hasdraft = !!kept && kept.doc === current.current;
@@ -416,7 +435,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
   const [declined, decline] = state("");
   const outdated = !!behind && behind === doc.source.commit && behind !== declined;
   // With room for it, it stands next to the controls, so other places are in view while a hand is on a slider.
-  const roomy = !!host.reach && W >= (whole ? 1700 : docked ? 1520 : 1280);
+  const roomy = !!host.reach && !whole && W >= (docked ? 1520 : 1280);
   const apart = panelOn && roomy && !!others.reach?.places.length && !others.waits;
   // Room for the controls is kept from the start. Choosing something never moves the page from under the pointer.
   const taken = railWidth + (roomy ? 312 : 0);
@@ -442,6 +461,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
     future.current = [];
   };
   const put = (next, how) => {
+    hold(false);
     if (kept && next !== kept.doc) {
       setKept(null);
       approve(false);
@@ -582,8 +602,18 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
     setHover(null);
     setMode(next);
   };
+  // Whoever has changed something once knows how it starts.
+  const [unsure, settle] = state(() => {
+    try { return !localStorage.getItem(CHOSE); } catch { return true; }
+  });
+  const learn = () => {
+    if (!unsure) return;
+    settle(false);
+    try { localStorage.setItem(CHOSE, "1"); } catch { /* It says so again next time. */ }
+  };
   const select = (next, along = path) => {
     finish();
+    hold(false);
     setSeen(null);
     setSpot(next && { part: next.part, copy: next.copy });
     setPath(along);
@@ -593,12 +623,24 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
     force("Default");
     pop(null);
     setEach(null);
-    if (next) fold(false);
+    if (next) {
+      fold(false);
+      learn();
+    }
     host.select(next && { id: next.part, label: layerName(doc, next.part) });
   };
+  // Another address is another page. It starts at its top, with nothing chosen on it.
+  const atWas = ref(at);
+  effect(() => {
+    if (atWas.current === at) return;
+    atWas.current = at;
+    select(null, NONE);
+    shift([0, 0]);
+    scale(1);
+  }, [at]);
   effect(() => {
     line.current?.send({ type: "select", spot, state: STATES[forced] });
-  }, [spot, forced, html, frameRun]);
+  }, [spot, forced, html, at, frameRun]);
   const hear = (message) => {
     if (message.type === "problem" || (message.type === "size" && !message.waiting)) onDrawn?.();
     if (message.type === "size") {
@@ -678,7 +720,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
     if (!layerFocus.current) return;
     root.querySelector(layerFocus.current)?.focus();
     layerFocus.current = null;
-  }, [root, listOn]);
+  }, [root, listOn, panelOn]);
   const chooseLayers = (ids, keyboard) => {
     typing.current = false;
     if (ids.length > 1) {
@@ -697,10 +739,10 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
   const find = async ({ part: id, boxes, copy }) => {
     fromList.current = false;
     const box = boxes[copy];
-    const at = place(box);
-    if (at.top + at.height < 110 || at.top > H - 150) {
+    const [at, tall] = [G.top + box.y * G.factor, box.h * G.factor];
+    if (at + tall < (view ? view.top + 24 : 110) || at > (view ? view.bottom - 48 : H - 150)) {
       step();
-      panTo(offset[0], offset[1] + H / 2 - at.top - Math.min(at.height, room) / 2);
+      panTo(offset[0], offset[1] + (view ? middle : H / 2) - at - Math.min(tall, room) / 2);
     }
     const found = await line.current?.at(box.x + box.w / 2, box.y + box.h / 2);
     if (!opening.current && found?.some((s) => s.part === id) && found.every((s) => Object.hasOwn(current.current.parts, s.part)))
@@ -726,6 +768,10 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
   const inspect = () => {
     fold(false);
     if (single) list(false);
+  };
+  const closePanel = (e) => {
+    if (e.detail === 0) layerFocus.current = listOn ? '.layers-tree [tabindex="0"]' : "[data-layers-toggle]";
+    select(null, NONE);
   };
   const childless = spot && !Object.values(doc.parts).some((p) => p.parent === spot.part);
   const inside = spot && (childless ? part.parent : spot.part);
@@ -775,7 +821,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
   effect(() => {
     line.current?.watch(watching);
     if (!watching.length) setPlaces({});
-  }, [watching.join("\n"), html, frameRun]);
+  }, [watching.join("\n"), html, at, frameRun]);
 
   /* Where it is on screen */
 
@@ -783,50 +829,48 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
   // The view holds still under a drag, and makes room once the hand lets go.
   const fit = gesture?.height ?? height;
   const sheet = !mobile ? 0 : listOn ? Math.min(420, H * 0.52) : panelOn ? Math.min(324, H * 0.405) : 0;
+  // Without other pages beside it, the page goes on under the controls.
+  const covered = view && panelOn && !column ? railWidth + 24 : 0;
   const beside = !mobile && !folded && !(single && listOn);
-  const factor =
-    clamp(
-      Math.min(
-        // A whole page is as wide as its window and scrolls, as it does in a browser.
-        whole ? 1 : (mobile ? H - 154 - sheet : H - (short ? 146 : 172)) / fit,
-        (W - (mobile ? 34 : (beside ? taken + (snug ? 56 : 112) : 160) + (docked ? 236 : 0))) /
-          pageWidth,
-      ),
-      // A long page stays readable and is scrolled instead.
-      mobile ? 0.3 : whole ? 0.25 : 0.5,
-      1,
-    ) * zoom;
-  const tall = fit * factor;
-  const room = mobile ? H - 154 - sheet : H - (short ? 146 : 172);
-  const middle = mobile ? (H - sheet) / 2 + 60 : top + room / 2;
-  const G = useGlide(
-    {
-      factor,
-      X: (W - (beside ? taken + (snug ? 10 : -16) : 0) + (docked ? 236 : 0)) / 2 + offset[0],
-      top: middle + offset[1] - Math.min(tall, room) / 2,
-    },
-    size && [panelOn, listOn, apart, steps, fit].join(),
-  );
+  const stand = view
+    ? inWindow({ view, fit, pageWidth, zoom, covered })
+    : onBench({ W, H, top, sheet, mobile, snug, whole, fit, pageWidth, zoom, panels: beside && taken, list: docked ? 236 : 0 });
+  const { shown: drawnAt, factor, room, middle, tall, least } = stand;
+  // With another scale, such as next to the layers, the same part of the page stays in view.
+  const [drawnWas, redraw] = state(drawnAt);
+  if (drawnWas !== drawnAt) {
+    redraw(drawnAt);
+    if (view) shift((was) => was.map((n) => (n * drawnAt) / drawnWas));
+  }
+  const G = useGlide(stand.place(offset), size && [panelOn, listOn, apart, steps, fit].join());
+  // The window ends with the page, which is narrower than it when it is a phone's or drawn smaller.
+  const frame = view && {
+    left: Math.max(G.left, G.X - (pageWidth * G.factor) / 2),
+    right: Math.min(G.right, G.X + (pageWidth * G.factor) / 2),
+    top: view.top,
+    bottom: Math.min(view.bottom, G.top + Math.max(fit, least) * G.factor),
+  };
   const panTo = (x, y, z = zoom) => {
-    const spareX = Math.max(0, pageWidth * factor - W * 0.6) / 2;
-    const next = (was) => {
-      const [toX, toY] = typeof x === "function" ? x(was) : [x, y];
-      return [
-        clamp(toX, -W * 0.28 - spareX, W * 0.28 + spareX),
-        clamp(toY, -Math.max(H * 0.32, tall - room * 0.6), H * 0.32),
-      ];
-    };
-    shift(next);
+    const to = typeof z === "function" ? z(zoom) : z;
+    shift((was) => stand.hold(typeof x === "function" ? x(was) : [x, y], to));
     scale(z);
   };
   // Several moves can come in before one is drawn, and each has to count.
   const panBy = (dx, dy, z) => panTo(([x, y]) => [x + dx, y + dy], undefined, z);
+  /** What is at this point of the window stays there. It is measured from the middle of its upper edge. */
+  const zoomTo = (to, x = 0, y = room / 2) => {
+    if (!view) return panTo(offset[0], offset[1], to);
+    const [atX, atY] = stand.hold(offset);
+    const less = 1 - to / zoom;
+    panTo(atX + (x - atX) * less, atY + (y - atY) * less, to);
+  };
   const zoomBy = (ratio) => {
     step();
-    panTo(offset[0], offset[1], clamp(zoom * ratio, 0.5, 3));
+    zoomTo(clamp(zoom * ratio, 0.5, 3));
   };
   const fitView = () => {
     step();
+    if (view) return zoomTo(1);
     scale(1);
     shift([0, 0]);
   };
@@ -836,17 +880,10 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
       if (first.current && pressed.current) return;
       e.preventDefault();
       const px = e.deltaMode === 1 ? 16 : 1;
-      if (e.ctrlKey || e.metaKey)
-        panTo(
-          offset[0],
-          offset[1],
-          clamp(
-            zoom * Math.exp(-clamp(e.deltaY * px, -60, 60) * 0.008),
-            0.5,
-            3,
-          ),
-        );
-      else panBy(-e.deltaX * px, -e.deltaY * px);
+      if (e.ctrlKey || e.metaKey) {
+        const to = clamp(zoom * Math.exp(-clamp(e.deltaY * px, -60, 60) * 0.008), 0.5, 3);
+        zoomTo(to, e.clientX - L - (view.left + view.right) / 2, e.clientY - T - view.top);
+      } else panBy(-e.deltaX * px, -e.deltaY * px);
     },
   });
   effect(() => {
@@ -919,18 +956,32 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
       e.stopPropagation();
     },
   });
-  // On a phone the controls come up over the lower half, so what was tapped moves out from under them.
-  const tapped = mobile && panelOn && spot && seen?.part === spot.part ? spot.part + spot.copy : "";
+  // The controls come up over the lower half on a phone, and can lie over the right side of a whole page.
+  // What was chosen moves out from under them.
+  const tapped = (mobile || covered) && panelOn && spot && seen?.part === spot.part ? spot.part + spot.copy : "";
   effect(() => {
     if (!tapped || fingers.current.size) return;
-    const [from, to] = [middle - room / 2, middle + room / 2];
-    const { y, h } = seen.boxes[seen.copy];
-    const at = middle + offset[1] - Math.min(tall, room) / 2 + y * factor;
-    const by = at < from ? from - at : at + h * factor > to ? Math.max(from - at, to - at - h * factor) : 0;
-    if (!by) return;
+    const { x, y, w, h } = seen.boxes[seen.copy];
+    const at = stand.place(offset);
+    const into = (from, to, start, size) => start < from ? from - start : start + size > to ? Math.max(from - start, to - start - size) : 0;
+    const by = mobile ? [0, into(middle - room / 2, middle + room / 2, at.top + y * factor, h * factor)]
+      : [Math.min(0, into(view.left + 24, view.right - covered, at.X + (x - pageWidth / 2) * factor, w * factor)), 0];
+    if (!by[0] && !by[1]) return;
     step();
-    panTo(offset[0], offset[1] + by);
+    panBy(...by);
   }, [tapped]);
+  // With the controls gone it goes back, and the next choice starts from there.
+  effect(() => { if (view && !covered) shift((was) => stand.hold(was)); }, [!!covered]);
+  const edge = frame || { left: 0, top: 0 };
+  const inFrame = frame && { left: frame.left, top: frame.top, width: frame.right - frame.left, height: frame.bottom - frame.top };
+  // Studio's marks end with the window too. Where the page itself ends, they can go around it.
+  const half = (pageWidth * G.factor) / 2;
+  const cut = frame && "inset(" + [
+    G.top >= frame.top - 1,
+    G.X + half <= frame.right + 1,
+    G.top + Math.max(fit, least) * G.factor <= frame.bottom + 1,
+    G.X - half >= frame.left - 1,
+  ].map((ends) => (ends ? "-12px" : "0")).join(" ") + ")";
   // The iframe clips an overflowing page. Keep Studio's marks inside the same edges
   // without changing the app's layout or drawing a new corner where it was cut off.
   const place = (box, by = 0) => {
@@ -938,8 +989,8 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
     const right = Math.min(pageWidth, box.x + box.w);
     return {
       display: box.x >= pageWidth || box.x + box.w <= 0 ? "none" : undefined,
-      left: G.X - (pageWidth * G.factor) / 2 + left * G.factor - by,
-      top: G.top + box.y * G.factor - by,
+      left: G.X - (pageWidth * G.factor) / 2 + left * G.factor - by - edge.left,
+      top: G.top + box.y * G.factor - by - edge.top,
       width: Math.max(0, right - left) * G.factor + by * 2,
       height: box.h * G.factor + by * 2,
       borderLeftColor: box.x < 0 ? "transparent" : undefined,
@@ -1287,7 +1338,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
   effect(() => {
     const on = () => resize(area());
     const outside = (e) => e.target.closest?.("[data-menu]") || pop(null);
-    const blur = () => hold(false);
+    const blur = letGo;
     const press = (e) => { pressed.current = e.type === "pointerdown"; };
     const presses = ["pointerdown", "pointerup", "pointercancel"];
     const watch = new ResizeObserver(on);
@@ -1334,10 +1385,18 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
         }
         return;
       }
+      // The page is scrolled by Studio, so these keys are too. In a panel they belong to the panel.
+      const far = view && !compare && !e.target.closest?.("aside, .beside-page, .menu, [role=tree]")
+        && { pageup: room * 0.9, pagedown: room * -0.9, home: Infinity, end: -Infinity }[k];
+      if (far) {
+        e.preventDefault();
+        step();
+        return panBy(0, far);
+      }
       if (e.repeat) return;
       // Someone who types right after two clicks expects to write, not to press shortcuts.
       if (Date.now() - quiet.current < 1500) return void (quiet.current = Date.now());
-      if (k === "o") hold(true);
+      if (k === "o") hold("held");
       if (k === "e") choose("edit");
       if (k === "i") choose("play");
       if (k === "t") flip();
@@ -1348,7 +1407,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
       if (k === "l" && edit) toggleLayers(e);
       if (k === "?") open("help");
     },
-    up: (e) => e.key.toLowerCase() === "o" && hold(false),
+    up: (e) => e.key.toLowerCase() === "o" && letGo(),
   });
   effect(() => {
     document.addEventListener("keydown", keys.down);
@@ -1436,12 +1495,12 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
   });
   const faint = look && words && seen.drives.ink && !gesture && unreadable({ ...seen.reads, size: look.fontSize, weight: look.fontWeight });
   // A solid color written another way, such as oklch, is shown as the hex a designer knows.
-  const named = (field) => (field === "foreground" && /^[a-z]+\([^/]*\)$/.test(look[field]) && seen.reads?.ink) || (look[field] ?? "None");
+  const colorName = (field) => (field === "foreground" && /^[a-z]+\([^/]*\)$/.test(look[field]) && seen.reads?.ink) || (look[field] ?? "None");
   const paint = (label, field) => (
     <div className="fillrow">
       <span>{label}</span>
       <span className="code-paint">
-        <code>{named(field)}</code>
+        <code>{colorName(field)}</code>
         <label className={look[field] ? "code-swatch" : "code-swatch none"} style={{ "--swatch": look[field] ?? "transparent" }}>
           <input
             type="color"
@@ -1457,14 +1516,33 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
   const originalProps = {
     onPointerDown: (e) => {
       e.currentTarget.setPointerCapture(e.pointerId);
-      hold(true);
+      hold("held");
     },
-    onLostPointerCapture: () => hold(false),
-    onKeyDown: (e) => [" ", "Enter"].includes(e.key) && hold(true),
-    onKeyUp: () => hold(false),
-    onBlur: () => hold(false),
+    onLostPointerCapture: letGo,
+    onKeyDown: (e) => [" ", "Enter"].includes(e.key) && hold("held"),
+    onKeyUp: letGo,
+    onBlur: letGo,
     onContextMenu: (e) => e.preventDefault(),
   };
+  // One press switches between the two. Held down, the original shows for only as long as that.
+  const pressedAt = ref(null);
+  const before = (
+    <B className="key hold" aria-pressed={!!orig} disabled={!count} label="Before (O)"
+      onPointerDown={(e) => {
+        if (e.button) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        pressedAt.current = { time: e.timeStamp, was: orig };
+        hold("held");
+      }}
+      onLostPointerCapture={(e) => {
+        const { time, was } = pressedAt.current;
+        hold(!was && e.timeStamp - time < 300 && "on");
+      }}
+      // The pointer has been heard above. A key has no detail.
+      onClick={(e) => !e.detail && hold(!orig && "on")}>
+      Before
+    </B>
+  );
   const modes = (
     <Segmented
       label="Mode"
@@ -1483,6 +1561,32 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
       <B i={Redo2} disabled={!future.current.length} label="Redo (⇧⌘Z)" onClick={() => restore(false)} />
     </>
   );
+  const widths = (
+    <div className="quiet widths" role="group" aria-label="Screen width">
+      {[
+        ["desktop", Monitor, "Desktop", desktop],
+        ["phone", Smartphone, "Phone", 390],
+      ].map(([kind, icon, label, width]) => (
+        <B
+          key={kind}
+          i={icon}
+          aria-pressed={phone === (kind === "phone")}
+          label={label + " · " + width + " px"}
+          onClick={() => (step(), setDevice(kind))}
+        />
+      ))}
+    </div>
+  );
+  const zooms = (
+    <div className="quiet zoom">
+      <B i={Minus} label="Zoom out" disabled={zoom <= 0.5} onClick={() => zoomBy(1 / 1.15)} />
+      <B className="percentage" label="Fit to view (0)" onClick={fitView}>
+        {Math.round(G.factor * 100)}%
+      </B>
+      <B i={Plus} label="Zoom in" disabled={zoom >= 3} onClick={() => zoomBy(1.15)} />
+    </div>
+  );
+  const named = title + (doc.variants.length > 1 ? " · " + variant.name : "");
   const states = Object.keys(STATES).map((k) => (
     <B key={k} className={modal === "state" ? "full" : ""} onClick={() => (force(k), pop(null), show(""))}>
       {k}
@@ -1490,14 +1594,14 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
     </B>
   ));
   const original = (
-    <B className={"key hold" + (orig ? " on" : "")} aria-pressed={orig} label="Hold for the original (O)" i={W < 640 ? SquareSplitHorizontal : undefined} {...originalProps}>
+    <B className={"key hold" + (orig ? " on" : "")} aria-pressed={!!orig} label="Hold for the original (O)" i={W < 640 ? SquareSplitHorizontal : undefined} {...originalProps}>
       {!mobile && (W < 640 ? "Hold" : "Hold for the original")}
     </B>
   );
 
   const whatElse = look && others.reach && (
     <WhatElse
-      Live={Live}
+      Live={Elsewhere}
       reach={others}
       part={spot.part}
       copies={seen?.boxes.length}
@@ -1518,24 +1622,38 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
         (dark ? " dark" : " light") +
         (compare ? " comparing" : "") +
         (panelOn ? " opened" : "") +
-        (!compare && G.top < (mobile ? 118 : 72) ? " under-bar" : "")
+        (!compare && !view && G.top < (mobile ? 118 : 72) ? " under-bar" : "")
       }
       data-mode={mode}
       data-code=""
+      data-page={view ? "" : undefined}
       data-material="matte"
+      style={view ? {
+        "--from": view.left + "px",
+        "--top": view.top + "px",
+        "--middle": (view.left + view.right - covered) / 2 + "px",
+        "--rail": railWidth + "px",
+      } : undefined}
     >
       <div className="grid" style={{ backgroundPosition: offset[0] + "px " + offset[1] + "px" }} />
       <header>
         <div className="project">
-          {nav}
+          {nav?.(!!view)}
+          {view && app && <strong className="app">{app}</strong>}
           <div data-menu="" className="selector">
-            <B className="brand" label="Studio OS · Project menu" aria-expanded={popup === "project"} onClick={() => menu("project")}>
-              <span>{title}{doc.variants.length > 1 ? " · " + variant.name : ""}</span>
+            <B className="brand" label={view ? named + ", page menu" : "Studio OS · Project menu"} aria-expanded={popup === "project"} onClick={() => menu("project")}>
+              <span>{named}</span>
               {ic(ChevronDown, 14)}
             </B>
             {popup === "project" && (
               <div className="menu left">
                 <small>{doc.source.entry.file}</small>
+                {view && more && (
+                  <div onClick={(e) => (menuButton(e.target)?.focus(), pop(null))}>
+                    {more}
+                    <hr />
+                  </div>
+                )}
                 <B i={Camera} onClick={() => open("capture")}>Capture this moment</B>
                 <B i={Bookmark} onClick={() => open("saved")}>Captures ({doc.captures.length})</B>
                 <hr />
@@ -1544,8 +1662,9 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
                   Compare versions{doc.variants.length > 1 ? " (" + doc.variants.length + ")" : ""}
                 </B>
                 <hr />
-                {(mobile || snug) && <B i={RotateCcw} disabled={!count} onClick={() => (pop(null), undoAll())}>Undo all</B>}
-                {mobile && <B i={dark ? Sun : Moon} onClick={() => (pop(null), flip())}>{dark ? "Light" : "Dark"}</B>}
+                {(mobile || snug || view) && <B i={RotateCcw} disabled={!count} onClick={() => (pop(null), undoAll())}>Undo all</B>}
+                {(mobile || view) && <B i={dark ? Sun : Moon} onClick={() => (pop(null), flip())}>{dark ? "Light" : "Dark"}</B>}
+                {view && zooms}
                 {!host.continueInStudio && <B i={RotateCcw} disabled={!!busy} onClick={() => reopen()}>
                   Open the code again
                 </B>}
@@ -1553,7 +1672,9 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
               </div>
             )}
           </div>
-          {!mobile && !compare && (
+          {view && <span className={"live-dot" + (orig || stopped ? " off" : "")}><i aria-hidden="true" />{stopped ? "Stopped" : orig ? "Before" : "Live"}</span>}
+          {view && !compare && <B i={PanelLeft} className="key" data-layers-toggle="" aria-keyshortcuts="L" aria-pressed={listOn} disabled={!edit} label="Layers (L)" onClick={toggleLayers} />}
+          {!mobile && !view && !compare && (
             <>
               <B i={PanelLeft} className="key" data-layers-toggle="" aria-keyshortcuts="L" aria-pressed={listOn} disabled={!edit} label="Layers (L)" onClick={toggleLayers} />
               <B i={PanelRight} className="key" aria-pressed={panelOn} disabled={!edit || !spot} label={panelOn ? "Close the panel ([)" : "Open the panel ([)"}
@@ -1562,17 +1683,19 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
             </>
           )}
         </div>
+        {view && !compare && W >= 1100 && <div className="ways">{modes}{widths}</div>}
         <div className="actions">
           {compare ? (
             <B className="key" i={ArrowLeft} onClick={() => choose("edit")}>Back to editing</B>
           ) : (
             <>
               {undo}
-              {!mobile && !snug && <B className="all" disabled={!count} onClick={undoAll}>Undo all</B>}
-              {!mobile && original}
+              {!mobile && !snug && !view && <B className="all" disabled={!count} onClick={undoAll}>Undo all</B>}
+              {view ? before : !mobile && original}
             </>
           )}
-          <B className="ink" label={host.continueInStudio && !busy ? "Open in Studio" : undefined} disabled={!!busy || fixing} onClick={keep}>
+          <B className={"ink" + (view && !count && !hasdraft && !host.continueInStudio ? " resting" : "")}
+            label={host.continueInStudio && !busy ? "Open in Studio" : undefined} disabled={!!busy || fixing} onClick={keep}>
             {host.continueInStudio ? (busy ? "Saving" : mobile ? "Studio" : "Open in Studio") : busy ? "Checking" : hasdraft ? "Review" : "Keep"}
           </B>
         </div>
@@ -1615,28 +1738,32 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
       ) : (
         <div className="space" ref={stage} onPointerDown={touch.down} onPointerMove={touch.move} onPointerUp={touch.up} onPointerCancel={touch.up}
           onClickCapture={touch.tap} onClick={(e) => edit && e.target === e.currentTarget && spot && select(null, NONE)}>
+          {/* One element for both layouts. In another one, the page would start again. */}
+          <div className={view ? "window" : "bench"} style={inFrame || undefined}>
           <div
             className="object"
             style={{
               width: pageWidth,
-              left: G.X,
-              top: G.top,
+              left: G.X - edge.left,
+              top: G.top - edge.top,
               transform: "translateX(-50%) scale(" + G.factor + ")",
             }}
           >
-            <Live key={frameRun} html={html} shown={shown} line={line} hear={hear} width={pageWidth}
+            <Live key={frameRun} html={html} shown={shown} line={line} hear={hear} width={pageWidth} least={least}
               dragging={!!gesture} height={gesture?.height} title={title} inert={edit} theme={scheme} />
           </div>
           {edit && (
             <div
               className="code-hit"
-              style={place({ x: 0, y: 0, w: pageWidth, h: height })}
+              style={place({ x: 0, y: 0, w: pageWidth, h: Math.max(height, least) })}
               onPointerMove={over}
               onPointerLeave={() => setHover(null)}
               onClick={(e) => click(e, false)}
               onDoubleClick={(e) => click(e, true)}
             />
           )}
+          </div>
+          <div className={view ? "marks" : "bench"} style={inFrame ? { ...inFrame, clipPath: cut } : undefined}>
           {marked.map((it) => framesOf(it.parts, places).map((box, i) => (
             <div key={it.id + i} className={"group-mark" + (it.idea ? " idea-mark" : "") + (it.light ? " light" : "")} style={place(box, it.name ? 5 : 2)}>
               {it.name && !i && <span>{it.name}</span>}
@@ -1708,6 +1835,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
               </div>
             </>
           )}
+          </div>
         </div>
       )}
 
@@ -1728,7 +1856,8 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
           top={top}
         />
       )}
-      {edit && !spot && !mobile && !single && !compare && !folded && !(several.length || group) && (
+      {column > 0 && !compare && <div className="beside-page" data-away={panelOn || undefined}>{pages}</div>}
+      {edit && !spot && !mobile && !view && !single && !compare && !folded && !(several.length || group) && (
         <aside className="inspector full-rail nothing-chosen" aria-label="How to edit" style={{ "--rail-width": railWidth + "px", top }}>
           <h3>Choose something to change</h3>
           <p>Click any part of the page. Click words twice to type over them.</p>
@@ -1739,7 +1868,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
         <aside
           className="inspector full-rail"
           aria-label={partLabel}
-          style={{ "--rail-width": railWidth + "px", top }}
+          style={{ "--rail-width": railWidth + "px", top: view ? undefined : top }}
         >
           {!mobile && !snug && <div {...rail.handleProps} aria-label="Resize inspector panel" className="rail-resize" />}
           <div className="inshead">
@@ -1773,6 +1902,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
                 </B>
               )}
               {popup === "state" && <div className="menu right">{states}</div>}
+              {view && <B i={X} label="Close" onClick={closePanel} />}
               {mobile && <B i={ChevronDown} label="Collapse inspector ([)" onClick={() => fold(true)} />}
             </div>
           </div>
@@ -1915,9 +2045,10 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
         </aside>
       )}
 
-      {!compare && (
+      {!compare && !(view && W >= 1100) && (
         <div className={mobile ? "mobiletools" : "stand"}>
           {modes}
+          {view && widths}
           {mobile && (
             <div className="pod">
               {edit && <B i={ListTree} className={listed ? "on" : ""} data-layers-toggle="" aria-keyshortcuts="L" aria-pressed={listed} label="Layers" onClick={toggleLayers} />}
@@ -1927,31 +2058,9 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
           )}
         </div>
       )}
-      {!mobile && !compare && (
-        <>
-          <div className="quiet zoom">
-            <B i={Minus} label="Zoom out" disabled={zoom <= 0.5} onClick={() => zoomBy(1 / 1.15)} />
-            <B className="percentage" label="Fit to view (0)" onClick={fitView}>
-              {Math.round(G.factor * 100)}%
-            </B>
-            <B i={Plus} label="Zoom in" disabled={zoom >= 3} onClick={() => zoomBy(1.15)} />
-          </div>
-          <div className="quiet widths" role="group" aria-label="Screen width">
-            {[
-              [desktop, Monitor, "Desktop"],
-              [390, Smartphone, "Phone"],
-            ].map(([width, icon, label]) => (
-              <B
-                key={width}
-                i={icon}
-                aria-pressed={pageWidth === width}
-                label={label + " · " + width + " px"}
-                onClick={() => (step(), setDevice(width))}
-              />
-            ))}
-          </div>
-        </>
-      )}
+      {!mobile && !view && !compare && <>{zooms}{widths}</>}
+      {view && zoom !== 1 && !compare && zooms}
+      {view && edit && unsure && !notice && !busy && !slow && !waiting && !frameProblem && <p className="first-hint">Click anything to change it</p>}
       {wrote && (
         <div className="pod else-wrote" role="status">
           <p>
@@ -2071,7 +2180,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
                   ["Open or close Layers", "L"],
                   ["Select a part in Layers", "↑ ↓ Enter"],
                   ["Group layers", "⌘ G"],
-                  ["Hold for the original", "O"],
+                  [view ? "See it as it was, while you hold" : "Hold for the original", "O"],
                   ["Open or close the panel", "["],
                   ["Capture moment", "C"],
                   ["Duplicate", "⌘ D"],
@@ -2116,7 +2225,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
                 why={why}
                 reason={host.approve ? reason : undefined}
                 here={rows?.[0]}
-                places={<PlacesReview Live={Live} rows={rows} check={later} cost={host.drawAsked} width={kept.width} theme={scheme} />}
+                places={<PlacesReview Live={Elsewhere} rows={rows} check={later} cost={host.drawAsked} width={kept.width} theme={scheme} />}
               >
                 <B onClick={() => show("")}>Keep editing</B>
                 {approved && host.next ? (

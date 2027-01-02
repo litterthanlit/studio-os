@@ -7,7 +7,7 @@ export const runsLine = "Opening it runs a private copy of your code. Your GitHu
 
 /** Everything that yes covers, for whoever wants to read it. */
 export function WhatRuns({ runs, open }: { runs: Runs; open?: boolean }) {
-  const { repo, root, commit, install, prepare, next, workspaces, sharedFiles, omitted } = runs;
+  const { repo, root, commit, install, prepare, next, workspaces, sharedFiles, omitted, skipped } = runs;
   return <details className={styles.runs} open={open}>
     <summary>What runs</summary>
     <div tabIndex={0} role="group" aria-label="What runs">
@@ -19,6 +19,7 @@ export function WhatRuns({ runs, open }: { runs: Runs; open?: boolean }) {
       </ol>
       {!!(workspaces.length + sharedFiles.length) && <Files title="Also copied, for this app" paths={[...workspaces, ...sharedFiles]} />}
       {!!omitted.length && <Files title="Left out, because it may hold secrets" paths={omitted} />}
+      {!!skipped.length && <Files title="Also in your dev script. Studio doesn’t run it, so a page that needs it may not open" paths={skipped} />}
       <p>Agents you connect to this project can see the pages you open, their code and your edits. Pages behind sign-in open signed out.</p>
       <p>Studio asks again only when these commands, the scripts they run or the folders and files copied along change.
         Other commits run without asking, including changes to Tailwind and PostCSS settings.{" "}

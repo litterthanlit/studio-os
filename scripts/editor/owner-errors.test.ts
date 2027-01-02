@@ -84,7 +84,7 @@ test("Every reason an app can’t open reaches its owner in a sentence of its ow
   for (const [why, open] of Object.entries({
     "no app": () => prepareEditor({}, ""),
     "a package from git": () => prepareEditor(files({ ...app, dependencies: { ...app.dependencies, tea: "github:owner/tea" } }), ""),
-    "another start command": () => prepareEditor(files({ ...app, scripts: { dev: "concurrently \"vite\" \"node secret_token.js\"" } }), ""),
+    "another start command": () => prepareEditor(files({ ...app, scripts: { dev: "node secret_token.js" } }), ""),
     "no Vite": () => prepareEditor(files({ ...app, devDependencies: {} }), ""),
     "its own script": () => prepareEditor(files({ ...app, scripts: { dev: "vite", predev: "make secret_token" } }), ""),
     "no lockfile": () => prepareEditor(files(app, {}), ""),

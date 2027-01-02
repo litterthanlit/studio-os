@@ -1226,6 +1226,33 @@ async function audit(page: Page) {
   assert.deepEqual(violations, []);
   assert.deepEqual(moving, [], "Controls should respect reduced motion");
 }
+/** Every text of Studio's own that has less than 4.5:1 against what is painted behind it. The audit can't tell where a text has another
+ * layer under it, which here is nearly everywhere. */
+const faint = (page: Page) => page.evaluate(() => {
+  const paint = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+  const found: string[] = [];
+  for (const el of document.querySelectorAll("[data-code] *")) {
+    if (el.closest(":disabled") || !el.checkVisibility({ visibilityProperty: true }) || ![...el.childNodes].some(it => it.nodeType === 3 && it.textContent!.trim())) continue;
+    const behind: string[] = [];
+    let opacity = 1;
+    for (let at: Element | null = el; at; at = at.parentElement) {
+      behind.unshift(getComputedStyle(at).backgroundColor);
+      opacity *= Number(getComputedStyle(at).opacity);
+    }
+    const [back, text] = [["#fff", ...behind], [getComputedStyle(el).color]].map((colors, i) => {
+      for (const color of colors) {
+        paint.globalAlpha = i ? opacity : 1;
+        paint.fillStyle = color;
+        paint.fillRect(0, 0, 1, 1);
+      }
+      const [r, g, b] = [...paint.getImageData(0, 0, 1, 1).data].map(n => n / 255).map(n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+    });
+    const ratio = Math.max(back, text) / Math.min(back, text);
+    if (ratio < 4.5) found.push(el.textContent!.trim().slice(0, 40) + " " + ratio.toFixed(2));
+  }
+  return found;
+});
 async function tabTo(page: Page, target: Locator, surface = target, key = "Tab") {
   await surface.waitFor();
   for (let n = 0; n < 48; n++) {
@@ -1416,6 +1443,7 @@ for (const dark of [false, true]) {
         return width < 24 || height < 24;
       }).map(el => el.getAttribute("aria-label") ?? el.textContent));
       assert.deepEqual(small, [], "Too small to hit, " + when);
+      assert.deepEqual(await faint(page), [], "Hard to read, " + when);
       await audit(page);
     };
     await fine("at first");

@@ -1,7 +1,7 @@
 // What an app's dev script starts. The editor builds the page with Vite by itself and never runs this script,
 // so all it needs to know is which framework the app uses. Play runs the script's tool, and has a stricter rule in plan.ts.
 type Scripts = Record<string, string | undefined>;
-export type Start = { framework: "next" | "vite"; /** The rest of the script, in the owner's words. Values of settings are left out. */ skipped: string[] };
+export type Start = { framework: "next" | "vite"; /** The rest of the script: how each command starts, and the names of settings. */ skipped: string[] };
 
 const QUOTED = /"(?:[^"\\]|\\[\s\S])*"|'[^']*'|\\[\s\S]/g;
 /** One command as a shell would split it. Quoted text stays together, and quotes inside it stay too. */
@@ -20,11 +20,20 @@ function commands(script: string) {
 }
 
 const SETTING = /^([A-Za-z_]\w*)=/;
-/** Shows the name of a setting or a flag, never its value, also inside a quoted command. */
-const settingless = (command: string): string => raw(command).map(word => {
-  const text = unquoted(word), name = /^[^\s=]+(?==)/.exec(text)?.[0];
-  return name !== undefined ? name + "=…" : text !== word && /\s/.test(text) ? `"${settingless(text)}"` : word.replace(/:\/\/[^/\s@]+@/, "://…@");
-}).join(" ");
+/** The flags of `npx` and the like that take no value. */
+const AGREED = /^(?:--|-y|--yes|--bun|--no-install)$/;
+/** Enough to recognise a command: the words it starts with and the names of its settings. A flag, a quoted text or
+ * an address can hold a secret in too many ways to tell, so the first one ends it. */
+const shown = (text: string) => commands(text).map(command => {
+  const kept: string[] = [];
+  for (const word of words(command)) {
+    const name = SETTING.exec(word)?.[1];
+    if (name) kept.push(name + "=…");
+    else if (/^@?[\w.*/+][\w.*/:+-]*$/.test(word) && !word.includes("://")) kept.push(word);
+    else if (!AGREED.test(word)) return [...kept, "…"].join(" ");
+  }
+  return kept.join(" ");
+}).join(" && ");
 const RUN = /^(?:npm|pnpm|yarn|bun)$/, EXEC = /^(?:npx|bunx|pnpx)$/, SEVERAL = /^(?:run-p|run-s|npm-run-all2?)$/;
 /** These take the next word as their value, in `next dev`, `vite` or `concurrently`. */
 const TAKES = /^(?:-p|--port|-H|--hostname|--host|-l|--logLevel|-m|--mode|--base|-f|--filter|--experimental-[\w-]+-(?:key|cert|ca)|-n|--names|-c|--prefix-colors|--prefix|--success|--kill-signal|--restart-tries|--restart-after)$/;
@@ -57,14 +66,14 @@ export function startOf(scripts: Scripts, script = scripts.dev ?? "", budget = {
     if (found && (!framework || framework === found.framework)) {
       framework = found.framework;
       skipped.push(...found.skipped);
-    } else skipped.push(short(settingless(text)));
+    } else skipped.push(short(shown(text)));
   };
   for (const command of commands(script)) {
     const list = words(command), set: string[] = [];
     while (list.length && (SETTING.test(list[0]) || /^cross-env(?:-shell)?$/.test(list[0]))) set.push(...SETTING.exec(list.shift()!)?.slice(1, 2) ?? []);
     if (EXEC.test(list[0] ?? "") || (RUN.test(list[0] ?? "") && /^(?:exec|dlx|x)$/.test(list[1] ?? ""))) {
       list.splice(0, EXEC.test(list[0]) ? 1 : 2);
-      while (/^(?:--|-y|--yes|--bun|--no-install)$/.test(list[0] ?? "")) list.shift();
+      while (AGREED.test(list[0] ?? "")) list.shift();
     }
     const [tool, ...args] = list;
     // What comes next starts in another folder.

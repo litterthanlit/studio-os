@@ -27,16 +27,19 @@ test("a dev script says which framework it starts, and what else it does", () =>
   ] as [string, string, string[]?][]) assert.deepEqual(start(dev), { framework, skipped }, dev);
 });
 
-test("values of settings never show, however they are quoted", () => {
+test("a command shows how it starts, and never a value", () => {
   for (const other of ["API_KEY='secret value' node seed.js", 'API_KEY="secret value" node seed.js', "API_KEY=secret\\ value node seed.js", "docker run -e 'API_KEY=secret value' db",
-    "docker run -e \"API_KEY=secret value\" db", "sh -c 'API_KEY=\"secret value\" node seed.js'", "node seed.js --key=secret", "node seed.js --key='secret value'", "migrate postgres://me:secret@db/shop"])
+    "docker run -e \"API_KEY=secret value\" db", "sh -c 'API_KEY=\"secret value\" node seed.js'", "node seed.js --key=secret", "node seed.js --key='secret value'", "migrate postgres://me:secret@db/shop",
+    "node seed.js --token secret", "node seed.js -t secret value", "node seed.js --token 'secret value'", "sh -c 'node seed.js --token secret'", "node seed.js me:secret@db"])
     for (const dev of [other + " & vite", "concurrently " + JSON.stringify(other) + " vite", "npm-run-all --parallel other ui && " + other]) {
       const start = startOf({ ...scripts, other, dev });
       assert.equal(start?.framework, "vite", dev);
       assert.doesNotMatch(start!.skipped.join(), /secret|value/, dev);
-      assert.match(start!.skipped.join(), /node seed\.js|docker run|sh -c|migrate/, dev);
+      assert.match(start!.skipped.join(), /node seed\.js|docker run|sh …|migrate/, dev);
     }
   assert.equal(start("vite & API_KEY='secret value"), undefined);
+  assert.deepEqual(start("npx -y prisma generate --watch & docker compose -f db.yml up & node ./scripts/seed.js & vite")?.skipped,
+    ["npx prisma generate …", "docker compose …", "node ./scripts/seed.js"]);
 });
 
 test("a script that starts something else, or another folder or config, is not guessed at", () => {

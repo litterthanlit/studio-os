@@ -5,6 +5,7 @@ import { SendFeedback } from "@/components/modals/send-feedback";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
+import { useAuthToken } from "@convex-dev/auth/react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useConvex, useQuery } from "convex/react";
 import { FolderUp, Loader2, Lock } from "lucide-react";
@@ -25,11 +26,13 @@ import {
   mapConflictToListItem,
   matchProjectsByRepoKey,
 } from "@/components/new-project/ExistingRepoView";
-import { appTitle, RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
+import { CanvasTheme, grow, Opening } from "@/app/cloud/editor/Opening";
+import { ownerRequest } from "@/app/cloud/editor/request";
+import { RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
 import { useDialogFocus } from "@/components/new-project/useDialogFocus";
 import { useBlankProject } from "@/components/new-project/useBlankProject";
 import { useRepoLookup } from "@/components/new-project/useRepoLookup";
-import { CAPTURE_WAIT_MS, useRepoSetup } from "@/components/new-project/useRepoSetup";
+import { useRepoSetup } from "@/components/new-project/useRepoSetup";
 import { BlankProjectFields } from "@/components/new-project/BlankProjectFields";
 import { getProjects, LOCAL_PROJECT_SAVE_ERROR, saveProject, trySaveLocalProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
 import { normalizeRepoKey, normalizeRootPath } from "@/lib/repo/repo-types";
@@ -67,7 +70,8 @@ export function useNewProjectModal() {
   return React.useContext(NewProjectModalContext);
 }
 
-export function NewProjectModalProvider({ children }: { children: React.ReactNode }) {
+/** `editorEnabled` says this site can open the app itself, so an import can end on it. */
+export function NewProjectModalProvider({ children, editorEnabled }: { children: React.ReactNode; editorEnabled?: boolean }) {
   const [open, setOpen] = React.useState<{ view: View; hintRepoKey: string | null } | null>(null);
   const [portal, setPortal] = React.useState<HTMLElement | null>(null);
   const [syncError, setSyncError] = React.useState<string | null>(null);
@@ -93,6 +97,7 @@ export function NewProjectModalProvider({ children }: { children: React.ReactNod
               <NewProjectModalInner
                 initialView={open.view}
                 hintRepoKey={open.hintRepoKey}
+                editorEnabled={editorEnabled}
                 onClose={closeModal}
                 onSyncError={setSyncError}
               />
@@ -140,6 +145,7 @@ function BackLink({ onClick }: { onClick: () => void }) {
 type ModalProps = {
   initialView: View;
   hintRepoKey: string | null;
+  editorEnabled?: boolean;
   onClose: () => void;
   onSyncError: (msg: string | null) => void;
 };
@@ -159,7 +165,7 @@ function NewProjectModalInner(props: ModalProps) {
 }
 
 function ProjectForm({
-  initialView, hintRepoKey, onClose, onSyncError, convexReady, currentUser,
+  initialView, hintRepoKey, editorEnabled, onClose, onSyncError, convexReady, currentUser,
 }: ModalProps & { convexReady: boolean; currentUser: { _id: Id<"users"> } | null | undefined }) {
   const router = useRouter();
   const reduced = useReducedMotion();
@@ -196,17 +202,23 @@ function ProjectForm({
 
   const modalRef = React.useRef<HTMLDivElement>(null);
   const headingRef = React.useRef<HTMLHeadingElement>(null);
-  const [connectOpen, setConnectOpen] = React.useState(false);
+  const token = useAuthToken();
   const setup = useRepoSetup({
     convex,
     convexReady,
     currentUser,
     activeProjects: lookup.activeProjects,
+    ask: editorEnabled && convexReady ? (request, signal) => ownerRequest(request, token, signal) : undefined,
     openCanvas: (projectId) => {
       if (!convexReady) onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
       onClose();
       router.push(`/canvas?project=${encodeURIComponent(projectId)}&welcome=1`);
     },
+    // What stands here stays until the canvas is there to go on with it.
+    openEditor: (projectId, query) => React.startTransition(() => {
+      onClose();
+      router.push("/canvas?" + new URLSearchParams({ project: projectId, edit: query }));
+    }),
     onRepoAlreadyExists: (existing, target) => {
       setRepeated(target.kind === "folder" ? null : target);
       setExistingMatches([mapConflictToListItem(existing)]);
@@ -252,7 +264,6 @@ function ProjectForm({
     setup.cancel();
     folderReadGenRef.current += 1;
     setReadingFolder(false);
-    setConnectOpen(false);
     lookup.cancel();
     blank.cancel();
   }
@@ -385,7 +396,7 @@ function ProjectForm({
   const setupLabel =
     target?.kind === "installed" ? target.repo.fullName : target?.kind === "public" ? target.fullName : target?.payload.folderName ?? "";
   const selectedRoot = setup.rootPath ?? setup.analysis?.linkedRepo.rootPath ?? (target?.kind === "folder" ? target.rootPath : undefined);
-  const setupError = setup.error;
+  const fix = setup.error?.action !== "retry" && githubConfigured ? setup.error?.action : null;
 
   // A click on the page behind the card closes the dialog; a click inside it never does.
   const closeOnBackdrop = (e: React.MouseEvent) => {
@@ -404,10 +415,11 @@ function ProjectForm({
       className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-shell-page text-shell-text"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="new-project-title"
+      aria-labelledby={setup.entering ? undefined : "new-project-title"}
+      aria-label={setup.entering ? "Opening your app" : undefined}
       onClick={closeOnBackdrop}
     >
-      <header className="flex h-14 shrink-0 items-center justify-between px-4 sm:h-16 sm:px-8" onClick={closeOnBackdrop}>
+      {setup.entering ? <CanvasTheme><Opening query={setup.entering} /></CanvasTheme> : <><header className="flex h-14 shrink-0 items-center justify-between px-4 sm:h-16 sm:px-8" onClick={closeOnBackdrop}>
         <span className="flex items-center gap-2.5">
           <LogoMark size={26} />
           <span className="text-[14px] font-medium">Studio OS</span>
@@ -425,7 +437,7 @@ function ProjectForm({
       </header>
 
       <div className="flex flex-1 flex-col items-center justify-center gap-6 px-4 pt-2 pb-10 sm:pb-16" onClick={closeOnBackdrop}>
-        <div className="w-full max-w-[520px] rounded-sheet bg-shell-surface p-6 shadow-shell-panel sm:p-10">
+        <div className={cn("w-full", view === "setup" && setup.phase !== "choose" || "max-w-[520px] rounded-sheet bg-shell-surface p-6 shadow-shell-panel sm:p-10")}>
           {view === "pick" || view === "lookup" ? (
             <div className="flex flex-col gap-6">
               <div className="flex flex-col gap-1.5">
@@ -478,43 +490,24 @@ function ProjectForm({
 
           {view === "setup" ? (
             <RepoSetupProgress
-              heading={
-                <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
-                  {setupError ? "Couldn’t open this project" : setup.phase === "choose" ? "Which app?" : appTitle(selectedRoot || setupLabel)}
-                </h2>
-              }
-              repoLabel={setupLabel}
-              rootPath={selectedRoot}
-              onCancel={backToRepos}
-              onClose={close}
-              phase={setup.phase}
-              state={setup.state}
-              analysis={setup.analysis}
-              stepStartedAt={setup.stepStartedAt}
-              captureWaitMs={CAPTURE_WAIT_MS}
-              readyProjectId={setup.readyProjectId}
-              checkingOpen={setup.checkingOpen}
-              onOpenCanvas={() => setup.holdCanvas(false)}
-              onChooseRoot={setup.chooseRoot}
-              connectOpen={connectOpen}
-              onToggleConnect={() => {
-                setup.holdCanvas(!connectOpen);
-                setConnectOpen(!connectOpen);
+              setup={setup}
+              label={setupLabel}
+              root={selectedRoot}
+              headingRef={headingRef}
+              github={{
+                action: fix ? {
+                  label: fix === "connect_github" ? "Connect GitHub" : "Adjust GitHub access",
+                  busy: github.connecting,
+                  onClick: () => void github.connect(),
+                } : null,
+                notice: github.notice,
+                error: github.error,
               }}
-              error={setupError}
-              onRetry={setupError?.action === "retry" ? setup.retry : null}
-              githubAction={
-                setupError?.action && setupError.action !== "retry" && githubConfigured
-                  ? {
-                      label: setupError.action === "connect_github" ? "Connect GitHub" : "Adjust GitHub access",
-                      busy: github.connecting,
-                      onClick: () => void github.connect(),
-                    }
-                  : null
-              }
-              notice={github.notice}
-              connectError={github.error}
-              back={<BackLink onClick={backToRepos} />}
+              back={backToRepos}
+              onOpen={(editor, picture) => {
+                if (!editor || setup.opens?.is === "parts") return void setup.openReadyProject(editor);
+                grow(() => void setup.openReadyProject(true, picture));
+              }}
             />
           ) : null}
 
@@ -631,7 +624,7 @@ function ProjectForm({
         {view === "pick" ? (
           <p className="text-center text-[13px] text-shell-secondary">Read-only access. Studio OS never writes to your repo.</p>
         ) : null}
-      </div>
+      </div></>}
     </motion.div>
   );
 }

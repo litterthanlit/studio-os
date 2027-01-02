@@ -1,0 +1,65 @@
+/* One press to the page: its picture, its name and the button, with nothing around them.
+   An import ends on it, and the editor asks with it. */
+.card {
+  composes: colors from "./colors.module.css";
+  box-sizing: border-box;
+  width: min(100%, 440px);
+  /* Room for the button from the start, so the picture stays where it is when that arrives. */
+  min-height: 520px;
+  margin: auto;
+  color: var(--ink);
+  font: 14px/1.5 GeistSans, system-ui, sans-serif;
+  letter-spacing: -.015em;
+  overflow-wrap: anywhere;
+}
+.picture {
+  composes: page from "./opening.module.css";
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line), 0 14px 36px -12px rgb(0 0 0 / 17%);
+}
+.picture img { animation: appear 400ms ease-out; }
+/* It slows down the longer a step takes and never claims to be finished. */
+.line {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--accent);
+  transform: scaleX(var(--reach));
+  transform-origin: 0 0;
+  transition: transform var(--pace) cubic-bezier(.16, .7, .3, 1);
+}
+@starting-style { .line { transform: scaleX(0); } }
+@keyframes appear { from { opacity: 0; } }
+.card :is(h1, h2) { margin: 24px 0 0; color: var(--ink); font-size: 22px; font-weight: 500; line-height: 1.3; letter-spacing: -.025em; }
+/* It takes focus so a screen reader starts here. It can't be used, so it has no ring. */
+.card :is(h1, h2):focus-visible { outline: none; }
+.card p { margin: 6px 0 0; color: var(--secondary); }
+.card .file { font-size: 13px; }
+.card details { color: var(--secondary); }
+.card :is(button, .run) {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.card .run { width: 100%; min-height: 48px; margin: 20px 0 4px; background: var(--ink); color: var(--panel); }
+.card .run:hover { background: color-mix(in srgb, var(--ink) 88%, var(--panel)); }
+.card .run:disabled { cursor: wait; background: var(--secondary); }
+.card .quiet { margin-left: -12px; padding: 8px 12px; background: none; color: var(--secondary); font-size: 13px; font-weight: 400; }
+.card .quiet:hover { color: var(--ink); }
+.card :is(button, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .picture img { animation: none; }
+  .line { transition: none; }
+}

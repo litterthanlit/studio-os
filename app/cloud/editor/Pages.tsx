@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { pageTitle } from "@/lib/editor/cloud/pages";
 import type { LoadPage } from "@/app/canvas-v1/components/SavedScreen";
 import type { Recent } from "@/lib/editor/cloud/session";
 import type { Post } from "./Workshop";
@@ -27,21 +26,11 @@ function Latest({ projectId, post, design: { designId } }: Saved) {
   </span>;
 }
 
-/** The captured page. Without one, a blank page holds the place, and the name under it says which it is. */
-export function Picture({ route, pictures, className, saved }: { route: string; pictures: Pictures; className?: string; saved?: Saved }) {
-  const image = pictures.get(route);
-  return <span className={[styles.picture, className].join(" ")} aria-hidden>
+/** The captured page, and the work saved on it when that looks different by now. */
+export function Picture({ image, saved }: { image?: string; saved?: Saved }) {
+  return <span className={styles.picture} aria-hidden>
     {/* eslint-disable-next-line @next/next/no-img-element -- A capture from the project's own storage, already the right size. */}
-    {image ? <img src={image} alt="" decoding="async" draggable={false} /> : <i className={styles.blank} />}
+    {image && <img src={image} alt="" decoding="async" draggable={false} />}
     {saved && (saved.design.edited || !image) && <Latest key={saved.design.designId + saved.design.updatedAt} {...saved} />}
   </span>;
-}
-
-/** The page stays in view while Studio gets the working one ready. */
-export function Opening({ route, pictures, children }: { route: string; pictures: Pictures; children: string }) {
-  return <section className={styles.opening}>
-    <Picture route={route} pictures={pictures} />
-    <h1>{pageTitle(route)}</h1>
-    <p role="status"><i aria-hidden />{children}</p>
-  </section>;
 }

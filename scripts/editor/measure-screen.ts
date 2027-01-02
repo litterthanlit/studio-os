@@ -42,7 +42,7 @@ export async function screenTiming(owner: Page, base: string, convexUrl: string)
     const editor: Page | FrameLocator = new URL(page.url()).pathname === "/cloud/editor" ? page : page.frameLocator('iframe[title="Screen editor"]');
     const heading = editor.frameLocator(".object iframe").locator("h1");
     const press = await start();
-    const consent = editor.getByRole("button", { name: "Run and open" });
+    const consent = editor.getByRole("button", { name: "Open my app" });
     await consent.waitFor();
     assert.deepEqual(built, []);
     const toConsentMs = Math.round(Date.now() - press);

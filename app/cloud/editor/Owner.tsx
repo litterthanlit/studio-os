@@ -10,7 +10,8 @@ import { api } from "@/convex/_generated/api";
 import { watchProjectRemoval } from "@/lib/project-deletion";
 import { SESSION_CLEARED_KEY } from "@/lib/project-store";
 import { ACCOUNT_WAIT, accountCheck, accountIssue, OwnerRequestError, ownerRequest } from "./request";
-import { canvasPath, visitIn } from "./visit";
+import { canvasPath, opensPage, visitIn } from "./visit";
+import { Opening } from "./Opening";
 import { Workshop, Status, type Post } from "./Workshop";
 
 function Back({ query }: { query: string }) {
@@ -25,12 +26,14 @@ function Connecting({ query, issue }: { query: string; issue?: string }) {
     const timer = setTimeout(() => expire(true), ACCOUNT_WAIT);
     return () => clearTimeout(timer);
   }, [issue]);
-  return issue || expired ? <Status alert>
+  if (issue || expired) return <Status alert>
     <h1>Project unavailable</h1>
     <p>{issue ?? accountIssue}</p>
     <button onClick={() => location.reload()}>Try again</button>
     <Back query={query} />
-  </Status> : <Status>
+  </Status>;
+  // A page on its way looks the same from the press until it draws, whatever Studio is waiting for.
+  return opensPage(new URLSearchParams(query)) ? <Opening query={query} /> : <Status>
     <h1>Connecting to Studio…</h1>
     <Back query={query} />
   </Status>;

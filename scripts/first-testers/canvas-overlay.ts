@@ -8,8 +8,8 @@ export async function overlay(page: Page) {
   const target = new URL(page.url());
   target.searchParams.set("canvas", "orders");
   target.searchParams.set("item", "one");
-  const script = await build({
-    stdin: { contents: `
+  const { outputFiles } = await build({
+    outdir: "build/test", stdin: { contents: `
       import { createRoot } from "react-dom/client";
       import { ScreenEditor, ScreenEditorHost } from "./app/canvas-v1/components/ScreenEditor";
       const target = new URL(${JSON.stringify(target.href)});
@@ -35,7 +35,7 @@ export async function overlay(page: Page) {
     contentType: "text/html", body: "<main></main><style>dialog,iframe{border:0;padding:0;width:100%;height:100%}</style>",
   }));
   await page.goto(canvas);
-  await page.addScriptTag({ content: script.outputFiles[0].text });
+  await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith(".js"))!.text });
   await page.getByRole("link", { name: "Edit" }).click();
   return page.frameLocator('iframe[title="Screen editor"]');
 }

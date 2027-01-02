@@ -213,6 +213,25 @@ export const link = query({
   handler: async (ctx, args) => (await authorizeCloud(ctx, args)).pinned,
 });
 
+/** What the owner let Studio run for this project, by the key it was shown under. */
+export const allowed = query({
+  args: access,
+  handler: async (ctx, args) => {
+    if (args.actingUserId) fail("FORBIDDEN");
+    await authorizeCloud(ctx, args);
+    return (await ctx.db.get(args.projectId))?.editorRuns ?? null;
+  },
+});
+
+export const allow = mutation({
+  args: { ...access, runs: v.string() },
+  handler: async (ctx, args) => {
+    if (args.actingUserId) fail("FORBIDDEN");
+    await authorizeCloud(ctx, args);
+    await ctx.db.patch(args.projectId, { editorRuns: args.runs });
+  },
+});
+
 // Only a signed-in owner can start a build or commit its result. An agent's
 // actingUserId is never a substitute for the owner's browser session.
 export const start = mutation({

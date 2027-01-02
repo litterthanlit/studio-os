@@ -93,6 +93,7 @@ import {
   hashCanvasPersistState,
 } from "./canvas-save-policy";
 import { useConvexProjectIdStatus } from "./use-convex-project-id";
+import { CanvasNotice } from "./canvas-notice";
 import { CanvasStoreProvider } from "./canvas-store";
 import { ExternalCanvasUpdateToast } from "@/app/canvas-v1/components/ExternalCanvasUpdateToast";
 import { AgentCanvasPresence } from "@/app/canvas-v1/components/AgentCanvasPresence";
@@ -568,8 +569,7 @@ const subscribeNoop = () => () => {};
 
 function ClosedCanvas({ needsOwner = false }: { needsOwner?: boolean }) {
   return (
-    <main role="alert" className="mx-auto max-w-md p-6">
-      <h1 className="text-lg font-medium">{needsOwner ? "This canvas is private" : "This canvas is closed"}</h1>
+    <CanvasNotice title={needsOwner ? "This canvas is private" : "This canvas is closed"}>
       <p className="mt-2">{needsOwner
         ? "Sign in with the account that owns this project to open it."
         : "You signed out, switched accounts or opened a different project. Open the canvas again from your projects."}</p>
@@ -577,7 +577,7 @@ function ClosedCanvas({ needsOwner = false }: { needsOwner?: boolean }) {
         {needsOwner && <a className={canvasAction} href="/auth/login?next=/home">Sign in</a>}
         <a className={canvasAction} href="/home">View my projects</a>
       </div>
-    </main>
+    </CanvasNotice>
   );
 }
 
@@ -2564,10 +2564,9 @@ function ActiveCanvas({ projectId, ownerId, lookup, signedOut, sessionEnded, cac
     (!convexProjectId || convexProjectId === removed.projectId);
   if (replaced) return <ClosedCanvas />;
   if (cloudRemoved || (localRemoved && !convexProjectId)) {
-    return <main role="alert">
-      <h1>This project was deleted</h1>
-      <a href="/home">View my projects</a>
-    </main>;
+    return <CanvasNotice title="This project was deleted">
+      <a className={canvasAction} href="/home">View my projects</a>
+    </CanvasNotice>;
   }
   // Other failures on an already open canvas belong to the page's error screen.
   if (remoteError && initialReconcileDone) throw remoteError;

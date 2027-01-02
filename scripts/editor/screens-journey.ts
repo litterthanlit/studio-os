@@ -37,6 +37,15 @@ async function capture(page: Page) {
   return buildCaptureReferences(shots, site);
 }
 
+/** The same app, with a script of its own that runs before every build. */
+function withScript(text: string) {
+  const manifest = JSON.parse(readFileSync("scripts/editor/fresh-next/package.json", "utf8"));
+  return {
+    "package.json": Buffer.from(JSON.stringify({ ...manifest, scripts: { ...manifest.scripts, predev: "node scripts/prices.mjs" } })),
+    "scripts/prices.mjs": Buffer.from(text),
+  };
+}
+
 export async function screenFixture(page: Page, base: string, projectId: string, convexUrl: string) {
   const auth = await page.evaluate(() =>
     Object.entries(localStorage).find(([key]) => key.startsWith("__convexAuthJWT"))?.[1]);
@@ -59,7 +68,7 @@ export async function screenFixture(page: Page, base: string, projectId: string,
       .map(it => join(it.parentPath, it.name)).map(path => [relative(app, path), readFileSync(path)]),
   ]);
   const built: string[] = [];
-  const control: { tip: string; searches: number; hold?: Promise<void>; reading?: Promise<void>; recalling?: Promise<void>; picture?: Promise<void> } =
+  const control: { tip: string; files?: Record<string, Buffer>; searches: number; hold?: Promise<void>; reading?: Promise<void>; recalling?: Promise<void>; picture?: Promise<void> } =
     { tip: commit, searches: 0 };
   const endpoint = base + "/api/cloud/editor";
   await page.unrouteAll();
@@ -74,7 +83,7 @@ export async function screenFixture(page: Page, base: string, projectId: string,
     const response = await editorRoute(new NextRequest(req.url(), {
       method: "POST", headers: await req.allHeaders(), body: req.postData(),
     }), {
-      head: async () => control.tip, source: async () => files,
+      head: async () => control.tip, source: async () => ({ ...files, ...control.files }),
       build: async ({ wanted, repo, commit }) => {
         built.push(wanted.file);
         return openComponent({ folder, ...wanted, repo, commit, next: true });
@@ -82,11 +91,11 @@ export async function screenFixture(page: Page, base: string, projectId: string,
     });
     await route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
   });
-  return { db, slug, folder, built, control };
+  return { slug, folder, built, control };
 }
 
 export async function screensJourney(page: Page, base: string, projectId: string, convexUrl: string) {
-  const { db, slug, folder, built, control } = await screenFixture(page, base, projectId, convexUrl);
+  const { slug, folder, built, control } = await screenFixture(page, base, projectId, convexUrl);
   const shot = async (name: string) => {
     if (!evidence) return;
     mkdirSync(evidence, { recursive: true });
@@ -102,9 +111,9 @@ export async function screensJourney(page: Page, base: string, projectId: string
     const logo = document.querySelector('.fixed.inset-0[class*="z-[99999]"]');
     if (logo && getComputedStyle(logo).display !== "none") window.logoSeen(); else requestAnimationFrame(look);
   })`);
-  const consent = page.getByRole("button", { name: "Run and open" });
+  const consent = page.getByRole("button", { name: "Open my app" });
   const editor = page.frameLocator('iframe[title="Screen editor"]');
-  const overlayConsent = editor.getByRole("button", { name: "Run and open" });
+  const overlayConsent = editor.getByRole("button", { name: "Open my app" });
   const heading = editor.frameLocator(".object iframe").locator("h1");
   const editLink = page.getByTestId("edit-selected-screen").first();
   const screen = (path: string) => page.getByRole("img", { name: path, exact: true }).first();
@@ -115,7 +124,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.goto(base + "/canvas?project=" + slug);
     await page.waitForFunction(() => sessionStorage.getItem("studio-os:preloader-shown"));
     assert.equal(covered, 1);
-    for (const path of ["/cloud/editor?" + new URLSearchParams({ projectId, route: "/", canvas: slug }), "/canvas?project=" + slug]) {
+    for (const path of ["/cloud/editor?" + new URLSearchParams({ projectId, canvas: slug }), "/canvas?project=" + slug]) {
       await page.goto(base + path);
       await page.waitForLoadState("networkidle");
     }
@@ -134,8 +143,8 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.getByRole("group", { name: /Roles for/ }).waitFor();
     await page.getByRole("button", { name: "Use as inspiration" }).click();
 
-    // The first run in a project is the owner's to allow, with the page in view.
-    await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("studio:agreed:")).forEach(key => localStorage.removeItem(key)));
+    // They allowed this app's commands when they opened Checkout. Another one is theirs to allow too.
+    control.files = withScript("console.log('Spring prices')");
     const startingView = await screen("/pricing").boundingBox();
     await editLink.click();
     await page.getByRole("dialog", { name: "Screen editor" }).waitFor();
@@ -151,12 +160,13 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.reload();
     await overlayConsent.waitFor();
     assert.deepEqual(built, [], "Edit cannot start the first run by itself");
-    await editor.getByRole("heading", { name: "Pricing" }).waitFor();
+    await editor.getByRole("heading", { name: "What runs has changed" }).waitFor();
+    await editor.getByText("node scripts/prices.mjs", { exact: true }).waitFor();
     await shot("confirm-page");
     const gate = Promise.withResolvers<void>();
     control.hold = gate.promise;
     await overlayConsent.click();
-    await editor.getByText("Building Pricing…").waitFor();
+    await editor.getByText("Opening Pricing…").waitFor();
     await shot("building-page");
     gate.resolve();
     control.hold = undefined;
@@ -388,7 +398,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     control.reading = undefined;
     await pages.getByRole("button", { name: /Orders/ }).waitFor();
     // One that can't open says so on its card, and its parts are one press away.
-    assert.deepEqual(await pages.getByRole("listitem").evaluateAll(cards => cards.map(card => card.firstElementChild!.lastElementChild!.firstChild!.textContent)),
+    assert.deepEqual(await pages.getByRole("listitem").evaluateAll(cards => cards.map(card => card.querySelector("button > span:not([aria-hidden])")!.firstChild!.textContent)),
       ["Home", "Pricing", "Wholesale", "Orders detail", "Account"]);
     assert.doesNotMatch(await pages.innerText(), /\[/);
     const account = pages.getByRole("button", { name: /Account/ });
@@ -408,17 +418,16 @@ export async function screensJourney(page: Page, base: string, projectId: string
     assert.equal(await editor.locator("html").evaluate(el => el.scrollWidth <= el.clientWidth), true);
     await shot("pages-picker-phone");
     await page.setViewportSize({ width: 1440, height: 900 });
-    // Pressed before the saved work is known, a page waits for it instead of opening a fresh copy.
+    // Pressed before the list knows about the saved work, a page opens that instead of a fresh copy.
     const recalled = Promise.withResolvers<void>();
     control.recalling = recalled.promise;
     await page.reload();
     await editor.getByRole("region", { name: "All components" }).getByRole("button", { name: /Shell/ }).waitFor();
     await pages.getByRole("button", { name: /Pricing/ }).click();
-    await editor.getByText("Finding this page in your code…").waitFor();
-    recalled.resolve();
-    control.recalling = undefined;
     await page.waitForURL(reopened);
     await heading.waitFor();
+    recalled.resolve();
+    control.recalling = undefined;
     assert.equal(built.length, 2, "A page with saved work reopens it");
     // They came from Wholesale and chose Pricing, so Pricing is the screen they go back to.
     // Both screens could have changed since this canvas last saw them,
@@ -513,32 +522,39 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.setViewportSize({ width: 1440, height: 900 });
     console.log("ok  the page follows a finger on a phone");
 
-    // Following an old link, even in this tab after editing that exact
-    // page, is not a new gesture to build a copy.
-    await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/pricing", fresh: "1" }));
-    await consent.waitFor();
-    assert.equal(built.length, 2, "A new link never inherits a click from the canvas");
-    // A link alone never runs code, even for something the owner has allowed.
+    // A link that starts over waits for a press every time, because each one makes another design.
+    const startOver = async (route: string) => {
+      const before = built.length;
+      await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route, fresh: "1" }));
+      const press = page.getByRole("button", { name: "Open", exact: true });
+      await press.waitFor();
+      assert.equal(built.length, before, "A link alone never starts a new design");
+      await press.click();
+    };
+    // Newer code that runs the same commands is covered by the yes they gave.
+    const standaloneHeading = page.frameLocator(".object iframe").locator("h1");
+    control.tip = "b".repeat(40);
+    await startOver("/pricing");
+    await standaloneHeading.waitFor();
+    assert.equal(built.length, 3);
+    // Once a script they run says something else, neither a link nor a click starts anything.
+    control.tip = "c".repeat(40);
+    control.files = withScript("console.log('Autumn prices')");
     const link = base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/" });
     await page.goto(link);
     await consent.waitFor();
-    // Neither does a click once the code has moved on.
-    control.tip = "b".repeat(40);
-    await db.mutation(api.projects.upsertBySlug, { slug: "tea-shop", name: "Flora Tea", linkedRepo: {
-      source: "github", fullName: "flora/tea-shop", githubRepoId: 20, installationId: 17, defaultBranch: "main", lastSyncedRef: control.tip, rootPath: "",
-    } });
     await page.goto(canvas);
     await screen("/").click();
     await page.getByTestId("edit-selected-screen").last().click();
     await overlayConsent.waitFor();
-    assert.equal(built.length, 2);
+    assert.equal(built.length, 3);
     await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/account" }));
     await page.getByText(/Account gets its content from your server/).waitFor();
     await page.getByRole("list", { name: "Parts of Account" }).getByRole("button", { name: /Address/ }).waitFor();
     await shot("server-page");
     await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/gone" }));
     await page.getByText(/couldn’t find the code that draws \/gone/).waitFor();
-    assert.equal(built.length, 2);
+    assert.equal(built.length, 3);
 
     // On a phone the first screen fills the view, with Edit big enough to press.
     await page.setViewportSize({ width: 390, height: 844 });
@@ -548,14 +564,13 @@ export async function screensJourney(page: Page, base: string, projectId: string
     const press = (await editLink.boundingBox())!;
     assert(press.x >= 0 && press.x + press.width <= 390 && press.y + press.height <= 844 && press.height >= 32, JSON.stringify(press));
     await shot("canvas-phone");
-    console.log("ok  links, newer code and pages that can't open never start a run");
+    console.log("ok  the same commands never ask twice, and other ones or a page that can't open never start a run");
 
     // A page that stops says so, and the list says so next time. Once Studio can show it, opening it is enough.
     await page.setViewportSize({ width: 1440, height: 900 });
     const home = join(folder, "app/page.tsx"), good = readFileSync(home, "utf8");
     writeFileSync(home, "export default function Home() { if (Date.now()) throw Error('No key'); return <h1>Never</h1>; }");
     const standalonePages = page.getByRole("region", { name: "Pages" });
-    const standaloneHeading = page.frameLocator(".object iframe").locator("h1");
     await page.goto(link);
     await consent.click();
     await page.getByRole("button", { name: "Build it again" }).waitFor();
@@ -582,24 +597,21 @@ export async function screensJourney(page: Page, base: string, projectId: string
     assert.equal(await page.getByRole("button", { name: "Build it again" }).count(), 0);
     console.log("ok  a page that stopped says so and is built again when Studio can show it");
 
-    // The same repair on newer code asks first. Opening saved work never runs code nobody has seen.
+    // The same repair asks first when the newer code runs something else. Opening saved work never starts commands nobody has seen.
     writeFileSync(home, "export default function Home() { if (Date.now()) throw Error('No key'); return <h1>Never</h1>; }");
-    await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/", fresh: "1" }));
-    await consent.click();
+    await startOver("/");
     await page.getByRole("button", { name: "Build it again" }).waitFor();
-    const saved = page.url(), newer = "c".repeat(40);
+    const saved = page.url(), newer = "d".repeat(40);
     writeFileSync(home, good);
     control.tip = newer;
-    await db.mutation(api.projects.upsertBySlug, { slug: "tea-shop", name: "Flora Tea", linkedRepo: {
-      source: "github", fullName: "flora/tea-shop", githubRepoId: 20, installationId: 17, defaultBranch: "main", lastSyncedRef: newer, rootPath: "",
-    } });
+    control.files = withScript("console.log('Winter prices')");
     await page.evaluate(() => localStorage.removeItem("studio:stopped"));
     const ran = built.length;
     await page.goto(saved);
-    const review = page.getByRole("dialog", { name: "Review the newer code" });
+    const review = page.getByRole("dialog", { name: "What runs has changed" });
     await review.getByText(newer.slice(0, 8)).waitFor();
     await page.waitForTimeout(1500);
-    assert.equal(built.length, ran, "Nothing runs until the owner has seen the newer code");
+    assert.equal(built.length, ran, "Nothing runs until the owner has seen the new commands");
     await shot("page-stopped-newer");
     await review.getByRole("button", { name: "Keep editing" }).click();
     await page.getByRole("button", { name: "Build it again" }).waitFor();
@@ -607,17 +619,16 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await shot("page-stopped-declined");
     assert.equal(built.length, ran, "Saying no runs nothing");
     await page.goto(saved);
-    await review.getByRole("button", { name: "Run & share newer code" }).click();
+    await review.getByRole("button", { name: "Update" }).click();
     await standaloneHeading.waitFor();
     assert.equal(built.length, ran + 1);
-    console.log("ok  repairing a stopped page on newer code asks first");
+    console.log("ok  repairing a stopped page asks first when other commands would run");
 
     // Something small that is there isn't a stopped page, even when a request of its own fails.
     writeFileSync(home, `"use client";
 import { useEffect } from "react";
 export default function Home() { useEffect(() => { setTimeout(() => Promise.reject(Error("No price")), 700); }, []); return <button>Buy tea</button>; }`);
-    await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/", fresh: "1" }));
-    await consent.click();
+    await startOver("/");
     const buy = page.frameLocator(".object iframe").getByRole("button", { name: "Buy tea" });
     await buy.waitFor();
     const small = page.url(), once = built.length;

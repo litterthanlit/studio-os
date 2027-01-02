@@ -450,7 +450,6 @@ async function bundle() {
     "./Workshop": `
       import { useEffect } from "react";
       import { ownerDraft } from "./lib/editor/cloud/draft";
-      import { agree } from "./app/cloud/editor/visit";
       export const Status = ({children}) => <main>{children}</main>;
       export function Workshop({ ownerId, query, onOpened }) {
         useEffect(() => {
@@ -461,10 +460,7 @@ async function bundle() {
           draft.reserve(controller.signal).then(() => {
             if (controller.signal.aborted) return;
             onOpened();
-            window.backup = text => {
-              draft.save(doc, {...doc, variants:[{id:"a", edits:{title:{style:{},text}}}]}, 1);
-              agree(ownerId, projectId, {repo:"private",commit:"a"});
-            };
+            window.backup = text => draft.save(doc, {...doc, variants:[{id:"a", edits:{title:{style:{},text}}}]}, 1);
             window.backup("offline");
           });
           return () => { controller.abort(); window.backup?.("last save"); };
@@ -503,7 +499,7 @@ async function bundle() {
       };
       window.show({});
     `, resolveDir: process.cwd(), loader: "tsx" },
-    bundle: true, write: false, platform: "browser", jsx: "automatic", minify: true,
+    bundle: true, write: false, outdir: "build/test", platform: "browser", jsx: "automatic", minify: true,
     define: { "process.env.NODE_ENV": '"production"' },
     plugins: [{ name: "test-projects", setup(builder) {
       builder.onResolve({ filter: /.*/ }, ({ path }) => {

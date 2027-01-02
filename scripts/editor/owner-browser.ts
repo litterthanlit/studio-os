@@ -1,6 +1,7 @@
 /** The production Workshop bundle with a local transport. Only the fixture and the Studio mark may load. */
 import assert from "node:assert/strict";
 import type { Locator, Page } from "playwright";
+import { selectInArtboard } from "./browser";
 import type { ownerPage } from "./owner-page";
 
 export const origin = "https://studio.invalid";
@@ -9,7 +10,10 @@ export async function serveOwner(page: Page, { html, scripts }: Awaited<ReturnTy
   page.setDefaultTimeout(12_000);
   const errors: string[] = [];
   const loaded = new Set<string>();
-  page.on("pageerror", e => errors.push(e.message));
+  page.on("pageerror", e => {
+    // Safari refuses a request that starts while the page is closing, and reports that as an error of the page.
+    if (!e.message.endsWith("/api/cloud/editor due to access control checks.")) errors.push(e.stack || e.message);
+  });
   await page.route("**/*", route => {
     const url = route.request().url();
     if (url === origin + "/studio-os-mark.svg") return route.fulfill({ path: "public/studio-os-mark.svg" });
@@ -30,13 +34,7 @@ export async function serveOwner(page: Page, { html, scripts }: Awaited<ReturnTy
   const select = async () => {
     // Let the frame finish fitting before mapping its first line to the outer canvas.
     await page.waitForTimeout(500);
-    const box = (await page.locator(".object iframe").boundingBox())!;
-    const point = await title.evaluate(el => {
-      const r = el.getBoundingClientRect();
-      const line = parseFloat(getComputedStyle(el).lineHeight) || r.height;
-      return [(r.left + Math.min(r.width / 2, 20)) / innerWidth, (r.top + Math.min(line, r.height) / 2) / innerHeight];
-    });
-    await page.mouse.click(box.x + point[0] * box.width, box.y + point[1] * box.height);
+    await selectInArtboard(page, title);
     await field.waitFor();
   };
   return { button, title, field, select, loaded, check: () => assert.deepEqual(errors, []) };

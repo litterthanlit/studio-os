@@ -47,6 +47,10 @@ export function pageTitle(route: string) {
   return words[0].toUpperCase() + words.slice(1) + (one ? " detail" : "");
 }
 
+/** What to call an app by its package or its folder: @acme/matter-ui-gallery is Matter UI Gallery. */
+export const appName = (path: string) => path.split("/").filter(Boolean).pop()?.split(/[-_\s]+/).filter(Boolean)
+  .map(word => known[word.toLowerCase()] ?? word[0].toUpperCase() + word.slice(1)).join(" ") || path;
+
 /** The path as an address people know, without the router's brackets. */
 export const pagePath = (route: string) =>
   "/" + steps(route).filter(step => !step.startsWith("[[")).map(step => open(step) ? "…" : step).join("/");

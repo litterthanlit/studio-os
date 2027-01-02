@@ -128,8 +128,9 @@ async function journey(browser: Browser) {
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file }));
     await button("Try again to load all components").click();
     await page.getByRole("region", { name: "All components" }).getByRole("button", { name: /Panel/ }).click();
-    const omitted = page.getByRole("list", { name: "Files left out" });
-    await omitted.waitFor();
+    await page.getByText("What runs", { exact: true }).click();
+    const leftOut = "Left out, because it may hold secrets";
+    const omitted = page.getByRole("list", { name: leftOut });
     assert.deepEqual(await omitted.getByRole("listitem").allTextContents(), ["config/secrets.json", "public/renamed.json"]);
     const data = page.getByRole("link", { name: "What Studio reads, runs and stores" });
     assert.equal(await data.getAttribute("href"), "/project-data");
@@ -139,48 +140,22 @@ async function journey(browser: Browser) {
     const caption = page.locator('[name="value:caption"]');
     await caption.fill("Private fixture value");
     // Two synchronous submissions must still start only one build.
-    await button("Run and open").evaluate(el => {
+    const open = button("Open");
+    await open.evaluate(el => {
       const form = (el as HTMLButtonElement).form!;
       form.requestSubmit();
       form.requestSubmit();
     });
-    for (const failure of [/couldn’t prepare this app.*Try again/i, /too long to open the preview.*Try again/i]) {
-      await page.getByText(failure).waitFor();
-      assert.equal(await caption.inputValue(), "Private fixture value");
-      assert.equal(await store.latest(), undefined, "A failed build wrote a design");
-      await button("Try again").click();
-    }
+    await page.getByText(/couldn’t prepare this app.*Try again/i).waitFor();
+    assert.equal(await store.latest(), undefined, "A failed build wrote a design");
+    await button("Change the values").click();
+    assert.equal(await caption.inputValue(), "Private fixture value");
+    await open.click();
+    await page.getByText(/too long to open the preview.*Try again/i).waitFor();
+    assert.equal(await store.latest(), undefined, "A failed build wrote a design");
+    await button("Try again").click();
     await title.waitFor({ timeout: 100_000 });
     assert.equal(calls.filter(action => action === "build").length, 3);
-    const summary = page.getByText("Left out of the copy (2)");
-    await summary.waitFor();
-    const backgrounds = new Set<string>();
-    for (const [theme, width, height] of [["dark", 390, 844], ["light", 1440, 900]] as const) {
-      await page.setViewportSize({ width, height });
-      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-      await page.locator(".mobiletools").waitFor({ state: width < 560 ? "visible" : "hidden" });
-      const notice = await summary.evaluate(el => {
-        const panel = el.closest('[role="status"]')!;
-        const probe = panel.parentElement!.appendChild(document.createElement("i"));
-        probe.style.background = "var(--panel)";
-        const bar = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        const toolbar = document.querySelector(".mobiletools") ?? document.querySelector("[data-component-editor] header")!;
-        return {
-          top: panel.getBoundingClientRect().top,
-          toolbar: toolbar.getBoundingClientRect().bottom,
-          background: getComputedStyle(panel).backgroundColor,
-          bar,
-        };
-      });
-      assert(notice.top >= notice.toolbar, "The file list must clear the editor toolbar");
-      assert.equal(notice.background, notice.bar);
-      backgrounds.add(notice.background);
-    }
-    assert.equal(backgrounds.size, 2, "The notice follows the light and dark project bar");
-    await summary.click();
-    assert.deepEqual(await omitted.getByRole("listitem").allTextContents(), ["config/secrets.json", "public/renamed.json"]);
-    await button("Dismiss").click();
     const design = new URL(page.url()).searchParams.get("designId")!;
     const record = async () => (await store.read(design))!;
     assert.equal(await page.frameLocator(".object iframe").locator("small").innerText(), "Private fixture value");
@@ -364,24 +339,11 @@ async function journey(browser: Browser) {
     await page.getByText(/newer code.*edits are saved.*Open it again/i).waitFor({ timeout: 20_000 });
     await expectSize(title, 39);
     const steps = await page.evaluate(() => history.length);
-    const beforeConsent = builds;
     await button("Open it again").click();
-    const consent = page.getByRole("dialog", { name: "Review the newer code" });
-    await consent.waitFor();
-    assert.deepEqual(await consent.getByRole("list", { name: "Files left out" }).getByRole("listitem").allTextContents(),
-      ["config/secrets.json", "new/service-account.json", "public/renamed.json"],
-      "Review the newer revision’s excluded files before giving permission");
-    assert.match(await consent.innerText(), /check.*secrets/i);
-    assert.doesNotMatch(await consent.innerText(), /fixture-secret-bytes/);
-    assert.equal(builds, beforeConsent, "Reading the list must not start a build");
-    await button("Run & share newer code").click();
+    // It runs the same commands, so there is nothing new to ask.
     await page.frameLocator(".object iframe").getByText("New copy").waitFor({ timeout: 100_000 });
     await expectSize(title, 39);
     assert.equal(await page.evaluate(() => history.length), steps, "Reopening must not add a browser Back step");
-    await page.getByText("Left out of the copy (3)").click();
-    assert.deepEqual(await omitted.getByRole("listitem").allTextContents(),
-      ["config/secrets.json", "new/service-account.json", "public/renamed.json"]);
-    await button("Dismiss").click();
     await button("Keep").click();
     await button("Copy for your coding agent").waitFor({ timeout: 100_000 });
     assert.match((await store.draft(design))!.change.diff, /fontSize.*39/);
@@ -422,12 +384,16 @@ async function journey(browser: Browser) {
       steps: [{ path: ["captures", capture.id], value: capture }] });
     const previous = await record();
     push("c".repeat(40), source.replace("<p>Original copy</p>", "<aside>Updated</aside>"));
+    files["vite.config.js"] = Buffer.from("export default {};\n");
     await button("Studio OS · Project menu").click();
     await button("Open the code again").click();
-    await consent.waitFor();
-    assert.deepEqual(await consent.getByRole("list", { name: "Files left out" }).getByRole("listitem").allTextContents(),
-      ["config/secrets.json", "public/renamed.json"], "The previous revision’s warning must not carry over");
-    await button("Run & share newer code").click();
+    const again = page.getByRole("dialog", { name: "What runs has changed" });
+    await again.waitFor();
+    assert.deepEqual(await again.getByRole("list", { name: leftOut }).getByRole("listitem").allTextContents(),
+      ["config/secrets.json", "public/renamed.json"]);
+    assert.doesNotMatch(await again.innerText(), /fixture-secret-bytes/);
+    assert.equal(builds, ran, "Asking must not start a build");
+    await button("Update").click();
     await button("Retry opening").waitFor({ timeout: 100_000 });
     const values = page.getByLabel("Edits that no longer fit");
     assert.equal(await values.count(), 1, "A removed element in a capture must have reviewable values");

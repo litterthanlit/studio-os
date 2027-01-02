@@ -219,8 +219,10 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
       await edit(34);
       await components.click();
       await recent.waitFor();
+      // Anyone can send a link, so one that starts a new design waits for the owner's press.
       await page.goto(picker + "&fresh=1&words=checkout");
-      await page.getByRole("button", { name: "Run and open" }).click();
+      await page.getByText("This link starts a new design.").waitFor();
+      await page.getByRole("button", { name: "Open", exact: true }).click();
       await edit(36);
       const second = page.url();
       assert.notEqual(second, saved);

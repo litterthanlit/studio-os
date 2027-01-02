@@ -267,7 +267,8 @@ function framesOf(parts, places) {
 
 /** `nav` is where this page came from. Only a page on Studio's own site has one.
  *  `behind` is the commit GitHub has newer code for, if that is the one on screen.
- *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, nav?: React.ReactNode, mend?: () => boolean, behind?: string }} props */
+ *  `onDrawn` hears when there is something to see, or a reason there isn't.
+ *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, nav?: React.ReactNode, mend?: () => boolean, behind?: string, onDrawn?: () => void }} props */
 export function CodeEditor(props) {
   const { host } = props;
   // The document learns what is in the code before the page runs it. Only what shows that has to be drawn again.
@@ -280,7 +281,7 @@ export function CodeEditor(props) {
   return <Rest.Provider value={host.later && rest}><Editor {...props} learned={learned} /></Rest.Provider>;
 }
 
-function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behind, learned }) {
+function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behind, onDrawn, learned }) {
   const rail = useRailResize({
     side: "right",
     storageKey: "studio-panel-width",
@@ -599,9 +600,10 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
     line.current?.send({ type: "select", spot, state: STATES[forced] });
   }, [spot, forced, html, frameRun]);
   const hear = (message) => {
+    if (message.type === "problem" || (message.type === "size" && !message.waiting)) onDrawn?.();
     if (message.type === "size") {
       drawnTall.current = message.height;
-      setSize(message);
+      setSize((was) => ({ height: message.height, real: was?.real || !message.waiting }));
       // Most of it comes too quickly to say anything about.
       clearTimeout(slowTimer.current);
       if (message.waiting) slowTimer.current = setTimeout(() => setSlow(true), 1000);
@@ -803,7 +805,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behin
       X: (W - (beside ? taken + (snug ? 10 : -16) : 0) + (docked ? 236 : 0)) / 2 + offset[0],
       top: middle + offset[1] - Math.min(tall, room) / 2,
     },
-    size && [panelOn, listOn, apart, steps, fit].join(),
+    size?.real ? [panelOn, listOn, apart, steps, fit].join() : null,
   );
   const panTo = (x, y, z = zoom) => {
     const spareX = Math.max(0, pageWidth * factor - W * 0.6) / 2;

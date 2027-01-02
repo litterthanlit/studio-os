@@ -90,7 +90,7 @@ async function journey(browser: Browser, app: ScreenCase) {
     const ui = await serveOwner(page, bundle, async () => assert.fail("Expected HTTP"));
     await page.route(origin + "/api/cloud/editor", async request => {
       const body = hostedRequest.parse(request.request().postDataJSON());
-      if (body.action === "catalog" && disconnected) { disconnected = false; return request.abort(); }
+      if (body.action === "build" && disconnected) { disconnected = false; return request.abort(); }
       if (offline && body.action === "sync") return request.abort();
       if (body.action === "page" && lostPage) { lostPage = false; return request.abort(); }
       if (body.action === "keep") keeps++;
@@ -117,11 +117,11 @@ async function journey(browser: Browser, app: ScreenCase) {
     } else await first.page.goto(origin + editorPath(projectId, { file, name: "default" }));
     if (faults) {
       await first.page.getByText(/Connection lost/).waitFor();
-      await first.button("Try again to load all components").click();
+      await first.button("Try again").click();
     }
-    await first.button("Run and open").click();
+    await first.button(route ? "Open my app" : "Open").click();
     if (faults) {
-      await first.page.getByText(/Building Home/).waitFor();
+      await first.page.getByText("Opening Home…").waitFor();
       stalled.resolve();
       await first.page.getByText(/preview expired.*Try again/i).waitFor();
       await first.button("Try again").click();
@@ -209,7 +209,6 @@ async function journey(browser: Browser, app: ScreenCase) {
     await expectSize(second.title, 43);
     await second.button("Keep").click();
     await second.button("Open it again").click();
-    await second.button("Run & share newer code").click();
     await second.button("Undo all").waitFor(deadline);
     await second.page.waitForFunction(() => !document.body.innerText.includes("Opening the code again"), undefined, deadline);
     await expectSize(second.title, 43);

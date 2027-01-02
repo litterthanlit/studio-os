@@ -56,10 +56,10 @@ assert.equal(quietNote(['import { useQuery, useConvexAuth } from "convex/react";
 assert.equal(quietNote(['import { useMutation, useQuery } from "convex/react";']), "Opens without live data");
 assert.equal(quietNote(['import { useMutation } from "convex/react";', 'import { auth } from "@clerk/nextjs/server";']), undefined);
 
-const build = (props: unknown) => hostedRequest.safeParse({ action: "build", projectId: "p", entry: { file: "src/Card.tsx", name: "Card" }, pin: "a".repeat(64), props }).success;
+const build = (props: unknown) => hostedRequest.safeParse({ action: "build", projectId: "p", entry: { file: "src/Card.tsx", name: "Card" }, runs: "a".repeat(64), props }).success;
 assert.ok(build({ confidence: 0.85, "aria-label": "Sure", rows: [{ id: 1 }], none: null }));
 for (const bad of [{ "a b": 1 }, { "x\"}": 1 }, { big: "x".repeat(20_001) }, "code"]) assert.ok(!build(bad), JSON.stringify(bad).slice(0, 40));
-const sly = hostedRequest.parse({ action: "build", projectId: "p", entry: { file: "src/Card.tsx", name: "Card" }, pin: "a".repeat(64), props: JSON.parse('{"__proto__":{"x":1},"ok":1}') });
+const sly = hostedRequest.parse({ action: "build", projectId: "p", entry: { file: "src/Card.tsx", name: "Card" }, runs: "a".repeat(64), props: JSON.parse('{"__proto__":{"x":1},"ok":1}') });
 assert.equal(JSON.stringify("props" in sly && sly.props), '{"ok":1}');
 
 console.log("PASS component exports, the values they ask for, and what is accepted as a value");

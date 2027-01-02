@@ -157,6 +157,55 @@ const nested: Record<string, Buffer> = {
   [shared[1]]: Buffer.from(":root{--ink:black}"),
 };
 
+test("whatever the Vite config and the preparation import counts as part of the commands", () => {
+  const ask = (files: Record<string, string>) =>
+    prepareEditor({ ...nested, ...Object.fromEntries(Object.entries(files).map(([path, text]) => ["web/" + path, Buffer.from(text)])) }, "web").commands;
+  const counts = (from: string, name: string, file: string, more: Record<string, string> = {}) => {
+    const now = (text: string) => ask({ ...more, [from]: `import it from "${name}";\nexport default it;`, [file]: text });
+    return now("export default 1") !== now("export default 2");
+  };
+  for (const [name, file] of [
+    ["./build/parts.tsx", "build/parts.tsx"], ["./build/parts.jsx", "build/parts.jsx"], ["./build/parts.mjs", "build/parts.mjs"],
+    ["./build/parts", "build/parts.tsx"], ["./build/parts", "build/parts.jsx"], ["./build/parts", "build/parts.ts"],
+    ["./build/parts.js", "build/parts.ts"], ["./build/parts.js", "build/parts.tsx"], ["./build", "build/index.jsx"],
+  ]) for (const from of ["vite.config.ts", "scripts/sync.mjs"])
+    assert(counts(from, from.startsWith("scripts") ? "." + name : name, file), `${from} imports ${name}, which is ${file}`);
+  // Each tool picks one of these by its own rules.
+  for (const file of ["build/parts.js", "build/parts.tsx"])
+    assert(counts("vite.config.ts", "./build/parts", file, { "build/parts.js": "", "build/parts.tsx": "" }), file);
+  assert(counts("vite.config.ts", "./build/plugin", "build/plugin/lib/start.js", { "build/plugin/package.json": '{"main":"lib/start.js"}' }), "a folder that is a package");
+  assert(counts("build/parts.tsx", "./more", "build/more.jsx", { "vite.config.ts": 'import "./build/parts";' }), "an import of an import");
+  const manifest = JSON.parse(nested["web/package.json"].toString());
+  const maps = (more: object) => ({ "package.json": JSON.stringify({ ...manifest, name: "@acme/web", ...more }) });
+  for (const [name, more] of [
+    ["#parts", { imports: { "#parts": "./build/parts.js" } }], ["#build/parts", { imports: { "#build/*": "./build/*.js" } }],
+    ["#parts", { imports: { "#parts": { node: ["./build/parts.js"], default: "./build/other.js" } } }],
+    ["@acme/web/parts", { exports: { "./parts": { import: "./build/parts.js" } } }], ["@acme/web", { exports: "./build/parts.js" }],
+  ] as const) for (const from of ["vite.config.ts", "scripts/sync.mjs"])
+    assert(counts(from, name, "build/parts.js", maps(more)), `${from} imports ${name}, as package.json has it`);
+  assert(counts("build/start.js", "#parts", "build/parts.js", { "vite.config.ts": 'import "./build/start.js";', "build/package.json": '{"imports":{"#parts":"./parts.js"}}' }), "the nearest package.json");
+  assert(!counts("vite.config.ts", "#parts", "build/other.js", maps({ imports: { "#parts": "./build/parts.js", "#other": "./build/other.js" } })), "Nothing imports it by that name");
+  assert(!counts("vite.config.ts", "@acme/web/parts", "src/Row.jsx", maps({ exports: { "./parts": "./build/parts.js" } })), "The app's own name isn't all of the app");
+  assert(!counts("src/Checkout.jsx", "./Row", "src/Row.jsx"), "Pages are drawn, not run");
+  assert(!counts("vite.config.ts", "./build/parts", "build/other.tsx"), "Nothing imports it");
+
+  const runs = (code: string, from = "vite.config.ts") => {
+    const now = (text: string) => ask({ [from]: code, "build/parts.js": text });
+    return now("export default 1") !== now("export default 2");
+  };
+  for (const code of [
+    'import it from /* a helper */ "./build/parts.js";', 'import it from // a helper\n"./build/parts.js";',
+    'export * from /* all of it */ "./build/parts.js";', 'const it = await import(/* @vite-ignore */ `./build/parts.js`);',
+    'const it = require(/* as before */ "./build/parts.js");', 'const it = module.require("./build/parts.js");',
+    'import it = require(/* as before */ "./build/parts.js");', 'import it from "./build\\u002fparts.js";',
+    // Newer than the parser. Whatever runs the code may know it.
+    'import defer * as it from "./build/parts.js";', "/* Don't wait */ import defer * as it from \"./build/parts.js\"; // It's large",
+  ]) assert(runs(code), code);
+  assert(runs('const it = <b/>; import("./build/parts.js");', "vite.config.js"), "JSX in a .js file");
+  for (const code of ['// import it from "./build/parts.js";', 'import type { It } from "./build/parts.js";', 'const from = "./build/parts.js";'])
+    assert(!runs(code), code);
+});
+
 test("nested Vite config and predev read only the named styles after network isolation", async () => {
   const files = await unpackEditor(archive(nested), "web");
   assert.deepEqual(Object.keys(files).filter(p => !p.startsWith("web/")).sort(), shared);
@@ -166,9 +215,12 @@ test("nested Vite config and predev read only the named styles after network iso
   assert.deepEqual(plan.generators, ["scripts/sync.mjs"]);
   assert.doesNotMatch(JSON.stringify(plan.metadata), /design|--space|--ink/);
   assert(shared.every(path => !editable(path, "web")));
-  const pin = (path: string) => prepareEditor({ ...nested, [path]: Buffer.from("changed") }, "web").pin;
-  assert.equal(pin("design/assets/unused.css"), plan.pin);
-  for (const path of shared) assert.notEqual(pin(path), plan.pin);
+  const commands = (path: string, text: string) => prepareEditor({ ...nested, [path]: Buffer.from(text) }, "web").commands;
+  for (const path of [...shared, "design/assets/unused.css"]) assert.equal(commands(path, "changed"), plan.commands, "Styles are read, never run");
+  const { [shared[1]]: _, ...fewer } = nested;
+  assert.notEqual(prepareEditor(fewer, "web").commands, plan.commands, "A file from outside the app is copied along only after the owner saw it");
+  const script = nested["web/scripts/sync.mjs"] + "\nconsole.log('more');";
+  assert.notEqual(commands("web/scripts/sync.mjs", script), plan.commands);
 
   const commit = "b".repeat(40), repo = "test/nested";
   const { auth, project, projectId } = await testStore(commit, repo, "web");
@@ -185,11 +237,11 @@ test("nested Vite config and predev read only the named styles after network iso
   const catalog = await hostedSession(services, { action: "catalog", projectId, words: "Checkout" }) as Catalog;
   assert.deepEqual(catalog.sharedFiles, shared);
   assert.doesNotMatch(catalog.install, /#|\.css/, "The npm command stays exactly what runs");
-  const { name, file, pin: consent } = catalog.candidates[0];
-  const request = hostedRequest.parse({ action: "build", projectId, entry: { name, file }, pin: consent });
-  source = { ...nested, [shared[0]]: Buffer.from("changed") };
-  const { moved } = await hostedSession(services, request) as { moved: Catalog };
-  assert.notEqual(moved.candidates[0].pin, consent, "Changed styles are shown again before anything runs");
+  const { name, file } = catalog.candidates[0];
+  const request = hostedRequest.parse({ action: "build", projectId, entry: { name, file }, runs: catalog.key });
+  source = { ...nested, "web/scripts/sync.mjs": Buffer.from(script) };
+  const asked = (await hostedSession(services, request) as { catalog: Catalog }).catalog;
+  assert(asked.allowed === "changed" && asked.key !== catalog.key, "Another script is shown before anything runs");
   assert.equal(await services.store.latest(), undefined);
   source = nested;
   process.env.STUDIO_CLOUD_RUNNER = "vercel";
@@ -236,7 +288,7 @@ test("extra styles use the editor secret filter and cannot expand into other fil
   assert.deepEqual(Object.keys(snapshot).filter(p => !p.startsWith("web/")).sort(), shared);
   assert.deepEqual(prepareEditor(files, "web").omitted, omitted);
   assert.deepEqual(prepareEditor(snapshot, "web", omitted).omitted, omitted);
-  assert.equal(prepareEditor(files, "web").pin, prepareEditor(snapshot, "web", omitted).pin);
+  assert.deepEqual(prepareEditor(files, "web"), prepareEditor(snapshot, "web", omitted));
 });
 
 test("top-level config reads resolve from the config, predev reads from the app or script", () => {
@@ -306,8 +358,7 @@ test("a real failed import names the omitted file without disclosing its content
   const result = await hostedSession(services, hostedRequest.parse({ action: "catalog", projectId, words: "Panel" })) as Catalog;
   assert.equal(result.candidates.length, 1);
   assert.deepEqual(result.omitted, ["config/secrets.json"]);
-  const { pin, name } = result.candidates[0];
-  const body = hostedRequest.parse({ projectId, action: "build", entry: { file, name }, pin });
+  const body = hostedRequest.parse({ projectId, action: "build", entry: { file, name: result.candidates[0].name }, runs: result.key });
   await assert.rejects(hostedSession(services, body), (e: Error) => {
     assert.match(e.message, /config\/secrets\.json/);
     assert.doesNotMatch(e.message, /Fictitious-|\.studio-|node_modules|\/tmp\//);

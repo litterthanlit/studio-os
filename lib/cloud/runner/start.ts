@@ -26,7 +26,7 @@ const AGREED = /^(?:--|-y|--yes|--bun|--no-install)$/;
  * an address can hold a secret in too many ways to tell, so the first one ends it. */
 const shown = (text: string) => commands(text).map(command => {
   const kept: string[] = [];
-  for (const word of words(command)) {
+  for (const word of raw(command)) {
     const name = SETTING.exec(word)?.[1];
     if (name) kept.push(name + "=…");
     else if (/^@?[\w.*/+][\w.*/:+-]*$/.test(word) && !word.includes("://")) kept.push(word);

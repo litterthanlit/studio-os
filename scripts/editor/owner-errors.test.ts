@@ -91,6 +91,7 @@ test("Every reason an app can’t open reaches its owner in a sentence of its ow
     pnpm: () => prepareEditor(files(app, { "pnpm-lock.yaml": Buffer.from("lockfileVersion: 9") }), ""),
     Yarn: () => prepareEditor(files(app, { "yarn.lock": Buffer.from("# yarn") }), ""),
     Bun: () => prepareEditor(files(app, { "bun.lock": Buffer.from("{}") }), ""),
+    "Bun's older file": () => prepareEditor(files(app, { "bun.lockb": Buffer.from("bun") }), ""),
     "an older lockfile": () => prepareEditor(lock({ lockfileVersion: 2, packages }), ""),
     "a broken lockfile": () => prepareEditor(files(app, { "package-lock.json": Buffer.from("<<<<<<< secret_token") }), ""),
     "another folder": () => prepareEditor(lock({ lockfileVersion: 3, packages: { ...packages, "node_modules/ui": { link: true, resolved: "../ui" } } }), ""),

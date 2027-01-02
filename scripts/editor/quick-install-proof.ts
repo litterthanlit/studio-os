@@ -104,6 +104,7 @@ test("Studio's installer writes exactly what a checked package holds, and stops 
     path: "node_modules/" + name, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/${name}`,
     integrity: "sha512-" + createHash("sha512").update(gzipSync(Buffer.concat(tarballs[name === "flaky" ? "good" : name] ?? []))).digest("base64"), ...more,
   });
+  const sha1 = (name: string) => "sha1-" + createHash("sha1").update(gzipSync(Buffer.concat(tarballs[name]))).digest("base64");
   const install = async (packages: PackageList["packages"], links: PackageList["links"] = []) => {
     const dir = mkdtempSync(join(top, "app-"));
     mkdirSync(join(dir, "node_modules/left-behind"), { recursive: true });
@@ -120,8 +121,11 @@ test("Studio's installer writes exactly what a checked package holds, and stops 
   assert.equal(readlinkSync(at("@acme/ui")), "../../packages/ui");
   for (const path of ["good/escape", "missing", "left-behind"]) assert(!existsSync(at(path)), path);
 
+  for (const integrity of [sha1("good"), undefined])
+    assert.equal(readFileSync((await install([wanted("good", { integrity })]))("good/cli.js"), "utf8"), "run", "An old checksum, or none");
+
   for (const [what, list] of Object.entries({
-    "a different file": [wanted("good", { integrity: "sha512-" + "A".repeat(86) + "==" })], "a missing file": [wanted("missing")],
+    "a different file": [wanted("good", { integrity: "sha512-" + "A".repeat(86) + "==" })], "a different old file": [wanted("good", { integrity: sha1("short") })], "a missing file": [wanted("missing")],
     "another platform": [wanted("good", { os: ["aix"] })], "a path that climbs out": [wanted("climbs")], "an absolute path": [wanted("absolute")],
     "no package": [wanted("empty")], "a file that is cut off": [wanted("short")],
   })) await assert.rejects(install([wanted("good"), ...list]), { code: 1 }, what);

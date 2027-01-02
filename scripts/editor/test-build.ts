@@ -38,6 +38,7 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
   let stops = 0;
   const installs: string[] = [];
   const fallback = new Set<string>();
+  const checkedYarn: string[] = [];
   let finished = 0;
   const times: BuildTimes = { lockEntries: 0, appMs: 0, toolsMs: 0, viteMs: 0, installWallMs: 0,
     hit: false, saveMs: 0, restoreMs: 0, protectMs: 0, archiveBytes: 0 };
@@ -49,22 +50,24 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
     routes: [],
     async update({ networkPolicy }: { networkPolicy: string }) {
       assert.equal(networkPolicy, "deny-all");
-      const appInstall = Object.hasOwn(input.files, "package-lock.json") ? project : project + "/" + input.rootPath;
+      const top = ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"].some(lock => Object.hasOwn(input.files, lock));
+      const appInstall = top ? project : project + "/" + input.rootPath;
       const expected = options?.framework === "vite" ? [appInstall] : [home + "/studio", appInstall];
       assert.deepEqual(installs, times.hit ? [] : expected);
       assert.equal(fallback.size, 0, "A failed quick install must finish through npm before upload");
       assert.equal(finished, installs.length, "Every install must finish before isolation and upload");
+      if (/^__metadata:/m.test(input.files["yarn.lock"]?.toString() ?? "")) assert(checkedYarn.length, "Nothing from Yarn 4 is used unchecked");
       this.networkPolicy = networkPolicy;
     },
     async writeFiles(files: { path: string; content: Buffer }[]) {
       for (const { path, content } of files) {
         assert.doesNotMatch(path, forbidden);
         if (this.networkPolicy !== "deny-all") {
-          if (path === home + "/packages.mjs") {
+          if (path === home + "/packages.mjs" || path === home + "/yarn-packages.mjs") {
             writeFileSync(local(path), content);
             continue;
           }
-          assert.match(path, /\/(?:package|package-lock|packages|builder)\.json$/);
+          assert.match(path, /\/(?:package|package-lock|packages|builder|checksums)\.json$/);
           assert.doesNotMatch(content.toString(), forbidden);
           assert.doesNotMatch(content.toString(), /"(scripts|postinstall)":/);
           if (path.startsWith(project + "/")) assert.doesNotMatch(content.toString(), /"hasInstallScript":/);
@@ -174,6 +177,10 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
         finished++;
         times[cwd === project ? "appMs" : "toolsMs"] = performance.now() - start;
         times.installWallMs = performance.now() - firstInstall;
+      } else if (run[1] === home + "/yarn-packages.mjs") {
+        assert.notEqual(this.networkPolicy, "deny-all");
+        await execute(node, run.slice(1).map(local), { cwd: local(cwd), env: { ...process.env, NODE_ENV: "test", NODE_USE_ENV_PROXY: "1" }, timeout: 65_000 });
+        checkedYarn.push(run[2]);
       } else if (run[0] === "cp") {
         assert.equal(this.networkPolicy, "deny-all");
         if (options?.rootHelper) await execute("cp", ["-R", join(temp, "incoming") + "/.", "."], { cwd: local(cwd) });

@@ -168,7 +168,7 @@ export function preparation(
   const steps = scripts.predev.trim().split(/\s*&&\s*/);
   if (steps.length > 6) throw cannotRun("Too many app preparation steps.");
   return steps.map((step) => {
-    const alias = /^npm run (?:-s )?([\w:-]+)$/.exec(step);
+    const alias = /^(?:npm|pnpm|yarn|bun) run (?:-s )?([\w:-]+)$/.exec(step);
     const command = alias ? scripts[alias[1]] : step;
     const script = /^node (?:\.\/)?([\w-]+(?:\/[\w.-]+)*\.[cm]?js)$/.exec(command ?? "")?.[1];
     if (
@@ -186,11 +186,12 @@ export function preparation(
 /** 422 means that this version of the app can't run here. Trying again won't help. */
 export const cannotRun = (reason: string) => new CloudError(reason, 422);
 
-export function appPackage(pkgBytes: Uint8Array | undefined) {
+/** pnpm, Yarn and Bun can name a version in ways of their own, such as `workspace:*`. Their lockfile says what it is. */
+export function appPackage(pkgBytes: Uint8Array | undefined, ranges = true) {
   const pkg = manifest.safeParse(readJson(pkgBytes));
   if (!pkg.success)
     throw cannotRun("Studio found no app to start in this folder. Import the folder whose package.json has a dev script.");
-  if (!supported(pkg.data))
+  if (ranges && !supported(pkg.data))
     throw cannotRun("This app installs a package that isn’t on the public npm registry. Studio can only install public ones.");
   const dev = pkg.data.scripts.dev.trim();
   const next = /^next dev( --(turbo|turbopack|webpack))?$/.test(dev);

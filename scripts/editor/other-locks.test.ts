@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import { editorInput, prepareEditor } from "../../lib/cloud/runner/editor-plan";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
-import { hoist } from "../../lib/cloud/runner/locks/hoist";
+import { hoist, type Target } from "../../lib/cloud/runner/locks/hoist";
 import type { WorkshopServices } from "../../lib/editor/cloud/session";
 import { ownerMessage } from "../../lib/editor/cloud/owner-errors";
 import { launchBrowser } from "./browser";
@@ -131,6 +131,22 @@ test("a package that takes its asker as a peer finds the version that asked", ()
   const tree = hoist({ folders: new Map([["", to("a@1", "other@1")]]), packages }, "") as Locked;
   const asked = (from: string) => tree[found(tree, found(tree, found(tree, from, "a"), "b"), "a")].version;
   assert.deepEqual([asked(""), asked("node_modules/other")], ["1", "2"]);
+});
+
+test("a peer keeps the peers it was given", () => {
+  const to = (react: string) => new Map([["react", { id: react }], ["a", { id: "a" }]]), none = new Map();
+  const packages = new Map([["react@1", { version: "1", needs: none }], ["react@2", { version: "2", needs: none }],
+    ["a", { needs: new Map([["b", { id: "b" }]]), peers: ["react"] }], ["b", { needs: none, peers: ["a"] }]]);
+  const tree = hoist({ folders: new Map([["", new Map<string, Target>([...to("react@1"), ["two", { folder: "two" }]])], ["two", to("react@2")]]), packages }, "") as Locked;
+  const react = (from: string) => tree[["a", "b", "a", "react"].reduce((at, name) => found(tree, at, name), from)].version;
+  assert.deepEqual([react(""), react("two")], ["1", "2"]);
+});
+
+test("packages that take each other as peers in a circle still end", () => {
+  const needs = (...ids: string[]) => new Map(ids.map(id => [id, { id }]));
+  const packages = new Map([["x", { needs: needs("y"), peers: ["y", "z"] }], ["y", { needs: needs("x", "z"), peers: ["x"] }], ["z", { needs: needs("x"), peers: ["y", "x"] }]]);
+  const tree = hoist({ folders: new Map([["", needs("x", "y")]]), packages }, "");
+  assert(Object.keys(tree).length < 50, String(Object.keys(tree).length));
 });
 
 test("only public packages and declared folders, each with a reason the owner can use", () => {

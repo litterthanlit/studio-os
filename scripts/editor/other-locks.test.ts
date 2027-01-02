@@ -114,6 +114,15 @@ test("an override for one package leaves the others alone", () => {
   assert.deepEqual([version(found(packages, root, "debug")), version(root)], ["2.0.0", "2.1.3"]);
 });
 
+test("two folders can use one name for different packages", () => {
+  const isNumber = 'same@npm:is-number@2.0.0:\n  version "2.0.0"\n  resolved "https://registry.yarnpkg.com/is-number/-/is-number-2.0.0.tgz#' + "0".repeat(40) + '"\n\n';
+  let files = text(repository("yarn-1"), "yarn.lock", it => it.replace(/^("?)ms@2\.0\.0/m, isNumber + "$1same@npm:ms@2.0.0$1, $1ms@2.0.0"));
+  files = text(files, root + "/package.json", it => it.replace('"debug"', '"same": "npm:ms@2.0.0",\n    "debug"'));
+  files = text(files, "packages/ui/package.json", it => it.replace('"dependencies": {', '"dependencies": { "same": "npm:is-number@2.0.0",'));
+  const packages = packagesOf(prepareEditor(files, root));
+  assert.deepEqual([root, "packages/ui"].map(from => packages[found(packages, from, "same")].resolved!.split("/")[3]), ["ms", "is-number"]);
+});
+
 test("only public packages and declared folders, each with a reason the owner can use", () => {
   const pnpm = repository("pnpm"), yarn = repository("yarn-4"), classic = repository("yarn-1"), bun = repository("bun");
   const ms = /(ms@2\.1\.3:\n {4}resolution: \{)integrity: [^}]+\}/;

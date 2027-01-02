@@ -72,7 +72,9 @@ function classic(text: string) {
     }
   }
   const packages = found.map(({ ids, resolved, integrity, ...it }) => {
-    const installed = nameOf(ids[0]), name = realName(ids[0].slice(installed.length + 1)) ?? installed, id = installed + "@" + it.version;
+    const installed = nameOf(ids[0]), name = realName(ids[0].slice(installed.length + 1)) ?? installed;
+    // Two folders can give the same name to different packages.
+    const id = name + "@" + it.version + " " + (resolved ?? "");
     for (const key of ids) entries.set(key, id);
     const [url, sha1] = resolved?.split("#") ?? [];
     return { id, ...it, name, resolved: url, ...platform(name),

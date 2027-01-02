@@ -1639,7 +1639,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pa
       <header>
         <div className="project">
           {nav?.(!!view)}
-          {view && app && <strong className="app">{app}</strong>}
+          {view && app && <strong className="app" title={app}>{app}</strong>}
           <div data-menu="" className="selector">
             <B className="brand" label={view ? named + ", page menu" : "Studio OS · Project menu"} aria-expanded={popup === "project"} onClick={() => menu("project")}>
               <span>{named}</span>

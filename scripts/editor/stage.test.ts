@@ -86,7 +86,7 @@ async function studio({ files = routed, routes = ["/", "/orders", "/gone"], entr
     return [x, y, x + width, y + height].map(Math.round);
   };
   return {
-    page, app, wire, built, designId, owner, pages, heading, box, ...ui,
+    page, app, wire, built, designId, projectId, owner, pages, heading, box, ...ui,
     link: (name: string) => pages.getByRole("link", { name }),
     visit: async (params: Record<string, string> = { designId, route: "/" }) => {
       await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, ...params }));
@@ -133,6 +133,34 @@ test("a page opens in the window exactly where its picture was, with and without
     check();
     await page.close();
   }
+});
+
+test("long names end before what comes after them, and stay where they are when the page is there", async () => {
+  const route = "/customers/account-settings-and-billing-history";
+  const { page, projectId, designId, visit, until, check } = await studio({ routes: ["/", route] });
+  for (const name of ["The quarterly revenue workspace", "Tea"]) {
+    await page.addInitScript(([name, convexProjectId]) => {
+      if (window === window.top) localStorage.setItem("studio-os:projects", JSON.stringify([{ id: "shop", name, convexProjectId }]));
+    }, [name, projectId]);
+    await visit({ designId, route });
+    for (const width of [1440, 1280, 1100, 1000, 820]) {
+      await page.setViewportSize({ width, height: 800 });
+      const names = () => page.evaluate(() => {
+        const cover = document.querySelector<HTMLElement>("main[data-whole]")!;
+        cover.removeAttribute("data-done");
+        const [app, title, dot, layers, next, soon, later, starting] = [".app", ".brand", ".live-dot", "[data-layers-toggle]",
+          innerWidth < 1100 ? ".actions" : ".ways", "main[data-whole] strong", "main[data-whole] strong + span", "main[data-whole] strong + span + span"]
+          .map(it => document.querySelector(it)!.getBoundingClientRect());
+        cover.setAttribute("data-done", "true");
+        const moves = [[app, soon], [title, later]].flatMap(([a, b]) => [a.left - b.left, a.right - b.right]).concat(dot.left - starting.left);
+        // The cover counts on buttons as wide as they are in Studio's own font, which isn't here.
+        return { apart: next.left - layers.right >= 12, moved: moves.some(it => Math.abs(it) > 4) && moves };
+      });
+      await until(`${name} at ${width}`, names, { apart: true, moved: false });
+    }
+  }
+  check();
+  await page.close();
 });
 
 test("the controls take the place of the other pages, and the page doesn't move for them", async () => {

@@ -149,7 +149,7 @@ export function Opening({ query, title, image, whole = new URLSearchParams(query
     data-done={done || undefined} suppressHydrationWarning>
     {whole && !ready && <script dangerouslySetInnerHTML={{ __html: railBeforePaint }} />}
     <Top visit={visit} title={page} onBack={onBack}>
-      {whole && app && <span className={styles.name}>{page}</span>}
+      {whole && app && <span className={styles.name}><span>{page}</span></span>}
       <span className={styles.state}><i aria-hidden />Starting</span>
     </Top>
     {whole && pages}

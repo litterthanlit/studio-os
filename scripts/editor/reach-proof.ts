@@ -149,7 +149,7 @@ async function everywhere(browser: Browser, html: string) {
   // In the dark, by keyboard: closing the review goes back to the edit, and it is still there.
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
-  await button("Toggle theme (T)").click();
+  await page.keyboard.press("t");
   await page.waitForTimeout(400);
   await readable(page, ".else");
   await at.shot("dark");
@@ -237,6 +237,7 @@ async function oneScreen(browser: Browser, html: string) {
   const at = await open(browser, html, it, "app/checkout/page.jsx");
   await at.main.locator("button").waitFor();
   // The space between the two belongs to the box around them. On a whole page it is too thin to aim at, so use the list.
+  await at.button("Layers (L)").click();
   await at.page.getByRole("treeitem", { name: "Box" }).getByText("Box", { exact: true }).first().click();
   // Studio's own Layout block, with a field for each way.
   await at.page.getByLabel("Column gap", { exact: true }).fill("8");
@@ -339,6 +340,8 @@ async function repeated(browser: Browser, html: string) {
   await checkScope(2);
   await page.getByLabel("Type size value", { exact: true }).fill("20");
   await page.keyboard.press("Enter");
+  // Next to its controls, and not in a window of its own, a page is compared for as long as the button is held.
+  await page.setViewportSize({ width: 768, height: 844 });
   const original = button("Hold for the original (O)");
   assert.match(await original.innerText(), /hold.*original/i, "The button itself must explain that comparison lasts while held");
   const prior = at.main.getByText("Two teas", { exact: true });
@@ -362,6 +365,7 @@ async function repeated(browser: Browser, html: string) {
   await page.keyboard.up("Space");
   assert.equal(await original.getAttribute("aria-pressed"), "false", "Leaving the button must end the comparison");
   await expectSize(20);
+  await page.setViewportSize({ width: 1366, height: 844 });
   await at.review();
   assert.match(await corners.innerText(), /3 copies on this screen/);
   assert.match(await review.locator(".diffrow", { hasText: "Type size" }).innerText(), /2 copies on this screen/);

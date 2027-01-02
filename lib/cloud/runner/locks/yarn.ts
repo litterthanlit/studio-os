@@ -1,3 +1,4 @@
+import { satisfies, validRange } from "semver";
 import { z } from "zod";
 import { CloudError } from "../../edits";
 import { rangesOf, type Manifest } from "../locked";
@@ -122,15 +123,20 @@ export function yarnTree(bytes: Uint8Array, home: string, manifest: (folder: str
   const text = Buffer.from(bytes).toString("utf8"), old = /^# yarn lockfile v1$/m.test(text);
   const lock = old ? classic(text) : modern(bytes);
   const named = members(), find = finder(lock.entries, manifest("").resolutions ?? {}, named);
+  /** Yarn 1 doesn't write down that a request leads to a folder. It does when the folder's version fits, like for any package. */
+  const folderFor = (name: string, range: string) => {
+    const folder = named.get(name), version = folder !== undefined && manifest(folder).version;
+    return version && validRange(range) !== null && !satisfies(version, range, { includePrerelease: true }) ? undefined : folder;
+  };
   const target = (name: string, range: string, asker: Asker): Target => {
-    const id = find(name, range, asker), folder = id ? /@workspace:(.+)$/.exec(id)?.[1] : named.get(name);
+    const id = find(name, range, asker), folder = id ? /@workspace:(.+)$/.exec(id)?.[1] : folderFor(name, range);
     if (folder !== undefined) return { folder: folder.replace(/^\.$/, "") };
     return { id: id ?? name + "@" + range };
   };
   const targets = (deps: Record<string, string>, asker: Asker) => new Map(Object.entries(deps).map(([name, range]) => [name, target(name, range, asker)]));
   /** Yarn writes a plain range down as it is. Without an entry for it, the package.json has changed since. */
   const asked = (folder: string) => new Map(Object.entries(rangesOf(manifest(folder))).filter(([name, range]) =>
-    named.has(name) || !/^(?:npm:(?:(?:@[^/@]+\/)?[^/@:]+@)?)?[\^~<>=\dv*][^:/]*$/.test(range) || find(name, range, manifest(folder), true)));
+    (old && folderFor(name, range) !== undefined) || !/^(?:npm:(?:(?:@[^/@]+\/)?[^/@:]+@)?)?[\^~<>=\dv*][^:/]*$/.test(range) || find(name, range, manifest(folder), true)));
   const graph: Graph = {
     folders: new Map(["", home, ...named.values()].map(folder => [folder, targets(rangesOf(manifest(folder)), manifest(folder))])),
     packages: new Map(lock.packages.map(({ id, ...it }) => [id, { ...it, needs: targets({ ...it.dependencies, ...it.optionalDependencies }, it),

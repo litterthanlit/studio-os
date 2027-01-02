@@ -20,7 +20,8 @@ import { inspectComponents, type Prop } from "../source/props";
 import { issues, type Issue } from "../source/issues";
 import { placesIn, readable, type Sources } from "../source/places";
 import { quietNote } from "../source/services";
-import { changeFor, hashOf, pathIn } from "../source/write";
+import { missingTailwindClasses, stylesFromHtml } from "../source/rebuild";
+import { changeFor, hashOf, pathIn, type Change, type EmittedTailwind } from "../source/write";
 import type { Built } from "../workshop";
 import { drawnKey, type CloudDesignStore, type HostedBuilt, type KeepAttempt } from "./store";
 import type { InstallStore } from "./install";
@@ -451,15 +452,22 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   // Start with untouched GitHub bytes, never a diff or file supplied by the panel.
   const [{ files, plan }, now] = await Promise.all([ownerSource(services, link), newest(services)]);
   const { omitted } = plan;
-  const change = changeFor(doc, files, lost, appIn(files, link.rootPath, plan.framework === "next"));
+  const app = appIn(files, link.rootPath, plan.framework === "next");
+  const emitted: EmittedTailwind[] = [];
+  let change = changeFor(doc, files, lost, app, undefined, {
+    onTailwindClass: (entry) => emitted.push(entry),
+  });
   if (!change.ok) return { kept: change };
   if (!change.edits.length) return { kept: { ok: false, why: "No editable source changes to keep yet." } };
   // A push elsewhere leaves the change as good as it was. One to these files would fight with it.
-  if (now.baseSha !== link.baseSha) {
-    const { files: today } = await ownerSource(services, now);
-    if (change.edits.some(({ path }) => !today[path] || hashOf(today[path]) !== hashOf(files[path])))
-      return { kept: { ok: false, why: "The project moved to newer code since you opened this. Your edits are saved. Open it again to put them on the new code." } };
-  }
+  let todayFiles: Files | undefined;
+  const movedEdits = async (edits: Change["edits"]) => {
+    if (now.baseSha === link.baseSha) return false;
+    todayFiles ??= (await ownerSource(services, now)).files;
+    return edits.some(({ path }) => !todayFiles![path] || hashOf(todayFiles![path]) !== hashOf(files[path]));
+  };
+  if (await movedEdits(change.edits))
+    return { kept: { ok: false, why: "The project moved to newer code since you opened this. Your edits are saved. Open it again to put them on the new code." } };
   const draft = await store.draft(designId);
   if (draft && draft.revision === revision && draft.change.id === change.id)
     return { kept: draft.change, omitted, ...await ownerPage(store, designId, draft.page) };
@@ -467,10 +475,32 @@ async function keep(services: WorkshopServices, input: Extract<DesignRequest, {a
   const after = applyEdits(files, { rootPath: link.rootPath, paths }, change.edits);
   const attempt = crypto.randomUUID();
   try {
-    const { html, later } = await build(services, link, after, drawing(doc),
+    let built = await build(services, link, after, drawing(doc),
       { ...plan, keep: { designId, revision, attempt, previous: draft?.page } });
+    if (emitted.length) {
+      const fallback = missingTailwindClasses(emitted, stylesFromHtml(built.html));
+      if (fallback.length) {
+        const retried = changeFor(doc, files, lost, app, undefined, { fallback });
+        if (!retried.ok) {
+          await store.releaseKeep(designId, attempt).catch(() => undefined);
+          return { kept: retried };
+        }
+        if (!retried.edits.length) {
+          await store.releaseKeep(designId, attempt).catch(() => undefined);
+          return { kept: { ok: false, why: "No editable source changes to keep yet." } };
+        }
+        if (await movedEdits(retried.edits)) {
+          await store.releaseKeep(designId, attempt).catch(() => undefined);
+          return { kept: { ok: false, why: "The project moved to newer code since you opened this. Your edits are saved. Open it again to put them on the new code." } };
+        }
+        change = retried;
+        const retriedAfter = applyEdits(files, { rootPath: link.rootPath, paths }, change.edits);
+        // Reuse the active Keep reservation without re-locking buildingKeep.
+        built = await build(services, link, retriedAfter, drawing(doc), { ...plan });
+      }
+    }
     // A concurrent edit or relink while Vite ran invalidates the save atomically.
-    const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html, later }, true, attempt);
+    const { page, text, next, ...kept } = await store.keep(designId, revision, { ...change, html: built.html, later: built.later }, true, attempt);
     return { kept, page, text, next, omitted };
   } catch (error) {
     // If the connection is gone too the reservation expires by itself.

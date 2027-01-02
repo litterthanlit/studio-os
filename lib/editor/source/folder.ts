@@ -9,8 +9,8 @@ import type { Built, Found, Review, Wanted, Workshop } from "../workshop";
 import type { Drawing, Entry } from "../reach";
 import { componentsIn, openComponent } from "./open";
 import { placesIn, readable, type Sources } from "./places";
-import { changedFiles, inCopy, openChanged } from "./rebuild";
-import { changeFor, hashOf, pathIn, type Change, type Files } from "./write";
+import { changedFiles, inCopy, missingTailwindClasses, openChanged, stylesFromHtml } from "./rebuild";
+import { changeFor, hashOf, pathIn, type Change, type EmittedTailwind, type Files } from "./write";
 
 export type AppFolder = {
   folder: string;
@@ -81,16 +81,31 @@ export function folderWorkshop({ folder: at, root = "", repo = null, commit = ()
     code: async (doc) => Object.fromEntries(read(doc).map((file) => [file, readFileSync(join(folder, file), "utf8")])),
     async keep(doc, lost, review = local) {
       const files: Files = Object.fromEntries(read(doc).map((file) => [pathIn(root, file), readFileSync(join(folder, file))]));
-      const forwarding: Entry[] = [];
-      const change = changeFor(doc, files, lost, places(), (component) => forwarding.push(component));
+      const app = places();
+      let forwarding: Entry[] = [];
+      const emitted: EmittedTailwind[] = [];
+      let change = changeFor(doc, files, lost, app, (component) => forwarding.push(component), {
+        onTailwindClass: (entry) => emitted.push(entry),
+      });
       if (!change.ok || !change.edits.length) return change;
       const { entry, drawn } = doc.source;
-      const { html } = await openChanged({ ...entry, ...drawn, folder, root, repo, commit: doc.source.commit }, files, change);
+      const opening = { ...entry, ...drawn, folder, root, repo, commit: doc.source.commit };
+      let rebuilt = await openChanged(opening, files, change);
+      if (emitted.length) {
+        const fallback = missingTailwindClasses(emitted, rebuilt.styles ?? stylesFromHtml(rebuilt.html));
+        if (fallback.length) {
+          forwarding = [];
+          const retried = changeFor(doc, files, lost, app, (component) => forwarding.push(component), { fallback });
+          if (!retried.ok || !retried.edits.length) return retried;
+          change = retried;
+          rebuilt = await openChanged(opening, files, change);
+        }
+      }
       // Two versions can have the same diff. Each review needs its own approval.
       const id = crypto.randomUUID();
       kept.set(id, { change, files, forwarding, review, approved: false });
       for (const old of [...kept.keys()].slice(0, -20)) kept.delete(old);
-      return { ...change, id, html };
+      return { ...change, id, html: rebuilt.html };
     },
     async approve(id, _reason, review = local) {
       const it = reviewed(id, review);

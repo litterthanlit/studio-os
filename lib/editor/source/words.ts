@@ -1,6 +1,7 @@
 // A CSS value as the class name a person would write for it.
 import type { Look } from "../document";
 import { longhands } from "../properties";
+import { resolveColorToken, resolveFontSizeToken, resolveRadiusToken, resolveSpacingToken } from "./tailwind-theme";
 
 const trim = (n: number) => String(Math.round(n * 1000) / 1000);
 const pixels = (value: string) => (value === "0" ? 0 : /^-?[\d.]+px$/.test(value) ? parseFloat(value) : undefined);
@@ -15,22 +16,31 @@ function size(prefix: string) {
     const px = pixels(value);
     if (px === undefined || px < 0) return `${prefix}-${any(value)}`;
     // Half steps are in every Tailwind. Finer ones are only in the newest.
-    return px % (step / 2) === 0 ? `${prefix}-${trim(px / step)}` : `${prefix}-[${trim(px)}px]`;
+    return step > 0 && px % (step / 2) === 0 ? `${prefix}-${trim(px / step)}` : `${prefix}-[${trim(px)}px]`;
   };
 }
+const spacing = (property: string, prefix: string) => (value: string, look: Look) =>
+  resolveSpacingToken(property, value, look) ?? size(prefix)(value, look);
 const one = (words: Record<string, string>) => (value: string) => words[value];
 const free = (prefix: string) => (value: string) => `${prefix}-${any(value)}`;
 
 const CLASS: Record<string, (value: string, look: Look) => string | undefined> = {
-  padding: size("p"), "padding-inline": size("px"), "padding-block": size("py"), "padding-top": size("pt"), "padding-right": size("pr"), "padding-bottom": size("pb"), "padding-left": size("pl"),
-  gap: size("gap"), "row-gap": size("gap-y"), "column-gap": size("gap-x"),
+  padding: spacing("padding", "p"), "padding-inline": spacing("padding-inline", "px"), "padding-block": spacing("padding-block", "py"),
+  "padding-top": spacing("padding-top", "pt"), "padding-right": spacing("padding-right", "pr"), "padding-bottom": spacing("padding-bottom", "pb"), "padding-left": spacing("padding-left", "pl"),
+  gap: spacing("gap", "gap"), "row-gap": spacing("row-gap", "gap-y"), "column-gap": spacing("column-gap", "gap-x"),
   width: size("w"), height: size("h"), "min-width": size("min-w"), "min-height": size("min-h"), "max-width": size("max-w"), "max-height": size("max-h"), top: size("top"), left: size("left"),
-  "font-size": free("text"), "font-weight": free("font"), "line-height": free("leading"), "letter-spacing": free("tracking"),
-  color: free("text"), "background-color": free("bg"), "border-color": free("border"), "border-width": (v) => (v === "1px" ? "border" : `border-${any(v === "0" ? "0px" : v)}`), "box-shadow": (v) => (v === "none" ? "shadow-none" : `shadow-${any(v)}`),
-  "border-radius": (v, { radii }) => {
+  "font-size": (v, look) => resolveFontSizeToken(v, look)?.utility ?? free("text")(v),
+  "font-weight": free("font"), "line-height": free("leading"), "letter-spacing": free("tracking"),
+  color: (v, look) => resolveColorToken("color", v, look) ?? free("text")(v),
+  "background-color": (v, look) => resolveColorToken("background-color", v, look) ?? free("bg")(v),
+  "border-color": (v, look) => resolveColorToken("border-color", v, look) ?? free("border")(v),
+  "border-width": (v) => (v === "1px" ? "border" : `border-${any(v === "0" ? "0px" : v)}`), "box-shadow": (v) => (v === "none" ? "shadow-none" : `shadow-${any(v)}`),
+  "border-radius": (v, look) => {
+    const resolved = resolveRadiusToken(v, look);
+    if (resolved) return resolved;
     const px = pixels(v);
-    const name = px === undefined ? undefined : Object.keys(radii).find((k) => radii[k] === px);
-    return px === 0 ? "rounded-none" : name ? `rounded-${name}` : px !== undefined && px >= 9999 ? "rounded-full" : `rounded-${any(v)}`;
+    const name = px === undefined ? undefined : Object.keys(look.radii).find((k) => look.radii[k] === px);
+    return px === 0 ? "rounded-none" : name ? (name === "DEFAULT" ? "rounded" : `rounded-${name}`) : px !== undefined && px >= 9999 ? "rounded-full" : `rounded-${any(v)}`;
   },
   opacity: (v) => (Number.isInteger(+v * 20) ? `opacity-${Math.round(+v * 100)}` : `opacity-[${v}]`),
   "z-index": free("z"), "aspect-ratio": free("aspect"),

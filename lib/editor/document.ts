@@ -28,6 +28,27 @@ export type PartEdit = { style: Style; text?: string };
 export type Edits = Record<PartId, PartEdit>;
 export type Variant = { id: string; name: string; edits: Edits };
 export type Capture = { id: string; name: string; at: number; edits: Edits };
+/** Compact overrides/deltas from Tailwind's built-in v3/v4 default scales. */
+export type TailwindTheme = {
+  prefix?: string;
+  separator?: string;
+  important?: boolean;
+  rootFontSize?: number;
+  replaceSpacing?: boolean;
+  spacing?: Record<string, number>;
+  padding?: { replace?: boolean; tokens: Record<string, number> };
+  gap?: { replace?: boolean; tokens: Record<string, number> };
+  replaceRadii?: boolean;
+  replaceFontSizes?: boolean;
+  fontSizes?: Record<string, { px: number; lineHeight?: string }>;
+  replaceColors?: boolean;
+  colors?: Record<string, string>;
+  textColors?: { replace?: boolean; tokens: Record<string, string> };
+  bgColors?: { replace?: boolean; tokens: Record<string, string> };
+  borderColors?: { replace?: boolean; tokens: Record<string, string> };
+  disabled?: string[];
+  unsafe?: boolean;
+};
 /** How this app's styles are written, so an edit can be written the same way. */
 export type Look = {
   tailwind: boolean;
@@ -38,6 +59,7 @@ export type Look = {
   radii: Record<string, number>;
   /** The properties each class name sets: always, from some screen size, or in some state. */
   classes: Record<string, { base?: string[]; screen?: string[]; state?: string[] }>;
+  theme?: TailwindTheme;
 };
 export type Drawn = { props?: Record<string, unknown>; example?: string };
 export type Source = {
@@ -191,13 +213,73 @@ function refusal(doc: EditorDoc, op: unknown): string | undefined {
   return plain(op.set) && Object.keys(op.set).length ? whyNot(op.set) : "A style edit needs a “set” with at least one field.";
 }
 
+function themeFrom(raw: unknown): TailwindTheme | undefined {
+  if (!plain(raw)) return;
+  const nums = (it: unknown) => {
+    if (!plain(it)) return;
+    const out = Object.fromEntries(Object.entries(it).filter((e): e is [string, number] =>
+      typeof e[1] === "number" && Number.isFinite(e[1]) && e[1] >= 0));
+    return Object.keys(out).length ? out : undefined;
+  };
+  const strs = (it: unknown) => {
+    if (!plain(it)) return;
+    const out = Object.fromEntries(Object.entries(it).filter((e): e is [string, string] =>
+      typeof e[1] === "string" && e[1].length > 0 && e[1].length <= 128));
+    return Object.keys(out).length ? out : undefined;
+  };
+  const numSection = (it: unknown) => {
+    if (!plain(it)) return;
+    const tokens = nums(it.tokens) ?? {};
+    const replace = it.replace === true;
+    return replace || Object.keys(tokens).length ? { ...(replace ? { replace: true } : {}), tokens } : undefined;
+  };
+  const strSection = (it: unknown) => {
+    if (!plain(it)) return;
+    const tokens = strs(it.tokens) ?? {};
+    const replace = it.replace === true;
+    return replace || Object.keys(tokens).length ? { ...(replace ? { replace: true } : {}), tokens } : undefined;
+  };
+  const fontSizes = (() => {
+    if (!plain(raw.fontSizes)) return;
+    const out: NonNullable<TailwindTheme["fontSizes"]> = {};
+    for (const [k, v] of Object.entries(raw.fontSizes)) {
+      if (!plain(v) || typeof v.px !== "number" || !Number.isFinite(v.px) || v.px < 0) continue;
+      out[k] = { px: v.px, ...(typeof v.lineHeight === "string" && v.lineHeight.length <= 64 ? { lineHeight: v.lineHeight } : {}) };
+    }
+    return Object.keys(out).length ? out : undefined;
+  })();
+  const disabled = Array.isArray(raw.disabled) ? raw.disabled.filter((d): d is string => typeof d === "string" && d.length <= 64) : undefined;
+  const theme: TailwindTheme = {
+    ...(typeof raw.prefix === "string" && raw.prefix.length > 0 && raw.prefix.length <= 32 ? { prefix: raw.prefix } : {}),
+    ...(typeof raw.separator === "string" && raw.separator.length > 0 && raw.separator.length <= 8 ? { separator: raw.separator } : {}),
+    ...(raw.important === true ? { important: true } : {}),
+    ...(typeof raw.rootFontSize === "number" && Number.isFinite(raw.rootFontSize) && raw.rootFontSize > 0 && raw.rootFontSize <= 256 ? { rootFontSize: raw.rootFontSize } : {}),
+    ...(raw.replaceSpacing === true ? { replaceSpacing: true } : {}),
+    ...(nums(raw.spacing) ? { spacing: nums(raw.spacing) } : {}),
+    ...(numSection(raw.padding) ? { padding: numSection(raw.padding) } : {}),
+    ...(numSection(raw.gap) ? { gap: numSection(raw.gap) } : {}),
+    ...(raw.replaceRadii === true ? { replaceRadii: true } : {}),
+    ...(raw.replaceFontSizes === true ? { replaceFontSizes: true } : {}),
+    ...(fontSizes ? { fontSizes } : {}),
+    ...(raw.replaceColors === true ? { replaceColors: true } : {}),
+    ...(strs(raw.colors) ? { colors: strs(raw.colors) } : {}),
+    ...(strSection(raw.textColors) ? { textColors: strSection(raw.textColors) } : {}),
+    ...(strSection(raw.bgColors) ? { bgColors: strSection(raw.bgColors) } : {}),
+    ...(strSection(raw.borderColors) ? { borderColors: strSection(raw.borderColors) } : {}),
+    ...(disabled?.length ? { disabled } : {}),
+    ...(raw.unsafe === true ? { unsafe: true } : {}),
+  };
+  return Object.keys(theme).length ? theme : undefined;
+}
+
 /** Only decides which class an edit replaces, and the exact change is looked at before anything is written. */
 function lookFrom(raw: unknown): Look {
   if (!plain(raw) || !plain(raw.classes) || !plain(raw.radii)) return NO_LOOK;
   const names = (it: unknown) => (Array.isArray(it) ? it.filter((p): p is string => typeof p === "string") : undefined);
   const classes: Look["classes"] = {};
   for (const [name, sets] of Object.entries(raw.classes)) if (plain(sets)) classes[name] = Object.fromEntries((["base", "screen", "state"] as const).flatMap((when) => (names(sets[when])?.length ? [[when, names(sets[when])!]] : [])));
-  return { tailwind: raw.tailwind === true, v4: raw.v4 === true, step: Number(raw.step) || 0, radii: Object.fromEntries(Object.entries(raw.radii).filter((e): e is [string, number] => typeof e[1] === "number")), classes };
+  const theme = themeFrom(raw.theme);
+  return { tailwind: raw.tailwind === true, v4: raw.v4 === true, step: Number(raw.step) || 0, radii: Object.fromEntries(Object.entries(raw.radii).filter((e): e is [string, number] => typeof e[1] === "number" && Number.isFinite(e[1]))), classes, ...(theme ? { theme } : {}) };
 }
 
 /** A document from storage or another process, or nothing when it isn't one. Edits the editor can't use are dropped. */

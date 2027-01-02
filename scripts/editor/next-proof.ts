@@ -82,7 +82,7 @@ async function main() {
     const before = '<h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">';
     await journey(browser, { files: fresh, root: "", repo: "test/fresh-next", commit: "b".repeat(40), folders: [], forbidden }, {
       file: "app/page.tsx", name: "default", selector: "h1", text: "To get started, edit the page.tsx file.",
-      font: "Geist", size: 30, edit: 36, change: { before, after: before.slice(0, -1) + " style={{ fontSize: 36 }}>" },
+      font: "Geist", size: 30, edit: 36, change: { before, after: before.replace("text-3xl", "text-4xl") },
       async inspect(frame) {
         assert.equal(await frame.locator("main").evaluate(el => getComputedStyle(el).paddingTop), "128px");
         assert.equal(await frame.locator("main").evaluate(el => getComputedStyle(el).display), "flex");

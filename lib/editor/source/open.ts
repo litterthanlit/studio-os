@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ownFile } from "@/packages/instrument/src/app";
-import { newDoc, NO_LOOK, type EditorDoc, type Look, type Part, type PartId } from "../document";
+import { newDoc, type EditorDoc, type Look, type Part, type PartId } from "../document";
 import { lookOf } from "./css";
 import { nextApp, providersIn, type Around, type With } from "./next";
 import { rootOf } from "./root";
@@ -40,7 +40,7 @@ export type Opening = {
   /** Installed paths of the app's packages that aren't there, relative to the app. The page doesn't seem to need them. */
   left?: string[];
 };
-export type Opened = { doc: EditorDoc; html: string };
+export type Opened = { doc: EditorDoc; html: string; styles?: string };
 /** A piece the page starts without, with what the editor learns from it: the parts it draws and the files they are in. */
 export type LaterPiece = Piece & { parts: PartId[]; files: Record<string, string>; classes: Look["classes"] };
 /** What a build gives back before its page is written. Whoever shows the page writes it. */
@@ -94,7 +94,7 @@ export const openParts = (opening: Opening, runtime?: string, large = false): Pr
 
 export async function openComponent(opening: Opening): Promise<Opened> {
   const { doc, page } = await openParts(opening);
-  return { doc, html: writePage(page) };
+  return { doc, html: writePage(page), styles: page.styles.join("\n") };
 }
 
 type Tried = { way: With; /** Something was drawn around it. */ around: boolean; /** It asked for a package that was left out. */ short: boolean };
@@ -254,15 +254,17 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   const everywhere = whole ? used : drawn(everything);
   if (next && !everywhere.some(p => passed ? !adapter?.around.layouts.includes(join(folder, p.file)) : p.file === file)) throw new ComponentIssue("empty");
   const usedFiles = new Set([file, ...used.map((p) => p.file)]);
-  // A Next layout can mix prefixed utilities, global rules and modules.
-  // Keep the edit local to this component (or its CSS module). Generating
-  // a utility outside Tailwind's content globs would silently lose the edit.
   const wordsOf = (some: ReadPart[]) => some.flatMap(p => p.classes.how === "written" ? p.classes.words.flatMap(w => w.text.split(/\s+/)) : []);
-  const looks = adapter ? NO_LOOK : lookOf(styles, wordsOf(everywhere));
+  const entryCssFiles = [...new Set([
+    ...page.styles,
+    ...[...behind].filter((p) => p.endsWith(".css")),
+    ...Object.keys(files).filter((f) => f.endsWith(".css")).map((f) => join(folder, f)),
+  ])].filter((p) => isFile(p));
+  const looks = lookOf(styles, wordsOf(everywhere), { folder, entryCssFiles });
   const classesOf = (some: ReadPart[]) => Object.fromEntries([...new Set(wordsOf(some))].flatMap((word) => (Object.hasOwn(looks.classes, word) ? [[word, looks.classes[word]]] : [])));
   const look = whole ? looks : { ...looks, classes: classesOf(used) };
   const known = Object.fromEntries(Object.entries(files).filter(([f]) => usedFiles.has(f) ||
-    (adapter ? f.endsWith(".module.css") : f.endsWith(".css") && !look.tailwind)));
+    f.endsWith(".module.css") || (!adapter && f.endsWith(".css") && !look.tailwind)));
   const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, designPart(p, look.tailwind)]));
   const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look, ...(example !== undefined ? { drawn: { example } } : Object.keys(props).length ? { drawn: { props } } : {}) }, table);
   const { html, body, scripts } = page;

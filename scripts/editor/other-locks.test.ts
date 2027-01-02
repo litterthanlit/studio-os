@@ -321,6 +321,7 @@ test("a package.json that changed after its lockfile is not opened with the old 
 
 test("only public packages and declared folders, each with a reason the owner can use", () => {
   const pnpm = repository("pnpm"), yarn = repository("yarn-4"), classic = repository("yarn-1"), bun = repository("bun");
+  const native = '\n"acme-native@npm:1.0.0":\n  version: 1.0.0\n  resolution: "acme-native@npm:1.0.0"\n  conditions: os=linux\n  languageName: node\n  linkType: hard\n';
   const ms = /(ms@2\.1\.3:\n {4}resolution: \{)integrity: [^}]+\}/;
   for (const [what, files, why] of [
     ["a file from somewhere else", text(pnpm, "pnpm-lock.yaml", it => it.replace(ms, "$1tarball: https://example.invalid/ms.tgz}")), /isn’t on the public npm registry: ms/],
@@ -335,6 +336,11 @@ test("only public packages and declared folders, each with a reason the owner ca
     ["a lockfile from Yarn 3", text(yarn, "yarn.lock", it => it.replace("cacheKey: 10c0", "cacheKey: 8")), /comes from Yarn 2 or 3/],
     // Yarn can know a company's registry from outside the repository. Without a checksum, its package can't be told from a public one.
     ["a package that nothing public asks for, without a checksum", text(yarn, "yarn.lock", it => it.replace(/(resolution: "ms@npm:2\.1\.3"\n)  checksum: .*\n/, "$1")), /without a checksum: ms/],
+    ["a rule that the lockfile doesn't have yet", text(yarn, "package.json", it => it.replace('"scheduler": "0.26.0"', '"scheduler": "0.26.0", "debug/ms": "2.1.1"')), /yarn\.lock is missing ms/],
+    // A rule of the repository can put such a package under a public one.
+    ["a package that a rule puts in a public one's place, without a checksum", text(text(yarn, "package.json", it => it.replace('"scheduler": "0.26.0"', '"scheduler": "0.26.0", "debug/ms": "npm:acme-native@1.0.0"')), "yarn.lock", it => it + native.replace("acme-native@npm:", "ms@npm:acme-native@")), /without a checksum: acme-native/],
+    ["a package that an extension adds to a public one, without a checksum", { ...text(yarn, "yarn.lock", it => it.replace(/(resolution: "debug@npm:4\.3\.4"\n {2}dependencies:\n)/, '$1    acme-native: "npm:1.0.0"\n') + native),
+      ".yarnrc.yml": Buffer.from('packageExtensions:\n  "debug@*":\n    dependencies:\n      acme-native: "1.0.0"\n') }, /without a checksum: acme-native/],
     ["a checksum Studio can't read", text(yarn, "yarn.lock", it => it.replace(/(resolution: "ms@npm:2\.1\.3"\n  checksum: )10c0/, (_, before) => before + "8")), /without a checksum: ms/],
     ["a pnpm lockfile Studio doesn't know", text(pnpm, "pnpm-lock.yaml", it => it.replace("'9.0'", "'5.4'")), /can’t read this app’s pnpm-lock\.yaml/],
     ["Bun's old lockfile", { ...Object.fromEntries(Object.entries(bun).filter(([path]) => path !== "bun.lock")), "bun.lockb": Buffer.from([0]) }, /can’t read bun\.lockb/],

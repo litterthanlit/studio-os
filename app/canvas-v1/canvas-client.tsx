@@ -1,6 +1,7 @@
 "use client";
 
 import { CanvasProvider, useCanvas } from "@/lib/canvas/canvas-context";
+import { CanvasNotice } from "@/lib/canvas/canvas-notice";
 import { PreferenceLearning } from "@/lib/taste/use-preference-learning";
 import type { CanvasEmbedConfig } from "@/lib/embed/embed-bridge";
 import { LiveScreens } from "./components/LiveScreens";
@@ -11,11 +12,10 @@ function CanvasContent({ children }: { children: React.ReactNode }) {
   const { projectUnavailable } = useCanvas();
   if (!projectUnavailable) return children;
   return (
-    <main role="alert" className="mx-auto max-w-md p-6">
-      <h1 className="text-lg font-medium">This project isn’t available</h1>
+    <CanvasNotice title="This project isn’t available">
       <p className="mt-2">Studio couldn’t find this project in your account. Open it from your projects or check which account you’re using.</p>
       <a className="shell-focus mt-3 inline-flex min-h-11 items-center underline" href="/home">View my projects</a>
-    </main>
+    </CanvasNotice>
   );
 }
 

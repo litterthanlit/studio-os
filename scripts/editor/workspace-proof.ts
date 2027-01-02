@@ -94,6 +94,15 @@ async function proof() {
   const linked = sent({ ...files, "packages/ui/index.ts": secret });
   assert.notDeepEqual(linked, sent(files));
   assert.equal(linked.commands, plan.commands, "A change to a linked package is an ordinary commit");
+  const withDependencies = (names: string[]) => {
+    const pkg = { ...ui, dependencies: Object.fromEntries(names.map(name => [name, "*"])) };
+    return prepareEditor({ ...files, "packages/ui/package.json": json(pkg),
+      "package-lock.json": json({ ...lock, packages: { ...packages, "packages/ui": pkg } }) }, root);
+  };
+  const wider = withDependencies(["unneeded", "colors"]);
+  assert.deepEqual(wider.workspaces, [root, "packages/ui", "packages/private", "packages/colors"]);
+  assert.notEqual(wider.commands, plan.commands, "Another folder is copied along only after the owner saw it");
+  assert.equal(withDependencies(["colors", "unneeded"]).commands, wider.commands, "The same folders in another order are no news");
   const configured = (path: string, text: string) => prepareEditor({ ...files, [root + "/vite.config.js"]: Buffer.from('import ui from "@shop/ui/vite"; export default ui;'),
     "packages/ui/vite.jsx": Buffer.from('import "colors";'), "packages/colors/index.js": Buffer.from("1"), [path]: Buffer.from(text) }, root).commands;
   const asked = configured("packages/colors/token.css", ":root{}");

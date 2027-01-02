@@ -17,6 +17,7 @@ import {
 } from "@/lib/repo/create-project-from-analysis";
 import type { FolderPayload } from "@/lib/repo/read-folder-selection";
 import { ProjectSetupError, SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
+import { endWait, startWait } from "@/app/cloud/editor/Opening";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 import {
   analyzeTarget,
@@ -144,7 +145,7 @@ export function useRepoSetup({
   const [entering, setEntering] = React.useState<string | null>(null);
   const [checkingOpen, setCheckingOpen] = React.useState(false);
   const published = React.useRef<PublishedProject | null>(null);
-  const opening = React.useRef<{ signal: AbortSignal; editor: boolean } | null>(null);
+  const opening = React.useRef<{ editor: boolean; picture?: string } | null>(null);
   const allowDuplicateRef = React.useRef(false);
   const abortRef = React.useRef<AbortController | null>(null);
   const saving = React.useRef<ReturnType<typeof watchSave> | null>(null);
@@ -157,6 +158,7 @@ export function useRepoSetup({
     saving.current = null;
     published.current = null;
     opening.current = null;
+    endWait();
     setReadyProjectId(null);
     setOpens(null);
     setEntering(null);
@@ -290,16 +292,17 @@ export function useRepoSetup({
   }
 
   function retry() {
-    if (readyProjectId) return void openReadyProject(opening.current?.editor);
+    if (readyProjectId) return void openReadyProject(opening.current?.editor, opening.current?.picture);
     if (saving.current && !saving.current.signal.aborted) return saving.current.check();
     if (target) void start(target, rootPath, { allowDuplicateRepo: allowDuplicateRef.current });
   }
 
-  /** Goes on to the project that the card shows, if it is still that one: to its canvas, or to the editor over it. */
-  async function openReadyProject(editor = false) {
+  /** Goes on to the project that the card shows, if it is still that one: to its canvas, or to the editor over it.
+   * `picture` stands there until the page does. */
+  async function openReadyProject(editor = false, picture?: string) {
     const signal = abortRef.current?.signal;
     if (!readyProjectId || !signal || signal.aborted || checkingOpen) return;
-    opening.current = { signal, editor };
+    opening.current = { editor, picture };
     setCheckingOpen(true);
     setError(null);
     const saved = published.current;
@@ -308,7 +311,10 @@ export function useRepoSetup({
     const route = opens?.is === "parts" ? undefined : page?.route ?? "/";
     const query = editor && cloudId
       ? pathFrom({ projectId: cloudId, canvas: readyProjectId, screen: route }, route ? { route } : {}).split("?")[1] : null;
-    if (route) setEntering(query);
+    if (route && query) {
+      startWait(picture);
+      setEntering(query);
+    }
     // Pressing the button under the line says yes to it. If that can't be kept, the editor asks by itself.
     const yes = query && cloudId && page && page.runs.allowed !== "yes"
       ? ask?.({ action: "allow", projectId: cloudId, runs: page.runs.key }, signal).catch(() => undefined) : undefined;
@@ -318,6 +324,7 @@ export function useRepoSetup({
     if (result.ok) await yes;
     if (signal.aborted) return;
     if (result.ok) return query ? openEditor(readyProjectId, query) : openCanvas(readyProjectId);
+    endWait();
     setCheckingOpen(false);
     setEntering(null);
     if (!result.retry) setReadyProjectId(null);

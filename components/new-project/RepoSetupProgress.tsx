@@ -35,14 +35,16 @@ export function RepoSetupProgress({ setup, label, root, headingRef, github, back
 }) {
   const { phase, state, analysis, opens, error, checkingOpen } = setup;
   const heading = { id: "new-project-title", ref: headingRef, tabIndex: -1 } as const;
-  const notes = (state.warnings ?? []).map(note => <p key={note} role="status">{note}</p>);
+  const warnings = state.warnings ?? [];
 
   if (phase === "choose") return <div className="flex flex-col gap-6">
     <div className="flex flex-col gap-1.5">
       <h2 {...heading} className="text-[22px] font-medium leading-tight text-shell-text outline-none">Which app?</h2>
       <p className="text-[14px] text-shell-secondary [overflow-wrap:anywhere]">Pick a project in {label}.</p>
     </div>
-    {!!notes.length && <div className="text-[14px] leading-relaxed text-shell-text">{notes}</div>}
+    {!!warnings.length && <div className="text-[14px] leading-relaxed text-shell-text">
+      {warnings.map(note => <p key={note} role="status">{note}</p>)}
+    </div>}
     <ul className="flex flex-col">
       {state.appRoots!.map(path => <li key={path || "."} className="border-b border-shell-hairline last:border-b-0">
         <button type="button" onClick={() => setup.chooseRoot(path)}
@@ -66,6 +68,13 @@ export function RepoSetupProgress({ setup, label, root, headingRef, github, back
   const picture = state.pages.find(it => it.path === (page?.route ?? "/"))?.imageUrl;
   const canvas = phase === "ready" && (!opens || opens.is === "nothing");
   const asks = page && page.runs.allowed !== "yes";
+  const notes = working ? [words] : [
+    page?.why,
+    opens?.is === "parts" && "Its pages get their content from your server, which Studio doesn’t run. You can open the parts they are made of.",
+    opens?.is === "nothing" && opens.why,
+    analysis && importNotice(analysis, state.pages, !!opens),
+    ...warnings,
+  ].filter((note): note is string => !!note);
 
   return <div className={card.card}>
     <div className={card.picture}>
@@ -74,13 +83,10 @@ export function RepoSetupProgress({ setup, label, root, headingRef, github, back
         style={{ "--reach": reach, "--pace": seconds + "s" } as React.CSSProperties} />}
     </div>
     <h2 {...heading}>{error ? "Couldn’t open this project" : opens?.is === "nothing" ? `Studio can’t open ${name} yet` : name}</h2>
-    {error ? <p role="alert">{error.message}</p>
-      : <p role="status" id="setup-line">{working ? words
-        : page ? [page.why, asks && runsLine].filter(Boolean).join(" ")
-        : opens?.is === "parts" ? "Its pages get their content from your server, which Studio doesn’t run. You can open the parts they are made of."
-        : opens?.is === "nothing" ? opens.why
-        : opens ? "" : analysis && importNotice(analysis, state.pages)}</p>}
-    {canvas && notes}
+    {error ? <p role="alert">{error.message}</p> : <div role="status">
+      {notes.map(note => <p key={note}>{note}</p>)}
+      {asks && <p id="runs-line">{runsLine}</p>}
+    </div>}
 
     {error ? <>
       {error.message === SIGN_IN_MESSAGE ? <a className={card.run} href="/auth/login?next=/home">Sign in</a>
@@ -91,7 +97,7 @@ export function RepoSetupProgress({ setup, label, root, headingRef, github, back
       {github.notice && <p role="status">{github.notice}</p>}
       <button type="button" className={card.quiet} onClick={back}>Back to repos</button>
     </> : working ? <button type="button" className={card.quiet} onClick={back}>Cancel</button> : <>
-      <button type="button" className={card.run} disabled={checkingOpen} aria-describedby={asks ? "setup-line" : undefined}
+      <button type="button" className={card.run} disabled={checkingOpen} aria-describedby={asks ? "runs-line" : undefined}
         onClick={() => onOpen(!canvas, picture)}>
         {checkingOpen ? "Checking…" : canvas ? "Open the canvas" : opens?.is === "parts" ? "Choose a part" : "Open my app"}</button>
       {asks && <WhatRuns runs={page.runs} />}

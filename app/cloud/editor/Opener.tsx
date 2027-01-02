@@ -44,7 +44,7 @@ export function Opener({ query, visit, post, wanted, chosen, image, onOpened, on
   const [step, go] = useState<Step>(() => ({ is: chosen && asks(chosen) ? "asking" : "opening" }));
   const form = useRef<HTMLFormElement>(null);
   const answer = useRef<Yes>(undefined);
-  const sending = useRef(false);
+  const sending = useRef(false), agreed = useRef(false);
   const live = useRef(true);
   const name = useAppName(projectId);
   const called = choice ? title(choice.it) : "route" in wanted ? pageTitle(wanted.route) : title(wanted);
@@ -83,10 +83,16 @@ export function Opener({ query, visit, post, wanted, chosen, image, onOpened, on
 
   function agree(event: FormEvent) {
     event.preventDefault();
+    // The movement can start a second press late, after the first has already failed.
+    if (agreed.current) return;
+    agreed.current = true;
     const { catalog, it } = choice!;
     answer.current = { runs: catalog.key, props: readValues(form.current!, it.props, given) };
     give(answer.current.props);
-    grow(() => void open());
+    grow(() => {
+      agreed.current = false;
+      void open();
+    });
   }
 
   if (step.is === "opening") return <Opening query={query} title={called} image={image} />;

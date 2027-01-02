@@ -157,6 +157,28 @@ const nested: Record<string, Buffer> = {
   [shared[1]]: Buffer.from(":root{--ink:black}"),
 };
 
+test("whatever the Vite config and the preparation import counts as part of the commands", () => {
+  const ask = (files: Record<string, string>) =>
+    prepareEditor({ ...nested, ...Object.fromEntries(Object.entries(files).map(([path, text]) => ["web/" + path, Buffer.from(text)])) }, "web").commands;
+  const counts = (from: string, name: string, file: string, more: Record<string, string> = {}) => {
+    const now = (text: string) => ask({ ...more, [from]: `import it from "${name}";\nexport default it;`, [file]: text });
+    return now("export default 1") !== now("export default 2");
+  };
+  for (const [name, file] of [
+    ["./build/parts.tsx", "build/parts.tsx"], ["./build/parts.jsx", "build/parts.jsx"], ["./build/parts.mjs", "build/parts.mjs"],
+    ["./build/parts", "build/parts.tsx"], ["./build/parts", "build/parts.jsx"], ["./build/parts", "build/parts.ts"],
+    ["./build/parts.js", "build/parts.ts"], ["./build/parts.js", "build/parts.tsx"], ["./build", "build/index.jsx"],
+  ]) for (const from of ["vite.config.ts", "scripts/sync.mjs"])
+    assert(counts(from, from.startsWith("scripts") ? "." + name : name, file), `${from} imports ${name}, which is ${file}`);
+  // Each tool picks one of these by its own rules.
+  for (const file of ["build/parts.js", "build/parts.tsx"])
+    assert(counts("vite.config.ts", "./build/parts", file, { "build/parts.js": "", "build/parts.tsx": "" }), file);
+  assert(counts("vite.config.ts", "./build/plugin", "build/plugin/lib/start.js", { "build/plugin/package.json": '{"main":"lib/start.js"}' }), "a folder that is a package");
+  assert(counts("build/parts.tsx", "./more", "build/more.jsx", { "vite.config.ts": 'import "./build/parts";' }), "an import of an import");
+  assert(!counts("src/Checkout.jsx", "./Row", "src/Row.jsx"), "Pages are drawn, not run");
+  assert(!counts("vite.config.ts", "./build/parts", "build/other.tsx"), "Nothing imports it");
+});
+
 test("nested Vite config and predev read only the named styles after network isolation", async () => {
   const files = await unpackEditor(archive(nested), "web");
   assert.deepEqual(Object.keys(files).filter(p => !p.startsWith("web/")).sort(), shared);

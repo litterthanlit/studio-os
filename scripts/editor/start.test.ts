@@ -27,6 +27,18 @@ test("a dev script says which framework it starts, and what else it does", () =>
   ] as [string, string, string[]?][]) assert.deepEqual(start(dev), { framework, skipped }, dev);
 });
 
+test("values of settings never show, however they are quoted", () => {
+  for (const other of ["API_KEY='secret value' node seed.js", 'API_KEY="secret value" node seed.js', "API_KEY=secret\\ value node seed.js", "docker run -e 'API_KEY=secret value' db",
+    "docker run -e \"API_KEY=secret value\" db", "sh -c 'API_KEY=\"secret value\" node seed.js'", "node seed.js --key=secret", "node seed.js --key='secret value'", "migrate postgres://me:secret@db/shop"])
+    for (const dev of [other + " & vite", "concurrently " + JSON.stringify(other) + " vite", "npm-run-all --parallel other ui && " + other]) {
+      const start = startOf({ ...scripts, other, dev });
+      assert.equal(start?.framework, "vite", dev);
+      assert.doesNotMatch(start!.skipped.join(), /secret|value/, dev);
+      assert.match(start!.skipped.join(), /node seed\.js|docker run|sh -c|migrate/, dev);
+    }
+  assert.equal(start("vite & API_KEY='secret value"), undefined);
+});
+
 test("a script that starts something else, or another folder or config, is not guessed at", () => {
   for (const dev of ["turbo run dev", "node server.js", "next start", "next dev apps/web", "vite build --watch", "vite ./site", "vite --config other.config.ts", "vite -c other.config.ts",
     "pnpm --filter web dev", "cd apps/web && next dev", "npm run db; cd web && npm run web", "echo 'next dev'", "npm run loop", "npm run ui -- --config other.config.ts", "yarn ui ./site", "npm run nothing", "remix vite:dev", ""]) assert.equal(start(dev), undefined, dev);

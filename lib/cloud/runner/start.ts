@@ -3,19 +3,28 @@
 type Scripts = Record<string, string | undefined>;
 export type Start = { framework: "next" | "vite"; /** The rest of the script, in the owner's words. Values of settings are left out. */ skipped: string[] };
 
-/** One command as a shell would split it. Quoted text stays together. */
-const words = (command: string) => [...command.matchAll(/(?:[^\s"']+|"(?:[^"\\]|\\.)*"|'[^']*')+/g)].map(([it]) => it.replace(/\\?["']/g, ""));
+const QUOTED = /"(?:[^"\\]|\\[\s\S])*"|'[^']*'|\\[\s\S]/g;
+/** One command as a shell would split it. Quoted text stays together, and quotes inside it stay too. */
+const raw = (command: string) => command.match(/(?:[^\s"'\\]|"(?:[^"\\]|\\[\s\S])*"|'[^']*'|\\[\s\S])+/g) ?? [];
+const unquoted = (word: string) => word.replace(QUOTED, it => it[0] === "'" ? it.slice(1, -1) : it[0] === "\\" ? it[1] : it.slice(1, -1).replace(/\\(["\\$`])/g, "$1"));
+const words = (command: string) => raw(command).map(unquoted);
 /** The commands of a script, whether they run one after another or side by side. */
 function commands(script: string) {
   const found = [""];
-  for (const [it] of script.matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'|&&|\|\||[&|;\n]|[^"'&|;\n]+|["']/g))
+  for (const [it] of script.matchAll(/"(?:[^"\\]|\\[\s\S])*"|'[^']*'|\\[\s\S]|&&|\|\||[&|;\n]|[^"'\\&|;\n]+|["'\\]/g))
     if (/^(?:&&|\|\||[&|;\n])$/.test(it)) found.push("");
+    // A quote that never ends. No shell would run this.
+    else if (/^["'\\]$/.test(it)) return [];
     else found[found.length - 1] += it;
   return found.map(it => it.trim()).filter(Boolean);
 }
 
 const SETTING = /^([A-Za-z_]\w*)=/;
-const settingless = (command: string) => command.replace(/(^|\s)([A-Za-z_]\w*)=(?:"[^"]*"|'[^']*'|\S*)/g, "$1$2=…");
+/** Shows the name of a setting or a flag, never its value, also inside a quoted command. */
+const settingless = (command: string): string => raw(command).map(word => {
+  const text = unquoted(word), name = /^[^\s=]+(?==)/.exec(text)?.[0];
+  return name !== undefined ? name + "=…" : text !== word && /\s/.test(text) ? `"${settingless(text)}"` : word.replace(/:\/\/[^/\s@]+@/, "://…@");
+}).join(" ");
 const RUN = /^(?:npm|pnpm|yarn|bun)$/, EXEC = /^(?:npx|bunx|pnpx)$/, SEVERAL = /^(?:run-p|run-s|npm-run-all2?)$/;
 /** These take the next word as their value, in `next dev`, `vite` or `concurrently`. */
 const TAKES = /^(?:-p|--port|-H|--hostname|--host|-l|--logLevel|-m|--mode|--base|-f|--filter|--experimental-[\w-]+-(?:key|cert|ca)|-n|--names|-c|--prefix-colors|--prefix|--success|--kill-signal|--restart-tries|--restart-after)$/;
@@ -78,7 +87,7 @@ export function startOf(scripts: Scripts, script = scripts.dev ?? "", budget = {
       const name = plain(args).find(it => it !== "run");
       const inner = name !== undefined && !args.some(it => /^(?:-C|--dir|--cwd|--filter|-F|-w|--workspace|--prefix|-r|--recursive)(?:=|$)/.test(it)) ? scripts[name] : undefined;
       // What follows the name goes to the end of that script.
-      const more = args.slice(args.indexOf(name!) + 1).filter(it => it !== "--").map(it => ` "${it}"`).join("");
+      const more = args.slice(args.indexOf(name!) + 1).filter(it => it !== "--").map(it => " '" + it.replaceAll("'", "'\\''") + "'").join("");
       const found = inner === undefined ? undefined : startOf(scripts, inner + more, budget);
       take(found && { ...found, skipped: [...found.skipped, ...settings] }, command);
     } else take(undefined, command);

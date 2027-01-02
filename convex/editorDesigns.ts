@@ -8,7 +8,7 @@ import { decodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import type { CanvasItem } from "../lib/canvas/unified-canvas-state";
 import { screenRoute } from "../lib/cloud/canvas";
 import { sameApp, sameLink, type CloudLink } from "../lib/cloud/store";
-import { savedRoute } from "../lib/editor/cloud/pages";
+import { PARTS_SEEN, savedRoute } from "../lib/editor/cloud/pages";
 import { activeOf, covers, linesOf, rememberKept, type EditorDoc } from "../lib/editor/document";
 import { MAX_LATER, PIECE } from "../lib/editor/workshop";
 
@@ -18,6 +18,8 @@ const selection = v.union(v.null(), v.object({ id: v.string(), label: v.string()
 const MAX_STATE = 700_000;
 const MAX_DESIGNS = 100;
 const MAX_PIECES = 24;
+/** How much a design remembers of where its changes were seen, in characters. The oldest goes first. */
+const MAX_SEEN = 30_000;
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 type Access = { projectId: Id<"projects">; serviceSecret: string; actingUserId?: Id<"users"> };
 type Key = { projectId: Id<"projects">; designId: string };
@@ -53,12 +55,14 @@ const stateOf = (ctx: QueryCtx, { projectId, designId }: Key) =>
   ctx.db.query("editorDesignStates").withIndex("by_project_and_design", (q) => q.eq("projectId", projectId).eq("designId", designId)).unique();
 
 /** Undoing everything leaves nothing to go back to. A second version, a saved moment or a named group is worth keeping, even before anything differs. */
-function editStatus(doc: EditorDoc) {
+function editStatus(doc: EditorDoc, pages?: NonNullable<Doc<"editorDesigns">["component"]>["pages"]) {
   const { variants, captures, groups } = doc;
-  const changed = (version: EditorDoc["variants"][number]) => Object.values(version.edits).some(edit => linesOf(edit).length);
+  const changed = ({ edits }: EditorDoc["variants"][number]) => Object.keys(edits).filter(part => linesOf(edits[part]).length);
+  const now = new Set(changed(activeOf(doc)));
   return {
-    edited: variants.length > 1 || !!captures?.length || !!Object.keys(groups ?? {}).length || variants.some(changed),
-    activeEdited: changed(activeOf(doc)),
+    edited: variants.length > 1 || !!captures?.length || !!Object.keys(groups ?? {}).length || variants.some(it => changed(it).length),
+    activeEdited: now.size > 0,
+    ...(pages && { pages: pages.map(it => ({ ...it, edited: it.parts.some(part => now.has(part)) })) }),
   };
 }
 
@@ -77,9 +81,10 @@ export const recent = query({
     const recent = [];
     for (const row of await byUpdated(ctx, args.projectId)) {
       if (!row.component || !allowed(row)) continue;
-      const { file, name, edited, activeEdited, route, app } = row.component;
+      const { file, name, edited, activeEdited, route, app, pages } = row.component;
       recent.push({ file, name, designId: row.designId, updatedAt: row.updatedAt, edited: edited ?? row.revision > 1,
-        ...(edited && activeEdited === false ? { activeEdited } : {}), ...(route !== undefined ? { route } : {}), ...(app !== undefined ? { app } : {}) });
+        ...(edited && activeEdited === false ? { activeEdited } : {}), ...(route !== undefined ? { route } : {}), ...(app !== undefined ? { app } : {}),
+        ...(pages ? { pages: pages.filter(it => it.edited).map(it => it.at) } : {}) });
     }
     return recent;
   },
@@ -102,7 +107,7 @@ export const lastWork = query({
       let page: { route: string; at: number } | undefined, editedAt: number | undefined;
       for (const { component, updatedAt, revision } of app ? await byUpdated(ctx, projectId) : []) {
         if (!component || component.ownerId !== user._id || !sameApp(component, app!)) continue;
-        const route = savedRoute(component);
+        const route = component.pages?.find(it => it.edited)?.at ?? savedRoute(component);
         if (route !== undefined) page ??= { route, at: updatedAt };
         if (component.activeEdited ?? component.edited ?? revision > 1) editedAt ??= updatedAt;
       }
@@ -219,7 +224,7 @@ export const write = mutation({
       const saved = JSON.parse(body.state), next = JSON.parse(state);
       if (!covers(next.doc, saved.doc)) fail("LINK_CHANGED");
       state = withKeeps(next, saved.keptFiles);
-      component = { ...component, ...editStatus(next.doc) };
+      component = { ...component, ...editStatus(next.doc, component.pages) };
     }
     await ctx.db.patch(row._id, { revision, updatedAt: Date.now(), ...(component ? { component } : {}) });
     await ctx.db.patch(body._id, { state });
@@ -232,6 +237,24 @@ export const select = mutation({
   handler: async (ctx, args) => {
     const row = await headOf(ctx, args);
     if (row) await ctx.db.patch(row._id, { selection: args.selection });
+  },
+});
+
+/** The owner has these changed parts in front of them at this address. Any other design has only the one page that it draws. */
+export const seen = mutation({
+  args: { ...access, designId: v.string(), at: v.string(), parts: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    if (args.actingUserId) fail("FORBIDDEN");
+    const row = await headOf(ctx, { ...args, cloud: true });
+    if (!row?.component?.app) return;
+    const body = await stateOf(ctx, args);
+    if (!body) fail("DESIGN_MISSING");
+    const { at } = args, { pages = [] } = row.component;
+    const known = pages.find(it => it.at === at)?.parts ?? [];
+    const here = { at, parts: [...new Set([...args.parts, ...known])].slice(0, PARTS_SEEN), edited: false };
+    let room = MAX_SEEN;
+    const next = [here, ...pages.filter(it => it.at !== at)].filter(it => (room -= JSON.stringify(it).length) > 0);
+    await ctx.db.patch(row._id, { component: { ...row.component, ...editStatus(JSON.parse(body.state).doc, next) } });
   },
 });
 
@@ -383,7 +406,8 @@ export const reopen = mutation({
     const still = args.unmoved && baseSha === component.baseSha && kept?.revision === row.revision ? kept : undefined;
     for (const old of [page, ...(kept && !still ? [kept.page] : [])]) await dropPage(ctx, args, old);
     await savePage(ctx, args, args);
-    await ctx.db.patch(row._id, { component: { ...component, ...editStatus(JSON.parse(state).doc), ...(still && { kept: { ...still, revision: row.revision + 1 } }) },
+    await ctx.db.patch(row._id, { component: { ...component, ...editStatus(JSON.parse(state).doc, component.app ? row.component.pages : undefined),
+      ...(still && { kept: { ...still, revision: row.revision + 1 } }) },
       revision: row.revision + 1, updatedAt: Date.now() });
     await ctx.db.patch(body._id, { state });
     return true;

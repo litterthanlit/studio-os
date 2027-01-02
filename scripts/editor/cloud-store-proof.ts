@@ -6,8 +6,9 @@ import { chatHost, type SyncReply } from "../../lib/editor/chat";
 import { chatCodeHost } from "../../lib/editor/chat-code";
 import { component, hasEditTargets } from "../../lib/editor/component";
 import { ownerDraft, type DraftWarning } from "../../lib/editor/cloud/draft";
+import { editedPages } from "../../lib/editor/cloud/pages";
 import { cloudStore, designStore } from "../../lib/editor/cloud/store";
-import { applyOps, newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
+import { activeOf, applyOps, newDoc, NO_LOOK, type EditorDoc } from "../../lib/editor/document";
 import { accept, group, rename, tidied, ungroup } from "../../lib/editor/groups";
 import { HAND_CHANGED } from "../../lib/editor/host";
 import { designRequest, designSession, refreshed, type DesignStore } from "../../lib/editor/session";
@@ -590,6 +591,70 @@ async function proof() {
   console.log("PASS stale component writes rejected after rebuild, independent hand and agent edits still merge");
 }
 
+/** The design of a whole app has many pages, and a change belongs to those that show it. */
+async function pagesWithChanges() {
+  const { db, auth, project, ownerId } = await testStore("a".repeat(40));
+  const store = cloudStore(auth as never, project), agent = cloudStore(db as never, { ...project, actingUserId: ownerId });
+  const pin = await store.link(), file = "src/App.tsx";
+  const part = { name: "Words", file, tag: "p", line: 4, parent: null };
+  const source = { entry: { file, name: "default" }, files: {}, look: NO_LOOK, root: pin.rootPath, repo: pin.repoKey, commit: pin.baseSha };
+  const whole = newDoc({ ...source, app: true, route: "/" }, { title: part, header: { ...part, line: 9 } });
+  const { designId } = await store.create({ doc: whole, html: "<p>Hello</p>" }, pin);
+  const { designId: alone } = await store.create({ doc: newDoc({ ...source, entry: { file, name: "Header" } }, { title: part }), html: "<p>Hello</p>" }, pin);
+  const row = async (id = designId) => (await store.recent()).find(it => it.designId === id)!;
+  let doc: EditorDoc = whole;
+  const save = async (next: EditorDoc) => {
+    const { revision } = (await store.read(designId))!;
+    await designSession(store, { projectId: project.projectId, action: "sync", designId, revision, steps: diff(doc as never, next as never) });
+    doc = next;
+  };
+  const sized = (from: EditorDoc, id: string, fontSize?: number) => {
+    const next = structuredClone(from), { edits } = activeOf(next);
+    if (fontSize) edits[id] = { style: { fontSize } };
+    else delete edits[id];
+    return next;
+  };
+
+  await assert.rejects(agent.seen(designId, "/orders", ["title"]), /FORBIDDEN/);
+  await store.seen(alone, "/orders", ["title"]);
+  assert.equal((await row(alone)).pages, undefined, "A page on its own has nowhere else to show a change");
+
+  await save(sized(doc, "title", 30));
+  const before = await row();
+  assert.deepEqual([editedPages(before), before.pages], [["/"], undefined], "Until somebody has seen it, a change counts for the first page");
+  await store.seen(designId, "/orders", ["title"]);
+  assert.deepEqual(await row(), { ...before, pages: ["/orders"] }, "Seeing a change is no work of its own");
+  assert.equal((await store.read(designId))!.revision, 2);
+  await store.seen(designId, "/", ["title"]);
+  assert.deepEqual(editedPages(await row()), ["/", "/orders"], "The page that was open last comes first");
+
+  // The page can say it has a part before the change to it is saved.
+  await store.seen(designId, "/team", ["header"]);
+  assert.deepEqual(editedPages(await row()), ["/", "/orders"]);
+  await save(sized(doc, "header", 12));
+  assert.deepEqual(editedPages(await row()), ["/team", "/", "/orders"]);
+  await save(sized(doc, "title"));
+  assert.deepEqual(editedPages(await row()), ["/team"], "Undo counts on a page that isn't open");
+
+  await save({ ...doc, active: "b", variants: [...doc.variants, { id: "b", name: "Calm", edits: {} }] });
+  const calm = await row();
+  assert.deepEqual([editedPages(calm), calm.edited], [[], true], "The other version is still worth going back to, and no page shows it");
+  await save({ ...doc, active: "a" });
+  assert.deepEqual(editedPages(await row()), ["/team"]);
+
+  const mine = (await store.read(designId))!;
+  assert(await store.reopen(mine, { doc: mine.doc as never, html: "<p>Newer</p>" }, pin));
+  assert.deepEqual(editedPages(await row()), ["/team"], "A new build of the app keeps what is known of its pages");
+
+  const long = Array.from({ length: 40 }, (_, i) => ("src/" + "deep/".repeat(40) + i).padEnd(240, "x"));
+  for (let i = 0; i < 5; i++) await store.seen(designId, "/long/" + i, ["header", ...long]);
+  const kept = editedPages(await row());
+  assert.deepEqual([kept[0], kept.includes("/team")], ["/long/4", false], "What was seen longest ago makes room");
+  const stored = (await db.run(ctx => ctx.db.query("editorDesigns").collect())).find(it => it.designId === designId)!;
+  assert(JSON.stringify(stored.component!.pages).length < 31_000);
+  console.log("PASS a change belongs to the pages of the app that show it, through Undo, versions and a new build");
+}
+
 async function groupRecovery() {
   const { auth, project, projectId, ownerId, otherId } = await testStore("a".repeat(40));
   const store = cloudStore(auth as never, project);
@@ -699,4 +764,4 @@ async function groupRecovery() {
   }
 }
 
-proof().then(groupRecovery).catch(e => { console.error(e); process.exitCode = 1; });
+proof().then(groupRecovery).then(pagesWithChanges).catch(e => { console.error(e); process.exitCode = 1; });

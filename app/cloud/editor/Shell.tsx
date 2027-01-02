@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { Component } from "lucide-react";
 import { SendFeedback } from "@/components/modals/send-feedback";
 import type { ChatCodeHost } from "@/lib/editor/chat-code";
@@ -30,13 +30,20 @@ export function BackupNotice({ warning }: { warning: DraftWarning }) {
   </div>;
 }
 
-/** Whatever leads away from an open design waits until its edits are saved. */
-export function useLeaving(host?: ChatCodeHost) {
+/** Whatever leads away from an open design waits until its edits are saved, and until Studio knows which pages show them. */
+export function useLeaving(host?: ChatCodeHost, telling?: RefObject<Promise<unknown> | undefined>) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => host?.onStatus(status => {
     if (status === "saved") setError("");
   }), [host]);
+  async function settled() {
+    const doc = host?.current();
+    // A confirmed edit is safe to leave even if the network has just
+    // dropped. Keep and Write still check the latest revision.
+    if (doc && host!.hasUnsavedEdits()) await host!.settle(doc);
+    await telling?.current;
+  }
   /** Without somewhere to go, it only tries to save again. */
   async function save(then?: () => void) {
     if (saving) return;
@@ -45,10 +52,7 @@ export function useLeaving(host?: ChatCodeHost) {
     setError("");
     try {
       if (then) {
-        const doc = host.current();
-        // A confirmed edit is safe to leave even if the network has just
-        // dropped. Keep and Write still check the latest revision.
-        if (doc && host.hasUnsavedEdits()) await host.settle(doc);
+        await settled();
         then();
       } else await host.retry();
     } catch {
@@ -61,7 +65,7 @@ export function useLeaving(host?: ChatCodeHost) {
     event.preventDefault();
     void save(() => navigateEditor(target));
   }
-  return { saving, error, save, leave };
+  return { saving, error, settled, save, leave };
 }
 
 export function ProjectNav({ visit, alone, leaving: { saving, error, save, leave }, host, notice, problem, conflict, warning, checking, noBackup }: {

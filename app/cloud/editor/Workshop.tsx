@@ -10,7 +10,7 @@ import { activeOf, knowing, type EditorDoc, type Facts } from "@/lib/editor/docu
 import type { EditorLoad } from "@/lib/editor/host";
 import { ownerDraft, type DraftWarning } from "@/lib/editor/cloud/draft";
 import { hostedDocument } from "@/lib/editor/cloud/known";
-import { savedRoute } from "@/lib/editor/cloud/pages";
+import { editedPages, PARTS_SEEN, savedRoute } from "@/lib/editor/cloud/pages";
 import type { ReopenConflict, Runs } from "@/lib/editor/cloud/session";
 import type { PageLink } from "@/lib/editor/page/protocol";
 import { CodeEditor } from "@/prototypes/matter-editor/CodeEditor";
@@ -36,6 +36,8 @@ type Session = { onOpened?(): void; notice?: Notice; checking?: boolean };
 const LOOK_AGAIN = 300_000;
 /** A page that hasn't said it drew is shown anyway after this, so the person can see how far it got. */
 const SHOW_ANYWAY = 8_000;
+/** What says where a change shows is not worth a longer wait on the way out. */
+const TOLD = 2_000;
 const loadParts = () => import("@/prototypes/matter-editor/parts");
 const loadInspector = async () => (await import("@/prototypes/matter-editor/FullInspector")).FullInspector;
 
@@ -89,7 +91,16 @@ function Design({ ownerId, query, visit, designId, title, image, post, conflict,
   const [recovery, showRecovery] = useState<{ answer(restore: boolean): void }>();
   const app = useAppName(projectId);
   const feedback = useFeedback("editor");
-  const leaving = useLeaving(view?.host);
+  const seen = useRef<{ at: string; parts: string[] }>(undefined), telling = useRef<Promise<unknown>>(undefined);
+  /** The canvas shows each change on the pages that have it. Only a design of the whole app has more than one. */
+  function tellSeen(at: string, parts: string[]) {
+    const was = seen.current, known = was?.at === at ? was.parts : [], more = parts.filter(it => !known.includes(it)).slice(0, PARTS_SEEN);
+    if (!more.length) return;
+    seen.current = { at, parts: [...known, ...more] };
+    const told = post({ action: "seen", projectId, designId, at, parts: more }).catch(() => { seen.current = was; });
+    telling.current = Promise.race([told, new Promise(done => setTimeout(done, TOLD))]);
+  }
+  const leaving = useLeaving(view?.host, telling);
   const question = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (recovery) question.current?.focus(); }, [recovery]);
   const arrived = useEffectEvent(() => onDrawn(!!source?.app));
@@ -248,7 +259,7 @@ function Design({ ownerId, query, visit, designId, title, image, post, conflict,
       {/* A rejected sign-in can hide the private backup values. It cannot
           make a reload safe if the live editor still holds the only copy. */}
       <div id="app" ref={setRoot}>
-        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend} behind={behind} onLinks={source?.app ? onLinks : undefined}
+        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend} behind={behind} onLinks={source?.app ? onLinks : undefined} onSeen={source?.app ? tellSeen : undefined}
           onDrawn={fine => { reveal(at ?? ""); if (fine) trust(at ?? ""); }}
           app={app} at={at}
           // Until the cover goes, its own column is the one on screen. Here they only have their room.
@@ -296,7 +307,8 @@ export function Workshop({ ownerId, query, post, ...session }: { ownerId: string
   const [words, search] = useState(() => params.get("words") ?? params.get("file")?.slice(0, 200) ?? "");
   const initial = useRef<object | undefined>(undefined);
   const route = params.get("route") ?? undefined;
-  const pages = useAppPages(visit.projectId, post, place.is === "list" ? "" : route ?? params.get("designId") ?? undefined, place.is !== "list");
+  const saving = useRef<Promise<void>>(undefined);
+  const pages = useAppPages(visit.projectId, post, place.is === "list" ? "" : route ?? params.get("designId") ?? undefined, place.is !== "list", saving);
   /** The pages of an app that draws them all. Nobody knows them before it runs, and each page can have links to more. */
   const [named, name] = useState<string[]>();
   const [reads, read] = useState(false);
@@ -316,17 +328,18 @@ export function Workshop({ ownerId, query, post, ...session }: { ownerId: string
   }, picture);
   const beside: Beside = (here, leaving, app) => {
     if (!pages) return;
-    const routes = besides(pages, named, here);
+    const routes = besides(pages, named, here), designId = params.get("designId"), mine = pages.recent.find(it => it.designId === designId);
     if (!routes.length) return app && !named ? undefined : null;
     return <OtherPages {...{ visit, routes }} code={app ? undefined : code} onLeave={leaving?.leave}
-        pages={{ ...pages, recent: pages.recent.filter(it => it.designId !== params.get("designId")) }}
+        pages={{ ...pages, recent: pages.recent.filter(it => it !== mine) }} edited={mine && editedPages(mine)}
         onOpen={(route, image, event, own) => {
           const picture = image ? event.currentTarget.firstElementChild as HTMLElement : undefined;
           byKey.current = !event.detail;
           // The whole app keeps its edits from page to page. Any other page is work of its own, so this one is saved first.
           const stays = app && !own, open = () => turn(route, image, picture, stays);
-          if (leaving && !stays) void leaving.save(open);
-          else open();
+          if (leaving && !stays) return void leaving.save(open);
+          saving.current = leaving?.settled().catch(() => {});
+          open();
         }} />;
   };
 

@@ -203,6 +203,9 @@ export default defineSchema({
       route: v.optional(v.string()),
       // Whether it draws every address of the app. Unset on one saved before Studio asked.
       app: v.optional(v.boolean()),
+      // Which changed parts its owner saw at which address, when it does, with the latest first.
+      // `edited` is whether the visible version changes one of them.
+      pages: v.optional(v.array(v.object({ at: v.string(), parts: v.array(v.string()), edited: v.boolean() }))),
     })),
   }).index("by_project_and_design", ["projectId", "designId"])
     .index("by_project_and_updated", ["projectId", "updatedAt"]),

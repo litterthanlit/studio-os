@@ -24,7 +24,7 @@ The canvas doesn’t need a public site. When you open a page that has no pictur
 
 A Vite app that draws all its addresses itself is one design. A change to a shared header then shows on every page, and **Keep** reviews the changes from all pages together. If its entry file holds the router, and in Next.js, each page is a design of its own. Studio saves the open page before it opens another.
 
-The canvas shows the saved design over the published picture. **Continue editing** opens the same design. **Undo all** clears the Edited label when the active version has no more edits. If Studio can’t load the saved preview, it warns that the pictures may be out of date. Choose **Retry pictures**.
+The canvas shows the saved design over the published picture. **Continue editing** opens the same design. **Undo all** clears the Edited label when the active version has no more edits. When one design draws the whole app, the label is on the pages where you saw a change. A change to a shared header shows on the other pages once you open them. If Studio can’t load the saved preview, it warns that the pictures may be out of date. Choose **Retry pictures**.
 
 **Desktop** and **Phone** change the preview width. A size edit also applies at phone width. Use **Original**, or **Before** on a whole page, to compare without losing your edits. The **Words** field accepts up to 2,000 characters. Studio holds a longer paste in **Unsaved words** until you shorten or discard it. Copy it before closing the tab.
 

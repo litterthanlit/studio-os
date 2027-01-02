@@ -15,10 +15,7 @@ import { ownerPage } from "./owner-page";
 
 const commit = "a".repeat(40);
 const { build, remove } = laterApp();
-const site = ownerPage(true).then(({ html, ...rest }) => ({ ...rest, html: html + `<style>
-  /* The few utilities the page picture is placed with. */
-  .absolute{position:absolute}.left-0{left:0}.top-0{top:0}.inset-0{inset:0}.origin-top-left{transform-origin:top left}.border-0{border:0}
-  [data-testid=saved-screen][data-drawn]{opacity:1}</style>` }));
+const site = ownerPage(true);
 let browser: Promise<Browser> | undefined;
 after(async () => {
   await (await browser)?.close();

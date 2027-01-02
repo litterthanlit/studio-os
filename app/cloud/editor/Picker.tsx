@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChevronRight, CircleAlert, History, Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { StudioButton } from "@/components/ui/studio-button";
-import { COMPONENT_ONLY, pageFor, pagePath, pageRoute, pageTitle, savedRoute } from "@/lib/editor/cloud/pages";
+import { COMPONENT_ONLY, editedPages, pageFor, pagePath, pageRoute, pageTitle, savedRoute } from "@/lib/editor/cloud/pages";
 import { targets } from "@/lib/editor/cloud/search";
 import type { Candidate, Catalog, Recent } from "@/lib/editor/cloud/session";
 import { relativeProjectTime } from "@/lib/studio-projects";
@@ -138,7 +138,7 @@ export function Picker({ visit, params, post, pictures, words, search, listed, f
 
   /** Work already saved on a page comes back as it was. */
   const savedOn = (page: Candidate) => fresh ? undefined : recent.items?.find(it => it.file === page.file && it.name === page.name && it.route !== COMPONENT_ONLY);
-  const app = catalog?.candidates.find(it => it.app), stops = hasStopped((app && savedOn(app)?.designId) ?? "");
+  const app = catalog?.candidates.find(it => it.app), whole = app && savedOn(app), stops = hasStopped(whole?.designId ?? "");
   function open(it: Candidate, catalog: Catalog, only?: boolean) {
     const saved = it.route && savedOn(it);
     if (saved) return navigateEditor(pathFrom(returnToPage(it.route), { route: it.route!, designId: saved.designId }));
@@ -149,7 +149,7 @@ export function Picker({ visit, params, post, pictures, words, search, listed, f
   /** What to expect of a page, in the few words a card has room for. */
   function about(route: string, page?: Candidate) {
     const saved = page && savedOn(page);
-    return saved && hasStopped(saved.designId) ? "Didn’t open last time" : saved?.edited ? "Continue editing" : page?.note ?? pagePath(route);
+    return saved && hasStopped(saved.designId) ? "Didn’t open last time" : design(route, page)?.edited ? "Continue editing" : page?.note ?? pagePath(route);
   }
   /** A page that can't open leads to the parts of it that can. */
   const partsOf = (page?: Candidate) => catalog?.candidates.filter(c => !c.problem && page?.parts?.includes(c.id)) ?? [];
@@ -169,10 +169,12 @@ export function Picker({ visit, params, post, pictures, words, search, listed, f
     ...(app ? pictured.filter(({ route }) => !pageFor(catalog.candidates, route)) : []),
   ] : error ? [] : pictured;
   const parts = matches.filter(c => !c.route);
-  const design = (page?: Candidate) => {
-    const saved = page && savedOn(page);
-    return saved && !hasStopped(saved.designId) ? { projectId, post, design: saved } : undefined;
-  };
+  /** What is saved of this page. The design of the whole app draws every page, and shows its changes on some. */
+  function design(route: string, page?: Candidate) {
+    const saved = page ? savedOn(page) : whole;
+    if (!saved || hasStopped(saved.designId)) return;
+    return { projectId, post, design: saved, ...(saved.app ? { at: route, edited: editedPages(saved).includes(route) } : { edited: !!saved.edited }) };
+  }
   const refocus = (id?: string) => (el: HTMLElement | null) => {
     if (!el || !id || returnTo.current !== id) return;
     returnTo.current = undefined;
@@ -191,7 +193,7 @@ export function Picker({ visit, params, post, pictures, words, search, listed, f
     </button>
   </li>;
   // A page nobody has a picture of is a name in a list, never an empty frame.
-  const seen = pages.filter(({ route, page }) => pictures.has(route) || design(page));
+  const seen = pages.filter(({ route, page }) => pictures.has(route) || design(route, page));
   const named = [...pages.filter(it => !seen.includes(it)).flatMap(({ page }) => page ?? []), ...matches.filter(c => c.route && c.problem)];
 
   return <section className={styles.box} aria-labelledby="component-title">
@@ -214,7 +216,7 @@ export function Picker({ visit, params, post, pictures, words, search, listed, f
       {!!seen.length && <ul className={styles.pages}>
         {seen.map(({ route, page }) => <li key={route}>
           <button type="button" ref={refocus(page?.id)} onClick={() => choose(route, page)}>
-            <Picture image={pictures.get(route)} saved={design(page)} />
+            <Picture image={pictures.get(route)} saved={design(route, page)} />
             <span>{pageTitle(route)}<small>{about(route, page)}</small></span>
           </button>
         </li>)}

@@ -218,6 +218,34 @@ test("a folder can go by another name, and only as its package.json says", () =>
   for (const range of ["workspace:*", "workspace:@shop/words@*"]) assert.throws(() => prepareEditor(alias(range), root), /workspaces don’t name: ui-alias/, range);
 });
 
+test("a range from the repository's catalog counts as if the folder had written it", () => {
+  const point = (files: Files, list = "") => text(files, root + "/package.json", it => it.replace('"debug": "4.3.4"', '"debug": "catalog:' + list + '"'));
+  const pnpm = (now: string) => text(text(point(repository("pnpm"), "old"), "pnpm-lock.yaml", it => it.replace("specifier: 4.3.4", "specifier: catalog:old")
+    .replace("\nimporters:", "\ncatalogs:\n  old:\n    debug:\n      specifier: 4.3.4\n      version: 4.3.4\n\nimporters:")), "pnpm-workspace.yaml", it => it + "catalogs:\n  old:\n    debug: " + now + "\n");
+  const yarn = (now: string) => text(point(repository("yarn-4")), ".yarnrc.yml", it => it + "\ncatalog:\n  debug: " + now + "\n");
+  const bun = (now: string) => text(text(point(repository("bun")), "bun.lock", it => it.replace('"debug": "4.3.4"', '"debug": "catalog:"')
+    .replace('  "packages": {', '  "catalog": {\n    "debug": "4.3.4",\n  },\n  "packages": {')), "package.json", it => JSON.stringify({ ...JSON.parse(it), catalog: { debug: now } }));
+  for (const [tool, files] of Object.entries({ pnpm, yarn, bun })) {
+    assert.equal(packagesOf(prepareEditor(files("4.3.4"), root))["node_modules/debug"].version, "4.3.4", tool);
+    assert.throws(() => prepareEditor(files("^9.0.0"), root), /(?:is missing debug|was written before debug changed)/, tool);
+  }
+  // The lockfile has two of this one, and the catalog says which.
+  const two = text(text(repository("yarn-4"), root + "/package.json", it => it.replace('"ms": "2.1.3"', '"ms": "catalog:old"')), ".yarnrc.yml", it => it + "\ncatalogs:\n  old:\n    ms: 2.0.0\n");
+  assert.equal(packagesOf(prepareEditor(two, root))["node_modules/ms"].version, "2.0.0");
+});
+
+test("a package that the lockfile asks for and doesn't have is never another version", () => {
+  const without: Partial<Record<typeof tools[number], (it: string) => string>> = {
+    pnpm: it => it.replace(/\n  ms@2\.1\.2:\n(?:    .*\n)+/, "\n").replace(/\n  ms@2\.1\.2: \{\}\n/, "\n"),
+    "yarn-1": it => it.replace(/\n"?ms@2\.1\.2"?:\n(?:  .*\n)+/, "\n"),
+    "yarn-4": it => it.replace(/\n"ms@npm:2\.1\.2":\n(?:  .*\n)+/, "\n"),
+  };
+  for (const [tool, change] of Object.entries(without)) {
+    const files = text(repository(tool as "pnpm"), tool === "pnpm" ? "pnpm-lock.yaml" : "yarn.lock", change);
+    assert.throws(() => prepareEditor(files, root), /is missing ms\./, tool);
+  }
+});
+
 test("a package.json that changed after its lockfile is not opened with the old packages", () => {
   for (const tool of tools) {
     for (const [folder, from, to, why] of [

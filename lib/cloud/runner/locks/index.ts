@@ -4,7 +4,7 @@ import { readJson } from "../plan";
 import type { RenderInput } from "../../types";
 import { bunTree } from "./bun";
 import { pnpmTree } from "./pnpm";
-import { readYaml } from "./yaml";
+import { readYaml, texts } from "./yaml";
 import { yarnTree } from "./yarn";
 
 type Files = RenderInput["files"];
@@ -16,6 +16,7 @@ const registries = z.object({
   npmRegistryServer: z.string().optional(),
   npmScopes: z.record(z.string(), z.object({ npmRegistryServer: z.string().optional() }).nullable().catch(null)).optional(),
 });
+const catalogs = z.object({ catalog: texts.optional(), catalogs: z.record(z.string(), texts).optional() });
 const resolutions = z.object({ resolutions: z.record(z.string(), z.string()) });
 
 export type Lock = {
@@ -63,9 +64,31 @@ function ownRegistry(files: Files, { beside }: Lock) {
   });
 }
 
+/** `catalog:` and `catalog:old` stand for a range that the repository keeps in one place for all its folders. */
+function catalog(from: unknown) {
+  const lists = catalogs.safeParse(from).data;
+  return (name: string, range = "") => {
+    const list = /^catalog:\s*(.*?)\s*$/.exec(range)?.[1];
+    if (list === undefined) return;
+    return (!list || list === "default" ? { ...lists?.catalogs?.default, ...lists?.catalog } : lists?.catalogs?.[list])?.[name];
+  };
+}
+
+/** A catalog can change while every package.json that points to it stays the same. */
+function recorded(read: Read, now: ReturnType<typeof catalog>): Read {
+  const then = catalog(read.catalogs);
+  for (const asked of read.asked?.values() ?? []) for (const [name, range] of asked) {
+    const before = then(name, range);
+    if (before !== undefined && before !== now(name, range)) asked.set(name, before);
+  }
+  return read;
+}
+
 export type Read = { tree: Tree;
   /** What each folder asked for when the lockfile was written. A range is missing when the lockfile can't tell. */
   asked?: Map<string, Map<string, string | undefined>>;
+  /** The repository's catalogs when the lockfile was written, as `catalog` and `catalogs`. */
+  catalogs?: unknown;
   /** Whether a rule of the repository put `written` in the lockfile in place of what the package called `by` asks for. */
   forced?(by: string | undefined, name: string, range: string, written: string): boolean };
 
@@ -74,13 +97,16 @@ export function readLock(files: Files, lock: Lock, root: string): Read & { check
   const { base, declared, tool } = lock, bytes = files[lock.file];
   if (bytes.length > LARGEST) throw new Error("Too large");
   // An app with a lockfile of its own is the top of what that file describes.
-  const home = base === root ? "" : root;
-  if (tool === "pnpm") return { ...pnpmTree(bytes, home), checked: true };
-  if (tool === "Bun") return { ...bunTree(bytes), checked: true };
+  const home = base === root ? "" : root, under = base && base + "/", top = readJson(files[under + "package.json"]);
+  if (tool === "pnpm") return { ...recorded(pnpmTree(bytes, home), catalog(yaml(files[under + "pnpm-workspace.yaml"]))), checked: true };
+  if (tool === "Bun") return { ...recorded(bunTree(bytes), catalog({ ...top, ...top?.workspaces as object })), checked: true };
+  const shared = catalog(yaml(files[under + ".yarnrc.yml"]));
+  const plain = (ranges?: Record<string, string>) => ranges && Object.fromEntries(Object.entries(ranges).map(([name, range]) => [name, shared(name, range) ?? range]));
   const at = (folder: string) => [base, folder, "package.json"].filter(Boolean).join("/");
   const manifest = (folder: string): Manifest & { resolutions?: Record<string, string> } => {
-    const json = readJson(files[at(folder)]);
-    return { ...readEntry(json), ...resolutions.safeParse(json).data };
+    const json = readJson(files[at(folder)]), it = readEntry(json);
+    return { ...it, dependencies: plain(it?.dependencies), devDependencies: plain(it?.devDependencies), optionalDependencies: plain(it?.optionalDependencies),
+      ...resolutions.safeParse(json).data };
   };
   const member = declared && workspaces(declared);
   return yarnTree(bytes, home, manifest, () => new Map(!member ? [] : Object.keys(files).filter(path => path.endsWith("/package.json")).flatMap(path => {

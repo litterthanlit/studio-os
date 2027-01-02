@@ -8,7 +8,8 @@ const details = z.object({
   optionalPeers: list, os: list, cpu: list, libc: list, bundled: z.boolean().optional(),
 });
 const folder = z.object({ dependencies: texts.optional(), devDependencies: texts.optional(), optionalDependencies: texts.optional() });
-const lock = z.object({ lockfileVersion: z.number().int(), workspaces: z.record(z.string(), folder), packages: z.record(z.string(), z.array(z.unknown())) });
+const lock = z.object({ lockfileVersion: z.number().int(), workspaces: z.record(z.string(), folder), packages: z.record(z.string(), z.array(z.unknown())),
+  catalog: texts.optional(), catalogs: z.record(z.string(), texts).optional() });
 
 /** `a/@scope/b` is the copy of @scope/b that only a finds. */
 const names = (key: string) => key.match(/@[^/]+\/[^/]+|[^/]+/g) ?? [];
@@ -16,7 +17,7 @@ const names = (key: string) => key.match(/@[^/]+\/[^/]+|[^/]+/g) ?? [];
 /** Bun writes down where every package goes, in the same layout as npm. */
 export function bunTree(bytes: Uint8Array): Read {
   const text = Buffer.from(bytes).toString("utf8").replace(/("(?:[^"\\]|\\.)*")|,(?=\s*[}\]])/g, "$1");
-  const { packages, workspaces } = lock.parse(JSON.parse(text));
+  const { packages, workspaces, ...catalogs } = lock.parse(JSON.parse(text));
   const tree: Tree = Object.create(null), folders = new Map<string, string>();
   for (const [key, [id]] of Object.entries(packages)) {
     const folder = typeof id === "string" && /^.[^@]*@workspace:(.*)$/.exec(id)?.[1];
@@ -48,5 +49,5 @@ export function bunTree(bytes: Uint8Array): Read {
     const holder = tree[path.slice(0, Math.max(0, path.lastIndexOf("/node_modules/")))] as { bundleDependencies?: string[] } | undefined;
     if (holder) (holder.bundleDependencies ??= []).push(path.slice(path.lastIndexOf("node_modules/") + 13));
   }
-  return { tree, asked: new Map(Object.entries(workspaces).map(([path, it]) => [path, new Map(Object.entries(rangesOf(it)))])) };
+  return { tree, catalogs, asked: new Map(Object.entries(workspaces).map(([path, it]) => [path, new Map(Object.entries(rangesOf(it)))])) };
 }

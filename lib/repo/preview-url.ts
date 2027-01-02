@@ -2,7 +2,7 @@
 // Server-only: find a repo's live site from GitHub deployments (e.g. Vercel's).
 
 import { fetchPublicResource, type PublicTransport } from "@/lib/render/public-fetch";
-import { FULL_NAME_REGEX } from "@/lib/repo/github-app";
+import { FULL_NAME_REGEX } from "@/lib/repo/repo-types";
 import { isPublicHttpsUrl, type AddressLookup } from "@/lib/security/public-address";
 
 const GITHUB_API_BASE = "https://api.github.com";

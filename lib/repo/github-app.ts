@@ -13,7 +13,7 @@ import {
   sanitizeRelativeRepoPath,
 } from "./repo-file-filter";
 import type { InstallationAccessFields } from "./installation-access";
-import { normalizeRootPath, type RepoFileInput } from "./repo-types";
+import { normalizeRootPath, validateGithubFullName, type RepoFileInput } from "./repo-types";
 
 const GITHUB_API_BASE = "https://api.github.com";
 const GITHUB_RAW_BASE = "https://raw.githubusercontent.com";
@@ -21,7 +21,6 @@ const GITHUB_GRAPHQL_URL = "https://api.github.com/graphql";
 const GITHUB_API_VERSION = "2022-11-28";
 const GITHUB_USER_AGENT = "Studio-OS-App";
 const DEFAULT_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
-export const FULL_NAME_REGEX = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
 const UNSAFE_GIT_REF_CHARS_REGEX = /[\u0000-\u001f\u007f\s\\?#*:~^\[]/;
 const HEX_OID_REGEX = /^[a-f0-9]{40,64}$/i;
 const SHA1_HEX_REGEX = /^[a-f0-9]{40}$/i;
@@ -727,81 +726,6 @@ export async function listInstallationRepos(input: {
   }
 
   return { repos: mapGithubRepos(collected, input.query), incomplete };
-}
-
-/**
- * Parses a public GitHub repository reference (`owner/repo`, `github.com/owner/repo`,
- * or `https://github.com/owner/repo(.git)`), rejecting non-GitHub hosts, non-HTTPS
- * schemes, credentials, query/hash strings, traversal, and extra path segments.
- */
-export function parsePublicGithubRepo(raw: string): string | null {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  if (!trimmed || /[?#\\@\s]/.test(trimmed) || trimmed.includes("..")) {
-    return null;
-  }
-
-  let pathCandidate = "";
-
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-    if (!/^https:\/\//i.test(trimmed)) {
-      return null;
-    }
-    let parsed: URL;
-    try {
-      parsed = new URL(trimmed);
-    } catch {
-      return null;
-    }
-    if (
-      parsed.protocol !== "https:" ||
-      parsed.hostname.toLowerCase() !== "github.com" ||
-      parsed.port !== "" ||
-      parsed.username ||
-      parsed.password ||
-      parsed.search ||
-      parsed.hash
-    ) {
-      return null;
-    }
-    pathCandidate = parsed.pathname.replace(/^\/+/, "");
-  } else if (/^github\.com\//i.test(trimmed)) {
-    pathCandidate = trimmed.replace(/^github\.com\//i, "");
-  } else {
-    if (trimmed.includes(":")) {
-      return null;
-    }
-    pathCandidate = trimmed;
-  }
-
-  pathCandidate = pathCandidate.replace(/\/+$/, "");
-  if (pathCandidate.toLowerCase().endsWith(".git")) {
-    pathCandidate = pathCandidate.slice(0, -4).replace(/\/+$/, "");
-  }
-
-  const segments = pathCandidate.split("/");
-  if (segments.length !== 2) {
-    return null;
-  }
-
-  try {
-    const { owner, repo } = validateGithubFullName(pathCandidate);
-    return `${owner}/${repo}`;
-  } catch {
-    return null;
-  }
-}
-
-export function validateGithubFullName(fullName: string): { owner: string; repo: string } {
-  const trimmed = fullName.trim();
-  if (!FULL_NAME_REGEX.test(trimmed)) {
-    throw new Error("INVALID_GITHUB_FULL_NAME");
-  }
-  const [owner, repo] = trimmed.split("/");
-  if (!owner || !repo || owner === "." || owner === ".." || repo === "." || repo === "..") {
-    throw new Error("INVALID_GITHUB_FULL_NAME");
-  }
-  return { owner, repo };
 }
 
 function sanitizeGitRef(ref: string): string | null {

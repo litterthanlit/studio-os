@@ -1,7 +1,6 @@
 import type { GithubRepoSummary } from "./github-app";
-import { parsePublicGithubRepo } from "./github-app";
 import { isBlockedSecretPath, sanitizeRelativeRepoPath } from "./repo-file-filter";
-import { normalizeRepoKey, normalizeRootPath } from "./repo-types";
+import { normalizeRepoKey, normalizeRootPath, parsePublicGithubRepo } from "./repo-types";
 
 export type RepoQuery = { kind: "url"; fullName: string } | { kind: "search"; term: string };
 

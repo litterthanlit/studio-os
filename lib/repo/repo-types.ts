@@ -228,3 +228,80 @@ export function normalizeRootPath(raw?: string | null): string {
 
   return segments.join("/");
 }
+
+export const FULL_NAME_REGEX = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
+
+export function validateGithubFullName(fullName: string): { owner: string; repo: string } {
+  const trimmed = fullName.trim();
+  if (!FULL_NAME_REGEX.test(trimmed)) {
+    throw new Error("INVALID_GITHUB_FULL_NAME");
+  }
+  const [owner, repo] = trimmed.split("/");
+  if (!owner || !repo || owner === "." || owner === ".." || repo === "." || repo === "..") {
+    throw new Error("INVALID_GITHUB_FULL_NAME");
+  }
+  return { owner, repo };
+}
+
+/**
+ * Parses a public GitHub repository reference (`owner/repo`, `github.com/owner/repo`,
+ * or `https://github.com/owner/repo(.git)`), rejecting non-GitHub hosts, non-HTTPS
+ * schemes, credentials, query/hash strings, traversal, and extra path segments.
+ */
+export function parsePublicGithubRepo(raw: string): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[?#\\@\s]/.test(trimmed) || trimmed.includes("..")) {
+    return null;
+  }
+
+  let pathCandidate = "";
+
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    if (!/^https:\/\//i.test(trimmed)) {
+      return null;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return null;
+    }
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.hostname.toLowerCase() !== "github.com" ||
+      parsed.port !== "" ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return null;
+    }
+    pathCandidate = parsed.pathname.replace(/^\/+/, "");
+  } else if (/^github\.com\//i.test(trimmed)) {
+    pathCandidate = trimmed.replace(/^github\.com\//i, "");
+  } else {
+    if (trimmed.includes(":")) {
+      return null;
+    }
+    pathCandidate = trimmed;
+  }
+
+  pathCandidate = pathCandidate.replace(/\/+$/, "");
+  if (pathCandidate.toLowerCase().endsWith(".git")) {
+    pathCandidate = pathCandidate.slice(0, -4).replace(/\/+$/, "");
+  }
+
+  const segments = pathCandidate.split("/");
+  if (segments.length !== 2) {
+    return null;
+  }
+
+  try {
+    const { owner, repo } = validateGithubFullName(pathCandidate);
+    return `${owner}/${repo}`;
+  } catch {
+    return null;
+  }
+}

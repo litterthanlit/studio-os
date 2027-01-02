@@ -255,10 +255,9 @@ export function workspaces(list: string[]) {
   });
   // `!packages/[ab]` keeps folders away in a way this can't read, so it can't tell which ones are left.
   if (all.some(({ out, parts, valid }) => out && (!valid || /[[({]/.test(parts.join("/"))))) return () => false;
-  const rules = all.filter(it => it.valid);
   return (path: string) => {
-    const parts = path.split("/");
-    return rules.reduce((inside, { out, parts: pattern }) =>
-      inside === !out || !fits(pattern, parts, it => it === "**", inName) ? inside : !out, false);
+    const parts = path.split("/"), named = all.filter(it => it.valid && fits(it.parts, parts, part => part === "**", inName));
+    // Keeping a folder away counts wherever it stands in the list, as it does for pnpm.
+    return !!named.length && !named.some(it => it.out);
   };
 }

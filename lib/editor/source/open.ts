@@ -7,6 +7,7 @@ import { ownFile } from "@/packages/instrument/src/app";
 import { newDoc, NO_LOOK, type EditorDoc, type Look, type Part, type PartId } from "../document";
 import { lookOf } from "./css";
 import { nextApp, providersIn, type Around, type With } from "./next";
+import { isPage } from "../cloud/pages";
 import { rootOf } from "./root";
 import { quietServices } from "./services";
 import { ComponentIssue } from "./issues";
@@ -15,6 +16,7 @@ import { designPart, readFile, type ReadPart } from "./read";
 import { cut, inPage, nameIn, startOf, type Chunk, type Piece } from "./pieces";
 import { hashOf } from "./write";
 import { writePage, type PageParts } from "../lock";
+import { PHONE, windowed } from "../page/window";
 import { componentsIn, passedOn } from "./exports";
 export { componentsIn } from "./exports";
 
@@ -140,6 +142,8 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   const first = adapter ? undefined : rootOf(it => existsSync(join(folder, it)) ? readFileSync(join(folder, it), "utf8") : undefined);
   const app = first?.file === file && first.name === entry ? first : undefined;
   const around = adapter?.around ?? { layouts: [], providers: app && tried.way !== "nothing" ? providersIn(folder, app.main, app.around) : [] };
+  /** The app's own page, and not a part of one. */
+  const fills = !!app || (entry === "default" && isPage(file));
 
   const parts = new Map<string, ReadPart>();
   const files: Record<string, string> = {};
@@ -195,6 +199,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
       if (id !== join(folder, "studio-entry.js")) return;
       const ways = waysOf(around);
       tried.around = ways.length > 0;
+      const drawn = ways.length ? "createElement(Within)" : "shown";
       return [
         ...page.styles.map((s) => `import ${JSON.stringify(s)};`),
         `import { createElement } from "react";`,
@@ -203,7 +208,8 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
         `if (!Shown) throw new Error(${JSON.stringify(`${file} has no export called ${entry}.`)});`,
         `const shown = createElement(Shown, ${JSON.stringify(example === undefined ? { ...app?.props, ...props } : {})});`,
         ...(ways.length ? [within(ways)] : []),
-        `createRoot(document.getElementById("root")).render(${ways.length ? "createElement(Within)" : "shown"});`,
+        // An older Next.js app has an element of its own around its pages, and sizes that.
+        `createRoot(document.getElementById("root")).render(${adapter && fills && /^(?:src\/)?pages\//.test(file) ? `createElement("div", { id: "__next" }, ${drawn})` : drawn});`,
       ].join("\n");
     },
   };
@@ -268,7 +274,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   const { html, body, scripts } = page;
   return {
     reads: madeOf(folder, [...behind, ...chunks.flatMap((it) => it.moduleIds.map((id) => id.split("?")[0]))]),
-    doc, page: { html, body, scripts, styles: [windowed(adapter ? adapter.css(styles) : styles)], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start(${!!runtime || !!adapter},${!!adapter?.fontFallback});`, main: inPieces ? startOf(all.entry, pieces) : "await " + inPage(pieces[0].code, "async ") },
+    doc, page: { html, body, scripts, styles: [PHONE, ...(adapter && fills ? ["#root{display:contents}"] : []), windowed(adapter ? adapter.css(styles) : styles)], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start(${!!runtime || !!adapter},${!!adapter?.fontFallback},${fills});`, main: inPieces ? startOf(all.entry, pieces) : "await " + inPage(pieces[0].code, "async ") },
     ...(whole ? {} : { later: all.later.map((it) => {
       const own = drawnBy.get(it.name)!;
       return { ...it, parts: own.map((p) => p.id), files: Object.fromEntries(own.map((p) => [p.file, files[p.file]])), classes: classesOf(own) };
@@ -332,21 +338,6 @@ class Within extends Component {
   componentDidMount() { this.wait(); }
   render() { const { at } = this.state; return at === ways.length - 1 ? shown : createElement(Way, { key: at, at, next: this.next }); }
 }`;
-
-/** The page is as tall as what it draws, so a section sized by the window would stretch it, and stretch with it.
- *  Those units count from the window of a laptop, or of a phone. */
-function windowed(css: string) {
-  let found = false;
-  const parts = css.split(/([{};])/);
-  for (let i = 0; i < parts.length; i += 2) {
-    if (parts[i + 1] === "{" || !parts[i].includes("vh") || parts[i].startsWith("base64,")) continue;
-    parts[i] = parts[i].replace(/(?<![\w.#/+-])(-?(?:\d+\.?\d*|\.\d+))[sld]?vh\b/g, (_, n) => {
-      found = true;
-      return `calc(var(--studio-vh, 9px) * ${n})`;
-    });
-  }
-  return found ? parts.join("") + "\n@media (max-width: 500px) { :root { --studio-vh: 8.44px; } }" : css;
-}
 
 async function buildRuntime() {
   const { build: bundle } = await import("esbuild");

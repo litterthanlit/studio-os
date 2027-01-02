@@ -61,8 +61,7 @@ Studio runs the isolated React build with a separately pinned copy of Vite. It r
 
 A page is drawn inside its own layouts, so its header and footer are there and can be edited. A layout that waits for the server is left out. Any other component is drawn inside the client components the root layout puts around the page, when their props are plain values. Both run in the same sealed page as the component, with no network. If one fails, can’t be bundled or still holds the component back after a second, Studio draws the component with less around it. An isolated component can still look different if its styles depend on a surrounding page or a signed-in theme.
 
-The page is as tall as what it draws. Heights in `vh`, `svh`, `lvh` and `dvh` in the app’s CSS count from a window 900 px tall, or 844 px on the phone width. Heights set that way in a `style` attribute don’t.
-
+A page of the app fills a window 900 px tall, or 844 px on the phone width, as it would in a browser. A longer page makes the frame longer. Heights in `vh`, `svh`, `lvh` and `dvh` count from that window too, in the app’s CSS, in a `style` attribute and in styles a library writes as it runs. A part of a page is as tall as what it draws.
 
 - Imported `.js` files in the app and its linked workspace packages can contain JSX. Select a `.jsx` or `.tsx` component to edit.
 - Static image imports provide an offline `src` and intrinsic `width` and `height`. `next/image` uses those dimensions and also shows literal paths in the app's `public` folder. Remote images and the image optimizer are unavailable. `next/link` produces an anchor without navigation. The `next/navigation` hooks use `/`, empty search and route parameters, and an inert router.

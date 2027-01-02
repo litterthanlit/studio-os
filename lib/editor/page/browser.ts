@@ -38,7 +38,8 @@ function jar() {
   };
 }
 
-export function browser(at = "/") {
+/** Starts at the address `at`. `tall` is how tall its window is. */
+export function browser(at = "/", tall = () => window.innerHeight) {
   const real = window;
   let url = new URL(at, HOST);
   let now = 0;
@@ -113,6 +114,7 @@ export function browser(at = "/") {
       if (SELF.has(key)) return view;
       if (key === "location") return location;
       if (key === "history") return history;
+      if (key === "innerHeight") return tall();
       const value: unknown = Reflect.get(real, key);
       return typeof value === "function" ? bound.get(value) ?? value : value;
     },

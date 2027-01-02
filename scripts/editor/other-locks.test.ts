@@ -165,6 +165,7 @@ test("a repository can list its folders as alternatives", () => {
   for (const path of ["packages/words", "packages/ui/old", "packages/ui/tmp", "tools/one", "other"]) assert(!inside(path), path);
   // Too many to read. Leaving some out could let in a folder that one of them keeps away.
   assert(!workspaces(["**", "!" + "{a,b}".repeat(40)])("apps/web"));
+  for (const away of ["!packages/[ab]", "!packages/+(a|b)", "!packages/{1..3}", "!packages/\\\\a"]) assert(!workspaces(["packages/*", away])("packages/a"), away);
   const start = performance.now();
   workspaces(["{" + ",".repeat(200_000), "{".repeat(200_000)]);
   assert(performance.now() - start < 1000);

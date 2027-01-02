@@ -249,10 +249,13 @@ function alternatives(list: string[], limit = 1000) {
 
 /** The folders a repository declares as its workspaces, such as `apps/*`, `packages/**` and `!packages/old`. */
 export function workspaces(list: string[]) {
-  const rules = alternatives(list).map(it => {
+  const all = alternatives(list).map(it => {
     const out = it.startsWith("!"), pattern = it.slice(Number(out)).replace(/^\.?\//, "").replace(/\/+$/, "");
-    return { out, parts: pattern.split("/") };
-  }).filter(({ parts }) => validPath(parts.join("/")));
+    return { out, parts: pattern.split("/"), valid: validPath(pattern) };
+  });
+  // `!packages/[ab]` keeps folders away in a way this can't read, so it can't tell which ones are left.
+  if (all.some(({ out, parts, valid }) => out && (!valid || /[[({]/.test(parts.join("/"))))) return () => false;
+  const rules = all.filter(it => it.valid);
   return (path: string) => {
     const parts = path.split("/");
     return rules.reduce((inside, { out, parts: pattern }) =>

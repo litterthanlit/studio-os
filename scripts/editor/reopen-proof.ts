@@ -152,10 +152,8 @@ for (const { root, file, route, nextRoute } of [
   const send = (body: object) => hostedSession(services, hostedRequest.parse({ projectId, ...body }));
   const choose = async (path: string) => {
     const catalog = await send({ action: "catalog", route: path }) as Catalog;
-    const page = catalog.candidates.find(it => it.id === catalog.requestedPage);
-    assert(page);
-    assert.equal(page.file, file);
-    assert.equal(page.route, path);
+    assert.equal(catalog.candidates.find(it => it.route === path)?.file, file);
+    assert(catalog.candidates.find(it => it.id === catalog.requestedPage)?.app, "The app draws this page with all that it puts around it");
     return catalog.key;
   };
   const onCanvas = async (path: string) => {
@@ -180,6 +178,83 @@ for (const { root, file, route, nextRoute } of [
   assert.equal(builds, 2, "A new revision with the same commands never asks again");
   assert.equal((await store.read(designId))!.revision, 3);
   assert.deepEqual([initial, await onCanvas(nextRoute)], [[route, designId, true], [nextRoute, designId, true]]);
+});
+
+/** An app with a page file, and what Studio has saved of both. */
+async function shop(root = "<App />") {
+  const { auth, project, projectId } = await testStore(first, source.repo);
+  const store = cloudStore(auth as never, project);
+  const app = { file: "src/App.tsx", name: "default" }, orders = { file: "src/routes/orders.tsx", name: "default" };
+  const drawn = (entry: typeof app, route?: string) => ({ html: "<h1>" + entry.file + "</h1>",
+    doc: newDoc({ ...source, entry, ...(route && { route }), files: { [entry.file]: "0".repeat(64) } }, { title: { ...title, file: entry.file } }) });
+  const built: string[] = [];
+  const services: WorkshopServices = {
+    store, origin: "https://studio.invalid", role: "owner", head: async link => link.baseSha,
+    source: async () => ({
+      ...files,
+      "index.html": Buffer.from('<div id="root"></div><script type="module" src="/src/main.tsx"></script>'),
+      "src/main.tsx": Buffer.from('import { createRoot } from "react-dom/client";\nimport App from "./App";\ncreateRoot(document.getElementById("root")!).render(' + root + ");"),
+      [app.file]: Buffer.from("export default function App() { return <h1>App</h1> }"),
+      [orders.file]: Buffer.from("export default function Orders() { return <h1>Orders</h1> }"),
+    }),
+    build: async ({ wanted }) => { built.push(wanted.file); return drawn(wanted); },
+  };
+  const send = (body: object) => hostedSession(services, hostedRequest.parse({ projectId, ...body }));
+  const { key } = await send({ action: "catalog" }) as Catalog;
+  return {
+    app, orders, built,
+    visit: async (route: string) => (await send({ action: "build", route, runs: key }) as { designId: string }).designId,
+    edit: (designId: string) => send({ action: "sync", designId, revision: 1, steps: [
+      { path: ["variants", "a", "edits", "title", "style", "fontSize"], value: 45 },
+    ] }),
+    saved: async (entry: typeof app, route: string) => (await store.create(drawn(entry, route), await store.link())).designId,
+    read: async (designId: string) => (await store.read(designId))!.doc as unknown as EditorDoc,
+  };
+}
+
+test("one design of an app that draws every address answers them all, with its edits", async () => {
+  const { app, built, visit, edit, read } = await shop();
+  const home = await visit("/");
+  await edit(home);
+  for (const route of ["/orders", "/orders/7", "/nowhere", "/"]) assert.equal(await visit(route), home, route);
+  assert.deepEqual(built, [app.file]);
+  const { source, variants } = await read(home);
+  assert.deepEqual([source.app, source.route], [true, "/"]);
+  assert.deepEqual(variants[0].edits.title, { style: { fontSize: 45 } });
+});
+
+test("an app whose router is in its entry file draws Home, and every other page is a design of its own", async () => {
+  const { app, orders, built, visit, read } = await shop("<BrowserRouter><App /></BrowserRouter>");
+  const home = await visit("/"), other = await visit("/orders");
+  assert.notEqual(home, other);
+  assert.deepEqual(built, [app.file, orders.file]);
+  assert.deepEqual([(await read(home)).source.app, (await read(other)).source.route], [undefined, "/orders"]);
+});
+
+test("a design of the app from before it drew every address gets one new build for that, and keeps its edits", async () => {
+  const { app, built, visit, edit, saved, read } = await shop();
+  const home = await saved(app, "/");
+  await edit(home);
+  assert.equal(await visit("/"), home);
+  assert.deepEqual(built, [], "Home opens as it was left");
+  assert.equal(await visit("/orders"), home);
+  assert.equal(await visit("/orders"), home);
+  assert.deepEqual(built, [app.file]);
+  const { source, variants } = await read(home);
+  assert.equal(source.app, true);
+  assert.deepEqual(variants[0].edits.title, { style: { fontSize: 45 } });
+});
+
+test("a page that was opened alone gives way to the app, unless someone has worked on it", async () => {
+  const { app, orders, visit, edit, saved } = await shop();
+  const alone = await saved(orders, "/orders");
+  assert.equal(await visit("/orders"), alone, "It is all there is so far");
+  const home = await saved(app, "/");
+  await visit("/orders");
+  assert.equal(await visit("/orders"), home);
+  await edit(alone);
+  assert.equal(await visit("/orders"), alone);
+  assert.equal(await visit("/"), home);
 });
 
 test("legacy Next.js designs without a saved route still identify the page and exclude named parts", () => {

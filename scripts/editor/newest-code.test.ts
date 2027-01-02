@@ -125,22 +125,27 @@ test("only the owner can say what runs, and can say so before choosing a page", 
 
 test("one request goes from a page's address to the page, or to what has to be settled first", async () => {
   const { push, list, builds, send, resize } = await app();
-  push(second, { "index.html": '<div id="root"></div><script type="module" src="/src/main.jsx"></script>',
-    "src/main.jsx": 'import { createRoot } from "react-dom/client";\nimport { Panel } from "./Panel";\ncreateRoot(document.getElementById("root")).render(<Panel />);' });
+  const starts = (root: string) => ({ "index.html": '<div id="root"></div><script type="module" src="/src/main.jsx"></script>',
+    "src/main.jsx": 'import { createRoot } from "react-dom/client";\nimport { Panel } from "./Panel";\ncreateRoot(document.getElementById("root")).render(' + root + ');' });
+  push(second, starts("<Panel />"));
   const home = (more: object = {}) => send<Opened>({ action: "build", route: "/", ...more });
   const asked = await home();
   assert.equal(asked.catalog?.requestedPage, file + "#Panel");
   const { designId, initial } = await home({ runs: asked.catalog.key });
   assert(designId && initial?.text, "The page comes with the answer");
   await resize(designId, 32);
-  const missing = await send<Opened>({ action: "build", route: "/gone" });
-  assert(missing.catalog?.allowed === "yes" && !missing.catalog.requestedPage && missing.catalog.candidates.length, "A page that isn't there leads to the ones that are");
+  assert.deepEqual(await send<Opened>({ action: "build", route: "/gone" }), { designId }, "The app itself says what is at any other address");
   push(third, { [file]: panel("Due tomorrow") });
   assert.deepEqual(await home(), { designId }, "Work on a page opens as it was left");
   assert.deepEqual(builds, [second]);
   for (const wrong of [{}, { entry, route: "/" }, { route: "/", runs: "yes" }])
     assert(!hostedRequest.safeParse({ action: "build", projectId: "p", ...wrong }).success, JSON.stringify(wrong));
   assert.equal((await list()).allowed, "yes");
+
+  const inFiles = await app();
+  inFiles.push(second, starts("<BrowserRouter><Panel /></BrowserRouter>"));
+  const { catalog } = await inFiles.send<Opened>({ action: "build", route: "/gone" });
+  assert(catalog?.candidates.length && !catalog.requestedPage, "With a file for each page, one that isn't there leads to the ones that are");
 });
 
 test("a change to the scripts Studio runs asks once more", async () => {

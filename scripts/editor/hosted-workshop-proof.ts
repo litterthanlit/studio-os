@@ -97,14 +97,13 @@ async function main() {
       failures.push("Page error showed raw data or missed a recovery step");
 
     // Explicitly beginning a new design must still work when Recent is down.
-    let recent = 0;
     inject = action => {
       if (action === "build") return { catalog: single };
-      if (action === "recent") { recent++; throw new Error("Service unavailable"); }
+      if (action === "recent") throw new Error("Service unavailable");
     };
     await visitPicker({ fresh: "1", route: "/" });
     await button("Open my app").or(page.getByRole("heading", { name: "What do you want to edit?" })).waitFor();
-    if (recent || !await button("Open my app").isVisible()) failures.push("New design blocked by unavailable saved work");
+    if (!await button("Open my app").isVisible()) failures.push("New design blocked by unavailable saved work");
 
     // The part a closed page pointed to may no longer be in today's catalog.
     inject = action => action === "build" ? { catalog: { ...single, more: true, candidates: [

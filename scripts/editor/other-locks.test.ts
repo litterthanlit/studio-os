@@ -184,6 +184,7 @@ test("a package.json that changed after its lockfile is not opened with the old 
     for (const [folder, from, to, why] of [
       [root, '"debug": "4.3.4"', '"debug": "^9.0.0"', /debug/], [root, '"old-ms": "npm:ms@2.0.0"', '"old-ms": "npm:ms@2.1.3"', /old-ms/],
       ["packages/ui", '"use-sync-external-store": "1.6.0"', '"use-sync-external-store": "^2.0.0"', /use-sync-external-store/],
+      [root, tool.startsWith("pnpm") ? '"@shop/ui": "workspace:*"' : '"@shop/ui": "*"', '"@shop/ui": "^999.0.0"', /@shop\/ui/],
       ["packages/words", '"name"', '"dependencies": { "debug": "^9.0.0" },\n  "name"', /debug/],
     ] as const) {
       const files = text(repository(tool), folder + "/package.json", it => it.replace(from, to));
@@ -199,6 +200,9 @@ test("a package.json that changed after its lockfile is not opened with the old 
     if (!tool.startsWith("yarn")) assert.throws(() => prepareEditor(files, root), /was written before ms changed/, tool);
     else assert.equal(packagesOf(prepareEditor(files, root))["node_modules/ms"].version, "2.0.0");
   }
+  // Yarn 1 writes nothing about folders, so their version decides.
+  const ranged = text(repository("yarn-1"), root + "/package.json", it => it.replace('"@shop/ui": "*"', '"@shop/ui": "^1.0.0"'));
+  assert.deepEqual(packagesOf(prepareEditor(ranged, root))["node_modules/@shop/ui"], { link: true, resolved: "packages/ui" });
   // pnpm writes an override in place of the request it changes.
   const files = text(text(repository("pnpm"), "pnpm-lock.yaml", it => it.replace("scheduler: 0.26.0", "scheduler: 0.26.0\n  ms@2: 2.1.3")), root + "/package.json", it => it.replace('"ms": "2.1.3"', '"ms": "^2.0.0"'));
   assert.equal(packagesOf(prepareEditor(files, root))["node_modules/ms"].version, "2.1.3");

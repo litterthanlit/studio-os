@@ -3,7 +3,7 @@
 import type { Style } from "../style";
 import { browser } from "./browser";
 import { pieces } from "./pieces";
-import { AT, PROTOCOL, type Box, type FromPage, type Mark, type Shown, type Spot, type ToPage } from "./protocol";
+import { AT, PROTOCOL, type Box, type FromPage, type Mark, type PageLink, type Shown, type Spot, type ToPage } from "./protocol";
 
 const PART = "data-studio-part";
 const USE = "data-studio-use";
@@ -503,6 +503,23 @@ export function start(hosted = false, fontFallback = false) {
       .filter(([, found]) => found.length));
   }
 
+  let linked = "";
+  let still: ReturnType<typeof setTimeout> | undefined;
+  /** An app that draws every page itself has no files named after them. Its links say which ones there are. */
+  function tellLinks() {
+    const links = [...document.querySelectorAll("a[href]")].slice(0, 200).flatMap((a): PageLink[] => {
+      const href = a.getAttribute("href")!, box = a.getBoundingClientRect();
+      if (!box.width || !box.height || visible(a) === false || !URL.canParse(href, location.href)) return [];
+      const to = new URL(href, location.href);
+      if (to.origin !== location.origin || to.search || to.pathname.length > 300) return [];
+      const place = a.closest("footer,[role=contentinfo]") ? "footer" : a.closest("header,nav,aside,[role=navigation],[role=banner]") ? "nav" : "main";
+      return [{ to: to.pathname, in: place }];
+    });
+    const text = JSON.stringify(links);
+    if (text !== linked) say({ type: "links", links });
+    linked = text;
+  }
+
   /** Says where the selected part is now, if anything about that is new. */
   function look() {
     if (!port) return;
@@ -516,6 +533,12 @@ export function start(hosted = false, fontFallback = false) {
       const dimensions = JSON.stringify(now);
       if (dimensions !== size) {
         size = dimensions;
+        if (!now.waiting) {
+          if (!linked) tellLinks();
+          // The rest of a page can come a moment later. This looks at every link, so not while a hand is moving.
+          clearTimeout(still);
+          still = setTimeout(tellLinks, 1000);
+        }
         say(now);
       }
     }

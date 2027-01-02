@@ -283,7 +283,7 @@ function framesOf(parts, places) {
  *  `at` is the address to show when the design is a whole app.
  *  `behind` is the commit GitHub has newer code for, if that is the one on screen.
  *  `onDrawn` hears when there is something to see, or a reason there isn't.
- *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, app?: string, at?: string, nav?: (whole: boolean) => React.ReactNode, pages?: React.ReactNode, more?: React.ReactNode, mend?: () => boolean, behind?: string, onDrawn?: () => void }} props */
+ *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, app?: string, at?: string, nav?: (whole: boolean) => React.ReactNode, pages?: React.ReactNode, more?: React.ReactNode, mend?: () => boolean, behind?: string, onDrawn?: (fine: boolean) => void, onLinks?: (links: import("@/lib/editor/page/protocol").PageLink[]) => void }} props */
 export function CodeEditor(props) {
   const { host } = props;
   // The document learns what is in the code before the page runs it. Only what shows that has to be drawn again.
@@ -296,7 +296,7 @@ export function CodeEditor(props) {
   return <Rest.Provider value={host.later && rest}><At.Provider value={props.at}><Editor {...props} learned={learned} /></At.Provider></Rest.Provider>;
 }
 
-function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pages, more, mend, behind, onDrawn, learned }) {
+function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pages, more, mend, behind, onDrawn, onLinks, learned }) {
   const rail = useRailResize({ side: "right", ...RAIL });
   const [html, setHtml] = state(opened.html);
   const [doc, save] = state(opened.doc);
@@ -642,7 +642,8 @@ function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pa
     line.current?.send({ type: "select", spot, state: STATES[forced] });
   }, [spot, forced, html, at, frameRun]);
   const hear = (message) => {
-    if (message.type === "problem" || (message.type === "size" && !message.waiting)) onDrawn?.();
+    if (message.type === "links") onLinks?.(message.links);
+    if (message.type === "problem" || (message.type === "size" && !message.waiting)) onDrawn?.(message.type === "size");
     if (message.type === "size") {
       drawnTall.current = message.height;
       setSize((was) => ({ height: message.height, real: was?.real || !message.waiting }));

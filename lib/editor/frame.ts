@@ -1,7 +1,7 @@
 // The editor's end of the line to a running component. See page/protocol.ts for what is said on it.
 import { activeOf, type EditorDoc, type PartId } from "./document";
 import { cssOf, stateCss, type Style } from "./style";
-import { AT, PROTOCOL, fromPage, type FromPage, type Room, type Shown, type ToPage } from "./page/protocol";
+import { PROTOCOL, fromPage, startingAt, type FromPage, type Room, type Shown, type ToPage } from "./page/protocol";
 
 export type Live = {
   send(message: ToPage): void;
@@ -151,8 +151,7 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   keepFramesHere(home);
   frame.setAttribute("sandbox", "allow-scripts");
   frame.referrerPolicy = "no-referrer";
-  // The first of two attributes with the same name counts.
-  frame.srcdoc = at === undefined ? html : html.replace("<html", () => `<html ${AT}="${at.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"`);
+  frame.srcdoc = startingAt(html, at);
   return {
     send,
     show(shown, live) {

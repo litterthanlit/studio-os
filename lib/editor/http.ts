@@ -17,12 +17,19 @@ const headers = { "Cache-Control": "private, no-store" };
 
 export { designStore };
 
-// Only the browser endpoint supplies a runner. A field in an MCP call cannot
+// Only the browser endpoints supply a runner. A field in an MCP call cannot
 // turn an agent request into an owner request, even with an unbound token.
-type Runner = Pick<WorkshopServices, "head" | "source" | "build">;
+type Runner = Partial<Pick<WorkshopServices, "head" | "source" | "build">> & {
+  pictures?(owner: string): NonNullable<WorkshopServices["pictures"]>;
+};
 async function noRun(): Promise<never> {
   throw new DesignError("Open this component in Studio to run it.", 403);
 }
+
+/** An open panel asks for changes every second or two while someone is working. */
+const WORKING = { namespace: "editor", limit: 6000 };
+/** A new project has its pages pictured in a few requests, and one more when newer code of a page is opened. */
+const PICTURING = { namespace: "editor-pictures", limit: 60 };
 
 export async function editorRoute(req: NextRequest, runner?: Runner) {
   const hosted = hostedEditorEnabled();
@@ -40,8 +47,7 @@ export async function editorRoute(req: NextRequest, runner?: Runner) {
     const guarded = await readGuardedJson<unknown>(req, {
       requireAuth: false,
       maxBytes: 256 * 1024,
-      // An open panel asks for changes every second or two while someone is working.
-      rateLimit: { namespace: "editor", subjectKey: "user:" + auth.userId, limit: 6000, windowMs: 3600_000 },
+      rateLimit: { ...(runner?.pictures ? PICTURING : WORKING), subjectKey: "user:" + auth.userId, windowMs: 3600_000 },
     });
     if (!guarded.ok) {
       if (!runner) return guarded.response;
@@ -70,11 +76,11 @@ export async function editorRoute(req: NextRequest, runner?: Runner) {
       const result = await hostedSession({
         store, role: runner ? "owner" : "agent", origin: canonicalOriginFromRequest(req), signal: req.signal,
         installs: runner ? pin => installStore(db, creds, creds.actingUserId, pin) : undefined,
-        ...(runner ?? { head: noRun, source: noRun, build: noRun }),
+        head: noRun, source: noRun, build: noRun, ...runner, pictures: runner?.pictures?.(auth.userId),
       }, input);
       return NextResponse.json(runner ? ownerResult(action, result) : result, { headers });
     }
-    if (input.action === "recent" || input.action === "screens" || input.action === "newer" || input.action === "allow" || input.action === "catalog" || input.action === "build" || (input.action === "open" && input.words))
+    if (input.action === "recent" || input.action === "screens" || input.action === "newer" || input.action === "allow" || input.action === "catalog" || input.action === "build" || input.action === "picture" || (input.action === "open" && input.words))
       return fail("Hosted components are disabled.", 404);
     return NextResponse.json(await designSession(designStore(db, creds), input), { headers });
   } catch (error) {

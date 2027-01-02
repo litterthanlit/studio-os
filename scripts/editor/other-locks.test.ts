@@ -92,7 +92,8 @@ test("moving to another tool doesn't ask the owner again, and npm stays first", 
 test("an app with a lockfile of its own stands alone", () => {
   for (const tool of ["pnpm", "yarn-1", "yarn-4", "bun"] as const) {
     const files = repository(tool), lock = lockOf(files);
-    const app = { scripts: { dev: "vite" }, dependencies: { react: "19.2.0", "react-dom": "19.2.0" }, devDependencies: { vite: "^7.0.0" } };
+    const app = { scripts: { dev: "vite" }, dependencies: { react: "19.2.0", "react-dom": "19.2.0" }, devDependencies: { vite: "^7.0.0" },
+      resolutions: { scheduler: "0.26.0" } };
     const page = { "src/App.jsx": files[root + "/src/App.jsx"] };
     // The lockfile knows this app as one of its folders, and the folder's own lockfile calls it the top.
     const own = lock === "pnpm-lock.yaml" ? text(files, lock, it => it.replace(/^ {2}\.: \{\}\n/m, "").replace("  apps/shop:", "  .:"))[lock]
@@ -218,6 +219,21 @@ test("a folder can go by another name, and only as its package.json says", () =>
   for (const range of ["workspace:*", "workspace:@shop/words@*"]) assert.throws(() => prepareEditor(alias(range), root), /workspaces don’t name: ui-alias/, range);
 });
 
+test("a rule for a version that changed after the lockfile is not opened with the old version", () => {
+  for (const tool of tools) {
+    const rules = (change: (it: string) => string) => () => prepareEditor(text(repository(tool), "package.json", change), root);
+    assert.throws(rules(it => it.replace('"0.26.0"', '"0.25.0"')), /(?:is missing|was written before) scheduler/, tool + ", changed");
+    // Yarn 1 lists the ranges themselves, so it still knows what each package gets.
+    if (tool === "yarn-1") rules(it => it.replace('"scheduler": "0.26.0"', ""))();
+    else assert.throws(rules(it => it.replace('"scheduler": "0.26.0"', "")), /(?:is missing|was written before) scheduler/, tool + ", removed");
+    assert.throws(rules(it => it.replace('"scheduler"', '"ms": "3.0.0", "scheduler"')), /(?:is missing|was written before) ms/, tool + ", added");
+  }
+  // pnpm's own settings file can hold the rules too, and can point to the catalog.
+  const files = text(text(repository("pnpm"), "package.json", it => it.replace('"pnpm"', '"was"')), "pnpm-workspace.yaml", it => it + "overrides:\n  scheduler: 'catalog:'\ncatalog:\n  scheduler: 0.26.0\n");
+  prepareEditor(files, root);
+  assert.throws(() => prepareEditor(text(files, "pnpm-workspace.yaml", it => it.replace("0.26.0", "0.25.0")), root), /was written before scheduler changed/);
+});
+
 test("a range from the repository's catalog counts as if the folder had written it", () => {
   const point = (files: Files, list = "") => text(files, root + "/package.json", it => it.replace('"debug": "4.3.4"', '"debug": "catalog:' + list + '"'));
   const pnpm = (now: string) => text(text(point(repository("pnpm"), "old"), "pnpm-lock.yaml", it => it.replace("specifier: 4.3.4", "specifier: catalog:old")
@@ -278,7 +294,7 @@ test("a package.json that changed after its lockfile is not opened with the old 
   assert.deepEqual(packagesOf(prepareEditor(ranged, root))["node_modules/@shop/ui"], { link: true, resolved: "packages/ui" });
   // pnpm writes an override in place of the request it changes.
   const own = JSON.parse(String(repository("pnpm")[root + "/package.json"])).name;
-  const forced = (rule: string, range: string) => prepareEditor(text(text(repository("pnpm"), "pnpm-lock.yaml", it => it.replace("scheduler: 0.26.0", "scheduler: 0.26.0\n  '" + rule + "': 2.1.3")), root + "/package.json", it => it.replace('"ms": "2.1.3"', '"ms": "' + range + '"')), root);
+  const forced = (rule: string, range: string) => prepareEditor(text(text(text(repository("pnpm"), "package.json", it => it.replace('"0.26.0"', '"0.26.0", "' + rule + '": "2.1.3"')), "pnpm-lock.yaml", it => it.replace("scheduler: 0.26.0", "scheduler: 0.26.0\n  '" + rule + "': 2.1.3")), root + "/package.json", it => it.replace('"ms": "2.1.3"', '"ms": "' + range + '"')), root);
   for (const [rule, range] of [["ms", "^999.0.0"], ["ms@2", "^2.0.0"], ["ms@>1", "^2.0.0"], [own + ">ms", "^999.0.0"], [own + "@1>ms@2", "^2.0.0"]])
     assert.equal(packagesOf(forced(rule, range))["node_modules/ms"].version, "2.1.3", rule);
   // A rule for other versions, or for another package's request, says nothing about this one.

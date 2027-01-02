@@ -144,8 +144,8 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   const first = adapter ? undefined : rootOf(it => existsSync(join(folder, it)) ? readFileSync(join(folder, it), "utf8") : undefined);
   const app = first?.file === file && first.name === entry ? first : undefined;
   const around = adapter?.around ?? { layouts: [], providers: app && tried.way !== "nothing" ? providersIn(folder, app.main, app.around) : [] };
-  /** The app's own page, and not a part of one. */
-  const fills = !!app || (entry === "default" && isPage(file));
+  /** The app's own page, and not a part of one. Only Next.js says which files those are. */
+  const fills = !!app || (!!adapter && entry === "default" && isPage(file));
   const shared = adapter ? "public" : theirs.publicDir ?? "public";
 
   const parts = new Map<string, ReadPart>();
@@ -212,7 +212,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
         `const shown = createElement(Shown, ${JSON.stringify(example === undefined ? { ...app?.props, ...props } : {})});`,
         ...(ways.length ? [within(ways)] : []),
         // An older Next.js app has an element of its own around its pages, and sizes that.
-        `createRoot(document.getElementById("root")).render(${adapter && fills && /^(?:src\/)?pages\//.test(file) ? `createElement("div", { id: "__next" }, ${drawn})` : drawn});`,
+        `createRoot(document.getElementById("root")).render(${fills && /^(?:src\/)?pages\//.test(file) ? `createElement("div", { id: "__next" }, ${drawn})` : drawn});`,
       ].join("\n");
     },
   };

@@ -2,6 +2,8 @@
  *  has no site to ask, and still has to show every one. */
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { after, test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import type { Browser } from "playwright";
@@ -114,10 +116,10 @@ function photo(width: number, height: number) {
 }
 
 test("pictures that don't fit keep their place, and the page still opens", () => smallApp(viteFiles({
-  "public/big.png": photo(900, 700), "public/small.png": photo(200, 100), "public/wide.png": photo(640, 300),
+  "public/big.png": photo(900, 700), "public/small.png": photo(200, 100), "public/wide.png": photo(700, 500),
   "src/index.css": ".wide { background: url(/wide.png) }",
   "src/App.jsx": `const elsewhere = "https://example.com/big.png";
-export default function App() { return <main title={elsewhere}><img src="/big.png" /><img src="/small.png" /><img src="/big.png" srcSet="/small.png 200w, /big.png 900w" sizes="900px" /><b className="wide">Tea</b></main>; }`,
+export default function App() { return <main title={elsewhere}><img src="/big.png" /><img src="/small.png" /><img src="/big.png" srcSet="/small.png 200w, /big.png 900w" sizes="900px" /><img src="/wide.png" /><b className="wide">Tea</b></main>; }`,
 }), async (_, open) => {
   for (const large of [true, false]) {
     const { html } = await open({ file: "src/App.jsx", name: "default" }, { large });
@@ -127,9 +129,18 @@ export default function App() { return <main title={elsewhere}><img src="/big.pn
     await app.locator("main").waitFor();
     await height();
     const shown = await app.evaluate(async () => Promise.all([...document.querySelectorAll("img")].map(async it => { await it.decode(); return [it.currentSrc.split(":")[0], it.naturalWidth, it.naturalHeight]; })));
-    assert.deepEqual(shown, [["data", 900, 700], ["blob", 200, 100], ["blob", 900, 450]], "A gray box stands in for the big one");
+    assert.deepEqual(shown, [["data", 900, 700], ["blob", 200, 100], ["blob", 900, 450], ["data", 700, 500]], "A gray box stands in for the big one, and for a second copy");
     assert.match(await app.locator(".wide").evaluate(it => getComputedStyle(it).backgroundImage), large ? /^url\("data:image\/png/ : /^url\("data:image\/svg/);
     await app.getByRole("status").getByText("Some pictures are too large to show here.").waitFor();
     await page.close();
   }
+}));
+
+test("a public folder that is a link isn't followed", () => smallApp(nextFiles({
+  "elsewhere/leaf.svg": leaf, "app/page.jsx": `export default function Page() { return <img src="/leaf.svg" />; }`,
+}), async (folder, open) => {
+  symlinkSync("elsewhere", join(folder, "public"), "dir");
+  const { reads, page } = await open({ file: "app/page.jsx", name: "default", next: true });
+  assert.deepEqual(reads.filter(it => it.endsWith(".svg")), []);
+  assert(!page.runtime.includes("/leaf.svg"));
 }));

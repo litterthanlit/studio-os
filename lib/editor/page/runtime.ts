@@ -69,21 +69,25 @@ export function start(hosted = false, { whole = false, files = {}, notes = [] }:
   }
 
   let width = 0;
-  /** An app that makes its <html> as tall as the window means one of a normal height, and not this frame. */
+  const fitted = document.createElement("style");
+  /** An app that counts the height of its <html> from the window means one of a normal height, and not this frame. */
   function fit() {
     if (!whole || width === window.innerWidth) return;
     width = window.innerWidth;
-    const html = document.documentElement, { body } = document, { style } = html, tall = windowHeight(width);
-    for (const property of ["height", "min-height"]) style.removeProperty(property);
-    const least = getComputedStyle(html).minHeight;
-    if (least.endsWith("%")) style.setProperty("min-height", `${tall * parseFloat(least) / 100}px`, "important");
-    // A share of a height nobody gave is nothing.
+    fitted.textContent = "";
+    const html = document.documentElement, tall = windowHeight(width);
+    // What isn't drawn says what it was asked to be, and not how tall that is here.
     const probe = html.appendChild(document.createElement("i"));
-    probe.style.cssText = "display:block;height:100%";
-    if (probe.offsetHeight) style.setProperty("height", tall + "px", "important");
+    probe.style.cssText = "display:none;height:inherit;min-height:inherit";
+    const { height, minHeight } = getComputedStyle(probe);
     probe.remove();
+    const heights = Object.entries({ height, "min-height": minHeight }).flatMap(([property, asked]) => {
+      const now = asked.replace(/^(?:stretch|-(?:webkit|moz)-[\w-]*available)$/, "100%").replace(/([\d.]+)%/g, (_, share) => `${tall * share / 100}px`);
+      return now === asked ? [] : [`${property}:${now}!important`];
+    });
     // Nothing is cut off when the body is what scrolls.
-    if ([html, body].every((it) => /auto|scroll/.test(getComputedStyle(it).overflowY))) body.style.setProperty("overflow", "visible", "important");
+    const scrolls = [html, document.body].every((it) => /auto|scroll/.test(getComputedStyle(it).overflowY));
+    fitted.textContent = `:root{${heights.join(";")}}${scrolls ? "body{overflow:visible!important}" : ""}`;
   }
 
   /** How far a browser would scroll this page, which is at least its window. */
@@ -697,7 +701,7 @@ export function start(hosted = false, { whole = false, files = {}, notes = [] }:
   }, { passive: true });
   addEventListener("touchcancel", () => { finger = null; }, { passive: true });
 
-  document.head.append(sheet, forced);
+  document.head.append(sheet, forced, fitted);
   const problem = (message: string) => {
     stopped = true;
     say({ type: "problem", message: hosted ? failed : message, blank: !!notice });

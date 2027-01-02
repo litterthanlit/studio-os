@@ -17,9 +17,9 @@ const bridge = script("lib/editor/frame.ts", "bridge");
 export type Files = Record<string, string | Buffer>;
 export const nextFiles = (files: Files): Files => ({
   "package.json": `{ "dependencies": { "next": "16", "react": "19", "react-dom": "19" }, "scripts": { "dev": "next dev" } }`, ...files });
-export const viteFiles = (files: Files): Files => ({
+export const viteFiles = (files: Files, html = ""): Files => ({
   "package.json": `{ "dependencies": { "vite": "8", "react": "19", "react-dom": "19" }, "scripts": { "dev": "vite" } }`,
-  "index.html": `<!doctype html><html lang="en"><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>`,
+  "index.html": `<!doctype html><html lang="en"${html}><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>`,
   "src/main.jsx": `import "./index.css";
 import { createRoot } from "react-dom/client";
 import App from "./App";

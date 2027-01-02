@@ -25,6 +25,9 @@ const cases: Record<string, Case> = {
     css: "html,body{height:100%;margin:0}body{display:flex}h1{width:200px;margin:0}main{flex:1;overflow:auto}", page: `<div>${rows(40)}<h3>Bottom</h3></div>` },
   "a page that fills its parents": { css: `html,body{height:100%;margin:0}.p{min-height:100%;${column}}`, page: `<div className="p"><h1>Top</h1><h3>Bottom</h3></div>` },
   "a longer page in the same parents": { css: "html,body{height:100%;margin:0;overflow-x:hidden}.p{min-height:100%}h3{margin:0}", page: `<div className="p"><h1>Top</h1>${rows(40)}<h3>Bottom</h3></div>` },
+  "a document with a height of its own": { css: `html{height:1200px}body{height:100%;margin:0}.p{height:100%;${column}}`, page: `<div className="p"><h1>Top</h1><h3>Bottom</h3></div>` },
+  "a document that leaves some of its window": { css: `html{height:calc(100% - 100px)}body{height:100%;margin:0}.p{height:100%;${column}}`, page: `<div className="p"><h1>Top</h1><h3>Bottom</h3></div>` },
+  "a document that fills what there is": { css: `html{height:-webkit-fill-available}body{height:100%;margin:0}.p{height:100%;${column}}`, page: `<div className="p"><h1>Top</h1><h3>Bottom</h3></div>` },
   "a tall document": { css: "html{min-height:100%;background:#eee}body{margin:0}h1{height:2000px}@media(min-width:800px){h1{height:100px}}", page: `<div><h1>Top</h1><h3>Bottom</h3></div>` },
   "a short page": { css: "body{margin:0}", page: `<div><h1>Top</h1><h3>Bottom</h3></div>` },
   "a section as tall as the window": { css: "body{margin:0}section{min-height:100vh}", page: `<div><section><h1>Top</h1></section>${rows(20)}<h3>Bottom</h3></div>` },
@@ -34,6 +37,7 @@ const cases: Record<string, Case> = {
 
   "a Vite app that fills its parents": { vite: true, css: `html,body,#root{height:100%;margin:0}.p{height:100%;${column}}`, page: `<div className="p"><h1>Top</h1><h3>Bottom</h3></div>` },
   "the same app on a person's own machine": { vite: true, local: true, css: `html,body,#root{height:100%;margin:0}.p{height:100%;${column}}`, page: `<div className="p"><h1>Top</h1><h3>Bottom</h3></div>` },
+  "a Vite app that says so in its own page": { vite: true, html: ` style="height:100%"`, css: `body,#root{height:100%;margin:0}.p{height:100%;${column}}`, page: `<div className="p"><h1>Top</h1><h3>Bottom</h3></div>` },
   "a longer Vite app in the same parents": { vite: true, css: "html,body,#root{height:100%;margin:0}", page: `<div><h1>Top</h1>${rows(40)}<h3>Bottom</h3></div>` },
   "styles a library writes as it runs": { vite: true, css: "body{margin:0}", before: `const own = document.head.appendChild(document.createElement("style"));\nown.sheet.insertRule("section{min-height:100vh}");`,
     page: `<div><section><h1>Top</h1></section>${rows(20)}<h3>Bottom</h3></div>` },
@@ -50,11 +54,11 @@ const places = () => [...document.querySelectorAll("h1,h2,h3")].map(it => {
   return [it.textContent, Math.round(left), Math.round(top + scrollY), Math.round(width)];
 });
 
-async function inWindow(files: Files, { css, vite, pages }: Case, folder: string) {
+async function inWindow(files: Files, { css, vite, pages, html: own = "" }: Case, folder: string) {
   const js = (contents: string, format: "iife" | "cjs") => buildSync({ stdin: { contents, resolveDir: folder, loader: "jsx" }, bundle: true, write: false, format,
     platform: format === "cjs" ? "node" : "browser", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' }, loader: { ".css": "empty", ".js": "jsx" } }).outputFiles[0].text;
   const head = `<head><style>${css}</style></head>`;
-  let html = `<html lang="en">${head}<body><div id="root"></div></body></html>`, run = "";
+  let html = `<html lang="en"${own}>${head}<body><div id="root"></div></body></html>`, run = "";
   if (vite) run = js(String(files["src/main.jsx"]).replaceAll(`"./`, `"./src/`), "iife");
   else {
     const built = { exports: {} as { default: string } };
@@ -77,7 +81,7 @@ async function inWindow(files: Files, { css, vite, pages }: Case, folder: string
 
 for (const [name, it] of Object.entries(cases)) test(name, () => {
   const source = `${it.before ?? ""}\nexport default function Page() { return ${it.page}; }`;
-  const files = it.vite ? viteFiles({ "src/index.css": it.css, "src/App.jsx": source })
+  const files = it.vite ? viteFiles({ "src/index.css": it.css, "src/App.jsx": source }, it.html)
     : it.pages ? nextFiles({ "styles.css": it.css, "pages/_app.jsx": `import "../styles.css";\nexport default function App({ Component, pageProps }) { return <Component {...pageProps} />; }`, "pages/index.jsx": source })
     : nextFiles({ "app/globals.css": it.css, "app/page.jsx": source,
       "app/layout.jsx": `import "./globals.css";\nexport default function Layout({ children }) { return <html lang="en"${it.html ?? ""}>${it.body ?? "<body>{children}</body>"}</html>; }` });
@@ -97,9 +101,9 @@ for (const [name, it] of Object.entries(cases)) test(name, () => {
 });
 
 for (const local of [false, true]) test(`a part of a page is as tall as what it draws${local ? ", also on a person's own machine" : ""}`, () => smallApp(viteFiles({
-  "src/index.css": "body,h2{margin:0}", "src/App.jsx": `import { Card } from "./Card";\nexport default function App() { return <Card />; }`,
-  "src/Card.jsx": `export function Card() { return <section style={{ height: 120 }}><h2>Card</h2></section>; }` }), async (_, open) => {
-  const { page, height } = await framed(await (browser ??= launchBrowser()), (await open({ file: "src/Card.jsx", name: "Card" }, { local })).html);
+  "src/index.css": "body,h2{margin:0}", "src/App.jsx": `import Card from "./pages/home/Card";\nexport default function App() { return <Card />; }`,
+  "src/pages/home/Card.jsx": `export default function Card() { return <section style={{ height: 120 }}><h2>Card</h2></section>; }` }), async (_, open) => {
+  const { page, height } = await framed(await (browser ??= launchBrowser()), (await open({ file: "src/pages/home/Card.jsx", name: "default" }, { local })).html);
   assert.equal(await height(), 120);
   await page.close();
 }));

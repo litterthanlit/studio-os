@@ -1,6 +1,6 @@
 // An app's site sends the files in its public folder along with its code. A sealed page can't ask for any, so it brings
 // the ones its code and styles name.
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative, sep } from "node:path";
 import { gzipSync } from "node:zlib";
 import { imageSize } from "image-size";
@@ -74,42 +74,40 @@ type Page = { runtime: string; styles: string; main: string; /** Code the page i
 /** The styles with their files written into them, and the files the code names, by address. */
 export function served(dir: string, { runtime, styles, main, later }: Page, saved: boolean) {
   const sizes = new Map<string, number>();
-  if (statSync(dir, { throwIfNoEntry: false })?.isDirectory()) for (const it of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+  // A link could lead to anything on this machine, so neither the folder nor what is in it may be one.
+  if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) for (const it of readdirSync(dir, { recursive: true, withFileTypes: true })) {
     const path = join(it.parentPath, it.name), address = "/" + relative(dir, path).split(sep).join("/");
     if (it.isFile() && typeOf(path) && !address.includes("/.")) sizes.set(address, statSync(path).size);
   }
-  const files: Record<string, string> = {}, all = [...sizes.keys()];
-  if (!all.length) return { styles, files, boxes: false, from: [] };
+  const all = [...sizes.keys()];
+  if (!all.length) return { styles, files: {}, boxes: false, from: [] };
 
   let room = roomIn(runtime + styles + main, saved), boxes = false;
   const uses = new Map<string, number>();
   for (const [, , url] of styles.matchAll(RULE)) uses.set(addressIn(url), (uses.get(addressIn(url)) ?? 0) + 1);
-  const sent = new Map<string, string | undefined>();
+  const inStyles = new Map<string, string | undefined>(), inCode = new Map<string, string | undefined>();
   /** Small ones first, so that most of them fit. */
-  const send = (some: string[], toCode: boolean) => {
-    for (const address of some.sort((a, b) => sizes.get(a)! - sizes.get(b)!)) {
-      if (!sent.has(address)) {
-        const weight = sizes.get(address)! * ((uses.get(address) ?? 0) + Number(toCode)), image = typeOf(address).startsWith("image/");
-        const fits = weight <= room, bytes = fits || image ? readFileSync(join(dir, address)) : undefined;
-        if (fits) room -= weight;
-        else boxes ||= image;
-        sent.set(address, bytes && (fits ? `data:${typeOf(address)};base64,${bytes.toString("base64")}` : box(bytes)));
-      }
-      const data = sent.get(address);
-      if (data && toCode) files[address] = data;
+  const send = (to: typeof inCode, some: string[]) => {
+    for (const address of some.filter((it) => !to.has(it)).sort((a, b) => sizes.get(a)! - sizes.get(b)!)) {
+      const weight = sizes.get(address)! * (to === inStyles ? uses.get(address)! : 1), image = typeOf(address).startsWith("image/");
+      const fits = weight <= room, bytes = fits || image ? readFileSync(join(dir, address)) : undefined;
+      if (fits) room -= weight;
+      else boxes ||= image;
+      to.set(address, bytes && (fits ? `data:${typeOf(address)};base64,${bytes.toString("base64")}` : box(bytes)));
     }
   };
-  send(all.filter((it) => uses.has(it)), false);
+  send(inStyles, all.filter((it) => uses.has(it)));
   const shown = all.filter((it) => !typeOf(it).startsWith("font/"));
   for (const code of [main, ...later]) {
     const { full, partly } = namedIn(code);
-    send(shown.filter(full), true);
-    send(shown.filter((it) => !full(it) && partly(it)), true);
+    send(inCode, shown.filter(full));
+    send(inCode, shown.filter((it) => !full(it) && partly(it)));
   }
   return {
-    styles: styles.replace(RULE, (rule, _, url) => { const data = sent.get(addressIn(url)); return data ? `url("${data}")` : rule; })
+    styles: styles.replace(RULE, (rule, _, url) => { const data = inStyles.get(addressIn(url)); return data ? `url("${data}")` : rule; })
       // The page gives an image its file, and keeps the address beside it. See page/arrivals.ts.
       .replace(/\[src([*^$|~]?=(?:"[^"]*"|'[^']*'|[^\]"']+))\]/g, ":is([src$1],[data-studio-src$1])"),
-    files, boxes, from: [...sent.keys()].map((address) => join(dir, address)),
+    files: Object.fromEntries([...inCode].flatMap(([address, data]) => (data ? [[address, data]] : []))),
+    boxes, from: [...new Set([...inStyles.keys(), ...inCode.keys()])].map((address) => join(dir, address)),
   };
 }

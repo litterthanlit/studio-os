@@ -1,0 +1,53 @@
+/* The app's other pages, beside the open one. The cover and the editor draw them in turn, in the same place. */
+@property --above { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.pages {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  /* Room for the focus ring, and to scroll under the edge of the window. */
+  inset: calc(var(--top) - 6px) 0 0 auto;
+  box-sizing: border-box;
+  width: calc(var(--rail) + 32px);
+  padding: 6px 20px 32px 12px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(transparent, #000 var(--above), #000 calc(100% - 32px), transparent);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 20px;
+}
+.pages ul { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.pages a { display: block; border-radius: 12px; color: inherit; text-decoration: none; }
+.pages a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.picture {
+  display: block;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--edge, var(--line));
+  transition: box-shadow 160ms ease-out;
+}
+.pages a[href]:hover .picture { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent); }
+.picture img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.pages a:not([href]) .picture img { opacity: .5; }
+.picture + span { display: flex; justify-content: space-between; gap: 12px; padding: 8px 2px 0; font-weight: 500; }
+.picture + span small { color: var(--secondary); font-size: 13px; font-weight: 400; }
+.pages .all { display: flex; align-items: center; min-height: 44px; margin-top: 12px; padding: 0 2px; color: var(--secondary); }
+.pages .all:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+
+@media (min-width: 1180px) {
+  .pages { display: block; }
+}
+/* Its first picture has a clear edge until it goes under the row above. */
+@supports (animation-timeline: scroll()) {
+  .pages { animation: under linear both; animation-timeline: scroll(self); animation-range: 0 32px; }
+  @keyframes under { to { --above: 32px; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .picture { transition: none; }
+}
+@media (forced-colors: active) {
+  .picture { border: 1px solid; }
+}

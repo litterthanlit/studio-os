@@ -6,7 +6,7 @@ import type { DraftWarning } from "@/lib/editor/cloud/draft";
 import { navigateEditor } from "./CanvasBridge";
 import { Back, Top } from "./Opening";
 import { signIn } from "./request";
-import { pathFrom, type Visit } from "./visit";
+import { pathFrom, plain, type Visit } from "./visit";
 import styles from "./workshop.module.css";
 
 /** What the editor says about the sign-in it was opened with. */
@@ -30,40 +30,52 @@ export function BackupNotice({ warning }: { warning: DraftWarning }) {
   </div>;
 }
 
-export function ProjectNav({ visit, host, notice, problem, conflict, warning, checking, noBackup }: {
-  visit: Visit; host?: ChatCodeHost; notice?: Notice; problem?: string;
-  conflict?: boolean; warning?: DraftWarning; checking?: boolean; noBackup?: boolean;
-}) {
+/** Whatever leads away from an open design waits until its edits are saved. */
+export function useLeaving(host?: ChatCodeHost) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => host?.onStatus(status => {
     if (status === "saved") setError("");
   }), [host]);
-  async function save(target?: string) {
-    if (!host || saving) return;
+  /** Without somewhere to go, it only tries to save again. */
+  async function save(then?: () => void) {
+    if (saving) return;
+    if (!host) return then?.();
     setSaving(true);
     setError("");
     try {
-      if (target) {
+      if (then) {
         const doc = host.current();
         // A confirmed edit is safe to leave even if the network has just
         // dropped. Keep and Write still check the latest revision.
         if (doc && host.hasUnsavedEdits()) await host.settle(doc);
-        navigateEditor(target);
+        then();
       } else await host.retry();
     } catch {
       setError("Your edits haven’t saved yet. Check your connection and try again.");
     } finally { setSaving(false); }
   }
   function leave(event: MouseEvent<HTMLAnchorElement>) {
-    if (!host || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!plain(event)) return;
+    const target = event.currentTarget.href;
     event.preventDefault();
-    void save(event.currentTarget.href);
+    void save(() => navigateEditor(target));
   }
+  return { saving, error, save, leave };
+}
+
+export function ProjectNav({ visit, alone, leaving: { saving, error, save, leave }, host, notice, problem, conflict, warning, checking, noBackup }: {
+  visit: Visit; leaving: ReturnType<typeof useLeaving>; host: ChatCodeHost; notice?: Notice; problem?: string;
+  conflict?: boolean; warning?: DraftWarning; checking?: boolean; noBackup?: boolean;
+  /** Only the way back. The rest is in the menu. */
+  alone?: boolean;
+}) {
   return <nav className={styles.nav} aria-label="Studio">
     <Back visit={visit} onClick={leave} />
-    {host && <a href={pathFrom(visit)} title="Components" onClick={leave}><Component size={16} aria-hidden /><span>Components</span></a>}
-    <SendFeedback screen="editor" compact={!!host} />
+    {!alone && <>
+      <a href={pathFrom(visit)} title="Components" onClick={leave}><Component size={16} aria-hidden /><span>Components</span></a>
+      <SendFeedback screen="editor" compact />
+    </>}
     {saving && <span role="status">Saving…</span>}
     {notice === "signin" || problem === signIn ? <span role="alert" className={styles.notice}>
       Keep this tab open while you sign in.
@@ -71,7 +83,7 @@ export function ProjectNav({ visit, host, notice, problem, conflict, warning, ch
     </span> : conflict && checking ? <span role="status">Checking your account…</span> :
     conflict ? <div role="alert" className={styles.notice}>
       <div>
-        {noBackup ? "Studio couldn’t save this edit. Copy your changes before leaving this tab." : host?.saved()}
+        {noBackup ? "Studio couldn’t save this edit. Copy your changes before leaving this tab." : host.saved()}
         {warning && <BackupNotice warning={warning} />}
       </div>
       {!noBackup && <button onClick={() => location.reload()}>Reload to review</button>}

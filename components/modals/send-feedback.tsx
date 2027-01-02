@@ -5,22 +5,28 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { createPortal } from "react-dom";
 import { currentIssue, errors, reasons, screens, type Issue, type Screen } from "@/lib/feedback";
 
-export function SendFeedback({ screen, compact = false, icon }: {
-  screen: Screen; compact?: boolean | "phone"; icon?: ReactNode;
-}) {
+/** For a button that isn't there any more once the dialog is open, such as one in a menu. */
+export function useFeedback(screen: Screen) {
   const [issue, open] = useState<Issue | null>(null);
   function show() {
     // Check for a visible alert without reading the contents of the document.
     const alert = [...document.querySelectorAll('[role="alert"]')].some(el => el.getClientRects().length);
     open(currentIssue(screen, alert));
   }
+  return { show, dialog: issue && createPortal(<Report screen={screen} issue={issue} close={() => open(null)} />, document.body) };
+}
+
+export function SendFeedback({ screen, compact = false, icon }: {
+  screen: Screen; compact?: boolean | "phone"; icon?: ReactNode;
+}) {
+  const { show, dialog } = useFeedback(screen);
   return <>
     <button type="button" className="shell-focus inline-flex min-h-9 min-w-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-panel px-2 text-[13px] font-medium hover:underline"
       aria-label="Send feedback" title="Send feedback" aria-haspopup="dialog" onClick={show}>
       {icon ?? <MessageSquarePlus aria-hidden size={16} strokeWidth={1.6} />}
       {compact !== true && <span className={compact === "phone" ? "hidden sm:inline" : undefined}>Send feedback</span>}
     </button>
-    {issue && createPortal(<Report screen={screen} issue={issue} close={() => open(null)} />, document.body)}
+    {dialog}
   </>;
 }
 

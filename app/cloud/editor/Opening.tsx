@@ -8,6 +8,8 @@ import { projectAnchor } from "@/lib/editor/cloud/link";
 import { pageTitle } from "@/lib/editor/cloud/pages";
 import { EDITOR_THEME_STORAGE_KEY, readEditorThemePreference, resolveEditorEffectiveTheme } from "@/lib/editor-theme-preference";
 import { getProjects } from "@/lib/project-store";
+import { cn } from "@/lib/utils";
+import { RAIL } from "@/prototypes/matter-editor/room.mjs";
 import { canvasPath, visitIn, type Visit } from "./visit";
 import styles from "./opening.module.css";
 
@@ -30,26 +32,42 @@ export function shareWait(frame: HTMLElement) {
   if (picture) frame.dataset.picture = picture;
 }
 
-/** The picture on the card grows into the window that the page opens in. */
-export function grow(change: () => void) {
+/** The picture on the card, or the one they pressed, grows into the window that the page opens in. */
+export function grow(change: () => void, pressed?: HTMLElement) {
   if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
+  const names = [...document.getElementsByClassName(styles.page)] as HTMLElement[];
+  // Only one thing can be that picture. A window that is still waiting for another page gives way to it.
+  if (pressed) for (const it of names) it.style.viewTransitionName = "none";
+  pressed?.classList.add(styles.page);
   // A second press or a hidden tab skips the movement. The change itself always happens.
-  document.startViewTransition(() => flushSync(change)).ready.catch(() => {});
+  document.startViewTransition(() => {
+    for (const it of names) it.style.viewTransitionName = "";
+    pressed?.classList.remove(styles.page);
+    flushSync(change);
+  }).ready.catch(() => {});
 }
 
 const never = () => () => {};
 /** False while the server draws. It knows nothing that only this browser keeps. */
 const useBrowser = () => useSyncExternalStore(never, () => true, () => false);
 
-const beforePaint = `(function(){var p;try{p=localStorage.getItem(${JSON.stringify(EDITOR_THEME_STORAGE_KEY)})}catch(e){}
+const themeBeforePaint = `(function(){var p;try{p=localStorage.getItem(${JSON.stringify(EDITOR_THEME_STORAGE_KEY)})}catch(e){}
 document.currentScript.parentElement.dataset.canvasTheme=p==="light"||p==="dark"?p:matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"})()`;
+/** The column beside the page is as wide as they made the controls. The editor reads the same number. */
+const railBeforePaint = `(function(){var w=0;try{w=Math.round(localStorage.getItem(${JSON.stringify(RAIL.storageKey)}))}catch(e){}
+if(w>0)document.currentScript.parentElement.style.setProperty("--rail",Math.min(${RAIL.maxWidth},Math.max(${RAIL.minWidth},w))+"px")})()`;
+function railWidth() {
+  let kept = 0;
+  try { kept = Math.round(Number(localStorage.getItem(RAIL.storageKey))); } catch { /* It is as wide as it starts. */ }
+  return (kept > 0 ? Math.min(RAIL.maxWidth, Math.max(RAIL.minWidth, kept)) : RAIL.defaultWidth) + "px";
+}
 /** Light or dark as the canvas has it. It has its own setting, and a flash between the two feels like leaving. */
 export function CanvasTheme({ children }: { children: ReactNode }) {
   const ready = useBrowser();
   return <div className="contents" suppressHydrationWarning ref={node => {
     if (node) node.dataset.canvasTheme = resolveEditorEffectiveTheme(readEditorThemePreference(), matchMedia("(prefers-color-scheme: dark)").matches);
   }}>
-    {!ready && <script dangerouslySetInnerHTML={{ __html: beforePaint }} />}
+    {!ready && <script dangerouslySetInnerHTML={{ __html: themeBeforePaint }} />}
     {children}
   </div>;
 }
@@ -61,16 +79,19 @@ function appOf(projectId: string) {
 /** What people call the app, once this browser has seen the project. */
 export const useAppName = (projectId: string) => useBrowser() ? appOf(projectId).name : undefined;
 
-/** The page as it was last seen, or the app's own wave. Never a drawing of a page that isn't theirs. */
-export function Picture({ image, identity, playing }: { image?: string; identity?: string; playing?: boolean }) {
-  return <div className={styles.cover} aria-hidden>
+/** The page as it was last seen, or the app's own wave. Never a drawing of a page that isn't theirs.
+ *  `live` is where the page itself is about to be, so the picture is exactly as large as that. */
+export function Picture({ image, identity, playing, live }: { image?: string; identity?: string; playing?: boolean; live?: boolean }) {
+  return <div className={cn(styles.cover, live && image && styles.live)} aria-hidden>
     {/* Each step draws this picture anew. Decoded later, it would be blank for a moment every time. */}
     {/* eslint-disable-next-line @next/next/no-img-element -- A capture from the project's own storage, already the right size. */}
     {image ? <img src={image} alt="" decoding="sync" draggable={false} />
       : identity !== undefined && <div><ProjectWave identity={identity} playing={playing} /></div>}
+    {/* A tall window shows more of the page than its picture has. */}
+    {live && image && <i style={{ backgroundImage: `url(${JSON.stringify(image)})` }} />}
   </div>;
 }
-export function Cover({ projectId, ...picture }: { projectId: string; image?: string; playing?: boolean }) {
+export function Cover({ projectId, ...picture }: { projectId: string; image?: string; playing?: boolean; live?: boolean }) {
   return <Picture {...picture} identity={useBrowser() ? appOf(projectId).path : undefined} />;
 }
 
@@ -97,16 +118,22 @@ function wantedTitle(params: URLSearchParams) {
 }
 
 /** What stands where the page will be, from the press until it draws. Every step looks the same, so nothing jumps. */
-export function Opening({ query, title, image, done, onBack }: {
+export function Opening({ query, title, image, whole = new URLSearchParams(query).has("route"), done, onBack, pages }: {
   query: string; title?: string; image?: string; done?: boolean; onBack?: MouseEventHandler<HTMLAnchorElement>;
+  /** A whole page has the window to itself. A part of one stands in the middle, and nobody can say yet how large. */
+  whole?: boolean;
+  /** The app's other pages. Their place is kept until Studio knows that there are none. */
+  pages?: ReactNode;
 }) {
   const params = new URLSearchParams(query), visit = visitIn(params);
-  const ready = useBrowser(), page = title ?? wantedTitle(params);
+  const ready = useBrowser(), page = title ?? wantedTitle(params), app = useAppName(visit.projectId);
   const root = useRef<HTMLElement>(null);
   // Several parts of Studio draw this in turn. Every animation counts from the press, so nobody sees them change over.
   useLayoutEffect(() => {
+    root.current!.style.setProperty("--rail", railWidth());
     const start = Number(document.timeline.currentTime) - (Date.now() - current().since);
-    for (const it of root.current!.getAnimations({ subtree: true })) if (it instanceof CSSAnimation) it.startTime = start;
+    for (const it of root.current!.getAnimations({ subtree: true }))
+      if (it instanceof CSSAnimation && it.timeline === document.timeline) it.startTime = start;
   });
   const [patience, lose] = useState(0);
   useEffect(() => {
@@ -114,10 +141,16 @@ export function Opening({ query, title, image, done, onBack }: {
     const timers = [15_000, 60_000].map((after, i) => setTimeout(() => lose(i + 1), since + after - Date.now()));
     return () => timers.forEach(clearTimeout);
   }, []);
-  return <main ref={root} className={styles.opening} data-done={done || undefined}>
-    <Top visit={visit} title={page} onBack={onBack}><span className={styles.state}><i aria-hidden />Starting</span></Top>
+  return <main ref={root} className={styles.opening} data-whole={whole || undefined} data-alone={pages === null || undefined}
+    data-done={done || undefined} suppressHydrationWarning>
+    {whole && !ready && <script dangerouslySetInnerHTML={{ __html: railBeforePaint }} />}
+    <Top visit={visit} title={page} onBack={onBack}>
+      {whole && app && <span className={styles.name}>{page}</span>}
+      <span className={styles.state}><i aria-hidden />Starting</span>
+    </Top>
+    {whole && pages}
     <div className={styles.window}>
-      <Cover projectId={visit.projectId} image={image ?? (ready ? current().picture : undefined)} playing={!done} />
+      <Cover projectId={visit.projectId} image={image ?? (ready ? current().picture : undefined)} playing={!done} live={whole} />
       <i className={styles.line} aria-hidden />
       <p role="status">{[`Opening ${page ?? "your page"}…`, `Still opening ${page ?? "your page"}. The first time takes longest.`,
         "This is taking longer than usual. You can go back and open it again later."][patience]}</p>

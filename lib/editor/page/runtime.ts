@@ -503,7 +503,7 @@ export function start(hosted = false, fontFallback = false) {
       .filter(([, found]) => found.length));
   }
 
-  let linked = "";
+  let linked = "", address: string | undefined;
   let still: ReturnType<typeof setTimeout> | undefined;
   /** An app that draws every page itself has no files named after them. Its links say which ones there are. */
   function tellLinks() {
@@ -515,8 +515,9 @@ export function start(hosted = false, fontFallback = false) {
       const place = a.closest("footer,[role=contentinfo]") ? "footer" : a.closest("header,nav,aside,[role=navigation],[role=banner]") ? "nav" : "main";
       return [{ to: to.pathname, in: place }];
     });
-    const text = JSON.stringify(links);
-    if (text !== linked) say({ type: "links", links });
+    address = location.pathname;
+    const message = { type: "links" as const, at: address, links }, text = JSON.stringify(message);
+    if (text !== linked) say(message);
     linked = text;
   }
 
@@ -531,10 +532,10 @@ export function start(hosted = false, fontFallback = false) {
     if (window.innerWidth && height !== undefined) {
       const now = { type: "size" as const, width: root.scrollWidth, height, ...(code.busy() ? { waiting: true as const } : {}) };
       const dimensions = JSON.stringify(now);
+      if (!now.waiting && address !== location.pathname) tellLinks();
       if (dimensions !== size) {
         size = dimensions;
         if (!now.waiting) {
-          if (!linked) tellLinks();
           // The rest of a page can come a moment later. This looks at every link, so not while a hand is moving.
           clearTimeout(still);
           still = setTimeout(tellLinks, 1000);

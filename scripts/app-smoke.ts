@@ -23,7 +23,7 @@ import { api } from "../convex/_generated/api";
 import { withDecodedCanvasState } from "../lib/canvas/canvas-state-codec";
 import { connectProject, projectJourney } from "./editor/project-journey";
 import { firstRun } from "./first-testers/first-run";
-import { screensJourney } from "./editor/screens-journey";
+import { emptyCanvasJourney, screensJourney } from "./editor/screens-journey";
 
 const FAILURE_SCREENSHOT = ".next/app-smoke-failure.png";
 const NOTE = "Saved by the app smoke test";
@@ -259,7 +259,8 @@ async function main() {
       await tab.waitForURL(base + "/home");
     };
     await projectJourney(page, base, projectId, createVisitor, signBackIn)
-      .then(() => screensJourney(page, base, projectId, convexUrl)).catch(async error => {
+      .then(() => screensJourney(page, base, projectId, convexUrl))
+      .then(() => emptyCanvasJourney(page, base, projectId, convexUrl)).catch(async error => {
       await page.screenshot({ path: FAILURE_SCREENSHOT }).catch(() => {});
       throw error;
     });

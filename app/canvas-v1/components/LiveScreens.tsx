@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useEffectEvent, useM
 import dynamic from "next/dynamic";
 import { useAuthToken } from "@convex-dev/auth/react";
 import { ScreenEditor, useScreenEditorOpen } from "./ScreenEditor";
+import { usePagePictures } from "./use-page-pictures";
 import { ProjectWave } from "@/components/new-project/ProjectWave";
 import { Play, GripVertical, PanelsTopLeft, Pencil, Redo2, Undo2 } from "lucide-react";
 import { OwnerRequestError, ownerRequest } from "@/app/cloud/editor/request";
@@ -13,7 +14,8 @@ import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { capturablePaths, needsRouteValues } from "@/lib/repo/capture-paths";
 import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
 import { useCanvas } from "@/lib/canvas/canvas-context";
-import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
+import { useCanvasSelector } from "@/lib/canvas/canvas-store";
+import type { CanvasItem, ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import { liveRoute, screenLaunch, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
 import { browserDrafts, isBrowserDraft } from "@/lib/editor/cloud/draft";
 import { editorPath } from "@/lib/editor/cloud/link";
@@ -46,7 +48,8 @@ type Bridge = {
   arrange: (action: ArrangeAction) => Promise<void>;
   start: (launch: Launch) => void;
   focus: () => void;
-  /** The address of a screen in the component editor. Unset when this Studio can't build components. */
+  /** The addresses of the app, its list of pages and one screen in the editor. Unset when this Studio can't build components. */
+  appPath?: string;
   choosePage?: string;
   editPath?: (route: string, itemId: string, designId?: string) => string;
   leave: () => void;
@@ -54,6 +57,8 @@ type Bridge = {
   returning?: { items: string[]; failed?: boolean };
   pictureAttempt: number;
   pictureFailed: (designId: string, updatedAt: number) => void;
+  /** Pages of the app that Studio is taking a picture of, each in its place. */
+  coming: ReferenceItem[];
   /** Pages with work saved in the editor, by path. */
   saved: { route: string; edited: boolean; local: boolean; designId: string; updatedAt: number }[];
   /** A saved page, as it was built and with its edits. Never runs a build. */
@@ -100,6 +105,7 @@ function BridgeProvider({ id, ownerId, canvas, name, token, version, routes, chi
   const [layoutError, setLayoutError] = useState("");
   const [recent, setRecent] = useState<Recent[]>([]);
   const { saved, failed, returning } = useSavedPages(canvas ? id : "", token, ownerId);
+  const coming = usePagePictures(id, canvas, token);
   const [unavailable, setUnavailable] = useState<Record<string, number>>({});
   const [pictureAttempt, tryPictures] = useState(0);
   const pictureFailed = useCallback((designId: string, updatedAt: number) =>
@@ -282,8 +288,10 @@ function BridgeProvider({ id, ownerId, canvas, name, token, version, routes, chi
         returning,
         pictureAttempt,
         pictureFailed,
+        coming,
         saved,
         page,
+        appPath: canvas ? editorPath(id, { canvas, route: "/" }) : undefined,
         choosePage: canvas ? editorPath(id, { canvas }) : undefined,
         editPath: canvas ? (route, item, designId) => editorPath(id, { route, canvas, item, ...(designId ? { designId } : {}) }) : undefined,
         leave() { flushLocalDraft?.(); },
@@ -305,10 +313,11 @@ function BridgeProvider({ id, ownerId, canvas, name, token, version, routes, chi
   );
 }
 
-const startButton = "mt-1 flex min-h-11 items-center gap-2 rounded-[8px] bg-[var(--ed-ink)] px-4 text-[13px] font-medium text-[var(--ed-ink-text)] focus-visible:outline-2 focus-visible:outline-accent";
+const startButton = "mt-1 flex min-h-11 items-center gap-2 rounded-[8px] bg-[var(--ed-ink)] px-4 text-[13px] font-medium text-[var(--ed-ink-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+const quietButton = "flex min-h-11 items-center px-2 text-[13px] text-text-secondary underline-offset-2 hover:text-text-primary hover:underline focus-visible:outline-2 focus-visible:outline-accent";
 
-/** The existing cloud boundary decides eligibility. An empty local canvas
- * can still have a saved live screen, which takes precedence over this cue. */
+/** What to do with an empty canvas. A project with an app has one answer, and its own tools stay in the bars around it.
+ * A saved live screen takes precedence. `children` are for a canvas that has no app. */
 export function LiveCanvasStart({ children, localHint }: { children: ReactNode; localHint?: ReactNode }) {
   const live = useContext(Context);
   const setup = useContext(Setup);
@@ -316,45 +325,57 @@ export function LiveCanvasStart({ children, localHint }: { children: ReactNode; 
     <p className="text-[13px] text-text-secondary">
       Connect your personal GitHub repository to try this app in Play. No public deployment needed.
     </p>
-    <a className="mt-3 flex min-h-11 items-center gap-2 rounded-[8px] bg-[var(--ed-ink)] px-4 text-[13px] font-medium text-[var(--ed-ink-text)]"
-      href={"/cloud?projectId=" + encodeURIComponent(setup)}>
+    <a className={startButton} href={"/cloud?projectId=" + encodeURIComponent(setup)}>
       <Play size={14} aria-hidden="true" /> Set up Play
     </a>
-    {children}
   </>;
   if (!live) return <>{localHint}{children}</>;
   if (live.latest && screenStrip(live.latest, [])) return null;
   const session = live.latest?.session;
   const resume = session && session.status !== "cancelled" && !session.dismissed;
+  const play = () => live.start(resume ? { sessionId: session.sessionId } : { initialRoute: "/", initialIntent: "Explore this app" });
   return (
     <div className="flex w-full flex-col items-center gap-3">
-      {live.checking ? <p role="status" className="text-[13px] text-text-muted">Checking for a saved preview…</p> : <>
-        <div className="w-44"><ProjectWave identity={live.name} /></div>
-        <h2 className="max-w-full truncate text-[20px] font-medium text-text-primary">{live.name}</h2>
-        {live.choosePage && <a data-screen-editor href={live.choosePage} onClick={live.leave} className={startButton}>
-          <Pencil size={14} aria-hidden />Choose a page to edit
-        </a>}
-        {live.blocked && !resume ? <div className="flex max-w-[320px] flex-col items-center gap-2 text-[13px] leading-relaxed text-text-secondary" data-testid="play-blocked">
-          <p className="font-medium text-text-primary">{playBlocked}</p>
-          <PlayBlocked projectId={live.projectId} reason={live.blocked} button={startButton} />
-        </div> : <>
+      <div className="w-44"><ProjectWave identity={live.name} /></div>
+      <h2 className="max-w-full truncate text-[20px] font-medium text-text-primary">{live.name}</h2>
+      {live.appPath ? <>
+        <p className="text-[13px] leading-relaxed text-text-secondary">Open your app, and its pages appear here.</p>
+        <a data-screen-editor data-alone href={live.appPath} onClick={live.leave} className={startButton}>Open my app</a>
+        <div className="flex gap-2">
+          <a data-screen-editor data-alone href={live.choosePage} onClick={live.leave} className={quietButton}>Choose another page</a>
+          {resume && <button type="button" data-testid="canvas-open-preview" className={quietButton} onClick={play}>Resume preview</button>}
+        </div>
+      </> : live.checking ? <p role="status" className="text-[13px] text-text-muted">Checking for a saved preview…</p>
+      : live.blocked && !resume ? <div className="flex max-w-[320px] flex-col items-center gap-2 text-[13px] leading-relaxed text-text-secondary" data-testid="play-blocked">
+        <p className="font-medium text-text-primary">{playBlocked}</p>
+        <PlayBlocked projectId={live.projectId} reason={live.blocked} button={startButton} />
+      </div> : <>
         <p className="max-w-[280px] text-[13px] leading-relaxed text-text-secondary">
           {resume ? "Continue where you left off." : "Preview your app in a private workspace. You’ll review the commands before it runs."}
         </p>
-        <button
-          type="button"
-          data-testid="canvas-open-preview"
-          className={startButton}
-          onClick={() => live.start(resume ? { sessionId: session.sessionId } : { initialRoute: "/", initialIntent: "Explore this app" })}
-        >
+        <button type="button" data-testid="canvas-open-preview" className={startButton} onClick={play}>
           <Play size={14} aria-hidden="true" />{resume ? "Resume preview" : "Open live preview"}
         </button>
-        </>}
       </>}
-      <p className="text-[11px] text-text-muted">You can also paste or drop images here.</p>
-      {children}
     </div>
   );
+}
+
+const noPages: ReferenceItem[] = [];
+/** The pages whose picture is on its way, as if they were on the canvas already. */
+export const useComingPages = () => useContext(Context)?.coming ?? noPages;
+
+/** Each of them has its card and its name from the start, so nothing moves when the picture comes. */
+export function ComingPages() {
+  const pages = useComingPages(), zoom = useCanvasSelector(it => it.viewport.zoom), scale = 1 / Math.max(zoom, 0.25);
+  if (!pages.length) return null;
+  return <div role="status" aria-label="Studio is taking pictures of your pages">
+    {pages.map(it => <div key={it.id} className="pointer-events-none absolute" style={{ left: it.x, top: it.y }}>
+      <div className="absolute bottom-full left-0 origin-bottom-left select-none text-[12px] font-medium text-[var(--text-secondary)]"
+        style={{ marginBottom: 8 * scale, transform: `scale(${scale})` }}>{it.title}</div>
+      <div className="animate-pulse rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] motion-reduce:animate-none" style={{ width: it.width, height: it.height }} />
+    </div>)}
+  </div>;
 }
 
 export function RedesignScreen({ route, legacyCapture }: { route?: string; legacyCapture?: true }) {

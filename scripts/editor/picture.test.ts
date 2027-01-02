@@ -33,6 +33,11 @@ function Slow() {
   useEffect(() => { setTimeout(() => come(true), 400); }, []);
   return there && <main style={{ height: 3000, background: "rgb(0, 0, 200)" }} />;
 }
+function Start({ go }) {
+  useEffect(() => { setTimeout(() => { history.replaceState(null, "", "/orders"); go(1); }, 100); }, []);
+  return red;
+}
+const painted = URL.createObjectURL(new Blob(["<svg xmlns='http://www.w3.org/2000/svg' width='1440' height='900'><rect width='1440' height='900' fill='rgb(0,0,200)'/></svg>"], { type: "image/svg+xml" }));
 function Curious() {
   useEffect(() => {
     fetch("${address}").catch(() => {});
@@ -42,10 +47,13 @@ function Curious() {
   return red;
 }
 export default function App() {
+  const [, go] = useState(0);
   if (location.pathname === "/orders") return <Suspense fallback={<p>Loading</p>}><Orders /></Suspense>;
   if (location.pathname === "/slow") return <Slow />;
+  if (location.pathname === "/painted") return <img src={painted} style={{ display: "block" }} />;
   if (location.pathname === "/curious") return <Curious />;
   if (location.pathname === "/broken") throw new Error("No data");
+  if (location.pathname === "/start") return <Start go={go} />;
   return red;
 }
 `,
@@ -66,16 +74,17 @@ test("a page is pictured at each address once it has drawn, and it reaches nothi
   const { html, later = [] } = await build({ files, rootPath: "", repo: "test/shop", commit: "a".repeat(40), wanted: { file: "src/App.jsx", name: "default" }, large: true });
   const code = new Map((later as LaterCode[]).map(it => [it.name, it.script])), brought: string[] = [];
   const { taken, width, height } = await pictures({ html, later: async names => names.map(name => { brought.push(name); return code.get(name)!; }) },
-    [undefined, "/orders", "/slow", "/broken", "/curious"]);
+    [undefined, "/orders", "/slow", "/broken", "/curious", "/start", "/painted"]);
   assert.deepEqual([width, height], [2048, 1280]);
-  const colors = await Promise.all(taken.map(async jpeg => {
-    if (!jpeg) return;
-    const image = sharp(jpeg), it = await image.metadata();
+  const colors = await Promise.all(taken.map(async shot => {
+    if (!shot) return;
+    const image = sharp(shot.jpeg), it = await image.metadata();
     assert.deepEqual([it.format, it.width, it.height], ["jpeg", width, height]);
     const [r, g, b] = await image.extract({ left: 1500, top: 900, width: 1, height: 1 }).raw().toBuffer();
     return [r, g, b].map(n => n > 100 ? 1 : 0).join("");
   }));
-  assert.deepEqual(colors, ["100", "010", "001", undefined, "100"]);
+  assert.deepEqual(colors, ["100", "010", "001", undefined, "100", "010", "001"]);
+  assert.deepEqual(taken.map(it => it?.at), ["/", "/orders", "/slow", undefined, "/curious", "/orders", "/painted"]);
   assert(brought.length, "The orders came with the page");
   assert.equal(asked, 0, "The page reached something outside");
 });

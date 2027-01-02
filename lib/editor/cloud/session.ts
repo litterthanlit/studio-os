@@ -5,6 +5,7 @@ import { validPath } from "@/lib/cloud/runner/plan";
 import { getConvexErrorCode } from "@/lib/convex/convex-error";
 import { extractRoutesFromPaths } from "@/lib/repo/analyze-repo";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
+import { AT_ONCE } from "@/lib/repo/page-pictures";
 import { liveRoute } from "@/lib/cloud/canvas";
 import type { CloudLink } from "@/lib/cloud/store";
 import type { RenderInput } from "@/lib/cloud/types";
@@ -36,8 +37,6 @@ const entry = z.object({
 }).strict();
 const projectId = z.string().min(1).max(128);
 const confirmation = z.string().regex(/^[a-f0-9]{64}$/);
-/** In one request, so that each picture is on the canvas soon after it was taken. */
-export const MOST_PICTURES = 3;
 const ownerInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("recent"), projectId }).strict(),
   z.object({ action: z.literal("screens"), projectId }).strict(),
@@ -49,7 +48,7 @@ const ownerInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("build"), projectId, entry: entry.optional(), route: z.string().max(2000).optional(), runs: confirmation.optional(),
     props: propValues.optional(), fresh: z.boolean().optional() }).strict().refine(it => !it.entry !== (it.route === undefined), "Choose a page or a component"),
   // What these pages look like, for the canvas. It shows the app as its code has it, without the edits.
-  z.object({ action: z.literal("picture"), projectId, designId: pageRequest.shape.designId, routes: z.array(z.string().max(256)).min(1).max(MOST_PICTURES) }).strict(),
+  z.object({ action: z.literal("picture"), projectId, designId: pageRequest.shape.designId, routes: z.array(z.string().max(256)).min(1).max(AT_ONCE) }).strict(),
   pageRequest.omit({ page: true, later: true, about: true }).extend({ projectId, again: z.literal(true), at: z.literal(0).default(0),
     without: confirmation.optional(), runs: confirmation.optional() }),
 ]);
@@ -101,8 +100,9 @@ export type WorkshopServices = {
   head(link: CloudLink): Promise<string>;
   installs?(link: CloudLink): InstallStore;
   build(input: { files: Files; rootPath: string; repo: string; commit: string; wanted: Drawing; large?: boolean; signal?: AbortSignal; installs?: InstallStore }): Promise<Built>;
-  /** The top of a page at each of these addresses, as JPEG. Only the server that has a browser for it can. */
-  pictures?(page: { html: string; later: Later }, at: (string | undefined)[], signal?: AbortSignal): Promise<{ taken: (Uint8Array | undefined)[]; width: number; height: number }>;
+  /** The top of a page at each of these addresses, as JPEG, and where the app went from there. Only the server that has a browser for it can. */
+  pictures?(page: { html: string; later: Later }, at: (string | undefined)[], signal?: AbortSignal):
+    Promise<{ taken: ({ jpeg: Uint8Array; at?: string } | undefined)[]; width: number; height: number }>;
   signal?: AbortSignal;
 };
 
@@ -594,8 +594,10 @@ async function picture({ store, pictures, role, signal }: WorkshopServices, { de
   };
   const { taken, width, height } = await pictures({ html: await unpack([text]), later }, source.app ? at : [undefined], signal);
   return { commit: source.commit, pages: routes.map((path, i) => {
-    const jpeg = taken[i];
-    return jpeg ? { path, ok: true, jpegBase64: Buffer.from(jpeg).toString("base64"), width, height } : { path, ok: false, reason: "timeout" };
+    const shot = taken[i], at = source.app && shot?.at ? liveRoute("screen", shot.at.replace(/(?<=.)\/$/, "")) : undefined;
+    const moved = at !== path && at;
+    return shot ? { path: moved || path, ...(moved ? { requestedPath: path } : {}), ok: true, jpegBase64: Buffer.from(shot.jpeg).toString("base64"), width, height }
+      : { path, ok: false, reason: "timeout" };
   }) };
 }
 

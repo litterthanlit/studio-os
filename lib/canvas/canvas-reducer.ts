@@ -49,6 +49,8 @@ import { spansToPlainText } from "./rich-text";
 import { buildGenerationBaseline } from "./taste-edit-tracker";
 import { isVectorFrameItem, stripVectorBreakoutStyle, unwrapVectorFrameToSvgNode } from "./pen-path";
 import { screenIdForArtboard, type DesignSignal } from "@/lib/taste/preferences";
+import { placePages } from "@/lib/repo/page-pictures";
+import type { UploadedCapture } from "@/lib/repo/setup-steps";
 
 /** A design signal before the reducer stamps its id and time. */
 export type DesignSignalInput = DesignSignal extends infer S ? (S extends DesignSignal ? Omit<S, "id" | "at"> : never) : never;
@@ -162,6 +164,8 @@ export type CanvasAction =
       finalPositions: Array<{ itemId: string; x: number; y: number }>;
     }
   | { type: "REORDER_ITEM"; itemId: string; newZIndex: number }
+  /** Pictures that Studio took of the app's pages by itself. Undo steps over them. */
+  | { type: "PLACE_PAGES"; pictures: UploadedCapture[]; commit: string | null }
 
   // Artboard node editing
   | {
@@ -1381,6 +1385,21 @@ function canvasReducerInner(
       return {
         ...state,
         items: [...state.items, action.item],
+        updatedAt: now(),
+      };
+    }
+
+    case "PLACE_PAGES": {
+      const items = placePages(state.items, action.pictures, action.commit);
+      const rebase = { baseItems: state.items, remoteItems: items, baseComponents: state.components, remoteComponents: state.components };
+      const { masterEditSavedHistory: saved } = state.history;
+      return {
+        ...state,
+        items,
+        history: {
+          ...rebaseHistoryStack(state.history, rebase),
+          ...(saved && { masterEditSavedHistory: rebaseHistoryStack(saved, rebase) }),
+        },
         updatedAt: now(),
       };
     }

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, test } from "node:test";
 import type { Browser } from "playwright";
+import { CANVAS_PAGES, type CanvasPages } from "../../app/cloud/editor/CanvasBridge";
 import { hostedRequest, hostedSession, type Catalog, type WorkshopServices } from "../../lib/editor/cloud/session";
 import { cloudStore } from "../../lib/editor/cloud/store";
 import type { EditorDoc } from "../../lib/editor/document";
@@ -39,6 +40,27 @@ export default function App() {
   return ${screen("{titles[location.pathname] ?? \"No such page\"}", `
       <Badge />
       {location.pathname === "/orders" && <h3 style={{ margin: 24, fontSize: 16 }}>Delivered on Friday</h3>}`)};
+}
+`,
+});
+/** Nobody has a picture of this one. Its links say which pages it has. */
+const linked = code({
+  "src/main.jsx": `import { createRoot } from "react-dom/client";
+import App from "./App";
+createRoot(document.getElementById("root")).render(<App />);
+`,
+  "src/App.jsx": `const titles = { "/": "Fresh tea every week", "/team": "Who makes it" };
+export default function App() {
+  return (
+    <>
+      <nav><a href="/">Tea shop</a> <a href="/orders">Orders</a> <a href="/team#top">Team</a> <a href="https://else.invalid/map">Map</a> <a href="/login">Sign in</a></nav>
+      <main style={{ minHeight: 1200 }}>
+        <h1>{titles[location.pathname] ?? "No such page"}</h1>
+        <a href="/teas/green">Green</a> <a href="/teas/black">Black</a>
+      </main>
+      <footer><a href="/orders">Orders</a> <a href="/shops">Shops</a></footer>
+    </>
+  );
 }
 `,
 });
@@ -222,6 +244,34 @@ test("another page of an app that draws them all opens from the same build, with
   assert.equal(at().route, "/");
   assert.equal(await pages.getByText("Can’t open yet").count(), 0);
   assert.deepEqual(built, [home.file], "One build draws every address");
+  check();
+  await page.close();
+});
+
+test("an app that nobody has pictures of names its pages, and each keeps its place when its picture comes", async () => {
+  const { page, built, pages, link, heading, box, visit, until, check } = await studio({ files: linked, routes: [] });
+  await visit();
+  const rows = pages.getByRole("listitem").getByRole("link");
+  await until("its navigation, then one of each kind", () => rows.allInnerTexts(), ["Orders", "Team", "Teas green", "Shops"]);
+  for (const [, top, , bottom] of await Promise.all((await rows.all()).map(box))) assert(bottom - top >= 44, "Large enough for a finger");
+
+  const tell = async (pictures: string[], coming: string[]) => {
+    const detail: CanvasPages = { pictures: pictures.map(route => [route, picture]), coming };
+    await page.evaluate(([name, detail]) => document.dispatchEvent(new CustomEvent(name, { detail })), [CANVAS_PAGES, detail] as const);
+  };
+  const places = async () => Promise.all((await rows.all()).map(box));
+  await tell([], ["/orders", "/team", "/teas/green"]);
+  await until("A picture that is on its way has its place", async () => (await places()).map(([, top, , bottom]) => bottom - top > 100), [true, true, true, false]);
+  const before = await places();
+  await tell(["/", "/team"], ["/orders", "/teas/green"]);
+  await link("Team").locator("img").waitFor();
+  assert.deepEqual(await places(), before, "Nothing moves when it comes");
+  assert.equal(await link("Orders").locator("img").count(), 0);
+
+  await link("Team").click();
+  await heading("Who makes it").waitFor();
+  await until("The page they came from is beside it now", () => rows.allInnerTexts(), ["Home", "Orders", "Teas green", "Shops"]);
+  assert.deepEqual(built, [home.file]);
   check();
   await page.close();
 });

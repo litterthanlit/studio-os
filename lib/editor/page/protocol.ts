@@ -66,8 +66,8 @@ export type FromPage =
   | { type: "scan"; seq: number; marks: Mark[]; more: boolean }
   /** Every copy of each watched part. One that isn't on screen is left out. */
   | { type: "watched"; boxes: Record<PartId, Box[]> }
-  /** The app's own links, before it says how large it is, and again when they change. Missing from a page saved before it could. */
-  | { type: "links"; links: PageLink[] }
+  /** Where the app is and its own links, before it first says how large it is, and again when they change. Missing from a page saved before it could. */
+  | { type: "links"; at: string; links: PageLink[] }
   /** The app wants pieces of its own code that the page came without. Only a page too large to send whole asks. */
   | { type: "later"; names: string[] }
   /** `blank` says whether nothing but the reason is on the page. Pages built before it was sent leave it out. */
@@ -106,7 +106,7 @@ export function fromPage(it: unknown): FromPage | undefined {
     pan: () => Number.isFinite(it.x) && Number.isFinite(it.y),
     scan: () => count(it.seq) && list(it.marks, isMark) && typeof it.more === "boolean",
     watched: () => table(it.boxes, (v) => list(v, isBox)),
-    links: () => list(it.links, isLink),
+    links: () => short(it.at) && list(it.links, isLink),
     later: () => list(it.names, isPiece) && it.names.length <= MOST_PIECES,
     problem: () => short(it.message, 10_000),
   } satisfies Record<FromPage["type"], () => boolean>;

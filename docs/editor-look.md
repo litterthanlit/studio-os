@@ -10,11 +10,20 @@ A page of the app fills the window, as it does in a browser. The owner chose thi
 
 - **The page opens where its picture was.** The picture on the cover and the running page have the same left edge, top and size. A page is laid out 1440px wide and drawn up to a third larger than that. In a still wider window it gets more room instead.
 - **A page that fits in one screen fills this window too.** Heights in `vh` then count from the real window instead of the usual 900px. A longer page keeps the 900px its picture was taken with.
-- **The app’s other pages stand beside it from 1180px.** They use the pictures from the import, and a page that can’t open says so. Pressing one puts it in the window. An app that draws all its addresses itself is one design, so edits go with you from page to page. Otherwise each page is a design of its own, and Studio saves the open one first.
+- **The app’s other pages stand beside it from 1180px.** They use the pictures on the canvas, and a page that can’t open says so. A page that Studio is taking a picture of keeps an empty card for it. One without a picture is a line of text. Pressing any of them puts it in the window. An app that draws all its addresses itself is one design, so edits go with you from page to page. Otherwise each page is a design of its own, and Studio saves the open one first.
 - **The controls take the place of the other pages.** Choosing something doesn’t move the page. Below 1180px the controls lie over its right side, and a part under them comes out.
 - **Layers start closed.** They open on the left, and the page gets smaller to make room.
 - **Before shows the original.** One press keeps it on screen. Held down, it shows for only as long as that.
 - The first row has the way back, the app’s name and the open page. That name opens the menu, with **All pages and parts** in it. Zoom shows once it isn’t 100%.
+
+## The canvas behind it
+
+The canvas is the same app from further away.
+
+- **An empty canvas has one button, Open my app.** Choosing another page and resuming a Play preview are text links under it.
+- **Resting pages are real pictures, never sketches of a page.** Studio takes the missing ones of the app it built. They come in threes, a few seconds apart.
+- **Every page has its place before its picture.** A plain card and its name stand there from the start, so nothing moves when the picture comes. Up to nine pages stand three to a row.
+- Waiting cards pulse slowly. With reduced motion they stay still, and a picture appears without fading in.
 
 ## In place
 

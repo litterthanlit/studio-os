@@ -102,7 +102,7 @@ async function proof() {
     "next/link": "export default ({prefetch,...props})=><a {...props}/>;",
     "convex/react": `
       import {useState} from "react";
-      export const useConvexAuth=()=>({isLoading:false,isAuthenticated:true});
+      export const useConvexAuth=()=>({isLoading:false,isAuthenticated:true}), useConvex=()=>({});
       export const useQuery=()=>{
         const [cloudEligible,set]=useState(false);
         window.grant=()=>set(true);
@@ -338,7 +338,7 @@ async function proof() {
     await page.evaluate(url => history.replaceState(null, "", url), origin);
     await page.evaluate("window.enableProject()");
     await page.getByText("Checking for a saved preview…").waitFor();
-    await page.getByText("Local start").waitFor();
+    assert.equal(await page.getByText("Local start").count(), 0, "A project with an app offers one thing, and its app is that");
     assert.equal(await localEdit.inputValue(), "in progress");
     resolveDiscovery();
     await page.getByTestId("canvas-screen-row").waitFor();
@@ -458,13 +458,19 @@ async function proof() {
     const artwork = calls.filter((b) => b.action === "open").at(-1)?.route;
     assert.equal(artwork, "/_studio/static/art/Poster v2.html");
     assert.equal(cloudRouteSchema.safeParse(artwork).success, true);
-    landing = "first";
+    landing = "resume";
     await page.goto(origin + "&editor");
-    await page.getByRole("button", { name: "Open live preview" }).waitFor();
-    assert.equal(await page.getByRole("link", { name: "Choose a page to edit" }).count(), 1,
-      "A connected app without screenshots must still have a way to edit");
-    assert.equal(await page.getByRole("link", { name: "Choose a page to edit" }).getAttribute("href"),
-      "/cloud/editor?projectId=project&canvas=brand");
+    await page.getByRole("button", { name: "Resume preview" }).waitFor();
+    landing = "first";
+    const sessions = page.waitForResponse(r => r.url().endsWith("/api/cloud") && r.request().postDataJSON().action === "discover");
+    await page.goto(origin + "&editor");
+    const app = page.getByRole("link", { name: "Open my app" });
+    await app.waitFor();
+    assert.equal(await app.getAttribute("href"), "/cloud/editor?projectId=project&canvas=brand&route=%2F",
+      "A connected app without screenshots opens from its empty canvas");
+    assert.equal(await page.getByRole("link", { name: "Choose another page" }).getAttribute("href"), "/cloud/editor?projectId=project&canvas=brand");
+    await (await sessions).finished();
+    assert.equal(await page.getByTestId("canvas-open-preview").count(), 0, "Play is no second way in, unless there is a session to go back to");
     // A cold canvas read can finish after the new edit has been saved.
     await page.waitForFunction("!!window.releaseOld");
     const refresh = () => page.evaluate(() => dispatchEvent(new Event("studio:refresh-pages")));
@@ -598,7 +604,7 @@ async function proof() {
       await page.getByText("Test App").waitFor();
       const start = page.getByRole("button", { name: mode === "first" ? "Open live preview" : "Resume preview" });
       await start.waitFor();
-      await page.getByText("Local start").waitFor();
+      assert.equal(await page.getByText("Local start").count(), 0);
       assert(calls.slice(before).every(b => b.action === "discover" || b.action === "status"));
       await start.click();
       await page.getByTestId("cloud-editor").waitFor();

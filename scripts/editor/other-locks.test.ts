@@ -123,6 +123,12 @@ test("a folder of the repository comes before a published package with its name"
   assert.deepEqual(packages[found(packages, "packages/ui", "@shop/words")], { link: true, resolved: "packages/words" });
 });
 
+test("an optional dependency wins over a plain one with its name", () => {
+  const files = text(repository("yarn-1"), root + "/package.json", it => it.replace('"devDependencies"', '"optionalDependencies": { "ms": "2.0.0" },\n  "devDependencies"'));
+  const packages = packagesOf(prepareEditor(files, root));
+  assert.equal(packages[found(packages, root, "ms")].version, "2.0.0");
+});
+
 test("two folders can use one name for different packages", () => {
   const isNumber = 'same@npm:is-number@2.0.0:\n  version "2.0.0"\n  resolved "https://registry.yarnpkg.com/is-number/-/is-number-2.0.0.tgz#' + "0".repeat(40) + '"\n\n';
   let files = text(repository("yarn-1"), "yarn.lock", it => it.replace(/^("?)ms@2\.0\.0/m, isNumber + "$1same@npm:ms@2.0.0$1, $1ms@2.0.0"));
@@ -155,6 +161,18 @@ test("packages that take each other as peers in a circle still end", () => {
   const packages = new Map([["x", { needs: needs("y"), peers: ["y", "z"] }], ["y", { needs: needs("x", "z"), peers: ["x"] }], ["z", { needs: needs("x"), peers: ["y", "x"] }]]);
   const tree = hoist({ folders: new Map([["", needs("x", "y")]]), packages }, "");
   assert(Object.keys(tree).length < 50, String(Object.keys(tree).length));
+});
+
+test("a folder can go by another name, and only as its package.json says", () => {
+  const alias = (range: string) => {
+    const files = text(repository("pnpm"), root + "/package.json", it => it.replace('"@shop/ui"', `"ui-alias": "${range}",\n    "@shop/ui"`));
+    return text(files, "pnpm-lock.yaml", it => it.replace(/(  apps\/shop:\n    dependencies:\n)/, `$1      ui-alias:\n        specifier: ${range}\n        version: link:../../packages/ui\n`));
+  };
+  for (const range of ["workspace:@shop/ui@*", "workspace:../../packages/ui"]) {
+    const packages = packagesOf(prepareEditor(alias(range), root));
+    assert.deepEqual(packages[found(packages, root, "ui-alias")], { link: true, resolved: "packages/ui" }, range);
+  }
+  for (const range of ["workspace:*", "workspace:@shop/words@*"]) assert.throws(() => prepareEditor(alias(range), root), /workspaces don’t name: ui-alias/, range);
 });
 
 test("only public packages and declared folders, each with a reason the owner can use", () => {

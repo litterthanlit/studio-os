@@ -37,7 +37,7 @@ export function pnpmTree(bytes: Uint8Array, home: string) {
   const graph = {
     folders: new Map(Object.entries(importers ?? { ".": top }).map(([path, it]) => {
       const folder = path === "." ? "" : path;
-      return [folder, targets({ ...it.devDependencies, ...it.optionalDependencies, ...it.dependencies }, folder)];
+      return [folder, targets({ ...it.devDependencies, ...it.dependencies, ...it.optionalDependencies }, folder)];
     })),
     packages: new Map<string, Locked>(),
   };

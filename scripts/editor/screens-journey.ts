@@ -236,7 +236,11 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.locator("[data-testid=saved-screen][data-drawn]").waitFor();
     assert.equal(await loading.count(), 0, "Remove the cover when the edited page is drawn");
     assert.equal(await savedPage.count(), 1, "Only the edited screen is drawn again");
-    assert.equal(await savedPage.evaluate(el => getComputedStyle(el).opacity), "1", "Only the updated picture is visible");
+    // With reduced motion a change still takes a frame, and a look before that would see the old value.
+    assert.equal(await savedPage.evaluate(async el => {
+      await Promise.all(el.getAnimations().map(it => it.finished));
+      return getComputedStyle(el).opacity;
+    }), "1", "Only the updated picture is visible");
     assert.equal(await savedPage.contentFrame().locator("iframe").contentFrame().locator("h1").evaluate(el => getComputedStyle(el).fontSize), "80px");
     assert.equal(await page.locator("meta[data-studio-frames]").count(), 0);
     assert.equal(built.length, 1);

@@ -7,6 +7,7 @@ import { likelySecretPath } from "../../repo/repo-file-filter";
 import { CloudError, digest } from "../edits";
 import { withoutSecrets } from "../secret-files";
 import type { RenderInput } from "../types";
+import { importsOf } from "./editor-packages";
 import { editorStyles, viteConfig } from "./editor-styles";
 import { appPackage, cannotRun, checkTarball, installArgs, lockProblem, npmEntry, packageName, preparation, prepare, readJson, supported, validPath } from "./plan";
 
@@ -251,6 +252,12 @@ function standalone(files: Files, root: string) {
 
 const ending = /\.[cm]?[jt]sx?$/;
 
+/** What a script imports by name. One that doesn't parse here may still run there, so everything it quotes counts. */
+function imported(path: string, code: string) {
+  try { return importsOf(path, code, () => undefined); }
+  catch { return Array.from(code.matchAll(/(?=(["'`])(.+?)\1)/g), ([, , id]) => id); }
+}
+
 /** The owner's own code that the commands run: the preparation scripts, Vite's settings, and whatever those import.
  * A name can stand for several files, and each tool picks by its own rules. So every one of them counts. */
 function scripts(sources: Files, prefix: string, framework: string, generators: string[], workspaces: string[]) {
@@ -264,7 +271,7 @@ function scripts(sources: Files, prefix: string, framework: string, generators: 
   }
   const packages = new Map(workspaces.map(path => [readJson(sources[path + "/" + manifest])?.name, path]));
   for (const path of found) {
-    for (const [, id] of Buffer.from(sources[path]).toString().matchAll(/\b(?:from|import|require)\s*\(?\s*["']([^"'\n]+)["']/g)) {
+    for (const id of imported(path, Buffer.from(sources[path]).toString())) {
       const at = id.startsWith(".") ? posix.join(posix.dirname(path), id) : packages.get(/^(?:@[^/]+\/)?[^/]+/.exec(id)?.[0] ?? "");
       if (at === undefined) continue;
       for (const name of [at, at.replace(ending, ""), at + "/index"]) named.get(name)?.forEach(it => found.add(it));

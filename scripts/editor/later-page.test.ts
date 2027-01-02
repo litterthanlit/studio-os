@@ -26,14 +26,14 @@ after(async () => {
 });
 
 type Body = { action: string; later?: string[]; about?: string[]; steps?: unknown[] };
-async function studio() {
+async function studio(wanted = entry) {
   const { db, auth, project, projectId } = await testStore(commit, "test/tea-shop");
   serveFiles(db);
   const owner = cloudStore(auth as never, project);
   const services: WorkshopServices = { store: owner, origin, role: "owner", head: async () => commit, source: async () => files, build };
   const send = (body: object) => hostedSession(services, hostedRequest.parse({ projectId, ...body }));
   const { key } = await send({ action: "catalog" }) as Catalog;
-  const { designId } = await send({ action: "build", entry, runs: key }) as { designId: string };
+  const { designId } = await send({ action: "build", entry: wanted, runs: key }) as { designId: string };
   const page = await (await (browser ??= launchBrowser())).newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
   const asked: string[] = [];
   const wire: { answer?: (body: Body) => unknown } = {};
@@ -152,6 +152,24 @@ test("the keyboard can't reach the editor until its page is there to see", async
   await settings.waitFor();
   await page.getByText("Opening your page…").waitFor({ state: "hidden" });
   assert((await reached()).has("editor"));
+  check();
+});
+
+test("the cover stays until there is something to see, and nothing moves after it", async () => {
+  const { page, app, visit, check } = await studio({ file: "src/Delivery.jsx", name: "default" });
+  await page.addInitScript(`
+    window.places = [];
+    requestAnimationFrame(function look() {
+      const it = document.querySelector("main[data-done]") && document.querySelector(".object iframe")?.getBoundingClientRect();
+      if (it) places.push([it.x, it.y, it.width, it.height].map(Math.round).join(" "));
+      requestAnimationFrame(look);
+    });
+  `);
+  await visit();
+  await app.getByRole("heading", { name: "Next delivery on Tuesday" }).waitFor();
+  await page.getByText("Opening your page…").waitFor({ state: "hidden" });
+  await page.waitForTimeout(500);
+  assert.equal(new Set(await page.evaluate<string[]>("places")).size, 1);
   check();
 });
 

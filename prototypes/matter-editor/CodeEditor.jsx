@@ -645,7 +645,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pa
     if (message.type === "problem" || (message.type === "size" && !message.waiting)) onDrawn?.();
     if (message.type === "size") {
       drawnTall.current = message.height;
-      setSize(message);
+      setSize((was) => ({ height: message.height, real: was?.real || !message.waiting }));
       // Most of it comes too quickly to say anything about.
       clearTimeout(slowTimer.current);
       if (message.waiting) slowTimer.current = setTimeout(() => setSlow(true), 1000);
@@ -842,7 +842,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pa
     redraw(drawnAt);
     if (view) shift((was) => was.map((n) => (n * drawnAt) / drawnWas));
   }
-  const G = useGlide(stand.place(offset), size && [panelOn, listOn, apart, steps, fit].join());
+  const G = useGlide(stand.place(offset), size?.real ? [panelOn, listOn, apart, steps, fit].join() : null);
   // The window ends with the page, which is narrower than it when it is a phone's or drawn smaller.
   const frame = view && {
     left: Math.max(G.left, G.X - (pageWidth * G.factor) / 2),

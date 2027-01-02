@@ -52,12 +52,16 @@ export function start(hosted = false, fontFallback = false) {
     return body.display === "block" ? Math.max(0, Math.ceil(drawn.top + window.scrollY - parseFloat(body.paddingTop))) : 0;
   }
 
+  /** An app can need a moment before it draws something. */
+  const starting = () => !stopped && performance.now() - (emptySince ||= performance.now()) < 800;
+
   // An error may arrive before the MessagePort, or a component can return
   // null without an error. Leave the explanation visible until content appears.
+  // While the app is starting there is nothing to measure yet.
   function heightOf(drawn: HTMLElement) {
     const box = drawn.getBoundingClientRect();
     const height = Math.ceil(box.height);
-    if (!hosted) return height + above(box);
+    if (!hosted) return height || !starting() ? height + above(box) : undefined;
     // A fixed dialog has a zero-height parent. Collapsing its viewport would
     // hide the dialog, even though React mounted it successfully.
     const visible = (el: Element) => {
@@ -89,8 +93,8 @@ export function start(hosted = false, fontFallback = false) {
       const body = getComputedStyle(document.body);
       return height + above(box) + Math.ceil(parseFloat(body.paddingTop) + parseFloat(body.paddingBottom));
     }
-    emptySince ||= performance.now();
-    if (!stopped && (code.wanted().length || performance.now() - emptySince < 800)) return window.innerHeight;
+    if (!stopped && code.wanted().length) return window.innerHeight;
+    if (starting()) return;
     if (!notice) {
       notice = document.createElement("p");
       notice.setAttribute("role", "alert");
@@ -505,12 +509,15 @@ export function start(hosted = false, fontFallback = false) {
     const root = document.documentElement;
     // The app's page is often as tall as its window. What it drew says how tall this one has to be.
     const drawn = document.getElementById("root") ?? document.body;
-    const now = { type: "size" as const, width: root.scrollWidth, height: heightOf(drawn), ...(code.busy() ? { waiting: true as const } : {}) };
-    const dimensions = JSON.stringify(now);
+    const height = heightOf(drawn);
     // A frame that is hidden has no room, so what it measures would cut the page off when it is shown.
-    if (window.innerWidth && dimensions !== size) {
-      size = dimensions;
-      say(now);
+    if (window.innerWidth && height !== undefined) {
+      const now = { type: "size" as const, width: root.scrollWidth, height, ...(code.busy() ? { waiting: true as const } : {}) };
+      const dimensions = JSON.stringify(now);
+      if (dimensions !== size) {
+        size = dimensions;
+        say(now);
+      }
     }
     if (watched.length) {
       const boxes = watchedBoxes();

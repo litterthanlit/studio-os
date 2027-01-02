@@ -519,7 +519,11 @@ async function spaces(browser: Browser) {
     await until(`${id} while pulled`, () => gaps(id), want);
     const pulled = `Gap ${id === "#stack" ? want[0] : want[1]}`;
     await until(`${id} says the gap that is pulled`, () => page.locator(".measurement").innerText(), pulled);
-    await until(`${id} follows the pointer`, async () => Math.abs(edgeOf((await handle.boundingBox())!) - edgeOf(at) - (by[0] + by[1]) * zoom) < 1.5, true);
+    // The handle is drawn anew as its part moves, so a look in between finds none.
+    await until(`${id} follows the pointer`, async () => {
+      const now = await handle.boundingBox();
+      return !!now && Math.abs(edgeOf(now) - edgeOf(at) - (by[0] + by[1]) * zoom) < 1.5;
+    }, true);
     await page.mouse.up();
     await until(`${id} stays`, () => gaps(id), want);
   }

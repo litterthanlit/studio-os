@@ -234,9 +234,22 @@ function fits<T>(pattern: readonly T[], value: readonly T[], star: (it: T) => bo
 }
 const inName = (pattern: string, name: string) => fits([...pattern], [...name], it => it === "*", (a, b) => a === "?" || a === b);
 
+/** `packages/{ui,words}` is two patterns. Past the limit there are none, because a pattern that is left out could be one
+ * that keeps a folder away. */
+function alternatives(list: string[], limit = 1000) {
+  const out: string[] = [], left = [...list].reverse();
+  for (let it = left.pop(); it !== undefined; it = left.pop()) {
+    const found = [...it.matchAll(/\{([^{}]*)\}/g)].find(group => group[1].includes(","));
+    if (!found) out.push(it);
+    else for (const part of found[1].split(",").reverse()) left.push(it.slice(0, found.index) + part + it.slice(found.index + found[0].length));
+    if (out.length + left.length > limit) return [];
+  }
+  return out;
+}
+
 /** The folders a repository declares as its workspaces, such as `apps/*`, `packages/**` and `!packages/old`. */
 export function workspaces(list: string[]) {
-  const rules = list.map(it => {
+  const rules = alternatives(list).map(it => {
     const out = it.startsWith("!"), pattern = it.slice(Number(out)).replace(/^\.?\//, "").replace(/\/+$/, "");
     return { out, parts: pattern.split("/") };
   }).filter(({ parts }) => validPath(parts.join("/")));

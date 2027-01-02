@@ -175,6 +175,17 @@ test("whatever the Vite config and the preparation import counts as part of the 
     assert(counts("vite.config.ts", "./build/parts", file, { "build/parts.js": "", "build/parts.tsx": "" }), file);
   assert(counts("vite.config.ts", "./build/plugin", "build/plugin/lib/start.js", { "build/plugin/package.json": '{"main":"lib/start.js"}' }), "a folder that is a package");
   assert(counts("build/parts.tsx", "./more", "build/more.jsx", { "vite.config.ts": 'import "./build/parts";' }), "an import of an import");
+  const manifest = JSON.parse(nested["web/package.json"].toString());
+  const maps = (more: object) => ({ "package.json": JSON.stringify({ ...manifest, name: "@acme/web", ...more }) });
+  for (const [name, more] of [
+    ["#parts", { imports: { "#parts": "./build/parts.js" } }], ["#build/parts", { imports: { "#build/*": "./build/*.js" } }],
+    ["#parts", { imports: { "#parts": { node: ["./build/parts.js"], default: "./build/other.js" } } }],
+    ["@acme/web/parts", { exports: { "./parts": { import: "./build/parts.js" } } }], ["@acme/web", { exports: "./build/parts.js" }],
+  ] as const) for (const from of ["vite.config.ts", "scripts/sync.mjs"])
+    assert(counts(from, name, "build/parts.js", maps(more)), `${from} imports ${name}, as package.json has it`);
+  assert(counts("build/start.js", "#parts", "build/parts.js", { "vite.config.ts": 'import "./build/start.js";', "build/package.json": '{"imports":{"#parts":"./parts.js"}}' }), "the nearest package.json");
+  assert(!counts("vite.config.ts", "#parts", "build/other.js", maps({ imports: { "#parts": "./build/parts.js", "#other": "./build/other.js" } })), "Nothing imports it by that name");
+  assert(!counts("vite.config.ts", "@acme/web/parts", "src/Row.jsx", maps({ exports: { "./parts": "./build/parts.js" } })), "The app's own name isn't all of the app");
   assert(!counts("src/Checkout.jsx", "./Row", "src/Row.jsx"), "Pages are drawn, not run");
   assert(!counts("vite.config.ts", "./build/parts", "build/other.tsx"), "Nothing imports it");
 

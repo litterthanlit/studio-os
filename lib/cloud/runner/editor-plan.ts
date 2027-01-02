@@ -265,6 +265,25 @@ function imported(path: string, code: string) {
   catch { return Array.from(code.matchAll(/(?=(["'`])(.+?)\1)/g), ([, , id]) => id); }
 }
 
+/** The package.json that speaks for a file, which is the nearest one above it. */
+function packageOf(sources: Files, path: string) {
+  for (let home = posix.dirname(path); ; home = posix.dirname(home)) {
+    const pkg = readJson(sources[posix.join(home, manifest)]);
+    if (pkg || home === ".") return { home, pkg };
+  }
+}
+
+/** What a name stands for in a package's own `imports` or `exports`. Each tool has its own conditions, so all of them count. */
+function targets(map: object, name: string): string[] {
+  const texts = (it: unknown): string[] => typeof it === "string" ? [it] : it && typeof it === "object" ? Object.values(it).flatMap(texts) : [];
+  return Object.entries(map).flatMap(([key, to]) => {
+    const [start, end] = key.split("*");
+    if (end === undefined) return key === name ? texts(to) : [];
+    if (name.length < start.length + end.length || !name.startsWith(start) || !name.endsWith(end)) return [];
+    return texts(to).map(it => it.replaceAll("*", name.slice(start.length, name.length - end.length)));
+  });
+}
+
 /** The owner's own code that the commands run: the preparation scripts, Vite's settings, and whatever those import.
  * A name can stand for several files, and each tool picks by its own rules. So every one of them counts. */
 function scripts(sources: Files, prefix: string, framework: string, generators: string[], folders: [name: string, path: string][]) {
@@ -277,12 +296,22 @@ function scripts(sources: Files, prefix: string, framework: string, generators: 
     named.set(name, [...named.get(name) ?? [], path]);
   }
   for (const path of found) {
+    const { home, pkg } = packageOf(sources, path);
+    const own = (id: string) => pkg?.exports && pkg.name && (id === pkg.name || id.startsWith(pkg.name + "/"));
+    const mapped = (id: string) => {
+      if (id.startsWith("#")) return targets(pkg?.imports ?? {}, id);
+      const { exports } = pkg;
+      return targets(Object.keys(exports).some(it => it.startsWith(".")) ? exports : { ".": exports }, "." + id.slice(pkg.name.length));
+    };
     for (const id of imported(path, Buffer.from(sources[path]).toString())) {
-      const meant = /^(?:@[^/]+\/)?[^/]+/.exec(id)?.[0];
-      for (const at of id.startsWith(".") ? [posix.join(posix.dirname(path), id)] : folders.filter(([name]) => name === meant).map(([, folder]) => folder)) {
-        for (const name of [at, at.replace(ending, ""), at + "/index"]) named.get(name)?.forEach(it => found.add(it));
-        // A package says itself which of its files it starts with.
-        if (Object.hasOwn(sources, at + "/" + manifest)) for (const it of code) if (it.startsWith(at + "/")) found.add(it);
+      const names = id.startsWith("#") || own(id) ? mapped(id).map(it => [home, it]) : [[posix.dirname(path), id]];
+      for (const [from, name] of names) {
+        const meant = /^(?:@[^/]+\/)?[^/]+/.exec(name)?.[0];
+        for (const at of name.startsWith(".") ? [posix.join(from, name)] : folders.filter(([it]) => it === meant).map(([, folder]) => folder)) {
+          for (const it of [at, at.replace(ending, ""), at + "/index"]) named.get(it)?.forEach(file => found.add(file));
+          // A package says itself which of its files it starts with.
+          if (Object.hasOwn(sources, at + "/" + manifest)) for (const it of code) if (it.startsWith(at + "/")) found.add(it);
+        }
       }
     }
   }

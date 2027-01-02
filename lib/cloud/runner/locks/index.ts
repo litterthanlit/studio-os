@@ -65,7 +65,9 @@ function ownRegistry(files: Files, { beside }: Lock) {
 
 export type Read = { tree: Tree;
   /** What each folder asked for when the lockfile was written. A range is missing when the lockfile can't tell. */
-  asked?: Map<string, Map<string, string | undefined>> };
+  asked?: Map<string, Map<string, string | undefined>>;
+  /** Whether a rule of the repository put `written` in the lockfile in place of what the package called `by` asks for. */
+  forced?(by: string | undefined, name: string, range: string, written: string): boolean };
 
 /** Where everything the app asks for goes, as if npm had installed it. Throws when the file isn't what its name says. */
 export function readLock(files: Files, lock: Lock, root: string): Read & { checked: boolean } {

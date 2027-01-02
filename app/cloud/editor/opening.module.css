@@ -47,6 +47,8 @@
 /* The picture on a card and the window a page opens in are one thing to the eye. Both take their name from here. */
 .page { view-transition-name: page; }
 html:has(.page)::view-transition-group(page) { animation-duration: 450ms; animation-timing-function: cubic-bezier(.22, 1, .32, 1); }
+/* The small picture has a frame of its own, which looks heavy drawn large. So it goes at once. */
+html:has(.page)::view-transition-old(page), html:has(.page)::view-transition-new(page) { animation-duration: 160ms; }
 .window {
   composes: page;
   position: absolute;

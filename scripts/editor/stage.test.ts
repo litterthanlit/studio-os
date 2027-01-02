@@ -276,6 +276,21 @@ test("an app that nobody has pictures of names its pages, and each keeps its pla
   await page.close();
 });
 
+test("a page saved before it could name its pages has the window to itself", async () => {
+  const { page, pages, visit, box, until, check } = await studio({ files: linked, routes: [] });
+  await page.addInitScript(() => {
+    const { postMessage } = MessagePort.prototype;
+    MessagePort.prototype.postMessage = function (message, ...rest: []) {
+      if (message?.type !== "links") postMessage.call(this, message, ...rest);
+    };
+  });
+  await visit();
+  await until("The page is as wide as the window", async () => (await box()).filter((_, i) => i !== 1 && i !== 3), [20, 1420]);
+  assert.equal(await pages.count(), 0);
+  check();
+  await page.close();
+});
+
 test("Keep checks a change on the page it was made on", async () => {
   const { page, heading, button, visit, resize, designId, check } = await studio();
   await visit({ designId, route: "/orders" });

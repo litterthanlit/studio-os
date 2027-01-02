@@ -117,6 +117,7 @@ import {
   canUndo as historyCanUndo,
   canRedo as historyCanRedo,
   rebaseHistoryStack,
+  rebaseItems,
   type HistoryStack,
   type RemoteRebase,
 } from "./history";
@@ -1293,7 +1294,7 @@ const AI_PREVIEW_SAFE_ACTIONS = new Set([
   "SET_PROMPT", "SET_SITE_TYPE", "TOGGLE_PROMPT_PANEL", "SET_SPLIT_RATIO",
   "SET_PROMPT_STATUS", "ADD_PROMPT_HISTORY", "REPLACE_SITE", "RESTORE_SITE",
   "ADD_AGENT_DIRECTION", "UPDATE_AGENT_DIRECTION", "REMOVE_AGENT_DIRECTION", "CLEAR_RESOLVED_AGENT_DIRECTIONS",
-  "APPEND_DIRECTION_MESSAGE", "REQUEST_MORE_LIKE_OPTION", "PICK_BRAINSTORM_OPTION",
+  "APPEND_DIRECTION_MESSAGE", "REQUEST_MORE_LIKE_OPTION", "PICK_BRAINSTORM_OPTION", "PLACE_PAGES",
 ]);
 
 export function canvasReducer(
@@ -1332,7 +1333,7 @@ function canvasReducerInner(
       "SELECT_NODE", "DESELECT_ALL", "ESCAPE",
       "UPDATE_MASTER_NODE", "UPDATE_MASTER_NODE_STYLE",
       "COMMIT_MASTER_EDIT", "CANCEL_MASTER_EDIT",
-      "ENTER_MASTER_EDIT",
+      "ENTER_MASTER_EDIT", "PLACE_PAGES",
     ]);
     if (!ALLOWED_DURING_MASTER_EDIT.has(action.type)) {
       return state;
@@ -1400,6 +1401,7 @@ function canvasReducerInner(
           ...rebaseHistoryStack(state.history, rebase),
           ...(saved && { masterEditSavedHistory: rebaseHistoryStack(saved, rebase) }),
         },
+        aiPreview: state.aiPreview && { ...state.aiPreview, beforeItems: rebaseItems(state.aiPreview.beforeItems, rebase) },
         updatedAt: now(),
       };
     }

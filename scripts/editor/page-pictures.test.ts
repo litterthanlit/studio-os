@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canvasReducer, createInitialReducerState } from "../../lib/canvas/canvas-reducer";
+import { canvasReducer, createInitialReducerState, type CanvasAction } from "../../lib/canvas/canvas-reducer";
 import { createEmptyCanvas, type CanvasItem, type ReferenceItem } from "../../lib/canvas/unified-canvas-state";
 import { screenRoute } from "../../lib/cloud/canvas";
 import { MOST_PAGES } from "../../lib/repo/capture-paths";
 import type { PageLink } from "../../lib/editor/page/protocol";
-import { linkedPages, ownPictures, placePages, wantedPictures, type OpenPage } from "../../lib/repo/page-pictures";
+import { linkedPages, ownPictures, placePages, takenOff, wantedPictures, type OpenPage } from "../../lib/repo/page-pictures";
 import { buildCaptureReferences, SCREEN_GAP, SCREEN_HEIGHT, SCREEN_WIDTH, SCREEN_X, SCREEN_Y } from "../../lib/repo/setup-steps";
 
 const picture = (path: string, hash = path) => ({ path, imageUrl: "https://files.test/" + hash, storageId: "s-" + hash, contentHash: hash, width: 2048, height: 1280 });
@@ -69,6 +69,17 @@ test("a picture they removed stays away until they open that page", () => {
   assert.deepEqual(wantedPictures([], home, placed), ["/"]);
 });
 
+test("what they take off the canvas stays off it until they open that page again", () => {
+  const start = takenOff({ on: [], off: [] }, ["/", "/orders"], home);
+  assert.deepEqual(start.off, []);
+  const removed = takenOff(start, ["/orders"], home);
+  assert.deepEqual(removed.off, ["/"]);
+  assert.deepEqual(takenOff(removed, ["/", "/orders"], home).off, [], "Undo brings it back");
+  const elsewhere = takenOff(removed, ["/orders"], { ...home, route: "/orders" });
+  assert.deepEqual(elsewhere.off, ["/"], "Another page says nothing about this one");
+  assert.deepEqual(takenOff(elsewhere, ["/orders"], { ...home }).off, []);
+});
+
 test("two addresses of one page have one picture between them, and the open page always has its own", () => {
   const shot = (route: string, at = route) => ({ path: at, ...(at === route ? {} : { requestedPath: route }), ok: true as const, jpegBase64: "", width: 2048, height: 1280 });
   const seen = new Map<string, string>();
@@ -102,4 +113,23 @@ test("Undo goes back over their own steps and never takes the pictures with it",
   state = canvasReducer(state, { type: "PLACE_PAGES", pictures: [picture("/orders")], commit: "aaa" });
   state = canvasReducer(state, { type: "REDO" });
   assert.deepEqual(at(), [["note", 50], ["/", column(0)], ["/orders", column(1)]]);
+});
+
+test("pictures that come while a change waits for a yes or no decide nothing", () => {
+  const note = { id: "n", kind: "note", x: 0, y: 0, width: 200, height: 200, zIndex: 1, locked: false, text: "Mine" } as CanvasItem;
+  const come: CanvasAction = { type: "PLACE_PAGES", pictures: [picture("/")], commit: "aaa" };
+  const on = ({ items }: { items: CanvasItem[] }) => items.map(it => it.kind === "note" ? it.text : screenRoute(it));
+  const start = createInitialReducerState({ ...createEmptyCanvas(), items: [note] });
+
+  const asked = canvasReducer(start, { type: "START_AI_PREVIEW", prompt: "Shorter", nodeId: "n" });
+  const shown = canvasReducer({ ...asked, items: [{ ...note, text: "Theirs" } as CanvasItem] }, come);
+  assert.deepEqual([!!shown.aiPreview, on(shown)], [true, ["Theirs", "/"]]);
+  assert.deepEqual(on(canvasReducer(shown, { type: "RESTORE_AI_PREVIEW" })), ["Mine", "/"]);
+  assert.deepEqual(on(canvasReducer(shown, { type: "ACCEPT_AI_PREVIEW" })), ["Theirs", "/"]);
+
+  const tree = { id: "m", type: "frame" as const, name: "Card", style: {} };
+  const master = { id: "card", name: "Card", category: "cards" as const, source: "user" as const, version: 1, createdAt: "", updatedAt: "", tree };
+  const editing = canvasReducer(canvasReducer({ ...start, components: [master] }, { type: "ENTER_MASTER_EDIT", masterId: "card" }), come);
+  assert.deepEqual([!!editing.masterEditSession, on(editing)], [true, ["Mine", "/"]]);
+  assert.deepEqual(on(canvasReducer(editing, { type: "CANCEL_MASTER_EDIT" })), ["Mine", "/"]);
 });

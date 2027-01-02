@@ -255,6 +255,11 @@ export interface RemoteRebase {
   remoteVariables?: DesignVariableStore;
 }
 
+/** The remote change on top of an older canvas. Where they disagree, the remote side wins, including deletions. */
+export function rebaseItems(local: CanvasItem[], { baseItems, remoteItems }: Pick<RemoteRebase, "baseItems" | "remoteItems">) {
+  return mergeCanvasItems({ base: baseItems, local, remote: remoteItems, whenRemoteDeletedLocalEdited: "drop" }).items;
+}
+
 /**
  * Apply a remote change to every undo/redo snapshot. Afterwards each snapshot contains the
  * remote change, so undo and redo step through the designer's own edits and can never bring
@@ -269,12 +274,7 @@ export function rebaseHistoryStack(stack: HistoryStack, rebase: RemoteRebase): H
   return {
     ...stack,
     entries: stack.entries.map((entry) => {
-      const items = mergeCanvasItems({
-        base: rebase.baseItems,
-        local: entry.stateBefore,
-        remote: rebase.remoteItems,
-        whenRemoteDeletedLocalEdited: "drop",
-      }).items;
+      const items = rebaseItems(entry.stateBefore, rebase);
       const nextEntry: HistoryEntry = {
         ...entry,
         stateBefore: items,

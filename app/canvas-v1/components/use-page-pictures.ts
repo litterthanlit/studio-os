@@ -9,7 +9,7 @@ import { markFitOnOpen } from "@/lib/canvas/fit-on-open";
 import type { ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import { PICTURED_PREFIX } from "@/lib/project-store";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
-import { AT_ONCE, ownPictures, picturesOn, placePages, wantedPictures, type OpenPage } from "@/lib/repo/page-pictures";
+import { AT_ONCE, ownPictures, picturesOn, placePages, takenOff, wantedPictures, type OpenPage, type Shown } from "@/lib/repo/page-pictures";
 import { uploadPictures } from "@/lib/repo/setup-requests";
 import type { UploadedCapture } from "@/lib/repo/setup-steps";
 import { useOpenPage } from "./ScreenEditor";
@@ -43,16 +43,22 @@ export function usePagePictures(projectId: string, canvas: string | undefined, t
   const page = canvas && projectId && savedCanvasLoaded && opened?.projectId === projectId ? opened : undefined;
   const before = useMemo(() => projectId ? placedOn(projectId) : {}, [projectId]), [since, place] = useState<Placed>({});
   const shows = useMemo(() => ({ ...before, ...since }), [before, since]), placed = useMemo(() => new Set(Object.keys(shows)), [shows]);
-  const wanted = useMemo(() => page ? wantedPictures(state.items, page, placed).filter(it => !asked.has(askedFor(page, it))) : [],
-    [page, state.items, placed, asked]);
+  const own = useMemo(() => picturesOn(state.items), [state.items]), on = own.map(([route]) => route);
+  const [last, see] = useState<Shown>({ on, off: [] });
+  const shown = last.opened === opened && last.on.join() === on.join() ? last : takenOff(last, on, opened);
+  if (shown !== last) see(shown);
+  const { off } = shown;
+  const wanted = useMemo(() => page ? wantedPictures(state.items, page, placed).filter(it => !off.includes(it) && !asked.has(askedFor(page, it))) : [],
+    [page, state.items, placed, off, asked]);
   if (!job && page && wanted.length) start({ page, routes: wanted.slice(0, AT_ONCE) });
-  const coming = useMemo(() => [...new Set([...job?.routes ?? [], ...wanted])], [job, wanted]);
+  const coming = useMemo(() => [...new Set([...job?.routes ?? [], ...wanted])].filter(it => !off.includes(it)), [job, wanted, off]);
 
   const ask = useEffectEvent(({ page, routes }: { page: OpenPage; routes: string[] }, signal: AbortSignal) =>
     ownerRequest({ action: "picture", projectId, designId: page.designId, routes }, token, signal) as Promise<{ pages: CapturedPage[]; commit: string | null }>);
   const finish = useEffectEvent((taken: UploadedCapture[], same: Placed, commit: string | null | undefined) => {
     if (!job) return;
-    if (taken.length) dispatch({ type: "PLACE_PAGES", pictures: taken, commit: commit ?? null });
+    const pictures = taken.filter(it => !off.includes(it.path));
+    if (pictures.length) dispatch({ type: "PLACE_PAGES", pictures, commit: commit ?? null });
     const more = { ...Object.fromEntries(taken.map(it => [it.path, it.path])), ...same };
     notePlaced(projectId, more);
     place(was => ({ ...was, ...more }));
@@ -81,13 +87,18 @@ export function usePagePictures(projectId: string, canvas: string | undefined, t
     return () => controller.abort();
   }, [job, projectId, convex]);
 
+  // Without this, one that the import brought would come back in a later visit.
+  useEffect(() => {
+    if (projectId && off.length) notePlaced(projectId, Object.fromEntries(off.map(it => [it, it])));
+  }, [projectId, off]);
+
   const pictures = useMemo(() => {
-    const own = picturesOn(state.items), on = new Map(own);
+    const images = new Map(own);
     return [...own, ...Object.entries(shows).flatMap(([route, other]): [string, string][] => {
-      const image = !on.has(route) && on.get(other);
+      const image = !images.has(route) && images.get(other);
       return image ? [[route, image]] : [];
     })];
-  }, [state.items, shows]);
+  }, [own, shows]);
   useEffect(() => {
     if (page) answer?.({ pictures, coming });
   }, [page, answer, pictures, coming]);

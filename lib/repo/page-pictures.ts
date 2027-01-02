@@ -48,6 +48,15 @@ export const picturesOn = (items: CanvasItem[]) => items.flatMap((item): [route:
   return route ? [[route, (item as ReferenceItem).imageUrl]] : [];
 });
 
+/** The pages with a picture on the canvas, and the ones that they took off it. */
+export type Shown = { on: string[]; off: string[]; opened?: OpenPage };
+
+/** A picture that they take off the canvas stays off it until they open that page again. */
+export function takenOff(was: Shown, on: string[], opened?: OpenPage): Shown {
+  const again = opened !== was.opened ? opened?.route : undefined;
+  return { on, opened, off: [...new Set([...was.off, ...was.on])].filter(route => !on.includes(route) && route !== again) };
+}
+
 /** The pages to take a picture of: the open one when it has none or its code is newer, and each of the others once.
  *  `placed` are the ones that had theirs before. Without it, a picture they removed would come back. */
 export function wantedPictures(items: CanvasItem[], page: OpenPage, placed: ReadonlySet<string>) {

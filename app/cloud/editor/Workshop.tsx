@@ -249,7 +249,8 @@ function Design({ ownerId, query, visit, designId, title, image, post, conflict,
           onDrawn={fine => { reveal(at ?? ""); if (fine) trust(at ?? ""); }}
           app={app} at={at}
           // Until the cover goes, its own column is the one on screen. Here they only have their room.
-          pages={pages === null ? undefined : (drawn && pages) || <></>}
+          // A page names the others before it says it drew, so one that hasn't by then never will.
+          pages={drawn ? pages ?? undefined : pages === null ? undefined : <></>}
           nav={notice === "account" ? undefined : alone => <ProjectNav visit={visit} alone={alone} leaving={leaving} host={view.host} notice={notice} problem={problem}
             conflict={saveConflict} checking={checking} noBackup={warning?.unavailable}
             warning={!checking && !notice ? warning : undefined} />}

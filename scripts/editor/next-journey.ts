@@ -66,13 +66,13 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
   const path = (root ? root + "/" : "") + (change.file ?? file);
   const original = Buffer.from(files[path]).toString("utf8");
   assert.equal(original.split(change.before).length, 2, "Expected one precise source location");
-  const { db, auth, project, projectId } = await testStore(commit, repo, root);
+  const { auth, project, projectId } = await testStore(commit, repo, root);
   const store = cloudStore(auth as never, project);
   const origin = "https://studio.invalid";
   const builds: string[] = [];
   let head = { files, commit };
   const services: WorkshopServices = {
-    role: "owner", store, origin, source: async () => head.files, head: async () => head.commit,
+    role: "owner", store, origin, source: async link => link.baseSha === commit ? files : head.files, head: async () => head.commit,
     async build(input) {
       builds.push(input.wanted.file);
       return build(input);
@@ -101,10 +101,12 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, name: example.component ?? name, file, props: JSON.stringify(props) }));
     await page.addScriptTag({ content: js });
     const button = (label: string) => page.getByRole("button", { name: label, exact: true });
-    const run = button("Run and open");
+    const run = page.getByRole("button", { name: /^Open( my app)?$/ });
     await run.waitFor();
     assert.equal(builds.length, 0);
-    if (folders.length > 1) await page.getByText("Included workspaces · " + folders.join(", "), { exact: true }).waitFor();
+    await page.getByText("What runs", { exact: true }).click();
+    if (folders.length > 1) assert.deepEqual((await page.getByRole("list", { name: "Also copied, for this app" })
+      .getByRole("listitem").allTextContents()).filter(path => folders.includes(path)), folders);
     await run.click();
     await page.locator(".object iframe, [role=alert]").first().waitFor({ timeout: 160_000 });
     if (await page.getByRole("alert").count()) assert.fail(await page.getByRole("alert").first().innerText());
@@ -171,16 +173,11 @@ export async function journey(browser: Browser, checkout: Checkout, example: Exa
     if (newer) {
       // The repo moves on. The saved size must land on the new words.
       head = newer;
-      await db.run(async ctx => {
-        const { linkedRepo } = (await ctx.db.get(projectId))!;
-        await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: newer.commit } });
-      });
       await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, designId: design }));
       await page.addScriptTag({ content: js });
       await sizeOf(title, edit);
       await button("Keep").click();
       await button("Open it again").click();
-      await button("Run & share newer code").click();
       await frame.getByText(newer.text).waitFor({ timeout: 160_000 });
       await sizeOf(title, edit);
       assert.deepEqual(builds, [file, file, file]);

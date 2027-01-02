@@ -220,7 +220,6 @@ export function recoveryChecks(page: Page, picker: string, saved: string, signIn
       await components.click();
       await recent.waitFor();
       await page.goto(picker + "&fresh=1&words=checkout");
-      await page.getByRole("button", { name: "Run and open" }).click();
       await edit(36);
       const second = page.url();
       assert.notEqual(second, saved);

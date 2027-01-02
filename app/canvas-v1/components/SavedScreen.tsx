@@ -3,12 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import { component } from "@/lib/editor/component";
 import { openFrame, shownIn, type Live } from "@/lib/editor/frame";
-import { unpack } from "@/lib/editor/workshop";
+import { bring, unpack, type LaterReply, type PagePiece } from "@/lib/editor/workshop";
 
 /** As wide as the editor draws a page. */
 const WIDTH = 1440;
 // A document of its own. The rule that keeps the app's page from leaving its frame must not reach the canvas.
 const HOLDER = `<!doctype html><html lang="en"><title>Saved page</title><style>body{margin:0;overflow:hidden;background:#fff}iframe{display:block;border:0;width:${WIDTH}px}</style><script>hand=(it,message,ports)=>it.contentWindow.postMessage(message,"*",ports)</script><body></body></html>`;
+
+/** Reads the design's page, or `more` of the code that page asked for. */
+export type LoadPage = (signal: AbortSignal, more?: { page: string; later: string[] }) => Promise<object>;
 
 /** One page after another, so a canvas full of edited screens still opens at once. */
 let turn: Promise<unknown> = Promise.resolve();
@@ -18,7 +21,7 @@ let turn: Promise<unknown> = Promise.resolve();
 export default function SavedScreen({ width, height, zoom = 1, load, onFailure }: {
   onFailure?: () => void;
   zoom?: number;
-  width: number; height: number; load: (signal: AbortSignal) => Promise<{ text: string; doc: unknown }>;
+  width: number; height: number; load: LoadPage;
 }) {
   const holder = useRef<HTMLIFrameElement>(null);
   const [ready, prepare] = useState(false);
@@ -45,7 +48,7 @@ export default function SavedScreen({ width, height, zoom = 1, load, onFailure }
       watch.disconnect();
       turn = turn.then(async () => {
         if (signal.aborted) return;
-        const { text, doc } = await load(signal);
+        const { page, text, doc } = await load(signal) as PagePiece & { doc: unknown };
         const html = await unpack([text]);
         const shown = shownIn(component.parse(doc));
         if (signal.aborted) return;
@@ -59,12 +62,15 @@ export default function SavedScreen({ width, height, zoom = 1, load, onFailure }
           signal.addEventListener("abort", finish, { once: true });
           live = openFrame(frame, html, message => {
             if (signal.aborted) return;
-            if (message.type === "problem") failed();
+            if (message.type === "problem" && message.blank !== false) failed();
             if (message.type === "drawn") {
               show({ load, tall, drawn: true });
               finish();
             }
-          }, (body.ownerDocument.defaultView as Window & { hand?: Parameters<typeof openFrame>[3] }).hand);
+          }, {
+            hand: (body.ownerDocument.defaultView as Window & NonNullable<Parameters<typeof openFrame>[3]>).hand,
+            later: async names => (await bring(names, later => load(signal, { page, later }) as Promise<LaterReply>)).map(it => it.script),
+          });
           live.show(shown, false);
           body.append(frame);
         });

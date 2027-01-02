@@ -61,13 +61,16 @@ export function sharesSelection(session: CloudSession) {
   return session.consented && !!session.selection && session.paths.length > 0 &&
     !session.dismissed && session.status !== "cancelled";
 }
-export function sameLink(a: CloudLink, b: CloudLink) {
+/** The same app in the same repository, at any commit. */
+export function sameApp(a: CloudLink, b: CloudLink) {
   return (
     a.repoId === b.repoId &&
     a.repoKey === b.repoKey &&
-    a.baseSha === b.baseSha &&
     a.rootPath === b.rootPath &&
     a.installationId === b.installationId &&
     a.branch === b.branch
   );
+}
+export function sameLink(a: CloudLink, b: CloudLink) {
+  return sameApp(a, b) && a.baseSha === b.baseSha;
 }

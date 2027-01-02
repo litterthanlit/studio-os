@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { reportDays } from "@/lib/feedback";
 
 const title = "What Studio reads, runs and stores";
 export const metadata: Metadata = { title };
@@ -28,7 +29,7 @@ export default function ProjectData() {
       </section>
       <section>
         <h2 className="mb-1 font-semibold">Feedback and deletion</h2>
-        <p>Feedback records your selected issue, Studio screen, error category and report references. It excludes screenshots, source code and credentials.</p>
+        <p>Feedback records your selected issue, Studio screen, error category and report references. It excludes screenshots, source code and credentials. Studio deletes reports after {reportDays} days.</p>
         <p className="mt-2">In Projects, choose the trash button on a card and confirm Delete Project. Online project deletion may wait for a connection. Access ends when Studio receives the request. Studio clears this browser’s copies and removes project files in the background. Clear site data on any other device that holds local copies.</p>
       </section>
       <Link href="/privacy" className={link}>Read the privacy policy</Link>

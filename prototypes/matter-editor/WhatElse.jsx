@@ -191,7 +191,7 @@ function PlaceCard({ Live, place, page, shown, width, theme, part, dragging, tel
             <figcaption>After. Your edit, not saved yet</figcaption>
             <Crop {...crop} html={page.html} shown={shown} line={line} title={place.title + ", after"} empty="It isn’t on screen when this opens." />
           </figure>
-          {!!shown.length && result && <p className={changes ? "else-says on" : "else-says"}>{says ? sentence(says) : SCAN_LIMIT}</p>}
+          {!!shown.length && result && <p className={changes ? "else-says on" : "else-says"}>{says ? sentence(says, shown.map((it) => it.part)) : SCAN_LIMIT}</p>}
         </>
       )}
     </article>
@@ -291,7 +291,7 @@ export async function checkPlaces({ host, doc, title, change, unresolved, before
     }
   }
   for (const row of rows) {
-    if (!row.state) Object.assign(row, row.before && row.after ? await checkPlace({ before: row.before, after: row.after, here: row.here, shown, parts, width }) : { state: "unchecked", words: "Studio couldn’t build it." });
+    if (!row.state) Object.assign(row, row.before && row.after ? await checkPlace({ before: row.before, after: row.after, here: row.here, shown, parts, width, later: host.later }) : { state: "unchecked", words: "Studio couldn’t build it." });
     tell(rows.map((r) => ({ ...r })));
   }
   return rows;
@@ -308,7 +308,7 @@ export async function recheck({ host, rows, html, want }) {
   for (const row of open) {
     const now = row.here ? { ok: true, html } : made[others.indexOf(row)];
     if (!now?.ok) continue;
-    const said = await checkPlace({ before: row[want], after: now.html, width: row.width, recheck: true });
+    const said = await checkPlace({ before: row[want], after: now.html, width: row.width, recheck: true, later: host.later });
     if (said.state === "unchecked") {
       if (row.here) uncheckedHere = said.words;
       continue;

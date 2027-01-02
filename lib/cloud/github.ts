@@ -3,9 +3,9 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { extract } from "tar-stream";
-import { mintReadOnlyInstallationToken, validateGithubFullName } from "../repo/github-app";
+import { isGithubRateLimitedResponse, mintReadOnlyInstallationToken, validateGithubFullName } from "../repo/github-app";
 import { CloudError, editable } from "./edits";
-import { likelySecretPath, privateCloudPath } from "@/lib/repo/repo-file-filter";
+import { likelySecretPath, privateCloudPath, sampleEnv } from "@/lib/repo/repo-file-filter";
 import { likelySecretContent } from "./secret-files";
 import { sameLink, type CloudLink } from "./store";
 import type { CloudServices } from "./session";
@@ -45,29 +45,29 @@ export async function unpack(body: Readable, root: string, omitted?: string[]) {
       !["file", "directory"].includes(header.type ?? "") ||
       (path && !validPath(path.replace(/\/$/, "")))
     ) {
-      archive.destroy(new CloudError("Unsupported repository entry."));
+      archive.destroy(new CloudError("Unsupported repository entry.", 422));
       return;
     }
     const candidate =
       header.type === "file" &&
       !/(^|\/)(?:\.git(?:hub)?|\.next|node_modules|\.vercel)(?:\/|$)/i.test(path);
     if (candidate && (!path || seen.has(path))) {
-      archive.destroy(new CloudError("Invalid archive path."));
+      archive.destroy(new CloudError("Invalid archive path.", 422));
       return;
     }
     if (candidate) seen.add(path);
     const include = candidate && !exclude(path);
-    if (candidate && !include) omitted?.push(path);
+    // Sample settings stay out too, and only a real key among them is worth a warning.
+    const sample = !!omitted && candidate && !include && sampleEnv(path);
+    if (candidate && !include && !sample) omitted?.push(path);
     const chunks: Buffer[] = [];
     stream.on("data", (chunk) => {
-      if (include) chunks.push(chunk);
+      if (include || sample) chunks.push(chunk);
     });
     stream.on("end", () => {
-      if (include) {
-        const content = Buffer.concat(chunks);
-        if (omitted && likelySecretContent(path, content)) omitted.push(path);
-        else files[path] = content;
-      }
+      const content = Buffer.concat(chunks);
+      if (omitted && (include || sample) && likelySecretContent(path, content)) omitted.push(path);
+      else if (include) files[path] = content;
       next();
     });
     stream.resume();
@@ -110,8 +110,27 @@ async function branch(link: CloudLink, token: string) {
   if (!response.ok) throw new CloudError("Cannot check the current branch.", 409);
   return (await response.json()).sha as string;
 }
+/** The project's repository is still there, under the same name and main branch. */
+async function checkRepository(link: CloudLink, token: string) {
+  const info = await request(link, "", token);
+  if (info.status >= 500 || isGithubRateLimitedResponse(info)) throw new CloudError("GitHub is unavailable. Try again.", 503);
+  if (!info.ok) throw new CloudError("Reconnect this repository.", 403);
+  const meta = await info.json();
+  if (
+    !link.repoId ||
+    meta.id !== link.repoId ||
+    meta.full_name?.toLowerCase() !== link.repoKey ||
+    meta.default_branch !== link.branch
+  )
+    throw new CloudError("Sync this repository before previewing it.", 409);
+}
 export async function head(link: CloudLink) {
-  return branch(link, (await mintReadOnlyInstallationToken(link.installationId)).token);
+  const { token } = await mintReadOnlyInstallationToken(link.installationId);
+  return branch(link, token).catch(async error => {
+    // Lost access and a renamed branch also fail here. Say so, rather than blame GitHub.
+    await checkRepository(link, token);
+    throw error;
+  });
 }
 // This per-process cache never holds credentials. Recheck installation access
 // and repository identity on every hit. Files are immutable at the pinned SHA.
@@ -145,16 +164,7 @@ export async function editorSource(link: CloudLink, omitted?: string[]) {
 
 async function pinnedSource(link: CloudLink, route: string, editor: boolean) {
   const { token } = await mintReadOnlyInstallationToken(link.installationId);
-  const info = await request(link, "", token);
-  if (!info.ok) throw new CloudError("Reconnect this repository.", 403);
-  const meta = await info.json();
-  if (
-    !link.repoId ||
-    meta.id !== link.repoId ||
-    meta.full_name?.toLowerCase() !== link.repoKey ||
-    meta.default_branch !== link.branch
-  )
-    throw new CloudError("Sync this repository before previewing it.", 409);
+  await checkRepository(link, token);
   // Same API-only credential boundary as the component builder in PR 187.
   const entry = staticEntry(link.rootPath, route);
   const key = JSON.stringify([link.installationId, link.repoId, link.repoKey, link.baseSha, link.rootPath, entry, editor]);
@@ -169,6 +179,7 @@ async function pinnedSource(link: CloudLink, route: string, editor: boolean) {
 
 async function archiveSource(link: CloudLink, token: string, editor: boolean, omitted: string[]) {
   const response = await request(link, "/tarball/" + link.baseSha, token);
+  if (response.status >= 500 || isGithubRateLimitedResponse(response)) throw new CloudError("GitHub is unavailable. Try again.", 503);
   const location = response.headers.get("location");
   if (response.status !== 302 || !location) throw new CloudError("Pinned source is unavailable.", 409);
   const url = new URL(location);

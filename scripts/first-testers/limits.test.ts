@@ -9,7 +9,9 @@ import { NextRequest } from "next/server";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import schema from "../../convex/schema";
-import { testStore } from "../cloud/test-store";
+import { answerFetch, testStore } from "../cloud/test-store";
+import { POST as editor } from "../../app/api/cloud/editor/route";
+import { CloudError } from "../../lib/cloud/edits";
 import { editorRoute } from "../../lib/editor/http";
 import { newDoc, NO_LOOK } from "../../lib/editor/document";
 import type { Catalog } from "../../lib/editor/cloud/session";
@@ -89,7 +91,7 @@ async function setup(t: TestContext) {
   // quota decisions still run inside the application's own Convex handlers.
   const unexpected: string[] = [];
   t.after(() => assert.deepEqual(unexpected, [], "Only the in-memory Convex transport may be called"));
-  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+  answerFetch(t, async (url: string, init: RequestInit) => {
     if (!/^https:\/\/limits\.invalid\/api\/(query|mutation)$/.test(url)) {
       unexpected.push(String(url));
       throw new Error("Unexpected network request");
@@ -176,9 +178,9 @@ test("Edit and Play share 20 starts per owner across projects and sign-ins. Save
   const open = async (token: string, id: string) => {
     const catalog = await call(token, id, { action: "catalog" });
     assert.equal(catalog.status, 200);
-    const [item] = ((await catalog.json()) as Catalog).candidates;
+    const { candidates: [item], key } = (await catalog.json()) as Catalog;
     assert.equal(item.file, file);
-    const body = { action: "build", entry: { file, name: item.name }, pin: item.pin };
+    const body = { action: "build", entry: { file, name: item.name }, runs: key };
     return (fresh = true, user = token) => call(user, id, { ...body, fresh });
   };
   const laptop = await open("laptop", first);
@@ -219,6 +221,37 @@ test("Edit and Play share 20 starts per owner across projects and sign-ins. Save
   nextHour();
   assert.equal((await phone()).status, 200);
   assert.equal(builds, 21);
+});
+
+test("An editor failure logs its step and the sentence on screen, and nothing else.", async (t) => {
+  const { first } = await setup(t);
+  const lines: string[] = [];
+  t.mock.method(console, "error", (line: string) => lines.push(line));
+  const body = { projectId: first, action: "catalog" };
+  const refuse = (message: string, status: number) =>
+    editorRoute(request("cloud/editor", "laptop", body), {
+      head: async () => commit,
+      source: async () => {
+        throw new CloudError(message, status);
+      },
+      build: async () => assert.fail("Nothing can be built here"),
+    });
+  for (const [response, status, step] of [
+    [await editor(request("cloud/editor", "", body)), 401, {}],
+    [await refuse("App source exceeds PRIVATE", 413), 413, { action: "catalog" }],
+    [await refuse("PRIVATE", 422), 422, { action: "catalog" }],
+  ] as const) {
+    const { error } = await response.json();
+    assert.doesNotMatch(error, /PRIVATE/);
+    assert.deepEqual(JSON.parse(lines.shift()!), {
+      event: "studio_error",
+      screen: "editor",
+      status,
+      ...step,
+      said: error,
+      trace: response.headers.get("x-studio-error-id"),
+    });
+  }
 });
 
 // Short requests reach validation (400) after charging, never a provider.

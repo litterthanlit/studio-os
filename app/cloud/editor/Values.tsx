@@ -36,10 +36,10 @@ export function readValues(form: HTMLFormElement, props: Prop[], given: Given): 
   return values;
 }
 
-function Field({ prop: { name, kind, choices, required, type }, value, disabled }: { prop: Prop; value: unknown; disabled: boolean }) {
+function Field({ prop: { name, kind, choices, required, type }, value }: { prop: Prop; value: unknown }) {
   const text = value === undefined ? "" : typeof value === "object" || kind === "other" ? JSON.stringify(value) : String(value);
   // An icon or a type from elsewhere can't be written down here, so the owner may still run it without.
-  const shared = { name: field(name), defaultValue: text, required: required && kind !== "other", disabled };
+  const shared = { name: field(name), defaultValue: text, required: required && kind !== "other" };
   return <label className={styles.value}>
     <span>{name}{type && <code>{type}</code>}</span>
     {kind === "choice" || kind === "switch" ? <select {...shared}>
@@ -53,11 +53,11 @@ function Field({ prop: { name, kind, choices, required, type }, value, disabled 
 }
 
 /** The values a component needs before it can draw anything. */
-export function Values({ props, given, disabled }: { props: Prop[]; given: Given; disabled: boolean }) {
+export function Values({ props, given }: { props: Prop[]; given: Given }) {
   const all = asked(props, given);
   const first = all.filter(p => p.required || p.name in given);
   const rest = all.filter(p => !first.includes(p));
-  const fields = (list: Prop[]) => list.map(p => <Field key={p.name} prop={p} value={given[p.name]} disabled={disabled} />);
+  const fields = (list: Prop[]) => list.map(p => <Field key={p.name} prop={p} value={given[p.name]} />);
   if (!all.length) return null;
   return <fieldset className={styles.values}>
     <legend>Values</legend>

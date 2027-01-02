@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "@babel/parser";
 import { z } from "zod";
@@ -6,8 +7,8 @@ import { likelySecretPath } from "../../repo/repo-file-filter";
 import { CloudError, digest } from "../edits";
 import { withoutSecrets } from "../secret-files";
 import type { RenderInput } from "../types";
-import { editorStyles } from "./editor-styles";
-import { appPackage, checkTarball, installArgs, npmEntry, packageName, preparation, prepare, readJson, supported, validPath } from "./plan";
+import { editorStyles, viteConfig } from "./editor-styles";
+import { appPackage, cannotRun, checkTarball, installArgs, lockProblem, npmEntry, packageName, preparation, prepare, readJson, supported, validPath } from "./plan";
 
 type Files = RenderInput["files"];
 type Entry = z.infer<typeof npmEntry>;
@@ -15,6 +16,7 @@ type Metadata = Record<string, object>;
 const rootLock = "package-lock.json";
 const manifest = "package.json";
 const publicOnly = () => new CloudError("This app needs an up-to-date npm lockfile with only public packages. Run npm install, commit package-lock.json and re-sync.", 422);
+const otherLocks = { "pnpm-lock.yaml": "pnpm", "yarn.lock": "Yarn", "bun.lock": "Bun", "bun.lockb": "Bun" };
 const invalidLink = () => new CloudError("Studio couldn’t match this app to the workspaces in the top package.json and npm lockfile. Run npm install at the top of the repository, commit both files and re-sync.", 422);
 const sensitiveManifest = (path: string) => new CloudError(
   "Studio left out " + path + " because it may contain credentials. Remove them and re-sync the project.", 422,
@@ -150,8 +152,7 @@ function workspace(files: Files, root: string, needs: string[], list: string[], 
   };
   const sources = Object.fromEntries(Object.entries(files).filter(([path]) =>
     clean(path) && !path.endsWith("/" + rootLock) && inScope(path)));
-  const fingerprint = Object.keys(sources).sort().map(path => [path, createHash("sha256").update(sources[path]).digest("hex")]);
-  return { metadata, workspaces, sources, fingerprint, inScope, tool };
+  return { metadata, workspaces, sources, inScope, tool };
 }
 
 /** The declared packages when npm installs this folder from the lock at the top
@@ -239,13 +240,28 @@ function standalone(files: Files, root: string) {
   const inScope = (path: string) => path.startsWith(prefix);
   const sources = Object.fromEntries(Object.entries(files).filter(([path]) => inScope(path) && clean(path)));
   // Validate *every* original registry URL, integrity and dependency first.
-  // Keep the full consent fingerprint and original files for the offline build.
+  // Keep the original files for the offline build.
   const full = prepare(sources, root);
   if (!full.lock.packages["node_modules/react"] || !full.lock.packages["node_modules/react-dom"])
     throw new CloudError("Choose a React app with Vite or Next.js in its npm lockfile.", 422);
   const { pkg, lock } = clientInstall(full, sources) ?? full;
   const metadata: Metadata = { [prefix + manifest]: pkg, [prefix + rootLock]: lock };
-  return { metadata, workspaces: [] as string[], sources, fingerprint: full.plan.digest, inScope };
+  return { metadata, workspaces: [] as string[], sources, inScope };
+}
+
+/** The app's own code that its commands run: the preparation scripts, Vite's settings, and the files those import. */
+function scripts(sources: Files, prefix: string, framework: string, generators: string[]) {
+  const config = framework === "vite" ? viteConfig(sources, prefix) : undefined;
+  const found = new Set([...generators.map(script => prefix + script), ...(config ? [config] : [])]);
+  for (const path of found) {
+    for (const [, id] of Buffer.from(sources[path]).toString().matchAll(/\b(?:from|import|require)\s*\(?\s*["'](\.[^"'\n]+)["']/g)) {
+      const at = posix.join(posix.dirname(path), id);
+      const file = [at, at.replace(/js$/, "ts"), ...["js", "mjs", "cjs", "ts", "mts", "cts"].flatMap(ext => [at + "." + ext, at + "/index." + ext])]
+        .find(it => /\.[cm]?[jt]s$/.test(it) && Object.hasOwn(sources, it));
+      if (file) found.add(file);
+    }
+  }
+  return [...found].sort();
 }
 
 /** Shared by catalog, initial build, reopen and Keep. Only metadata goes into
@@ -265,9 +281,12 @@ export function prepareEditor(input: Files, root: string, excluded: string[] = [
   const linked = workspaceOf(files, root);
   const lock = linked ? rootLock : prefix + rootLock;
   if (skipped.includes(lock)) throw sensitiveManifest(lock);
-  if (!files[rootLock] && !files[prefix + rootLock]) throw publicOnly();
+  if (!files[rootLock] && !files[prefix + rootLock]) {
+    const other = Object.entries(otherLocks).find(([lock]) => files[lock] || files[prefix + lock])?.[1];
+    throw cannotRun(other ? "This app gets its packages with " + other + "." : lockProblem());
+  }
   if (root && !linked && !files[prefix + rootLock]) throw invalidLink();
-  const { metadata, workspaces, sources, fingerprint, inScope } = linked
+  const { metadata, workspaces, sources, inScope } = linked
     ? workspace(files, root, [dependency, "react", "react-dom"], linked, skipped)
     : standalone(files, root);
   const generators = preparation(pkg.scripts, sources, prefix);
@@ -282,10 +301,12 @@ export function prepareEditor(input: Files, root: string, excluded: string[] = [
   const npm = "npm " + installArgs.join(" ");
   const install = dependency !== "next" || generators.length ? npm
     : "Studio unpacks the public packages this page needs from your lockfile, checks each one and runs no install scripts.\nIf that can’t work: " + npm;
-  const pin = digest([root, dependency, install, generators, metadata, fingerprint,
-    ...sharedFiles.map(path => [path, createHash("sha256").update(sources[path]).digest("hex")])]);
+  // What the owner lets Studio run. Pages, styles and package versions come and go without changing it:
+  // installing runs none of a package's own scripts, and the build has no network.
+  const commands = digest([dependency, installArgs, generators, scripts(sources, prefix, dependency, generators)
+    .map(path => [path, createHash("sha256").update(sources[path]).digest("hex")])]);
   return { kind: "component" as const, route: "/", prefix, framework: dependency, sources, workspaces, sharedFiles, omitted,
-    metadata, generators, install, pin };
+    metadata, generators, install, commands };
 }
 
 /** Keep the root manifests on the server for revalidation, never in the

@@ -165,6 +165,7 @@ export function chatHost<Doc>(
     let reply: SyncReply;
     try {
       reply = await link.sync({ revision, ...(change.length ? { steps: change } : {}), ...(saveId && { saveId }), ...(fence.length && { fence }), ...pick });
+      if (reply.doc !== undefined) reply = { ...reply, doc: kind.strip(reply.doc as Doc) as Json };
     } catch (error) {
       if (closed || from !== starts) return;
       if (error instanceof Error && [SOURCE_CHANGED, HAND_CHANGED, TARGET_CHANGED].includes(error.message)) {
@@ -269,7 +270,7 @@ export function chatHost<Doc>(
         }
         const incoming = remote.filter((step) =>
           !reach(sent as Json, step).map(kind.property).some((path) => hand.some((mine) => touches(mine, path))));
-        const next = reconcile && recovery ? reconcile(theirs, screen as Doc, recovery) : patch(screen, incoming) as Doc;
+        const next = reconcile && recovery ? reconcile(kind.fill(theirs), screen as Doc, recovery) : patch(screen, incoming) as Doc;
         revision = reply.revision;
         base = theirs;
         mine = kind.fill(next, now);
@@ -423,7 +424,7 @@ export function chatHost<Doc>(
       revision = at;
       base = kind.strip(doc);
       const next = local ? (local.length ? patch(doc, local) : doc)
-        : draft?.restore(doc, sourceRevision, (sent, id) => { unconfirmed = sent; saveId = id; }, { revision: at, hand }) ?? doc;
+        : draft?.restore(doc, sourceRevision, (sent, id) => { unconfirmed = kind.strip(sent); saveId = id; }, { revision: at, hand }) ?? doc;
       mine = kind.fill(next, mine);
       held = undefined;
       seen = new Set(kind.changes(base));

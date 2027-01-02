@@ -38,16 +38,23 @@ const until = async (label: string, test: () => boolean | Promise<boolean>) => {
 
 async function journey(browser: Browser) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  const { db, auth, project, projectId } = await testStore(commit, "test/editor-recovery");
+  const { auth, project, projectId } = await testStore(commit, "test/editor-recovery");
   const store = cloudStore(auth as never, project);
-  const files = {
+  const files: Record<string, Buffer> = {
     "package.json": fixture("package.json"), "package-lock.json": fixture("package-lock.json"),
     "index.html": fixture("index.html"), [file]: Buffer.from(source),
     "config/secrets.json": Buffer.from("fixture-secret-bytes"),
     "public/renamed.json": Buffer.from(JSON.stringify({ type: "service_account", private_key: "fixture-secret-bytes" })),
   };
+  /** What each commit held before the next one was pushed. */
+  const past: Record<string, Record<string, Buffer>> = {};
+  const push = (commit: string, code: string) => {
+    past[tip] = { ...files };
+    tip = commit;
+    files[file] = Buffer.from(code);
+  };
   let tip = commit, builds = 0, keeps = 0, saves = 0;
-  let moveDuringBuild = false, lostKeep = false, lostSave = false, failedPage = false;
+  let during: (() => void) | undefined, lostKeep = false, lostSave = false, failedPage = false;
   let connection = "online", searchFailed = false;
   const failures = ["Install failed. Check the app’s npm lockfile.", "The sandbox timed out."];
   let hold: Promise<void> | undefined;
@@ -55,7 +62,7 @@ async function journey(browser: Browser) {
     store, origin, role: "owner", head: async () => tip,
     async source(link, omitted) {
       if (link.baseSha === next) omitted?.push("new/service-account.json");
-      return files;
+      return past[link.baseSha] ?? files;
     },
     async build(input) {
       assert(!input.files["config/secrets.json"] && !input.files["public/renamed.json"]);
@@ -63,7 +70,8 @@ async function journey(browser: Browser) {
       if (problem) throw new CloudError(problem, 503);
       builds++;
       const built = await testBuild(input, [], /fixture-token/, { framework: "vite", measure() {} });
-      if (moveDuringBuild) tip = next;
+      during?.();
+      during = undefined;
       return built;
     },
   };
@@ -120,8 +128,9 @@ async function journey(browser: Browser) {
     await page.goto(origin + "/cloud/editor?" + new URLSearchParams({ projectId, file }));
     await button("Try again to load all components").click();
     await page.getByRole("region", { name: "All components" }).getByRole("button", { name: /Panel/ }).click();
-    const omitted = page.getByRole("list", { name: "Files left out" });
-    await omitted.waitFor();
+    await page.getByText("What runs", { exact: true }).click();
+    const leftOut = "Left out, because it may hold secrets";
+    const omitted = page.getByRole("list", { name: leftOut });
     assert.deepEqual(await omitted.getByRole("listitem").allTextContents(), ["config/secrets.json", "public/renamed.json"]);
     const data = page.getByRole("link", { name: "What Studio reads, runs and stores" });
     assert.equal(await data.getAttribute("href"), "/project-data");
@@ -131,48 +140,22 @@ async function journey(browser: Browser) {
     const caption = page.locator('[name="value:caption"]');
     await caption.fill("Private fixture value");
     // Two synchronous submissions must still start only one build.
-    await button("Run and open").evaluate(el => {
+    const open = button("Open");
+    await open.evaluate(el => {
       const form = (el as HTMLButtonElement).form!;
       form.requestSubmit();
       form.requestSubmit();
     });
-    for (const failure of [/couldn’t prepare this app.*Try again/i, /too long to open the preview.*Try again/i]) {
-      await page.getByText(failure).waitFor();
-      assert.equal(await caption.inputValue(), "Private fixture value");
-      assert.equal(await store.latest(), undefined, "A failed build wrote a design");
-      await button("Try again").click();
-    }
+    await page.getByText(/couldn’t prepare this app.*Try again/i).waitFor();
+    assert.equal(await store.latest(), undefined, "A failed build wrote a design");
+    await button("Change the values").click();
+    assert.equal(await caption.inputValue(), "Private fixture value");
+    await open.click();
+    await page.getByText(/too long to open the preview.*Try again/i).waitFor();
+    assert.equal(await store.latest(), undefined, "A failed build wrote a design");
+    await button("Try again").click();
     await title.waitFor({ timeout: 100_000 });
     assert.equal(calls.filter(action => action === "build").length, 3);
-    const summary = page.getByText("Left out of the copy (2)");
-    await summary.waitFor();
-    const backgrounds = new Set<string>();
-    for (const [theme, width, height] of [["dark", 390, 844], ["light", 1440, 900]] as const) {
-      await page.setViewportSize({ width, height });
-      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-      await page.locator(".mobiletools").waitFor({ state: width < 560 ? "visible" : "hidden" });
-      const notice = await summary.evaluate(el => {
-        const panel = el.closest('[role="status"]')!;
-        const probe = panel.parentElement!.appendChild(document.createElement("i"));
-        probe.style.background = "var(--panel)";
-        const bar = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        const toolbar = document.querySelector(".mobiletools") ?? document.querySelector("[data-component-editor] header")!;
-        return {
-          top: panel.getBoundingClientRect().top,
-          toolbar: toolbar.getBoundingClientRect().bottom,
-          background: getComputedStyle(panel).backgroundColor,
-          bar,
-        };
-      });
-      assert(notice.top >= notice.toolbar, "The file list must clear the editor toolbar");
-      assert.equal(notice.background, notice.bar);
-      backgrounds.add(notice.background);
-    }
-    assert.equal(backgrounds.size, 2, "The notice follows the light and dark project bar");
-    await summary.click();
-    assert.deepEqual(await omitted.getByRole("listitem").allTextContents(), ["config/secrets.json", "public/renamed.json"]);
-    await button("Dismiss").click();
     const design = new URL(page.url()).searchParams.get("designId")!;
     const record = async () => (await store.read(design))!;
     assert.equal(await page.frameLocator(".object iframe").locator("small").innerText(), "Private fixture value");
@@ -343,41 +326,28 @@ async function journey(browser: Browser) {
     await expectSize(title, 39);
     assert.equal(await button("Copy for your coding agent").count(), 0, "A late Keep covered a later edit");
 
-    moveDuringBuild = true;
+    // Someone pushes to this page while Keep checks it. The draft is for the code it was opened from.
+    during = () => push(next, source.replace("Original copy", "New copy"));
     await button("Keep").click();
-    await button("Retry Keep").waitFor({ timeout: 100_000 });
-    await page.getByText(/GitHub has changed.*Re-sync/i).waitFor();
+    await button("Copy for your coding agent").waitFor({ timeout: 100_000 });
+    assert.match((await store.draft(design))!.change.diff, /fontSize.*39[\s\S]*Original copy/);
+    await button("Keep editing").click();
+    await edit(38);
+    await edit(39);
+    await saved();
+    await button("Keep").click();
+    await page.getByText(/newer code.*edits are saved.*Open it again/i).waitFor({ timeout: 20_000 });
     await expectSize(title, 39);
-    moveDuringBuild = false;
-    files[file] = Buffer.from(source.replace("Original copy", "New copy"));
-    await db.run(async ctx => {
-      const { linkedRepo } = (await ctx.db.get(projectId))!;
-      await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: next } });
-    });
-    await button("Retry Keep").click();
     const steps = await page.evaluate(() => history.length);
-    const beforeConsent = builds;
     await button("Open it again").click();
-    const consent = page.getByRole("dialog", { name: "Review the newer code" });
-    await consent.waitFor();
-    assert.deepEqual(await consent.getByRole("list", { name: "Files left out" }).getByRole("listitem").allTextContents(),
-      ["config/secrets.json", "new/service-account.json", "public/renamed.json"],
-      "Review the newer revision’s excluded files before giving permission");
-    assert.match(await consent.innerText(), /check.*secrets/i);
-    assert.doesNotMatch(await consent.innerText(), /fixture-secret-bytes/);
-    assert.equal(builds, beforeConsent, "Reading the list must not start a build");
-    await button("Run & share newer code").click();
+    // It runs the same commands, so there is nothing new to ask.
     await page.frameLocator(".object iframe").getByText("New copy").waitFor({ timeout: 100_000 });
     await expectSize(title, 39);
     assert.equal(await page.evaluate(() => history.length), steps, "Reopening must not add a browser Back step");
-    await page.getByText("Left out of the copy (3)").click();
-    assert.deepEqual(await omitted.getByRole("listitem").allTextContents(),
-      ["config/secrets.json", "new/service-account.json", "public/renamed.json"]);
-    await button("Dismiss").click();
     await button("Keep").click();
     await button("Copy for your coding agent").waitFor({ timeout: 100_000 });
     assert.match((await store.draft(design))!.change.diff, /fontSize.*39/);
-    console.log("PASS late Keep cannot cover newer edits, branch movement and reopen on fresh code");
+    console.log("PASS late Keep cannot cover newer edits, a push during Keep and reopen on fresh code");
 
     // Drop just the first frame handshake after navigation. Retry uses the
     // already-authorized page, never a new sandbox or weaker frame permissions.
@@ -413,18 +383,17 @@ async function journey(browser: Browser) {
     await hostedSession(services, { action: "sync", projectId, designId: design, revision: (await record()).revision,
       steps: [{ path: ["captures", capture.id], value: capture }] });
     const previous = await record();
-    tip = "c".repeat(40);
-    files[file] = Buffer.from(source.replace("<p>Original copy</p>", "<aside>Updated</aside>"));
-    await db.run(async ctx => {
-      const { linkedRepo } = (await ctx.db.get(projectId))!;
-      await ctx.db.patch(projectId, { linkedRepo: { ...linkedRepo!, lastSyncedRef: tip } });
-    });
+    push("c".repeat(40), source.replace("<p>Original copy</p>", "<aside>Updated</aside>"));
+    files["vite.config.js"] = Buffer.from("export default {};\n");
     await button("Studio OS · Project menu").click();
     await button("Open the code again").click();
-    await consent.waitFor();
-    assert.deepEqual(await consent.getByRole("list", { name: "Files left out" }).getByRole("listitem").allTextContents(),
-      ["config/secrets.json", "public/renamed.json"], "The previous revision’s warning must not carry over");
-    await button("Run & share newer code").click();
+    const again = page.getByRole("dialog", { name: "What runs has changed" });
+    await again.waitFor();
+    assert.deepEqual(await again.getByRole("list", { name: leftOut }).getByRole("listitem").allTextContents(),
+      ["config/secrets.json", "public/renamed.json"]);
+    assert.doesNotMatch(await again.innerText(), /fixture-secret-bytes/);
+    assert.equal(builds, ran, "Asking must not start a build");
+    await button("Update").click();
     await button("Retry opening").waitFor({ timeout: 100_000 });
     const values = page.getByLabel("Edits that no longer fit");
     assert.equal(await values.count(), 1, "A removed element in a capture must have reviewable values");

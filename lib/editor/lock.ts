@@ -1,6 +1,7 @@
 // Writes the page a component runs in. Its rules cover requests. The rest of this file covers what a rule can't.
 import { createHash } from "node:crypto";
 import { parse, type Options, type Program } from "acorn";
+import { defined, inPage, type Piece } from "./source/pieces";
 
 /** What a build says about its page. None of it is trusted, and none of it is markup. */
 export type PageParts = {
@@ -12,9 +13,11 @@ export type PageParts = {
   runtime: string;
   /** Scripts written into the app's own page. One that can't run here is left out. */
   scripts: string[];
-  /** The component and everything it uses, as one module. */
+  /** The component and everything it uses from the start, as one module. */
   main: string;
 };
+/** Code a page can be handed once it runs, and what has to be there before it. */
+export type LaterScript = Pick<Piece, "name" | "needs"> & { script: string };
 
 /**
  * Taken away before any other code runs. WebRTC ignores every content policy, and would carry data out.
@@ -56,23 +59,29 @@ function ownScript(code: string): string | undefined {
   const share = (names: string[]) => names.length ? `;Object.assign(window,{${[...new Set(names)].join(",")}});` : "";
   const run = `try{${share(functions)}${code}\n${share(values)}}catch{}`;
   // The body isn't there yet when these run, and the ones in the app's body may reach for it.
-  return sealed(code.includes("document.body") ? `addEventListener("DOMContentLoaded",()=>{${run}});` : run);
+  return sealed(inPage(code.includes("document.body") ? `addEventListener("DOMContentLoaded",()=>{${run}});` : run));
 }
 
 const attributes = (text: string) => [...text.matchAll(/([a-z][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/gi)]
   .map(([, name, a, b, c]) => ` ${name}="${(a ?? b ?? c ?? "").replaceAll('"', "&quot;").replaceAll("<", "&lt;")}"`).join("");
 const style = (css: string) => `<style>${css.replace(/<\/(style)/gi, "<\\/$1")}</style>`;
 
-/** The whole page. It runs exactly the scripts written here, by their digest, and reaches nothing. */
-export function writePage({ html, body, styles, runtime, scripts, main }: PageParts): string {
+/** The piece as the page may run it, or nothing when its code can't run safely there. */
+export const laterScript = (piece: Piece) => sealed(defined(piece));
+
+/** The whole page. It runs exactly the scripts written here and the ones it can be handed `later`, by their digest, and reaches nothing. */
+export function writePage({ html, body, styles, runtime, scripts, main }: PageParts, later: LaterScript[] = []): string {
   const allowed = new Set<string>();
+  const allow = (text: string) => allowed.add(`'sha256-${createHash("sha256").update(text).digest("base64")}'`);
   const script = (text: string, type = "") => {
-    allowed.add(`'sha256-${createHash("sha256").update(text).digest("base64")}'`);
+    allow(text);
     return `<script${type}>${text}</script>`;
   };
   const first = sealed(runtime), last = sealed(main);
   if (!first || !last) throw new Error("This component’s code can’t run safely in the editor.");
-  const head = [script(first), style("body{margin:0}"), ...styles.map(style), ...scripts.flatMap((s) => { const own = ownScript(s); return own ? script(own) : []; })].join("\n");
+  for (const it of later) allow(it.script);
+  const rest = later.length ? [script(sealed(`__studio.expect(${JSON.stringify(Object.fromEntries(later.map(({ name, needs }) => [name, needs])))});`)!)] : [];
+  const head = [script(first), ...rest, style("body{margin:0}"), ...styles.map(style), ...scripts.flatMap((s) => { const own = ownScript(s); return own ? script(own) : []; })].join("\n");
   const end = script(last, ' type="module"');
   const policy = `default-src 'none'; script-src ${[...allowed].join(" ")}; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`;
   return `<!doctype html><html${attributes(html)}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta http-equiv="x-dns-prefetch-control" content="off">`

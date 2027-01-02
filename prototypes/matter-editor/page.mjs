@@ -30,9 +30,17 @@ export async function railCss() {
   return css;
 }
 
+/** The MCP Apps SDK checks messages with Zod, which brings its own errors in every language. Nobody reads them here. */
+const inEnglish = {
+  name: "in-english",
+  setup(build) {
+    build.onLoad({ filter: /zod[\\/]v4[\\/]locales[\\/]index\.js$/ }, () => ({ contents: "" }));
+  },
+};
+
 /** The editor's script and styles. The offline page, the local server and the chat view share them. */
 export async function editorParts(entry) {
-  const js = esbuild.buildSync({
+  const { outputFiles } = await esbuild.build({
     alias: { "@": repo, "node:crypto": path.join(here, "sha256.mjs") },
     absWorkingDir: here,
     entryPoints: [entry],
@@ -47,9 +55,11 @@ export async function editorParts(entry) {
       LOGO: JSON.stringify(url("mark.svg", "image/svg+xml")),
     },
     loader: { ".woff2": "binary" },
+    plugins: [inEnglish],
     minify: true,
     write: false,
-  }).outputFiles[0].text;
+  });
+  const js = outputFiles[0].text;
   const css = get("studio.css").replace(
     "GEISTHERE",
     url("geist.woff2", "font/woff2"),

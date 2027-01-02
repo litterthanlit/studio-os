@@ -56,6 +56,7 @@ test("390 px inspector lets a finger scroll across a padding slider without edit
       if (steps?.length) writes++;
       return { revision: steps?.length ? revision + 1 : revision };
     }
+    if (action === "newer") return { newer: false };
     if (action === "reach") return { of: ["Card"], parts: [heading], places: [], clear: [] };
     throw new Error("Unexpected request");
   });

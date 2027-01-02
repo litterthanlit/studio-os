@@ -6,13 +6,17 @@ import { HAND_CHANGED, SOURCE_CHANGED, TARGET_CHANGED } from "../host";
  * Keep the conflict signals intact so a retry can't overwrite work.
  */
 export const signIn = "Sign in again to continue.";
-export const changedSelection = "This page has changed since you chose it. Refresh components and choose it again.";
+/** Why a page that loads its data on the server can't open whole. */
+export const fromServer = "Its content comes from your server.";
+export const changedSelection = "This page has changed since you chose it. Choose it from the list again.";
 const messages: [RegExp, string][] = [
   [/^Reconnect (this repository|your own GitHub)/, "Studio can’t access this project on GitHub. Reconnect GitHub in Settings, then open the project again."],
   [/^Repository unavailable/, "Repository unavailable. Check your GitHub connection in Settings, then try again."],
   [/^(Cannot check the current branch|Unable to load source|GitHub is unavailable)/, "GitHub is unavailable. Try again in a moment or reopen a saved design."],
-  [/^(The branch moved|Sync |Link this project|Pinned source|The linked project changed)/, "The project on GitHub has changed. Choose Re-sync in Studio Settings, then open the page again."],
-  [/^The project moved to newer code| changed since you opened it\./, "This project has newer code. Your edits are saved. Open it again to try them on the new version."],
+  [/^Sync /, "This repository or its main branch was renamed on GitHub. Choose Re-sync in Studio Settings, then open the page again."],
+  [/^Link this project/, "This project isn’t linked to your GitHub repository yet. Choose Re-sync in Studio Settings, then open the page again."],
+  [/^The linked project changed/, "This project now uses different code. Open the page again from your project."],
+  [/^(The project moved to newer code|Pinned source is unavailable)| changed since you opened it\./, "This project has newer code. Your edits are saved. Open it again to try them on the new version."],
   [/^(The component changed|The build didn’t match|The component doesn't match)/, changedSelection],
   [/^Studio is already preparing this change/, "Studio is already preparing this change. Try Keep again when it finishes or in four minutes."],
   [/^(No editable source|Studio couldn't write)/, "Studio can’t write this edit safely. Choose a different element and try Keep again."],
@@ -26,9 +30,22 @@ const messages: [RegExp, string][] = [
   [/^Could not confirm private sandbox isolation/, "Studio couldn’t confirm the preview was private. Try again later."],
   [/^Sandbox shutdown unconfirmed/, "Studio couldn’t confirm the preview closed. Wait a few minutes before you try again."],
   [/^(Private preview is|The design editor is disabled|Hosted components are disabled)/, "Private previews are unavailable. Try again later or return to your projects."],
-  [/^(App source exceeds|Choose a smaller app root|Too many shared styles)/, "This app is too large to preview. Import a smaller app folder."],
+  [/^(App source exceeds|Pinned source exceeds|Choose a smaller app root|Too many shared styles)/, "This app is too large to preview. Import a smaller app folder."],
   [/^Choose a smaller component|^These screens are too large/, "This preview is too large. Choose a smaller part of the page."],
-  [/^(This app needs an up-to-date npm|Studio couldn’t match this app to the workspaces)/, "Studio needs an up-to-date list of public packages. Ask the developer to update the project’s dependencies, then choose Re-sync in Settings."],
+  [/^(This app needs an up-to-date npm|Studio couldn’t match this app to the workspaces)/, "Studio needs an up-to-date list of public packages. Ask the developer to update the project’s dependencies, then try again."],
+  ...["pnpm", "Yarn", "Bun"].map((name): [RegExp, string] =>
+    [new RegExp("^This app gets its packages with " + name), "This app gets its packages with " + name + ". So far Studio can only open apps that use npm."]),
+  [/^Studio needs a package-lock\.json/, "Studio needs a package-lock.json to know which packages this app uses. Add it to the repository, then open this project again."],
+  [/^The package-lock\.json is in an older format/, "This app’s package-lock.json is in an older format. Ask the developer to update it, then open this project again."],
+  [/^Studio couldn’t read this package-lock\.json/, "Studio couldn’t read this app’s package-lock.json. Ask the developer to update it, then open this project again."],
+  [/^The package-lock\.json has a package from outside/, "Studio can’t check one of this app’s packages. Each one has to be public and have a checksum in package-lock.json."],
+  [/^This app installs a package that isn’t on the public/, "This app uses a package that isn’t public. Studio can only add public ones."],
+  [/^This app installs another folder/, "This app uses another folder of the repository. Studio can open it once the top package.json lists both folders under workspaces."],
+  [/^Studio found no app to start/, "There’s no app to start in this folder. Import the folder whose package.json has a dev script."],
+  [/^Studio can start apps whose dev script is plain/, "This app starts in its own way. So far Studio can open apps whose dev script is just “vite” or “next dev”."],
+  [/^Add (?:Next\.js|Vite) to this app’s package\.json/, "This app runs Next.js or Vite without listing it in its package.json. Add it there, then open this project again."],
+  [/^(?:Too many app preparation steps|App preparation requires)/, "This app runs something of its own before it starts, in a way Studio can’t repeat yet."],
+  [/^(?:Unsupported repository entry|Invalid archive path)/, "Studio can’t read this repository yet. It may have more than 15,000 files, one over 12 MB, or a link from one file to another."],
   [/^(Choose a React app|Choose a valid app root|Select the app folder)/, "Studio can’t open this folder. Import the folder containing your Next.js or Vite React app."],
   [/^(Studio left out |Too many possible secret files)/, "Studio found files that may contain secrets. Ask the project owner to remove them before trying again."],
   [/^Couldn’t bundle this component offline.*Studio left out /, "Studio couldn’t open this preview offline. Choose another component or check the files left out of the copy."],
@@ -37,7 +54,7 @@ const messages: [RegExp, string][] = [
   [/^This export has no editable JSX/, "There’s nothing visible to edit here. Choose a component that draws part of the page."],
   [/^(This component waits for data|This component uses code)/, "This component needs a server. Choose a component that opens without live data."],
   [/^It only sends people on/, "This page sends visitors elsewhere. Choose the destination page instead."],
-  [/^Its content comes from your server/, "Its content comes from your server."],
+  [/^Its content comes from your server/, fromServer],
   [/^(Couldn’t bundle|This component needs packages|The app did not return)/, "Studio couldn’t open this preview offline. Choose another part of the page or ask the developer to check what it needs."],
 ];
 
@@ -83,6 +100,7 @@ export function ownerResult<T>(action: string | undefined, result: T): T {
     ? { ...entry, why: ownerMessage(entry.why, 0, action) } : entry;
   if (action === "keep" && "kept" in result) return { ...result, kept: item(result.kept) };
   if (action === "draw" && "drawn" in result && Array.isArray(result.drawn)) return { ...result, drawn: result.drawn.map(item) };
+  if (action === "build" && "catalog" in result) return { ...result, catalog: ownerResult("catalog", result.catalog) };
   if (action === "catalog" && "candidates" in result && Array.isArray(result.candidates))
     return { ...result, candidates: result.candidates.map(c => c?.problem ? { ...c, problem: ownerMessage(c.problem, 422) } : c) };
   return result;

@@ -58,7 +58,7 @@ import { Segmented } from "./Segmented";
 import { changed, isUse, nodeOf, pick, scopesOf } from "./parts.mjs";
 import { useGlide, useSelectionGlide, useStable } from "./smooth.mjs";
 import { checkPlaces, PlacesReview, recheck, useReach, WhatElse } from "./WhatElse.jsx";
-import { isPage, pageName } from "../../lib/editor/cloud/pages";
+import { drawnName, isPage } from "../../lib/editor/cloud/pages";
 
 /** Each corner of the frame, and which way is inward from it. */
 const CORNERS = [
@@ -85,11 +85,16 @@ const withActive = (doc, edits) => ({
   ),
 });
 
+/** Gets code for a page that started without it. Every frame in the editor asks the same one.
+ *  @type {React.Context<import("../../lib/editor/local").CodeHost["later"]>} */
+export const Rest = React.createContext(undefined);
+
 /** The component itself, running in a page of its own. `line` is how the editor talks to it. */
 function Live({ html, shown, line: lineRef, hear, width, height, title, inert, theme, dragging }) {
   const frame = ref(null);
   const own = ref(null);
   const on = useStable({ hear: hear ?? (() => {}) });
+  const rest = React.useContext(Rest);
   const [tall, setTall] = state(700);
   const [response, answered] = state(null);
   const starting = !response || response.html !== html;
@@ -101,14 +106,14 @@ function Live({ html, shown, line: lineRef, hear, width, height, title, inert, t
       }
       if (message.type === "size") setTall(Math.max(24, message.height));
       on.hear(message);
-    });
+    }, { later: rest && ((names) => rest(html, names)) });
     own.current = live;
     if (lineRef) lineRef.current = live;
     return () => {
       live.close();
       if (lineRef?.current === live) lineRef.current = null;
     };
-  }, [html, lineRef, on]);
+  }, [html, lineRef, on, rest]);
   effect(() => {
     if (!dragging) own.current?.show(shown, false);
   }, [shown, html, dragging]);
@@ -261,8 +266,22 @@ function framesOf(parts, places) {
 }
 
 /** `nav` is where this page came from. Only a page on Studio's own site has one.
- *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, nav?: React.ReactNode, mend?: () => boolean }} props */
-export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, mend }) {
+ *  `behind` is the commit GitHub has newer code for, if that is the one on screen.
+ *  `onDrawn` hears when there is something to see, or a reason there isn't.
+ *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, nav?: React.ReactNode, mend?: () => boolean, behind?: string, onDrawn?: () => void }} props */
+export function CodeEditor(props) {
+  const { host } = props;
+  // The document learns what is in the code before the page runs it. Only what shows that has to be drawn again.
+  const [learned, learn] = React.useReducer((n) => n + 1, 0);
+  const rest = React.useCallback(async (...asked) => {
+    const scripts = await host.later(...asked);
+    learn();
+    return scripts;
+  }, [host]);
+  return <Rest.Provider value={host.later && rest}><Editor {...props} learned={learned} /></Rest.Provider>;
+}
+
+function Editor({ host, opened, root, loadInspector, loadParts, nav, mend, behind, onDrawn, learned }) {
   const rail = useRailResize({
     side: "right",
     storageKey: "studio-panel-width",
@@ -326,6 +345,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const drawnTall = ref(0);
   const born = ref(0);
   const blankTimer = ref(null);
+  const [slow, setSlow] = state(false);
+  const slowTimer = ref(null);
   const [waiting, setWaiting] = state(false);
   const retryLoad = ref(null);
   const [showcode, code] = state(false);
@@ -362,7 +383,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const snug = !mobile && W < 820;
   const railWidth = snug ? 272 : rail.width;
   // A whole page opens as wide as a laptop, where its desktop layout starts. A part of one needs less room.
-  const whole = isPage(doc.source.entry.file);
+  const whole = !!doc.source.route || isPage(doc.source.entry.file);
   const desktop = whole ? 1440 : 816;
   const pageWidth = device ?? (W < 820 ? 390 : desktop);
   const edit = mode === "edit";
@@ -377,8 +398,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const variant = activeOf(doc);
   const fixing = modal === "words";
   const stale = fixing && (rejected.variant !== variant || rejected.part !== spot?.part);
-  const entry = doc.source.entry.name;
-  const title = entry !== "default" ? entry : pageName(doc.source.entry.file) ?? doc.source.entry.file.split("/").pop().replace(/\.\w+$/, "");
+  const title = drawnName(doc.source);
   const styles = React.useMemo(() => new WeakMap(), []);
   const shown = React.useMemo(() => (orig ? NONE : shownIn(doc, styles)), [doc, orig, styles]);
   const hasdraft = !!kept && kept.doc === current.current;
@@ -393,6 +413,8 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   const [rows, setRows] = state(null);
   const [later, setLater] = state(null);
   const [wrote, setWrote] = state(opened.written ?? null);
+  const [declined, decline] = state("");
+  const outdated = !!behind && behind === doc.source.commit && behind !== declined;
   // With room for it, it stands next to the controls, so other places are in view while a hand is on a slider.
   const roomy = !!host.reach && W >= (whole ? 1700 : docked ? 1520 : 1280);
   const apart = panelOn && roomy && !!others.reach?.places.length && !others.waits;
@@ -578,9 +600,14 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
     line.current?.send({ type: "select", spot, state: STATES[forced] });
   }, [spot, forced, html, frameRun]);
   const hear = (message) => {
+    if (message.type === "problem" || (message.type === "size" && !message.waiting)) onDrawn?.();
     if (message.type === "size") {
       drawnTall.current = message.height;
       setSize(message);
+      // Most of it comes too quickly to say anything about.
+      clearTimeout(slowTimer.current);
+      if (message.waiting) slowTimer.current = setTimeout(() => setSlow(true), 1000);
+      else setSlow(false);
     }
     else if (message.type === "watched") setPlaces(message.boxes);
     else if (message.type === "selected") {
@@ -959,7 +986,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       if (changedSince()) return;
       let checked = null;
       if (result.ok && result.html) {
-        const look = (it) => checkChange(mineNow, it, html, it.html, pageWidth);
+        const look = (it) => checkChange(mineNow, it, html, it.html, pageWidth, host.later);
         checked = await look(result);
         if (changedSince()) return;
         if (checked.lost.length) {
@@ -1255,7 +1282,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
   effect(() => {
     gone.current = false;
     born.current = performance.now();
-    return () => { gone.current = true; retryLoad.current?.(); };
+    return () => { gone.current = true; clearTimeout(slowTimer.current); retryLoad.current?.(); };
   }, []);
   effect(() => {
     const on = () => resize(area());
@@ -1688,6 +1715,7 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
       {listOn && (
         <LayersPanel
           doc={doc}
+          learned={learned}
           chosen={spot ? [spot.part] : several}
           held={doc.groups?.[group] ? group : null}
           naming={naming}
@@ -1935,6 +1963,15 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
           <B i={X} label="Dismiss" disabled={wrote.busy} onClick={() => setWrote(null)} />
         </div>
       )}
+      {outdated && !wrote && !compare && !modal && !busy && !notice && !waiting && !frameProblem && !(mobile && spot) && (
+        <div className="pod else-wrote newer-code" role="status">
+          <p>
+            <b>This page has newer code.</b> Your edits stay.
+          </p>
+          <B i={RotateCcw} onClick={() => reopen()}>Update</B>
+          <B i={X} label="Dismiss" onClick={() => decline(behind)} />
+        </div>
+      )}
       {(waiting || frameProblem) ? (
         <div className="toast code-retry" role="alert">
           {waiting ? "Couldn’t load the newer code. Showing the last preview." : blank ? "This didn’t open." : frameProblem}{" "}
@@ -1948,9 +1985,9 @@ export function CodeEditor({ host, opened, root, loadInspector, loadParts, nav, 
             }
           }}>{blank ? "Build it again" : "Retry preview"}</button>
         </div>
-      ) : (busy || notice) && (
+      ) : (busy || notice || slow) && (
         <div className="toast" role="status">
-          {busy ? busy + "…" : notice}
+          {busy ? busy + "…" : notice || "Loading more of your app…"}
         </div>
       )}
 

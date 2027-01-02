@@ -22,8 +22,8 @@ export async function editScreen(page: Page, projectId: string, item: ReferenceI
     "./SavedScreen": "export default () => null",
     "@/components/new-project/ProjectWave": "export const ProjectWave = () => null",
   };
-  const bundle = await build({
-    stdin: { contents: `
+  const { outputFiles } = await build({
+    outdir: "build/test", stdin: { contents: `
       import { createRoot } from "react-dom/client";
       import { EditScreen, LiveScreens } from "./app/canvas-v1/components/LiveScreens";
       createRoot(document.querySelector("main")).render(<LiveScreens projectId={window.slug} editorEnabled>
@@ -44,7 +44,7 @@ export async function editScreen(page: Page, projectId: string, item: ReferenceI
   await page.route(origin + "/api/cloud", request => request.fulfill({ json: { recent: [] } }));
   await page.goto(canvas);
   await page.evaluate(data => { Object.assign(window, data); }, { projectId, item, slug });
-  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith(".js"))!.text });
   await page.getByTestId("edit-selected-screen").click();
   await page.waitForURL(/\/cloud\/editor\?/);
   const params = new URL(page.url()).searchParams;

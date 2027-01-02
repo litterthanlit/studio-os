@@ -29,6 +29,7 @@ export function UnifiedCanvasPage({
   claudeReady,
   cloudEnabled,
   editorEnabled,
+  edit,
   embedConfig,
 }: {
   projectId: string;
@@ -42,6 +43,8 @@ export function UnifiedCanvasPage({
   claudeReady?: boolean;
   cloudEnabled?: boolean;
   editorEnabled?: boolean;
+  /** What the address already has open in the editor. */
+  edit?: string;
   embedConfig?: CanvasEmbedConfig;
 }) {
   const view = (
@@ -69,5 +72,5 @@ export function UnifiedCanvasPage({
     </CanvasProvider>
   );
   return cloudEnabled && editorEnabled && !embedConfig
-    ? <ScreenEditorHost key={projectId} canvas={projectId}>{canvas}</ScreenEditorHost> : canvas;
+    ? <ScreenEditorHost key={projectId} canvas={projectId} edit={edit}>{canvas}</ScreenEditorHost> : canvas;
 }

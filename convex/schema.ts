@@ -110,6 +110,8 @@ export default defineSchema({
       }),
     ),
     linkedRepoKey: v.optional(v.string()),
+    // What the owner let Studio run to open this app. They are asked again only when it changes.
+    editorRuns: v.optional(v.string()),
     preview: v.optional(
       v.object({
         coverImageUrl: v.optional(v.string()),
@@ -208,6 +210,14 @@ export default defineSchema({
     projectId: v.id("projects"), designId: v.string(), page: v.string(),
     part: v.number(), last: v.boolean(), text: v.string(),
   }).index("by_project_and_design", ["projectId", "designId", "page", "part"]),
+  // What a page is made of, beside the page itself.
+  editorCode: defineTable({
+    projectId: v.id("projects"), designId: v.string(), page: v.string(),
+    // The files of the repo, packed. A kept change says nothing here.
+    about: v.optional(v.string()),
+    // The code it starts without, as one file, and where in it each piece is. A kept change has only what it changed.
+    storageId: v.optional(v.id("_storage")), pieces: v.optional(v.string()),
+  }).index("by_project_and_design", ["projectId", "designId", "page"]),
   cloudUsage: defineTable({
     ownerId: v.id("users"), hour: v.number(), starts: v.number(),
   }).index("by_owner", ["ownerId"]),
@@ -816,6 +826,15 @@ export default defineSchema({
     .index("by_email", ["email"])
     .index("by_status", ["status"])
     .index("by_created", ["createdAt"]),
+
+  // What a tester picked in Send feedback. Plain strings, so changing the lists in lib/feedback.ts never rejects a saved row.
+  feedbackReports: defineTable({
+    reportId: v.string(),
+    screen: v.string(),
+    reason: v.string(),
+    error: v.string(),
+    trace: v.optional(v.string()),
+  }),
 
   agentTokens: defineTable({
     userId: v.id("users"),

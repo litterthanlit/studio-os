@@ -12,6 +12,8 @@ export const errors = {
   limit: "Usage limit", connection: "Connection lost", unavailable: "Service unavailable",
   missing: "Couldn’t open this page or project", problem: "An error was shown",
 } as const;
+/** How long Studio keeps a report. The data page tells testers this number. */
+export const reportDays = 90;
 export type Screen = keyof typeof screens;
 export type Issue = { error: keyof typeof errors; trace?: string };
 export const tracePattern = /^err_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;

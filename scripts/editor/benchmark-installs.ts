@@ -14,7 +14,7 @@ import { cloudStore, installStore } from "../../lib/editor/cloud/store";
 import { testDatabase, testStore } from "../cloud/test-store";
 import { fixture, nextFixtures, type NextFixture } from "./benchmark-fixtures";
 import { launchBrowser } from "./browser";
-import { painted, probe, type Probe } from "./measure-frame";
+import { painted, probe } from "./measure-frame";
 import { origin, serveOwner } from "./owner-browser";
 import { ownerPage } from "./owner-page";
 import { testBuild, type BuildTimes } from "./test-build";
@@ -61,9 +61,12 @@ async function measure(browser: Browser, bundle: Awaited<ReturnType<typeof owner
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
     await page.addInitScript(probe);
+    let asked = 0;
     const { button, title, check } = await serveOwner(page, bundle, async body => {
+      const input = hostedRequest.parse(body);
+      if (input.action === "build") asked = Date.now();
       if (rtt) await delay(rtt);
-      return hostedSession(services, hostedRequest.parse(body));
+      return hostedSession(services, input);
     });
     const visible = async () => {
       await page.locator(".object iframe, [role=alert]").first().waitFor({ timeout: 200_000 });
@@ -79,8 +82,8 @@ async function measure(browser: Browser, bundle: Awaited<ReturnType<typeof owner
     const open = async (fresh: boolean) => {
       const query = new URLSearchParams({ projectId, file, ...(fresh ? { fresh: "1" } : {}) });
       await page.goto(origin + "/cloud/editor?" + query);
-      await button("Run and open").click();
-      const openMs = await visible() - await page.evaluate(() => (window as unknown as Probe).clickAt);
+      if (!fresh) await button("Open").click();
+      const openMs = await visible() - asked;
       assert.equal(builds.length, fresh ? 2 : 1);
       const build = builds.at(-1)!;
       assert.equal(build.hit, fresh, JSON.stringify(build));

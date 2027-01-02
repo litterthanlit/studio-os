@@ -14,6 +14,7 @@ import { getProjectById, saveProject } from "../../lib/project-store";
 import { analyzeRepoFiles } from "../../lib/repo/analyze-repo";
 import { createProjectFromAnalysis, extractExistingRepoProject } from "../../lib/repo/create-project-from-analysis";
 import { setupErrorFrom } from "../../lib/repo/setup-requests";
+import { stopClock } from "../cloud/test-store";
 
 const slug = "travel";
 const ownerInput = analyzeRepoFiles({
@@ -35,7 +36,7 @@ function storage() {
 }
 
 async function setup(t: TestContext) {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(stopClock(t.mock.timers));
   const db = convexTest(schema, {
     "/convex/_generated/api.ts": () => import("../../convex/_generated/api"),
     "/convex/projects.ts": () => import("../../convex/projects"),

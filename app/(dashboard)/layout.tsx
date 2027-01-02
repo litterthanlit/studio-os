@@ -2,10 +2,11 @@ import type { ReactNode } from "react";
 import { ShellTopBar } from "@/components/navigation/shell-top-bar";
 import { CommandPalette } from "@/components/navigation/command-palette";
 import { NewProjectModalProvider } from "@/components/new-project-modal";
+import { hostedEditorEnabled } from "@/lib/editor/cloud/enabled";
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   return (
-    <NewProjectModalProvider>
+    <NewProjectModalProvider editorEnabled={hostedEditorEnabled()}>
       <div className="app-shell flex h-dvh flex-col" data-surface="shell">
         <ShellTopBar />
 

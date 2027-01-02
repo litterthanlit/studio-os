@@ -80,7 +80,7 @@ async function bundle() {
       };
       window.update({});
     `, resolveDir: process.cwd(), loader: "tsx" },
-    bundle: true, write: false, platform: "browser", jsx: "automatic", minify: true,
+    bundle: true, write: false, outdir: "build/test", platform: "browser", jsx: "automatic", minify: true,
     define: { "process.env.NODE_ENV": '"production"' },
     plugins: [{ name: "account-provider", setup(builder) {
       builder.onResolve({ filter: /.*/ }, ({ path }) => {
@@ -90,7 +90,7 @@ async function bundle() {
         ({ contents: mocks[path], loader: "tsx", resolveDir: process.cwd() }));
     } }],
   });
-  return result.outputFiles[0].text;
+  return result.outputFiles.find(file => file.path.endsWith(".js"))!.text;
 }
 
 const origin = "https://studio.invalid";

@@ -129,6 +129,7 @@ async function savedScreen(page: Page, options: {
         ? { ok: false, why }
         : { ok: true, page: "", text: gzipSync(built).toString("base64") }) };
     }
+    if (action === "newer") return { newer: false };
     if (action !== "keep") throw new Error("Unexpected request");
     const current = (await store.read(designId))!.doc as EditorDoc;
     await options.onKeep?.(current.variants[0].edits[headingId]?.text);
@@ -1166,6 +1167,7 @@ async function open(page: Page) {
     const { action, revision, steps } = body as { action: string; revision: number; steps?: unknown[] };
     if (action === "page") return { doc, revision: 1, page: "test", text: gzipSync(html).toString("base64") };
     if (action === "sync") return { revision: steps?.length ? revision + 1 : revision };
+    if (action === "newer") return { newer: false };
     if (action === "reach") return { of: ["Card"], parts: [headingId], places: [], clear: [] };
     if (action === "keep") {
       // Keep is asynchronous. Let the editor enter its checking state before

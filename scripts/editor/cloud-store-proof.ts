@@ -553,20 +553,24 @@ async function proof() {
     assert.equal(usage.starts, 1);
     await ctx.db.patch(usage._id, { starts: 20, hour: Math.floor(Date.now() / 3600000) });
   });
-  assert.equal(await agent().latest(), undefined);
+  assert.equal(await agent().latest(entry), designId, "Syncing the project takes no work from the agent");
   await assert.rejects(owner().start(await owner().link()), /START_LIMIT/);
-  await assert.rejects(agent().read(designId), /LINK_CHANGED/);
-  await assert.rejects(agent().page(designId, first.page, PIECE), /LINK_CHANGED/);
-  assert.equal((await owner().page(designId, first.page, PIECE)).text, pieces[1], "The owner still sees the page and their edits");
-  await assert.rejects(owner().create(built, pin), /LINK_CHANGED/);
+  await assert.rejects(owner().start({ ...pin, rootPath: "other" }), /LINK_CHANGED/);
+  for (const store of [owner(), agent()]) {
+    assert.equal((await store.read(designId))!.revision, 3);
+    assert.equal((await store.page(designId, first.page, PIECE)).text, pieces[1]);
+  }
+  // A build belongs to the commit it was made from, whatever the project was synced to meanwhile.
+  assert.equal((await owner().create(built, pin, true)).designId, designId);
   await assert.rejects(owner().create(built, await owner().link()), /LINK_CHANGED/);
-  await assert.rejects(owner().keep(designId, 3, changed), /LINK_CHANGED/);
+  const later = await owner().keep(designId, 3, changed);
+  assert.equal((await owner().draft(designId))?.page, later.page);
 
   const moved = await owner().link();
   const newer = { doc: { ...doc, source: { ...doc.source, commit: moved.baseSha } }, html: "<p>Newer</p>" };
   const mine = (await owner().read(designId))!;
   await assert.rejects(agent().reopen(mine, newer, moved), /FORBIDDEN/);
-  await assert.rejects(owner().reopen(mine, built, pin), /LINK_CHANGED/);
+  await assert.rejects(owner().reopen(mine, built, moved), /LINK_CHANGED/);
   await assert.rejects(owner().reopen(mine, { ...newer, doc: { ...newer.doc, source: { ...newer.doc.source, entry: { file, name: "Other" } } } }, moved), /FORBIDDEN/);
   assert.equal(await owner().reopen({ ...mine, revision: 2 }, newer, moved), undefined, "An edit that landed meanwhile isn't overwritten");
   assert.deepEqual(await owner().read(designId), mine);
@@ -578,8 +582,8 @@ async function proof() {
   assert.equal(await unpack([(await agent().page(designId)).text]), newer.html);
   await assert.rejects(owner().page(designId, first.page, PIECE), /DESIGN_MISSING/);
   assert.equal(await agent().latest(), designId);
-  console.log("PASS the owner puts saved edits on the new commit, once, and the agent sees it only after that");
-  console.log("PASS revoked installation, moved commit and exhausted shared Play quota all fail closed");
+  console.log("PASS the owner puts saved edits on the new commit, once. Until then they stay usable on the old one");
+  console.log("PASS revoked installation, other code and exhausted shared Play quota all fail closed");
   const replacement = component.parse(newDoc(newer.doc.source, { notice: { ...doc.parts.notice, name: "Delete" } }));
   assert(await owner().reopen(back, { doc: replacement, html: "<p>Delete</p>" }, moved));
   await checkRebuild(owner(), agent(), projectId, designId);

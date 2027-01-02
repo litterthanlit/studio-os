@@ -211,10 +211,9 @@ assert.ok(startSetup.length > 200, "useRepoSetup has start() followed by chooseR
 assert.match(setupSrc, /body: JSON\.stringify\(body\),\s*signal,/, "analyze fetch receives the abort signal");
 assert.match(setupSrc, /signal\.addEventListener\("abort", stop\)/, "closing the dialog also aborts the capture request");
 const createAt = startSetup.indexOf("createProjectFromAnalysis(");
-const openAt = startSetup.indexOf("finish(projectId)");
+const openAt = startSetup.indexOf("openCanvas(projectId)");
 assert.ok(createAt > 0 && openAt > createAt, "start() creates, then opens the canvas");
-assert.match(setupSrc, /function finish\(projectId: string\) \{\s*if \(!holdRef\.current\) return openCanvas\(projectId\);/, "finish opens the canvas unless the connect sheet holds it");
-assert.match(setupSrc, /function cancel\(\) \{\s*abortRef\.current\?\.abort\(\);\s*abortRef\.current = null;\s*holdRef\.current = false;\s*setReadyProjectId\(null\);/, "cancel drops a held canvas without opening it");
+assert.match(setupSrc, /function cancel\(\) \{\s*abortRef\.current\?\.abort\(\);[^}]*setReadyProjectId\(null\);/, "cancel drops a ready project without opening it");
 assert.match(
   startSetup,
   /if \(signal\.aborted\) return;\s*const \{ projectId \} = await createProjectFromAnalysis\(/,
@@ -286,7 +285,7 @@ assert.match(setupSrc, /githubConfigured:\s*target\.kind === "installed"/, "setu
 
 // Dialog focus: every view heading is focusable, the hook moves focus to it on view change,
 // restores the opener on close, and the Tab trap pulls focus back from outside the dialog.
-assert.equal((modalSrc.match(/<h2 id="new-project-title" ref=\{headingRef\} tabIndex=\{-1\}/g) ?? []).length, 5, "all five view headings take headingRef and tabIndex -1");
+assert.equal((modalSrc.match(/<h2 id="new-project-title" ref=\{headingRef\} tabIndex=\{-1\}/g) ?? []).length, 4, "the modal's own four view headings take headingRef and tabIndex -1");
 assert.match(modalSrc, /useDialogFocus\(modalRef, headingRef, focusKey\)/, "modal uses useDialogFocus");
 assert.match(modalSrc, /const focusKey = view === "setup" \? `setup:\$\{setup\.phase\}` : view;/, "the setup view's phases (Which app?, progress, error) each move focus to the heading");
 const focusSrc = readFileSync(path.join(ROOT, "components/new-project/useDialogFocus.ts"), "utf8");
@@ -1623,7 +1622,7 @@ async function proveInstalledPreview() {
   console.log("analyze-repo installed: deployments token for the lookup, 422 falls back to the homepage and still analyzes");
 }
 
-// Capture deadline, local-only storage limits, fit on open, and the held canvas across a retry.
+// Capture deadline, local-only storage limits, and fit on open.
 async function proveCaptureLimits() {
   assert.equal(captureDeadlineMs(22_000), 22_000);
   assert.equal(captureDeadlineMs(1), 5_000, "at least 5 s");
@@ -1636,7 +1635,6 @@ async function proveCaptureLimits() {
   assert.match(setupSrc, /uploadCanvasImage\(blob, null, \{ maxSide: LOCAL_CAPTURE_MAX_SIDE, quality: LOCAL_CAPTURE_QUALITY \}\)/, "local only: captures are downscaled");
   assert.match(setupSrc, /used \+ local\.imageUrl\.length > LOCAL_CAPTURE_BUDGET/, "local only: total data-URL size is capped");
   assert.match(setupSrc, /LOCAL_CAPTURE_MAX_SIDE = 640;[\s\S]*LOCAL_CAPTURE_QUALITY = 0\.7;[\s\S]*LOCAL_CAPTURE_BUDGET = 600_000;/);
-  assert.match(setupSrc, /async function start\([^)]*\) \{\s*\/\/[^\n]*\n\s*abortRun\(\);/, "a retry keeps the connect sheet's hold on the canvas");
 
   const [original] = await uploadCaptures([
     { ok: true, path: "/", jpegBase64: "AAAA", width: 1440, height: 900 },
@@ -2412,35 +2410,20 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
   }
 }
 
-// The progress view: polite announcements, reduced-motion spinner, design rules.
-function proveProgressView() {
+// The import card: its design rules. What it says and does is in scripts/first-testers/import-owner.test.ts.
+function proveImportCard() {
   const viewSrc = readFileSync(path.join(ROOT, "components/new-project/RepoSetupProgress.tsx"), "utf8");
-  assert.match(viewSrc, /aria-live="polite"/, "progress is announced politely");
-  assert.match(viewSrc, /\{announcement\}/, "the live region carries one line per step, not the ticking seconds");
-  assert.match(viewSrc, /motion-reduce:animate-none/, "the spinner stops under prefers-reduced-motion");
-  assert.match(viewSrc, /No deployed site found|stepCount/, "capture row text comes from the reducers");
-  assert.match(viewSrc, /Connect agent/, "the setup view offers agent connection without prescribing a host");
-  assert.match(modalSrc, /<RepoSetupProgress\b[\s\S]*?onCancel=\{backToRepos\}\s+onClose=\{close\}/,
-    "returning to the picker and closing the modal must stay separate");
-  assert.match(viewSrc, /onClick=\{!error && readyProjectId \? onClose : onCancel\}/,
-    "Close leaves setup after success. Cancel and error recovery return to the picker.");
-  assert.doesNotMatch(viewSrc, /While you wait, connect Claude|Captured from/, "no provider ad or unconfirmed capture");
-  assert.match(viewSrc, /aria-expanded=\{expanded\}/);
-  assert.match(viewSrc, /hidden=\{!expanded\}/, "the technical breakdown starts collapsed");
-  assert.match(modalSrc, /appTitle\(selectedRoot \|\| setupLabel\)/, "use the selected app's name when the repo contains several");
-  assert.match(viewSrc, /Which app\?|appRoots/);
-  assert.ok(!existsSync(path.join(ROOT, "components/new-project/SetupStatus.tsx")), "SetupStatus is replaced by RepoSetupProgress");
-  for (const file of ["components/new-project/RepoSetupProgress.tsx", "components/new-project/AnalysisPreview.tsx", "components/new-project-modal.tsx"]) {
+  assert.doesNotMatch(viewSrc, /agent|Claude|Captured from/i, "opening an app needs no agent, and no picture claims a source");
+  for (const file of ["components/new-project/RepoSetupProgress.tsx", "components/new-project-modal.tsx"]) {
     const src = readFileSync(path.join(ROOT, file), "utf8");
     assert.ok(!/#A0A0A0/i.test(src), `${file}: no #A0A0A0`);
     assert.ok(!/rounded-(lg|xl|md|full|sm)\b/.test(src), `${file}: radius only 2/4/6px`);
     assert.ok(!/gradient/i.test(src), `${file}: no gradients`);
   }
-  assert.match(modalSrc, /Which app\?/, "the modal heading asks Which app? when the repo has several");
   assert.ok(modalSrc.split("\n").length <= 640, `modal stays near 600 lines (${modalSrc.split("\n").length})`);
   assert.match(setupSrc, /CAPTURE_WAIT_MS = 25_000/, "the canvas opens after 25 s at most");
   assert.match(setupSrc, /uploadCanvasImage\(/, "captured JPEGs are stored with uploadCanvasImage");
-  console.log("progress view: aria-live, reduced motion, design rules, 25 s cap, uploads passed");
+  console.log("import card: design rules, 25 s cap, uploads passed");
 }
 
 // The final fix wave: a deployed site under a path, Re-sync's copy, token baselines per repo mode,
@@ -2581,11 +2564,6 @@ async function proveFinalWave() {
 
   // Settings runs Re-syncs one at a time (capture takes one per user; a second would get no pages).
   assert.match(hookSrc, /const previous = queue\.current;[\s\S]*await previous;\s*if \(controller\.signal\.aborted\) return;[\s\S]*finally \{\s*done\(\);/, "each run waits for the one before it and always releases the next");
-
-  // Dead re-exports are gone; CAPTURE_WAIT_MS and SetupError stay for the modal and the progress view.
-  const setupHookSrc = readFileSync(path.join(ROOT, "components/new-project/useRepoSetup.ts"), "utf8");
-  assert.match(setupHookSrc, /export \{ CAPTURE_WAIT_MS, type SetupError \} from "@\/lib\/repo\/setup-requests";/);
-  assert.ok(!/LOCAL_CAPTURE_|CAPTURE_SERVER_DEADLINE_MS/.test(setupHookSrc));
 
   // Deploy docs: the Deployments permission, and the upgrade step for an App that already exists.
   const docs = readFileSync(path.join(ROOT, "docs/deploy/github.md"), "utf8");
@@ -3267,16 +3245,6 @@ function proveConnectInstructions() {
   assert.ok(panelSrc.includes("Waiting for your agent…") && panelSrc.includes("Connected"), "footer status copy matches spec");
   assert.ok(panelSrc.includes("grid-cols-5"), "5-column client selector");
   assert.ok(panelSrc.includes("includeProjectScoped: !projectId"), "onboarding without projectId includes project-scoped grants");
-
-  const progressSrc = readFileSync(path.join(ROOT, "components/new-project/RepoSetupProgress.tsx"), "utf8");
-  assert.ok(
-    progressSrc.includes("projectId={readyProjectId ?? undefined}"),
-    "RepoSetupProgress passes readyProjectId to AgentConnectPanel",
-  );
-  assert.ok(
-    progressSrc.includes("connectToggleRef.current?.focus"),
-    "RepoSetupProgress returns focus to the toggle button on Not now",
-  );
 
   const railSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/MiniRail.tsx"), "utf8");
   assert.match(
@@ -4574,7 +4542,7 @@ proveDeployedSite()
   .then(proveCaptureLimits)
   .then(proveResync)
   .then(proveFinalWave)
-  .then(proveProgressView)
+  .then(proveImportCard)
   .then(proveCodexAuditFixes)
   .then(proveLivePageDesign)
   .then(proveConnectInstructions)

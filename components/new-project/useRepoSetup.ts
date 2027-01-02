@@ -5,6 +5,8 @@ import type { ConvexReactClient } from "convex/react";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { RepoPickTarget } from "@/components/new-project/RepoPicker";
 import { checkLocalProject, checkSavedProject, stillAvailable, UNAVAILABLE, type ActiveProjects } from "./checkSavedProject";
+import { whatOpens, type WhatOpens } from "./whatOpens";
+import { pathFrom } from "@/app/cloud/editor/visit";
 import type { StoredProject } from "@/lib/project-store";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { splitCaptureCandidates } from "@/lib/repo/capture-paths";
@@ -21,6 +23,7 @@ import {
   editorOpens,
   importNotice,
   INCOMPLETE_PROJECT_NOTICE,
+  readWithin,
   requestCapture,
   setupErrorFrom,
   uploadCapturesAndArtboards,
@@ -38,12 +41,14 @@ import {
   type SetupState,
 } from "@/lib/repo/setup-steps";
 
-export { CAPTURE_WAIT_MS, type SetupError } from "@/lib/repo/setup-requests";
+export type { SetupError } from "@/lib/repo/setup-requests";
 export type SetupTarget = RepoPickTarget | { kind: "folder"; payload: FolderPayload; rootPath: string };
-export type SetupPhase = "choose" | "progress" | "error";
+export type SetupPhase = "choose" | "progress" | "ready" | "error";
 type PublishedProject = { cloudId: Id<"projects"> } | { local: Pick<StoredProject, "createdAt" | "localId"> };
 
 const SAVE_WAIT_MS = 30_000;
+/** The pictures take up to 20 seconds to save, and the editor's answer comes in alongside them. */
+const OPENS_WAIT_MS = 25_000;
 
 /** A queued write may reach the server after a reconnect. Only start a
  * fresh import if the first one stopped before submitting a project. */
@@ -97,28 +102,35 @@ function showSavedPictures(state: SetupState, saved: ReadonlySet<string | undefi
   if (!count && !outOfSpace) return updated;
   const warning = outOfSpace
     ? "Studio saved your project, but this browser didn’t have space for all the page pictures. Free up space, then open the canvas and use Re-sync to try again."
-    : `Studio saved ${count} of ${captured.length} page pictures. Check Details for skipped pages. Open the canvas and use Re-sync to try again.`;
+    : `Studio saved ${count} of ${captured.length} page pictures. Open the canvas and use Re-sync to try again.`;
   return applyWarnings(updated, [...(state.warnings ?? []), warning], state.treeTruncated);
 }
 
 /**
  * The "Reading your repo" flow: Which app? (when the tree holds several), analyze, capture the
- * deployed pages, create the project with them as references, then `openCanvas`. Every step checks
- * the abort signal: `cancel` (close, Back, a new pick) stops it before anything is created.
+ * deployed pages, create the project with them as references. An app that the editor can open ends on
+ * the card with "Open my app". Anything else goes on to `openCanvas`. Every step checks the abort
+ * signal: `cancel` (close, Back, a new pick) stops it before anything is created.
  */
 export function useRepoSetup({
   convex,
   convexReady,
   currentUser,
   activeProjects,
+  ask,
   openCanvas,
+  openEditor,
   onRepoAlreadyExists,
 }: {
   convex: ConvexReactClient;
   convexReady: boolean;
   currentUser: { _id: Id<"users"> } | null | undefined;
   activeProjects: ActiveProjects;
+  /** The editor's own requests, on a site that has one. */
+  ask?: (request: { action: string; projectId: string; [key: string]: unknown }, signal: AbortSignal) => Promise<object>;
   openCanvas: (projectId: string) => void;
+  /** The canvas with the editor open over it. `query` says what to open there. */
+  openEditor: (projectId: string, query: string) => void;
   onRepoAlreadyExists?: (existing: ExistingRepoProjectConflict, target: SetupTarget) => void;
 }) {
   const [target, setTarget] = React.useState<SetupTarget | null>(null);
@@ -126,49 +138,33 @@ export function useRepoSetup({
   const [state, setState] = React.useState<SetupState>(initialSetupState);
   const [analysis, setAnalysis] = React.useState<RepoAnalysisResult | null>(null);
   const [error, setError] = React.useState<SetupError | null>(null);
-  // When the running step started, for the "About N s left" line.
-  const [stepStartedAt, setStepStartedAt] = React.useState(0);
-  // While the connect-an-agent sheet is open the canvas waits; the designer opens it from the sheet.
   const [readyProjectId, setReadyProjectId] = React.useState<string | null>(null);
+  const [opens, setOpens] = React.useState<WhatOpens | null>(null);
+  /** What the editor is about to open, from the press on. */
+  const [entering, setEntering] = React.useState<string | null>(null);
   const [checkingOpen, setCheckingOpen] = React.useState(false);
   const published = React.useRef<PublishedProject | null>(null);
-  const opening = React.useRef<AbortSignal | null>(null);
-  const holdRef = React.useRef(false);
+  const opening = React.useRef<{ signal: AbortSignal; editor: boolean } | null>(null);
   const allowDuplicateRef = React.useRef(false);
   const abortRef = React.useRef<AbortController | null>(null);
   const saving = React.useRef<ReturnType<typeof watchSave> | null>(null);
   React.useLayoutEffect(() => () => abortRef.current?.abort(), [currentUser?._id]);
 
-  function abortRun() {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    saving.current = null;
-    published.current = null;
-    opening.current = null;
-    setCheckingOpen(false);
-  }
-
-  /** Stops the run and drops the hold; never opens the canvas, even one that is ready and held. */
+  /** Stops the run. Never opens a project, even one that is ready. */
   function cancel() {
     abortRef.current?.abort();
     abortRef.current = null;
-    holdRef.current = false;
-    setReadyProjectId(null);
     saving.current = null;
     published.current = null;
     opening.current = null;
+    setReadyProjectId(null);
+    setOpens(null);
+    setEntering(null);
     setCheckingOpen(false);
   }
 
-  function finish(projectId: string) {
-    if (!holdRef.current) return openCanvas(projectId);
-    setState((s) => ({ ...s, steps: { ...s.steps, taste: { status: "done" } } }));
-    setReadyProjectId(projectId);
-  }
-
   async function start(next: SetupTarget, chosenRoot?: string, opts?: { allowDuplicateRepo?: boolean }) {
-    // Not cancel(): a retry with the connect sheet open keeps the canvas held.
-    abortRun();
+    cancel();
     const controller = new AbortController();
     abortRef.current = controller;
     const { signal } = controller;
@@ -178,9 +174,7 @@ export function useRepoSetup({
     setRootPath(chosenRoot);
     setAnalysis(null);
     setError(null);
-    setReadyProjectId(null);
     setState(initialSetupState());
-    setStepStartedAt(Date.now());
     try {
       // Bind the entire run to this account, even while requests are in flight.
       const expectedOwnerId = currentUser?._id;
@@ -201,7 +195,6 @@ export function useRepoSetup({
         result.treeTruncated,
       );
       setState(s);
-      setStepStartedAt(Date.now());
       let captured: CapturedPage[] = [];
       if (result.previewUrl) {
         const { fallbackPaths } = splitCaptureCandidates(analysis.routes);
@@ -219,6 +212,9 @@ export function useRepoSetup({
       const previewUrl = result.previewUrl;
       const db = convexReady ? convex : null;
       const beforeSave = s;
+      /** Whether the person decides when to go on, because there is something to read first. */
+      let hold = false;
+      let answer: Promise<WhatOpens> | undefined;
       let preparedPictures = 0;
       const save = watchSave(controller, setError);
       saving.current = save;
@@ -235,18 +231,20 @@ export function useRepoSetup({
           published.current = { cloudId: id };
         },
         onLocalPublished: local => { if (!signal.aborted) published.current = { local }; },
-        onRecovered: () => { if (!signal.aborted) holdRef.current = true; },
+        onRecovered: () => { hold = true; },
         signal,
         treeTruncated: result.treeTruncated,
         warnings,
         failIfRepoExists: !allowDuplicate && next.kind !== "folder",
-        capturedItems: previewUrl && captured.some((p) => p.ok)
-          ? async (convexProjectId) => {
-              const pictures = await uploadCapturesAndArtboards(captured, previewUrl, db, convexProjectId, signal);
-              preparedPictures = pictures.references.length;
-              return pictures;
-            }
-          : undefined,
+        capturedItems: async (convexProjectId) => {
+          // The project is there from here on, so the editor can answer while its pictures upload.
+          if (ask && convexProjectId && editorOpens(analysis)) answer = whatOpens(request =>
+            readWithin(signal, OPENS_WAIT_MS, signal => ask({ ...request, projectId: convexProjectId }, signal)));
+          if (!previewUrl || !captured.some(p => p.ok)) return { references: [], artboards: [] };
+          const pictures = await uploadCapturesAndArtboards(captured, previewUrl, db, convexProjectId, signal);
+          preparedPictures = pictures.references.length;
+          return pictures;
+        },
         onCanvasSaved: references => {
           const outOfSpace = !db && references.length < preparedPictures;
           s = showSavedPictures(s, new Set(references.map(ref => ref.title)), outOfSpace);
@@ -255,10 +253,15 @@ export function useRepoSetup({
       if (signal.aborted) return;
       const missingPictures = beforeSave !== s;
       if (missingPictures) setState(applyCreating(s));
-      // Never navigate on a delayed reply. Leave the saved canvas ready to open.
       if (save.late) setError(null);
-      if (save.late || missingPictures || result.treeTruncated || importNotice(analysis, s.pages)) holdRef.current = true;
-      finish(projectId);
+      save.stop();
+      const found = await answer;
+      if (signal.aborted) return;
+      // Never navigate on a delayed reply. Leave the saved canvas ready to open.
+      if (!hold && !found && !save.late && !missingPictures && !result.treeTruncated && !importNotice(analysis, s.pages)) return openCanvas(projectId);
+      if (found) setOpens(found);
+      setState(now => ({ ...now, steps: { ...now.steps, taste: { status: "done" } } }));
+      setReadyProjectId(projectId);
     } catch (err) {
       if (signal.aborted) return;
       const existing = extractExistingRepoProject(err);
@@ -287,35 +290,41 @@ export function useRepoSetup({
   }
 
   function retry() {
-    if (readyProjectId) return void openReadyProject();
+    if (readyProjectId) return void openReadyProject(opening.current?.editor);
     if (saving.current && !saving.current.signal.aborted) return saving.current.check();
     if (target) void start(target, rootPath, { allowDuplicateRepo: allowDuplicateRef.current });
   }
 
-  async function openReadyProject() {
+  /** Goes on to the project that the card shows, if it is still that one: to its canvas, or to the editor over it. */
+  async function openReadyProject(editor = false) {
     const signal = abortRef.current?.signal;
-    if (!readyProjectId || !signal || signal.aborted || opening.current === signal) return;
-    opening.current = signal;
+    if (!readyProjectId || !signal || signal.aborted || checkingOpen) return;
+    opening.current = { signal, editor };
     setCheckingOpen(true);
     setError(null);
     const saved = published.current;
+    const cloudId = saved && "cloudId" in saved ? saved.cloudId : undefined;
+    const page = opens?.is === "page" ? opens : undefined;
+    const route = opens?.is === "parts" ? undefined : page?.route ?? "/";
+    const query = editor && cloudId
+      ? pathFrom({ projectId: cloudId, canvas: readyProjectId, screen: route }, route ? { route } : {}).split("?")[1] : null;
+    if (route) setEntering(query);
+    // Pressing the button under the line says yes to it. If that can't be kept, the editor asks by itself.
+    const yes = query && cloudId && page && page.runs.allowed !== "yes"
+      ? ask?.({ action: "allow", projectId: cloudId, runs: page.runs.key }, signal).catch(() => undefined) : undefined;
     const result = !saved ? UNAVAILABLE
       : "local" in saved ? checkLocalProject(readyProjectId, saved.local)
         : await checkSavedProject(convex, readyProjectId, saved.cloudId, signal, currentUser?._id, activeProjects);
+    if (result.ok) await yes;
     if (signal.aborted) return;
-    if (result.ok) return openCanvas(readyProjectId);
-    opening.current = null;
+    if (result.ok) return query ? openEditor(readyProjectId, query) : openCanvas(readyProjectId);
     setCheckingOpen(false);
+    setEntering(null);
     if (!result.retry) setReadyProjectId(null);
     setError({ message: result.message, action: result.retry ? "retry" : null });
   }
 
-  function holdCanvas(hold: boolean) {
-    holdRef.current = hold;
-    if (!hold && readyProjectId) void openReadyProject();
-  }
-
-  const phase: SetupPhase = error ? "error" : state.appRoots && !analysis ? "choose" : "progress";
+  const phase: SetupPhase = error ? "error" : state.appRoots && !analysis ? "choose" : readyProjectId ? "ready" : "progress";
   return {
     target,
     rootPath,
@@ -323,15 +332,13 @@ export function useRepoSetup({
     analysis,
     error,
     phase,
-    stepStartedAt,
-    readyProjectId,
+    opens,
+    entering,
     checkingOpen,
-    warnings: state.warnings ?? [],
-    treeTruncated: Boolean(state.treeTruncated),
     start,
     chooseRoot,
     retry,
     cancel,
-    holdCanvas,
+    openReadyProject,
   };
 }

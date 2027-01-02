@@ -1,0 +1,73 @@
+/* Used in the editor and on the import card, so it takes its colors from the words around it. */
+.runs { font-size: 13px; line-height: 1.5; text-align: left; }
+.runs summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+  border-radius: 8px;
+}
+.runs summary::-webkit-details-marker { display: none; }
+.runs summary::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform 160ms ease-out;
+}
+.runs[open] summary::before { transform: rotate(45deg); }
+.runs summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.runs > div {
+  max-height: min(40dvh, 320px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 4px 14px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.runs p { margin: 10px 0 0; }
+.runs :is(ol, ul) { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.runs ul { gap: 2px; font-family: ui-monospace, monospace; }
+.runs code { display: block; white-space: pre-wrap; font: 13px/1.5 ui-monospace, monospace; }
+.runs a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.runs :is(summary, div, a):focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
+
+.again {
+  box-sizing: border-box;
+  width: min(100% - 24px, 480px);
+  margin: auto;
+  padding: 24px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--panel);
+  color: var(--secondary);
+  font: inherit;
+  box-shadow: 0 0 0 1px var(--line), 0 24px 64px -24px rgb(0 0 0 / 40%);
+  overflow-wrap: anywhere;
+}
+.again::backdrop { background: rgb(0 0 0 / 40%); }
+.again h2 { margin: 0; color: var(--ink); font-size: 18px; line-height: 1.35; font-weight: 550; letter-spacing: -.025em; }
+.again > p { margin: 8px 0 4px; }
+.choices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.choices button {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--subtle);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.choices button:last-child { background: var(--ink); color: var(--panel); }
+.choices button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .runs summary::before { transition: none; }
+}

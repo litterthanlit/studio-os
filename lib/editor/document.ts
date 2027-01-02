@@ -46,6 +46,8 @@ export type Source = {
   /** The app's folder in the repo. Paths below are relative to it. */
   root: string;
   entry: { file: string; name: string };
+  /** The path it answers, when Studio opened it as a page. */
+  route?: string;
   /** What each file with a part in it was when it was opened, as sha256. */
   files: Record<string, string>;
   look: Look;
@@ -201,7 +203,7 @@ function lookFrom(raw: unknown): Look {
 /** A document from storage or another process, or nothing when it isn't one. Edits the editor can't use are dropped. */
 export function parseDoc(raw: unknown): EditorDoc | undefined {
   if (!plain(raw) || raw.version !== 1 || !plain(raw.source) || !plain(raw.parts) || !Array.isArray(raw.variants)) return;
-  const { repo, commit, root, entry, files } = raw.source;
+  const { repo, commit, root, entry, route, files } = raw.source;
   const maybe = (it: unknown) => it === null || typeof it === "string";
   const words = (it: unknown) => plain(it) && Object.values(it).every((v) => typeof v === "string");
   if (!maybe(repo) || !maybe(commit) || typeof root !== "string" || !words(entry) || !words(files) || typeof (entry as Plain).file !== "string" || typeof (entry as Plain).name !== "string") return;
@@ -231,13 +233,38 @@ export function parseDoc(raw: unknown): EditorDoc | undefined {
   if (!variants.length || new Set(variants.map((v) => v.id)).size !== variants.length) return;
   return {
     version: 1,
-    source: { repo: repo as string | null, commit: commit as string | null, root, entry: entry as Source["entry"], files: files as Source["files"], look, ...(Object.keys(drawn).length ? { drawn } : {}) },
+    source: { repo: repo as string | null, commit: commit as string | null, root, entry: entry as Source["entry"], ...(typeof route === "string" ? { route } : {}), files: files as Source["files"], look, ...(Object.keys(drawn).length ? { drawn } : {}) },
     parts,
     variants,
     active: variants.some((v) => v.id === raw.active) ? (raw.active as string) : variants[0].id,
     captures: (Array.isArray(raw.captures) ? raw.captures : []).filter(named).map((c) => ({ id: c.id, name: c.name, at: Number(c.at) || 0, edits: clean(c.edits) })),
     ...organized(parts, raw),
   };
+}
+
+/** The file a part is written in. */
+export const fileOf = (part: PartId) => part.slice(0, part.indexOf("#"));
+/** Every part a value names, such as a list of edits or a request. */
+export function partsNamed(value: unknown): PartId[] {
+  const named = new Set<PartId>();
+  const look = (it: unknown) => { if (typeof it === "string" && /^[^#\s]+\.[jt]sx#/.test(it)) named.add(it); };
+  JSON.stringify(value, (key, it) => { look(key); look(it); return it; });
+  return [...named];
+}
+/** What a build says about some of the code: the parts it draws, the files they are in and the classes they use. */
+export type Facts = { parts: Record<PartId, Part>; files: Record<string, string>; classes: Look["classes"] };
+/** The same document, knowing more of the code it is about. */
+export const knowing = (doc: EditorDoc, { parts, files, classes }: Facts): EditorDoc => ({
+  ...doc, parts: { ...doc.parts, ...parts },
+  source: { ...doc.source, files: { ...doc.source.files, ...files }, look: { ...doc.source.look, classes: { ...doc.source.look.classes, ...classes } } },
+});
+/** Whether `doc` says everything that `less` says about the same code. It may know more of it. */
+export function covers(doc: EditorDoc, less: EditorDoc): boolean {
+  const rest = (source: Source) => ({ ...source, files: undefined, look: { ...source.look, classes: undefined } });
+  const facts = ({ parts, source: { files, look } }: EditorDoc): Plain[] => [parts, files, look.classes];
+  const all = facts(doc);
+  return same(rest(doc.source), rest(less.source)) &&
+    facts(less).every((some, i) => Object.entries(some).every(([key, value]) => has(all[i], key) && same(value, all[i][key])));
 }
 
 /** A plain container was called “Group” before layers could be grouped. Work saved then still finds it. */

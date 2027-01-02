@@ -42,6 +42,25 @@ test("a command shows how it starts, and never a value", () => {
     ["npx prisma generate …", "docker compose …", "node ./scripts/seed.js"]);
 });
 
+test("a password is hidden wherever it stands", () => {
+  const scripts = { icons: "node icons.js", ui: "vite" };
+  for (const other of ["login", "node seed.js", "npx prisma db push", "npm run icons", "npm login", "yarn exec turso dev", "API_KEY=x docker compose up", "cd api && node server.js", "cross-env A=b tsx watch seed.ts"]) {
+    const words = other.split(" "), programs = /^(?:npx|npm|yarn|exec|run|cd|cross-env|&&|\w+=.*)$/;
+    // A program, a script or a folder that is called like a password isn't one.
+    for (let at = 1; at <= words.length; at++) if (!programs.test(words[at - 1])) for (const secret of ["hunter2", "aB3.x-9_z", "sk-live:9/+", "$KEY", "correct horse"]) {
+      const command = [...words.slice(0, at), secret, ...words.slice(at)].join(" ");
+      for (const dev of [command + " & vite", "concurrently " + JSON.stringify(command) + " vite", "run-p other ui", "npm run other & vite"]) {
+        const said = startOf({ ...scripts, other: command, dev })?.skipped.join() ?? "";
+        // An app that starts after going to another folder is refused.
+        assert(said || command.startsWith("cd "), dev);
+        for (const word of secret.split(" ")) assert(!said.includes(word), dev + " shows " + said);
+      }
+    }
+  }
+  for (const dev of ["run-p icons ui -- hunter2", "concurrently -P \"node seed.js {1}\" vite -- hunter2"]) assert.doesNotMatch(startOf({ ...scripts, dev })!.skipped.join(), /hunter2/);
+  assert.deepEqual(startOf({ ...scripts, dev: "npm run nothing icons & npx prisma db push & login icons & vite" })?.skipped, ["npm run nothing icons", "npx prisma db push", "login icons"]);
+});
+
 test("a script that starts something else, or another folder or config, is not guessed at", () => {
   for (const dev of ["turbo run dev", "node server.js", "next start", "next dev apps/web", "vite build --watch", "vite ./site", "vite --config other.config.ts", "vite -c other.config.ts",
     "pnpm --filter web dev", "cd apps/web && next dev", "npm run db; cd web && npm run web", "echo 'next dev'", "npm run loop", "npm run ui -- --config other.config.ts", "yarn ui ./site", "npm run nothing", "remix vite:dev", ""]) assert.equal(start(dev), undefined, dev);

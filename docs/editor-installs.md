@@ -37,7 +37,7 @@ Play still needs an npm lockfile. Run `npx tsx --conditions=import --test script
 
 The editor builds the page itself and never runs the `dev` script. [It reads the script](../lib/cloud/runner/start.ts) only to learn whether the app uses Vite or Next.js. So the script can set a port or an environment value, call another script, or start other commands beside the app, for example `concurrently "contentlayer dev" "next dev"`.
 
-“What runs” lists the commands and settings that Studio leaves out. A command shows only the words before its first flag, quoted text or address, and a setting shows only its name, because the rest can hold a password. A secret written as a plain word right after the command would still show. The list isn't part of what the owner says yes to, because none of it runs. A page that needs one of those commands may not open.
+“What runs” lists the commands and settings that Studio leaves out. A command shows only its program, common words such as `dev` or `build`, names of files and of the app's own scripts. The first other word ends it with “…”, because it can be a password. A setting shows only its name. The list isn't part of what the owner says yes to, because none of it runs. A page that needs one of those commands may not open.
 
 Studio refuses a script that starts Vite with another config file, starts the app in another folder, or starts something other than Vite or Next.js, such as `turbo run dev`. A `predev` step still has to be one that Studio can run. Play runs the app's own tool, so it still needs a plain `vite` or `next dev`.
 

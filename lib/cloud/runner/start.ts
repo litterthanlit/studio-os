@@ -22,24 +22,35 @@ function commands(script: string) {
 const SETTING = /^([A-Za-z_]\w*)=/;
 /** The flags of `npx` and the like that take no value. */
 const AGREED = /^(?:--|-y|--yes|--bun|--no-install)$/;
-/** Enough to recognise a command: the words it starts with and the names of its settings. A flag, a quoted text or
- * an address can hold a secret in too many ways to tell, so the first one ends it. */
-const shown = (text: string) => commands(text).map(command => {
+const RUN = /^(?:npm|pnpm|yarn|bun)$/, EXEC = /^(?:npx|bunx|pnpx)$/;
+/** What tools are commonly told to do, and the files they are given. */
+const VERB = /^(?:build|check|codegen|compile|compose|db|deploy|dev|generate|init|install|link|lint|local|migrate|pull|push|run|seed|serve|server|start|studio|sync|test|typecheck|typegen|types|up|watch)$/;
+const FILE = /\.(?:[cm]?[jt]sx?|css|scss|graphql|json|mdx?|prisma|py|rb|sh|sql|toml|ya?ml)$/;
+/** Enough to recognise a command: the program, the names of its settings, and words that are known to be harmless.
+ * Any other word can be a password, so the first one ends it. */
+const shown = (text: string, scripts: Scripts) => commands(text).map(command => {
   const kept: string[] = [];
+  let program = true;
   for (const word of raw(command)) {
     const name = SETTING.exec(word)?.[1];
     if (name) kept.push(name + "=…");
-    else if (/^@?[\w.*/+][\w.*/:+-]*$/.test(word) && !word.includes("://")) kept.push(word);
-    else if (!AGREED.test(word)) return [...kept, "…"].join(" ");
+    else if (AGREED.test(word)) continue;
+    else if (/^@?[\w.*/+][\w.*/:+-]*$/.test(word) && !word.includes("://") && (program || VERB.test(word) || FILE.test(word) || Object.hasOwn(scripts, word))) {
+      // These run the program, the script or go to the folder that comes next.
+      program = program && (RUN.test(word) || EXEC.test(word) || /^(?:run|exec|dlx|x|cd|pushd|cross-env(?:-shell)?)$/.test(word));
+      kept.push(word);
+    } else return [...kept, "…"].join(" ");
   }
   return kept.join(" ");
 }).join(" && ");
-const RUN = /^(?:npm|pnpm|yarn|bun)$/, EXEC = /^(?:npx|bunx|pnpx)$/, SEVERAL = /^(?:run-p|run-s|npm-run-all2?)$/;
+const SEVERAL = /^(?:run-p|run-s|npm-run-all2?)$/;
 /** These take the next word as their value, in `next dev`, `vite` or `concurrently`. */
 const TAKES = /^(?:-p|--port|-H|--hostname|--host|-l|--logLevel|-m|--mode|--base|-f|--filter|--experimental-[\w-]+-(?:key|cert|ca)|-n|--names|-c|--prefix-colors|--prefix|--success|--kill-signal|--restart-tries|--restart-after)$/;
 
 /** What is left of a command's words without its flags and their values. */
 const plain = (args: string[]) => args.filter((it, i) => !it.startsWith("-") && !TAKES.test(args[i - 1] ?? ""));
+/** What comes after `--` goes to the commands and isn't one. */
+const before = (args: string[]) => args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
 const elsewhere = (args: string[]) => plain(args).some(it => it !== "." && it !== "./");
 
 /** Plenty for a real app. Scripts that call each other, or never end, could keep the server busy. */
@@ -66,7 +77,7 @@ export function startOf(scripts: Scripts, script = scripts.dev ?? "", budget = {
     if (found && (!framework || framework === found.framework)) {
       framework = found.framework;
       skipped.push(...found.skipped);
-    } else skipped.push(short(shown(text)));
+    } else skipped.push(short(shown(text, scripts)));
   };
   for (const command of commands(script)) {
     const list = words(command), set: string[] = [];
@@ -85,11 +96,11 @@ export function startOf(scripts: Scripts, script = scripts.dev ?? "", budget = {
         !elsewhere(/^(?:dev|serve)$/.test(args[0] ?? "") ? args.slice(1) : args)) {
       take({ framework: "vite", skipped: settings }, command);
     } else if (tool === "concurrently") {
-      for (const it of plain(args)) take(startOf({ ...scripts, dev: undefined }, it.replace(/^(npm|pnpm|yarn|bun):/, "$1 run "), budget), it);
+      for (const it of plain(args.some(it => /^(?:-P|--passthrough-arguments)$/.test(it)) ? before(args) : args)) take(startOf({ ...scripts, dev: undefined }, it.replace(/^(npm|pnpm|yarn|bun):/, "$1 run "), budget), it);
       skipped.push(...settings);
     } else if (SEVERAL.test(tool ?? "")) {
       // Here -p, -l, -n and -c are switches.
-      for (const it of args.filter((it, i) => !it.startsWith("-") && !/^--(?:max-parallel|npm-path)$/.test(args[i - 1] ?? "")))
+      for (const it of before(args).filter((it, i) => !it.startsWith("-") && !/^--(?:max-parallel|npm-path)$/.test(args[i - 1] ?? "")))
         for (const name of matching(scripts, it, budget)) take(startOf(scripts, scripts[name] ?? "", budget), name);
       skipped.push(...settings);
     } else if (RUN.test(tool ?? "")) {

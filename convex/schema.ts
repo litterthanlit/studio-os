@@ -115,6 +115,8 @@ export default defineSchema({
     preview: v.optional(
       v.object({
         coverImageUrl: v.optional(v.string()),
+        // Unset on one saved before Studio noted which page each picture shows.
+        pages: v.optional(v.array(v.object({ route: v.string(), image: v.string() }))),
         screenCount: v.number(),
         frameCount: v.number(),
         refCount: v.number(),

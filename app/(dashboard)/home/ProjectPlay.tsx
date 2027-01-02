@@ -2,14 +2,15 @@
 
 import Link from "next/link";
 import { useAuthToken } from "@convex-dev/auth/react";
-import { ChevronRight } from "lucide-react";
 import { playBlocked, PlayBlocked } from "@/app/cloud/PlayBlocked";
 import { usePlayCheck } from "@/app/cloud/play-check";
+import { aside } from "./ProjectCard";
 
-/** `version` is the synced commit. It is unset until Studio has access to the repository. */
-export function ProjectPlay({ projectId, name, version }: { projectId: string; name: string; version?: string }) {
+/** `version` is the synced commit. It is unset until Studio has access to the repository.
+ *  `quiet` is for an app that opens without Play. Nothing has to explain there why Play can't. */
+export function ProjectPlay({ projectId, name, version, quiet }: { projectId: string; name: string; version?: string; quiet?: boolean }) {
   const blocked = usePlayCheck(projectId, version, useAuthToken());
-  if (blocked) return (
+  if (blocked) return !quiet && (
     <details className="w-full px-2 pb-2 text-[13px] leading-relaxed text-shell-secondary">
       <summary className="shell-focus w-max max-w-full cursor-pointer rounded-[4px] py-1" aria-label={`${playBlocked}, ${name}`}>{playBlocked}</summary>
       <div className="mt-1 grid justify-items-start gap-2">
@@ -23,9 +24,9 @@ export function ProjectPlay({ projectId, name, version }: { projectId: string; n
       href={`/cloud?projectId=${encodeURIComponent(projectId)}`}
       prefetch={false}
       aria-label={version ? `Open ${name} in the live editor` : `Set up Play for ${name}`}
-      className="shell-focus inline-flex h-11 shrink-0 items-center gap-1 rounded-panel bg-shell-input px-3 text-[13px] font-medium text-shell-text sm:h-8"
+      className={aside}
     >
-      {version ? "Play" : "Set up Play"} <ChevronRight size={14} />
+      {version ? "Play" : "Set up Play"}
     </Link>
   );
 }

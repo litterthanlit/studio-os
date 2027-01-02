@@ -247,10 +247,10 @@ export function importNotice(
       path + (reason === "login_wall" ? " needs sign-in" : reason === "timeout" ? " took too much time" : " didn’t load"));
     const more = missed.length - reasons.length;
     return "Studio opens pages signed out. " + reasons.join(", ") + (more ? ` and ${more} more` : "") + "." +
-      (checked ? "" : " You can still try Edit in Studio from your projects.");
+      (checked ? "" : " You can still try to open your app from Projects.");
   }
   return checked || pages.some(page => page.status === "captured") ? ""
-    : "Studio couldn’t get page pictures. If Edit in Studio is available on your project, choose a page there to try opening it from code.";
+    : "Studio couldn’t get page pictures. You can still try to open your app from Projects.";
 }
 
 /**

@@ -30,7 +30,7 @@
   border-radius: 12px;
   background: color-mix(in srgb, currentColor 6%, transparent);
 }
-.runs p { margin: 10px 0 0; }
+.runs p { margin: 10px 0 0; color: inherit; }
 .runs :is(ol, ul) { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 .runs ul { gap: 2px; font-family: ui-monospace, monospace; }
 .runs code { display: block; white-space: pre-wrap; font: 13px/1.5 ui-monospace, monospace; }

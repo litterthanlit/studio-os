@@ -96,7 +96,7 @@
 - Closing a canvas after sign-out stops writes and removes its content. A screen with no safe backup stays locked in the original tab until the account that opened it returns. A screen with a safe backup can close.
 - If a comparison reaches its limit before the last element, report what was left unchecked. A difference that was measured still counts.
 - A duplicated browser tab inherits its preview, including edits that the original tab may later undo. Recover confirmed backups automatically. If only a temporary copy differs from the same saved revision, ask whether to restore it. Choosing the saved version keeps the unsaved values from every tab available to copy. If the server has advanced, preserve disputed values for review and protect any pending Undo without reversing a newer save.
-- Home shows a static cover. Label it so no one expects it to show draft edits. The canvas draws the saved version once Studio knows the screen has edits. Show the loading or failure message over the original picture until the saved version arrives.
+- Home shows pictures of the code. When a project has edits that aren’t in its picture, the card says so. The canvas draws the saved version once Studio knows the screen has edits. Show the loading or failure message over the original picture until the saved version arrives.
 - Keep imported pictures online if the browser cannot save their project card. Wait for the account and project before showing a cached canvas. Keep a browser-only canvas separate even if an online project has the same name.
 
 ## Evidence

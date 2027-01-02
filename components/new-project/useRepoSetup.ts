@@ -6,7 +6,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import type { RepoPickTarget } from "@/components/new-project/RepoPicker";
 import { checkLocalProject, checkSavedProject, stillAvailable, UNAVAILABLE, type ActiveProjects } from "./checkSavedProject";
 import { whatOpens, type WhatOpens } from "./whatOpens";
-import { pathFrom } from "@/app/cloud/editor/visit";
+import { pageQuery } from "@/app/cloud/editor/visit";
 import type { StoredProject } from "@/lib/project-store";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { splitCaptureCandidates } from "@/lib/repo/capture-paths";
@@ -309,8 +309,7 @@ export function useRepoSetup({
     const cloudId = saved && "cloudId" in saved ? saved.cloudId : undefined;
     const page = opens?.is === "page" ? opens : undefined;
     const route = opens?.is === "parts" ? undefined : page?.route ?? "/";
-    const query = editor && cloudId
-      ? pathFrom({ projectId: cloudId, canvas: readyProjectId, screen: route }, route ? { route } : {}).split("?")[1] : null;
+    const query = editor && cloudId ? pageQuery(cloudId, readyProjectId, route) : null;
     if (route && query) {
       startWait(picture, alone);
       setEntering(query);

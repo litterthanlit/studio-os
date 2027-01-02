@@ -20,6 +20,7 @@ import { Picker } from "./Picker";
 import { besides, OtherPages, useAppPages, useCode, type Pictures } from "./Pages";
 import { ownerReason, OwnerRequestError } from "./request";
 import { liveRoute } from "@/lib/cloud/canvas";
+import { noteOpened } from "@/lib/project-store";
 import { linkedPages } from "@/lib/repo/page-pictures";
 import { BackupNotice, ProjectNav, Status, useLeaving, type Notice } from "./Shell";
 import type { Given } from "./Values";
@@ -68,7 +69,9 @@ function Design({ ownerId, query, visit, designId, title, image, post, conflict,
   const screen = source && sound === (at ?? "") ? route ?? savedRoute({ ...source.entry, route: source.route }) : undefined;
   const commit = source?.commit ?? null, others = source?.app ? named : undefined;
   useEffect(() => {
-    if (screen && liveRoute("screen", screen)) reportPage({ projectId, designId, route: screen, commit, others: others?.filter(it => it !== screen) ?? [] });
+    if (!screen || !liveRoute("screen", screen)) return;
+    noteOpened(projectId, screen);
+    reportPage({ projectId, designId, route: screen, commit, others: others?.filter(it => it !== screen) ?? [] });
   }, [projectId, designId, screen, commit, others]);
   /** The commit on screen, once GitHub has newer code for this page. */
   const [behind, outdate] = useState<string>();

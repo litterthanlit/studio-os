@@ -3,23 +3,28 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useConvexAuth, useMutation } from "convex/react";
-import { ChevronRight, Component, GitBranch, Trash2, X } from "lucide-react";
+import { useConvexAuth, useMutation, useQueries, type RequestForQueries } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import { X } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
   IconPlus,
   IconSearch,
 } from "@/app/canvas-v1/components/EditorIcons";
+import { CanvasTheme, grow, introduce, Opening, Picture, startWait } from "@/app/cloud/editor/Opening";
+import { appPath, pageQuery, plain } from "@/app/cloud/editor/visit";
+import { appIdentity } from "@/components/new-project/ProjectWave";
+import { buildCanvasPreviewRects, CanvasFace, fromSummaryRects, type PreviewCanvasRect } from "./CanvasFace";
+import { action, aside, pictured, ProjectCard, spread } from "./ProjectCard";
 import { ProjectPlay } from "./ProjectPlay";
 import { useNewProjectModal } from "@/components/new-project-modal";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
-import {
-  describeProjectAge,
-} from "@/lib/studio-projects";
+import { describeProjectAge, type StudioProjectListItem } from "@/lib/studio-projects";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { dismissFailedDeletion, removeCloudProject, type DeletionTarget } from "@/hooks/use-project-deletions";
-import { editorPath, projectAnchor } from "@/lib/editor/cloud/link";
+import { projectAnchor } from "@/lib/editor/cloud/link";
+import { pageTitle } from "@/lib/editor/cloud/pages";
 import {
   PROJECT_REFERENCES_UPDATED_EVENT,
   PROJECT_STATE_UPDATED_EVENT,
@@ -28,6 +33,8 @@ import {
   getProjectState,
   listProjectReferences,
   LOCAL_PROJECT_SAVE_ERROR,
+  openedPage,
+  type OpenedPage,
 } from "@/lib/project-store";
 import {
   STARTER_CANVAS_PROJECT_ID,
@@ -38,10 +45,11 @@ import {
   type CanvasItem,
   type ReferenceItem,
 } from "@/lib/canvas/unified-canvas-state";
-import type { ProjectPreviewRect } from "@/lib/canvas/canvas-preview-summary";
 import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
+import { picturesOn } from "@/lib/repo/page-pictures";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 function GitHubMark({ className }: { className?: string }) {
   return (
@@ -58,99 +66,6 @@ function GitHubMark({ className }: { className?: string }) {
   );
 }
 
-const ARTBOARD =
-  "border border-border bg-card-bg shadow-[var(--artboard-shadow)]";
-
-function ArtboardLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <p className="truncate text-[13px] font-medium leading-none text-text-secondary">
-      {children}
-    </p>
-  );
-}
-
-function StarterCanvasPreview({ onOpen }: { onOpen: () => void }) {
-  const bar = "rounded-[2px] bg-border";
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label="Open the starter canvas to try the sample project"
-      className="group mt-10 block w-full rounded-[2px] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--canvas-workspace)]"
-    >
-      <div
-        aria-hidden="true"
-        className="grid grid-cols-[1fr_1.2fr] gap-4 sm:grid-cols-[0.8fr_1fr_2fr] sm:gap-6"
-      >
-        <div className="hidden flex-col gap-2 sm:flex">
-          <ArtboardLabel>References</ArtboardLabel>
-          <div className="flex flex-col gap-3">
-            {["bg-surface-hover", "bg-accent-light", "bg-border"].map((tone, i) => (
-              <div
-                key={tone}
-                className={`aspect-[16/10] rounded-[2px] ${ARTBOARD} ${tone} ${i === 1 ? "opacity-80" : ""}`}
-              />
-            ))}
-          </div>
-        </div>
-        <div className="flex flex-col gap-2">
-          <ArtboardLabel>Taste</ArtboardLabel>
-          <div className={`rounded-[2px] p-4 ${ARTBOARD}`}>
-            <p className="font-serif text-[40px] leading-none text-text-primary">Aa</p>
-            <div className="mt-3 space-y-1.5">
-              <div className={`${bar} h-1.5 w-4/5`} />
-              <div className={`${bar} h-1.5 w-3/5`} />
-            </div>
-            <div className="mt-4 flex gap-1.5">
-              {["bg-accent", "bg-accent-light", "bg-surface-hover", "bg-text-primary"].map((c) => (
-                <span key={c} className={`h-5 w-5 rounded-[2px] border border-border ${c}`} />
-              ))}
-            </div>
-          </div>
-        </div>
-        <div className="flex flex-col gap-2">
-          <ArtboardLabel>Site</ArtboardLabel>
-          <div className={`overflow-hidden rounded-[2px] ${ARTBOARD}`}>
-            <div className="flex items-center gap-1.5 border-b border-border/60 px-3 py-2">
-              <span className="h-1.5 w-1.5 rounded-full bg-border" />
-              <span className="h-1.5 w-1.5 rounded-full bg-border" />
-              <span className="h-1.5 w-1.5 rounded-full bg-border" />
-            </div>
-            <div className="space-y-3 px-5 py-6 sm:px-8 sm:py-10">
-              <div className={`${bar} h-1.5 w-12`} />
-              <p className="font-serif text-[22px] leading-tight text-text-primary sm:text-[30px]">
-                Quiet interiors, made to last.
-              </p>
-              <div className="space-y-1.5">
-                <div className={`${bar} h-1.5 w-3/4`} />
-                <div className={`${bar} h-1.5 w-1/2`} />
-              </div>
-              <span className="mt-2 inline-block h-6 w-20 rounded-[4px] bg-accent" />
-              <div className="grid grid-cols-3 gap-2 pt-3">
-                {[0, 1, 2].map((n) => (
-                  <div key={n} className="aspect-[4/3] rounded-[4px] border border-border bg-surface-hover" />
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </button>
-  );
-}
-
-type PreviewCanvasRect = {
-  id: string;
-  kind: "artboard" | "frame" | "reference" | "text" | "code";
-  leftPct: number;
-  topPct: number;
-  widthPct: number;
-  heightPct: number;
-  fill: string | null;
-  imageUrl?: string;
-  hasChildren?: boolean;
-};
-
 type ProjectCardMeta = {
   coverImage: string | null;
   refCount: number;
@@ -159,11 +74,10 @@ type ProjectCardMeta = {
   codeCount: number;
   palette: string[];
   previewRects: PreviewCanvasRect[];
+  /** The pages of its app that have a picture, by their address. */
+  pictures: Map<string, string>;
+  opened?: OpenedPage;
 };
-
-const PREVIEW_VIEW_W = 320;
-const PREVIEW_VIEW_H = 200;
-const PREVIEW_PAD = 20;
 
 const requestedPreviewBackfills = new Set<string>();
 
@@ -174,50 +88,6 @@ function capturedScreens(items: CanvasItem[]) {
 function screenCover(screens: ReferenceItem[]) {
   return screens.find((screen) => screen.title === "/" && screen.imageUrl)?.imageUrl
     ?? screens.find((screen) => screen.imageUrl)?.imageUrl;
-}
-
-function fromSummaryRects(rects: ProjectPreviewRect[] | undefined): PreviewCanvasRect[] {
-  if (!rects?.length) return [];
-  return rects.map((rect, index) => ({
-    id: `summary-${index}`,
-    kind: rect.kind,
-    leftPct: rect.leftPct,
-    topPct: rect.topPct,
-    widthPct: rect.widthPct,
-    heightPct: rect.heightPct,
-    fill: rect.fill ?? null,
-    hasChildren: rect.hasChildren,
-  }));
-}
-
-/**
- * Displays a project's full-bleed cover image above its minimap/swatch fallback.
- * If loading fails, it clears cleanly so the underlying fallback remains visible.
- */
-function ProjectCover({ src, name, repo }: { src: string | null; name: string; repo?: string }) {
-  const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
-  const image = src && src !== failedSrc;
-  return (
-    <>
-      {image && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={src}
-          alt={name}
-          loading="lazy"
-          onError={() => setFailedSrc(src)}
-          className="pointer-events-none absolute inset-0 h-full w-full bg-shell-page object-cover object-top"
-        />
-      )}
-      {repo && (
-        <span className="pointer-events-none absolute bottom-2 left-2 inline-flex max-w-[calc(100%-16px)] items-center gap-1 rounded-[6px] bg-shell-surface px-2 py-1 text-[12px] text-shell-secondary">
-          <GitBranch size={11} strokeWidth={1.6} className="shrink-0 text-accent-text" />
-          <span className="truncate">{repo}</span>
-          {image && <span className="shrink-0">· Cover excludes drafts</span>}
-        </span>
-      )}
-    </>
-  );
 }
 
 /**
@@ -252,135 +122,6 @@ function LegacyPreviewBackfill({
     return () => observer.disconnect();
   }, [onBackfill, projectId]);
   return <span ref={sentinelRef} aria-hidden="true" className="pointer-events-none absolute inset-0" />;
-}
-
-function extractSurfaceFill(background: unknown): string | null {
-  if (typeof background !== "string") return null;
-  const trimmed = background.trim();
-  if (!trimmed || trimmed.toLowerCase() === "transparent") return null;
-  return trimmed;
-}
-
-function buildCanvasPreviewRects(items: CanvasItem[]): PreviewCanvasRect[] {
-  const candidates = items
-    .filter(
-      (
-        item,
-      ): item is Extract<
-        CanvasItem,
-        { kind: "artboard" | "frame" | "reference" | "text" | "code" }
-      > =>
-        (item.kind === "artboard" ||
-          item.kind === "frame" ||
-          item.kind === "reference" ||
-          item.kind === "text" ||
-          item.kind === "code") &&
-        Number.isFinite(item.x) &&
-        Number.isFinite(item.y),
-    )
-    .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
-    .slice(0, 32);
-
-  if (candidates.length === 0) return [];
-
-  const normalized = candidates.map((item) => {
-    const fallbackW = item.kind === "text" ? 180 : 320;
-    const fallbackH = item.kind === "text" ? 36 : 200;
-    const w = Number.isFinite(item.width) && item.width > 0 ? item.width : fallbackW;
-    const h = Number.isFinite(item.height) && item.height > 0 ? item.height : fallbackH;
-    return { item, x: item.x, y: item.y, w, h };
-  });
-
-  const minX = Math.min(...normalized.map((r) => r.x));
-  const minY = Math.min(...normalized.map((r) => r.y));
-  const maxX = Math.max(...normalized.map((r) => r.x + r.w));
-  const maxY = Math.max(...normalized.map((r) => r.y + r.h));
-
-  const bboxW = Math.max(maxX - minX, 1);
-  const bboxH = Math.max(maxY - minY, 1);
-  const availW = PREVIEW_VIEW_W - PREVIEW_PAD * 2;
-  const availH = PREVIEW_VIEW_H - PREVIEW_PAD * 2;
-  const scale = Math.min(availW / bboxW, availH / bboxH, 1);
-
-  const offsetX = (PREVIEW_VIEW_W - bboxW * scale) / 2;
-  const offsetY = (PREVIEW_VIEW_H - bboxH * scale) / 2;
-
-  return normalized.map(({ item, x, y, w, h }) => {
-    const leftPct = ((offsetX + (x - minX) * scale) / PREVIEW_VIEW_W) * 100;
-    const topPct = ((offsetY + (y - minY) * scale) / PREVIEW_VIEW_H) * 100;
-    const widthPct = Math.max(((w * scale) / PREVIEW_VIEW_W) * 100, 1.5);
-    const heightPct = Math.max(((h * scale) / PREVIEW_VIEW_H) * 100, 1.5);
-
-    if (item.kind === "artboard") {
-      return {
-        id: item.id,
-        kind: "artboard",
-        leftPct,
-        topPct,
-        widthPct,
-        heightPct,
-        fill: extractSurfaceFill(item.pageTree?.style?.background),
-        hasChildren: Boolean(item.pageTree?.children?.length),
-      };
-    }
-
-    if (item.kind === "frame") {
-      return {
-        id: item.id,
-        kind: "frame",
-        leftPct,
-        topPct,
-        widthPct,
-        heightPct,
-        fill: extractSurfaceFill(item.style?.background),
-        hasChildren: Boolean(item.children?.length),
-      };
-    }
-
-    if (item.kind === "reference") {
-      return {
-        id: item.id,
-        kind: "reference",
-        leftPct,
-        topPct,
-        widthPct,
-        heightPct,
-        fill: null,
-        imageUrl: item.imageUrl,
-      };
-    }
-
-    if (item.kind === "code") {
-      return {
-        id: item.id,
-        kind: "code",
-        leftPct,
-        topPct,
-        widthPct,
-        heightPct,
-        fill: null,
-        hasChildren: true,
-      };
-    }
-
-    return {
-      id: item.id,
-      kind: "text",
-      leftPct,
-      topPct,
-      widthPct,
-      heightPct,
-      fill: null,
-    };
-  });
-}
-
-// A return from Studio can arrive before the signed-in project cards have loaded.
-function focusReturningProject(link: HTMLAnchorElement | null) {
-  if (link && location.hash === "#" + link.id) {
-    link.focus({ preventScroll: true });
-    link.closest("li")?.scrollIntoView({ block: "nearest" });
-  }
 }
 
 type HomeOptions = { cloudEnabled?: boolean; editorEnabled?: boolean };
@@ -491,21 +232,10 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
     };
   }, []);
 
-  const trimmedQuery = searchQuery.trim().toLowerCase();
-  const filteredProjects = React.useMemo(() => {
-    if (!trimmedQuery) return projects;
-    return projects.filter(
-      (project) =>
-        project.name.toLowerCase().includes(trimmedQuery) ||
-        project.id.toLowerCase().includes(trimmedQuery) ||
-        Boolean(project.linkedRepo?.fullName.toLowerCase().includes(trimmedQuery)),
-    );
-  }, [projects, trimmedQuery]);
-
   const projectMetaById = React.useMemo(() => {
     const map = new Map<string, ProjectCardMeta>();
     if (metaTick === 0) return map;
-    for (const project of filteredProjects) {
+    for (const project of projects) {
       const remotePreview = project.preview;
       const localMatchesOwner =
         project.source !== "convex" ||
@@ -556,10 +286,15 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
       const localCodeCount = items.filter((item) => item.kind === "code").length;
       const localCanvasRefCount = items.filter((item) => item.kind === "reference").length - screens.length;
       const localRects = buildCanvasPreviewRects(items);
+      // This browser's own copy can be older. Where a page has two pictures, the canvas shows the first one above.
+      const pictures = new Map([...picturesOn(items).reverse(), ...remotePreview?.pages?.map(it => [it.route, it.image] as const) ?? []]);
+      const opened = project.convexProjectId ? openedPage(project.convexProjectId) : undefined;
 
       if (remotePreview) {
         const remoteRects = fromSummaryRects(remotePreview.rects);
         map.set(project.id, {
+          pictures,
+          opened,
           coverImage: remotePreview.coverImageUrl ?? localCoverImage,
           refCount: remotePreview.refCount,
           screenCount: remotePreview.screenCount,
@@ -572,6 +307,8 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
       }
 
       map.set(project.id, {
+        pictures,
+        opened,
         coverImage: localCoverImage,
         refCount: Math.max(storedRefCount, localCanvasRefCount),
         screenCount: localScreenCount,
@@ -582,7 +319,40 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
       });
     }
     return map;
-  }, [filteredProjects, metaTick]);
+  }, [projects, metaTick]);
+
+  /** The app that a card can open, by the ID the editor knows it by. */
+  const appOf = (project: StudioProjectListItem) =>
+    editorEnabled && signedIn && project.source === "convex" && project.cloudEligible ? project.convexProjectId : undefined;
+  const { work } = useQueries(React.useMemo((): RequestForQueries =>
+    editorEnabled && signedIn ? { work: { query: api.editorDesigns.lastWork, args: {} } } : {}, [editorEnabled, signedIn])) as
+    { work?: FunctionReturnType<typeof api.editorDesigns.lastWork> | Error };
+  /** Where they were last, in this browser or another one. */
+  const cards = React.useMemo(() => projects.map(project => {
+    // Without an answer, this browser still knows its own part.
+    const theirs = Array.isArray(work) ? work.find(it => it.projectId === project.convexProjectId) : undefined;
+    const opened = projectMetaById.get(project.id)?.opened;
+    const page = opened && theirs?.page && opened.at < theirs.page.at ? theirs.page : opened ?? theirs?.page;
+    const at = Math.max(Date.parse(project.createdAt) || 0, page?.at ?? 0, theirs?.editedAt ?? 0);
+    return { project, page, editedAt: theirs?.editedAt, at };
+  }).sort((a, b) => b.at - a.at), [projects, projectMetaById, work]);
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const found = cards.filter(({ project }) => !trimmedQuery ||
+    [project.name, project.id, project.linkedRepo?.fullName].some(it => it?.toLowerCase().includes(trimmedQuery)));
+  const first = !trimmedQuery && cards[0] && appOf(cards[0].project) ? cards[0] : undefined;
+
+  const list = React.useRef<HTMLUListElement>(null);
+  const [entering, enter] = React.useState<string>();
+  /** The card grows into the window that the page opens in, and stays there until the canvas can go on with it. */
+  async function openApp(event: React.MouseEvent, project: StudioProjectListItem, query: string, picture: HTMLElement, image?: string) {
+    if (!plain(event)) return;
+    event.preventDefault();
+    const { pictures } = projectMetaById.get(project.id)!, others = [...pictures.values()].filter(it => it !== image);
+    introduce({ id: project.convexProjectId!, name: project.name, path: appIdentity(project.linkedRepo) });
+    startWait(image, !others.length && (!!pictures.size || (project.preview?.screenCount ?? 0) < 2));
+    await grow(() => enter(query), picture);
+    React.startTransition(() => router.push(appPath(project.id, query)));
+  }
 
   function openStarterCanvas() {
     if (!persistStarterCanvas()) {
@@ -628,26 +398,26 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
   }
 
   const countLine = trimmedQuery
-    ? `${filteredProjects.length} of ${projects.length} ${projects.length === 1 ? "project" : "projects"}.`
-    : projects.length > 0
-      ? `${projects.length} ${projects.length === 1 ? "project" : "projects"}. Pick one up where you left off.`
-      : deletions.length ? "" : "Nothing here yet.";
+    ? `${found.length} of ${projects.length} ${projects.length === 1 ? "project" : "projects"}.`
+    : first ? "Pick up where you left off." : projects.length > 0
+      ? `${projects.length} ${projects.length === 1 ? "project" : "projects"}.` : "";
 
   return (
     <>
-      <div className="relative z-10 mx-auto max-w-[1120px] pb-16 pt-4 sm:pt-8">
+      {entering && <div className="fixed inset-0 z-50"><CanvasTheme><Opening query={entering} /></CanvasTheme></div>}
+      <div className="relative z-10 mx-auto max-w-[1120px] pb-16 pt-4 sm:pt-8" inert={!!entering}>
         {/* ── Header ── */}
         <div className="mb-8 flex flex-col gap-4 sm:mb-10 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 ref={projectHeading} tabIndex={-1} className="text-[22px] font-medium leading-tight text-shell-text sm:text-[24px]">Projects</h1>
-            <p className="mt-1 text-[14px] text-shell-secondary" aria-live="polite">
+            <p className="mt-1 text-[14px] text-shell-secondary empty:hidden" aria-live="polite">
               {waiting ? "Loading projects…" : countLine}
             </p>
           </div>
 
           {!waiting && projects.length > 0 ? (
             <div className="flex flex-wrap items-center gap-2">
-              <label className="shell-field flex h-11 min-w-0 flex-1 items-center gap-2 px-3 sm:h-10 sm:w-[220px] sm:flex-none">
+              {projects.length > 3 && <label className="shell-field flex h-11 min-w-0 flex-1 items-center gap-2 px-3 sm:h-10 sm:w-[220px] sm:flex-none">
                 <IconSearch size={14} strokeWidth={1.3} className="shrink-0 text-shell-secondary" />
                 <span className="sr-only">Search projects</span>
                 <input
@@ -657,11 +427,7 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      if (filteredProjects[0]) {
-                        router.push(
-                          `/canvas?project=${encodeURIComponent(filteredProjects[0].id)}`,
-                        );
-                      }
+                      list.current?.querySelector<HTMLElement>("[data-open]")?.click();
                     }
                   }}
                   placeholder="Search projects"
@@ -677,7 +443,7 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
                     <X size={13} strokeWidth={1.5} />
                   </button>
                 ) : null}
-              </label>
+              </label>}
               <button
                 type="button"
                 onClick={openStarterCanvas}
@@ -688,7 +454,7 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
               <button
                 type="button"
                 onClick={() => openModal("github")}
-                className="shell-button-primary flex h-11 items-center gap-1.5 px-4 text-[14px] sm:h-10"
+                className={cn("flex h-11 items-center gap-1.5 px-4 text-[14px] sm:h-10", first ? "shell-focus rounded-panel bg-shell-input font-medium text-shell-text" : "shell-button-primary")}
               >
                 <IconPlus size={14} strokeWidth={1.4} />
                 New project
@@ -721,78 +487,41 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
         })}
         {/* ── Workspace Content ── */}
         {waiting ? (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          <>
             <SlowProjects />
-            {[0, 1, 2].map((slot) => (
-              <div key={slot} className="rounded-card bg-shell-surface p-2 shadow-shell-panel motion-safe:animate-pulse">
-                <div className="aspect-[2/1] w-full rounded-dialog bg-shell-page" />
-                <div className="space-y-2 px-2 pb-2 pt-3.5">
-                  <div className="h-3.5 w-2/3 rounded-[4px] bg-shell-hover" />
-                  <div className="h-3 w-1/3 rounded-[4px] bg-shell-hover" />
-                </div>
+            <div className={cn(spread, "motion-safe:animate-pulse")}>
+              <div className={pictured} />
+              <div className="pb-14">
+                <div className="h-5 w-40 rounded-[4px] bg-shell-hover" />
+                <div className="mt-3 h-3.5 w-28 rounded-[4px] bg-shell-hover" />
+                <div className="mt-8 h-12 w-40 rounded-panel bg-shell-hover" />
               </div>
-            ))}
-          </div>
+            </div>
+          </>
         ) : projects.length === 0 ? (
-          <div className="py-2 sm:py-6">
-            <div className="max-w-[520px]">
-              <h2 className="text-[22px] font-medium leading-tight text-shell-text sm:text-[24px]">
-                Bring in your React app.
-              </h2>
-              <p className="mt-2 max-w-[460px] text-[14px] leading-relaxed text-shell-secondary">
+          <div className={cn(spread, "group/card relative")}>
+            <div className={cn(pictured, "grid place-items-center")}><Picture identity="studio" /></div>
+            <div>
+              <h2 className="text-[20px] font-medium leading-7 text-shell-text">Bring in your React app.</h2>
+              <p className="mt-2 text-[14px] leading-relaxed text-shell-secondary">
                 {convexReady && !signedIn
                   ? "Sign in to connect your GitHub repository and save projects across devices."
                   : editorEnabled
-                    ? "Choose your own Next.js or Vite app on GitHub. Select a screen on the canvas and press Edit. You decide when your app can run."
+                    ? "Choose your own Next.js or Vite app on GitHub. Studio opens it here, ready to click and change. You decide when it can run."
                     : "Connect a GitHub repository to see your app’s pages on the canvas. Live editing is unavailable here."}
               </p>
-              <button
-                type="button"
-                onClick={() => openModal("github")}
-                className="group mt-6 flex w-full max-w-[440px] items-center gap-3.5 rounded-card bg-shell-surface p-3 text-left shadow-shell-panel transition-colors duration-(--duration-fast) shell-focus"
-              >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-panel bg-shell-input text-shell-text">
-                  <GitHubMark className="h-4 w-4" />
-                </span>
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="text-[14px] font-medium text-shell-text">Start from a repo</span>
-                  <span className="text-[13px] text-shell-secondary">
-                    Choose a repository from your GitHub account.
-                  </span>
-                </span>
-                <ChevronRight
-                  size={16}
-                  strokeWidth={1.5}
-                  className="shrink-0 text-shell-secondary transition-colors duration-(--duration-fast) group-hover:text-shell-text"
-                  aria-hidden="true"
-                />
+              <button type="button" data-open onClick={() => openModal("github")} className={cn(action, "gap-2.5")}>
+                <GitHubMark /> Start from a repo
               </button>
-              <p className="mt-6 text-[14px] text-shell-secondary">
-                Try the sample project without GitHub. Signing out clears it from this browser.
-              </p>
-              <div className="mt-1 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={openStarterCanvas}
-                  className="flex h-11 items-center rounded-panel px-3 text-[14px] text-shell-secondary transition-colors duration-(--duration-fast) hover:bg-shell-hover hover:text-shell-text shell-focus sm:h-10"
-                >
-                  Open starter canvas
-                </button>
-                {convexReady && !signedIn ? (
-                  <a
-                    href="/auth/login?next=/home"
-                    className="flex h-11 items-center rounded-panel px-3 text-[14px] text-shell-secondary transition-colors duration-(--duration-fast) hover:bg-shell-hover hover:text-shell-text shell-focus sm:h-10"
-                  >
-                    Sign in
-                  </a>
-                ) : null}
+              <div className="-ml-2 mt-2 flex flex-wrap">
+                {convexReady && !signedIn && <a href="/auth/login?next=/home" className={aside}>Sign in</a>}
+                <button type="button" onClick={openStarterCanvas} className={aside}>Open starter canvas</button>
+                <a className={aside} href="/project-data" target="_blank" rel="noopener noreferrer">What Studio reads, runs and stores</a>
               </div>
-              <a className="shell-focus inline-flex min-h-11 items-center rounded-panel text-[13px] text-shell-secondary underline underline-offset-4"
-                href="/project-data" target="_blank" rel="noopener noreferrer">What Studio reads, runs and stores</a>
+              <p className="text-[13px] leading-5 text-shell-secondary">The starter canvas is a sample project to try without GitHub. Signing out clears it from this browser.</p>
             </div>
-            <StarterCanvasPreview onOpen={openStarterCanvas} />
           </div>
-        ) : filteredProjects.length === 0 ? (
+        ) : found.length === 0 ? (
           <div className="rounded-card bg-shell-surface px-5 py-10 text-center shadow-shell-panel">
             <p className="text-[14px] text-shell-secondary">
               No projects match &ldquo;{searchQuery}&rdquo;.
@@ -806,23 +535,20 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
             </button>
           </div>
         ) : (
-          <ul className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3" aria-label="Projects">
-            {filteredProjects.map((project) => {
-              const targetHref = `/canvas?project=${encodeURIComponent(project.id)}`;
+          <ul ref={list} className="grid grid-cols-1 gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3" aria-label="Projects">
+            {found.map(card => {
+              const { project, page, editedAt } = card;
+              const canvas = `/canvas?project=${encodeURIComponent(project.id)}`;
               const meta = projectMetaById.get(project.id);
-              const coverImage = meta?.coverImage ?? null;
               const refCount = meta?.refCount ?? 0;
               const screenCount = meta?.screenCount ?? 0;
               const frameCount = meta?.frameCount ?? 0;
               const codeCount = meta?.codeCount ?? 0;
-              const palette = meta?.palette ?? [];
-              const previewRects = meta?.previewRects ?? [];
               const needsLegacyBackfill =
                 signedIn &&
                 project.source === "convex" &&
                 Boolean(project.convexProjectId) &&
                 project.preview === undefined;
-              const initial = project.name.trim().charAt(0).toUpperCase() || "P";
               const metaParts = [
                 `Created ${describeProjectAge(project.createdAt)}`,
                 ...(screenCount > 0
@@ -835,195 +561,47 @@ function Projects({ cloudEnabled = false, editorEnabled = false, account }: Home
                 ...(refCount > 0 ? [`${refCount} ${refCount === 1 ? "reference" : "references"}`] : []),
                 ...(!project.convexProjectId && convexReady && signedIn ? ["Local"] : []),
               ];
+              const app = appOf(project), route = page?.route ?? "/", title = route === "/" ? undefined : pageTitle(route);
+              const query = app && pageQuery(app, project.id, route), image = meta?.pictures.get(route);
+              const shown = (app && image) ?? meta?.coverImage ?? undefined;
+              const since = (at: number) => describeProjectAge(new Date(at).toISOString());
+              const done = editedAt ? `Edited ${since(editedAt)}, not in your code${shown ? " or this picture" : ""} yet`
+                : page ? `Opened ${since(page.at)}` : `Added ${describeProjectAge(project.createdAt)}`;
 
               return (
-                <li
+                <ProjectCard
                   key={project.convexProjectId ?? project.id}
-                  className="group/card min-w-0 rounded-card bg-shell-surface p-2 shadow-shell-panel transition-shadow duration-(--duration-fast) focus-within:shadow-[0_0_0_3px_rgba(var(--accent-rgb),0.28)]"
-                >
-                  <div className="relative aspect-[2/1] w-full overflow-hidden rounded-dialog bg-shell-page">
-                    <Link
-                      href={targetHref}
-                      aria-label={`Open ${project.name}`}
-                      className="block h-full w-full overflow-hidden focus-visible:outline-none"
-                    >
-                      {previewRects.length > 0 ? (
-                    <div className="relative h-full w-full overflow-hidden">
-                      {previewRects.map((rect) => {
-                        const boxStyle: React.CSSProperties = {
-                          left: `${rect.leftPct}%`,
-                          top: `${rect.topPct}%`,
-                          width: `${rect.widthPct}%`,
-                          height: `${rect.heightPct}%`,
-                          ...(rect.fill ? { backgroundColor: rect.fill } : {}),
-                        };
-
-                        if (rect.kind === "reference") {
-                          return (
-                            <div
-                              key={rect.id}
-                              style={boxStyle}
-                              className="absolute overflow-hidden rounded-[2px] border border-border bg-card-bg shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
-                            >
-                              {rect.imageUrl ? (
-                                /* eslint-disable-next-line @next/next/no-img-element */
-                                <img
-                                  src={rect.imageUrl}
-                                  alt=""
-                                  loading="lazy"
-                                  onError={(e) => {
-                                    e.currentTarget.style.display = "none";
-                                  }}
-                                  className="h-full w-full object-cover opacity-90"
-                                />
-                              ) : null}
-                            </div>
-                          );
-                        }
-
-                        if (rect.kind === "text") {
-                          return (
-                            <div
-                              key={rect.id}
-                              style={boxStyle}
-                              className="absolute flex flex-col justify-center gap-[2px] rounded-[2px] px-[3%]"
-                            >
-                              <div className="h-[2px] w-4/5 rounded-[2px] bg-text-muted/45" />
-                              <div className="h-[2px] w-1/2 rounded-[2px] bg-text-muted/25" />
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <div
-                            key={rect.id}
-                            style={boxStyle}
-                            className={`absolute overflow-hidden rounded-[4px] shadow-[0_1px_2px_rgba(0,0,0,0.08)] ${
-                              rect.fill ? "" : "bg-card-bg"
-                            }`}
-                          >
-                            {rect.kind === "artboard" || rect.kind === "code" || rect.hasChildren ? (
-                              <div className="flex h-full w-full flex-col gap-[8%] p-[9%]">
-                                <div
-                                  className="h-[10%] min-h-[2px] w-2/5 rounded-[2px]"
-                                  style={{
-                                    backgroundColor: "rgba(128, 128, 128, 0.24)",
-                                  }}
-                                />
-                                <div
-                                  className="h-[18%] min-h-[3px] w-full rounded-[2px]"
-                                  style={{
-                                    backgroundColor: "rgba(128, 128, 128, 0.14)",
-                                  }}
-                                />
-                                <div className="grid flex-1 grid-cols-2 gap-[8%]">
-                                  <div
-                                    className="rounded-[2px]"
-                                    style={{
-                                      backgroundColor: "rgba(128, 128, 128, 0.12)",
-                                    }}
-                                  />
-                                  <div
-                                    className="rounded-[2px]"
-                                    style={{
-                                      backgroundColor: "rgba(128, 128, 128, 0.12)",
-                                    }}
-                                  />
-                                </div>
-                              </div>
-                            ) : null}
-                          </div>
-                        );
-                      })}
-                    </div>
-                      ) : palette.length > 0 ? (
-                        <div className="flex h-full w-full flex-col items-center justify-center gap-2.5 px-6">
-                          <div className="flex items-center gap-2 rounded-panel bg-shell-surface px-3 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
-                            <span
-                              className="h-2 w-2 shrink-0 rounded-full"
-                              style={{ backgroundColor: palette[0] || project.color || "#4B57DB" }}
-                            />
-                            <span className="text-[13px] font-medium text-shell-secondary select-none">
-                              {initial}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5" aria-hidden="true">
-                            {palette.slice(0, 5).map((swatch, idx) => (
-                              <span
-                                key={`${swatch}-${idx}`}
-                                className="h-3.5 w-7 rounded-[4px] border border-border/60 shadow-[0_1px_1px_rgba(0,0,0,0.04)]"
-                                style={{ backgroundColor: swatch }}
-                              />
-                            ))}
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center">
-                          <div className="flex items-center gap-2 rounded-panel bg-shell-surface px-3 py-1.5">
-                            <span
-                              className="h-2 w-2 shrink-0 rounded-full"
-                              style={{ backgroundColor: project.color || "#4B57DB" }}
-                            />
-                            <span className="text-[13px] font-medium text-shell-secondary select-none">
-                              {initial}
-                            </span>
-                          </div>
-                        </div>
-                      )}
-                      {needsLegacyBackfill && project.convexProjectId ? (
-                        <LegacyPreviewBackfill
-                          projectId={project.convexProjectId}
-                          onBackfill={handleBackfillPreview}
-                        />
-                      ) : null}
-                    </Link>
-
-                    <ProjectCover src={coverImage} name={project.name} repo={project.linkedRepo?.fullName} />
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDeleteProblem(null);
-                        setProjectPendingDelete(project);
-                      }}
-                      aria-label={`Delete ${project.name}`}
-                      className="surface-float absolute right-2 top-2 flex h-11 w-11 items-center justify-center text-shell-secondary opacity-0 transition-[opacity,color,background-color] duration-(--duration-fast) hover:bg-error/10 hover:text-error shell-focus focus-visible:opacity-100 group-hover/card:opacity-100 group-focus-within/card:opacity-100 sm:h-8 sm:w-8 [@media(hover:none)]:opacity-100"
-                    >
-                      <Trash2 size={14} strokeWidth={1.5} />
-                    </button>
-                  </div>
-
-                  <div className="mt-1 flex flex-wrap items-center gap-1">
-                    <Link
-                      href={targetHref}
-                      className="block min-w-0 flex-1 basis-0 rounded-panel px-2 pb-2 pt-3 focus-visible:outline-none"
-                    >
-                      <div className="truncate text-[14px] font-medium leading-tight text-shell-text">
-                        {project.name}
-                      </div>
-                      <div className="mt-1 truncate text-[13px] leading-tight text-shell-secondary">
-                        {metaParts.join(" · ")}
-                      </div>
-                    </Link>
+                  name={project.name}
+                  repo={project.linkedRepo?.fullName}
+                  about={app ? [title, done].filter(Boolean).join(" · ") : metaParts.join(" · ")}
+                  image={shown}
+                  face={<>
+                    {app ? <Picture identity={appIdentity(project.linkedRepo)} />
+                      : <CanvasFace name={project.name} color={project.color} palette={meta?.palette ?? []} rects={meta?.previewRects ?? []} />}
+                    {needsLegacyBackfill && project.convexProjectId ? (
+                      <LegacyPreviewBackfill
+                        projectId={project.convexProjectId}
+                        onBackfill={handleBackfillPreview}
+                      />
+                    ) : null}
+                  </>}
+                  href={query ? appPath(project.id, query) : canvas}
+                  page={title}
+                  anchor={app && projectAnchor(app)}
+                  first={card === first}
+                  onOpen={query ? (event, picture) => void openApp(event, project, query, picture, image) : undefined}
+                  onDelete={() => {
+                    setDeleteProblem(null);
+                    setProjectPendingDelete(project);
+                  }}
+                  links={<>
+                    {app && <Link href={canvas} aria-label={`Canvas, ${project.name}`} className={aside}>Canvas</Link>}
                     {cloudEnabled && signedIn && project.source === "convex" && (project.cloudEligible || project.linkedRepo?.source === "github") && project.convexProjectId && (
-                      <ProjectPlay projectId={project.convexProjectId} name={project.name}
+                      <ProjectPlay projectId={project.convexProjectId} name={project.name} quiet={!!app}
                         version={project.cloudEligible ? project.linkedRepo?.lastSyncedRef : undefined} />
                     )}
-                  </div>
-                  {editorEnabled && signedIn && project.source === "convex" && project.cloudEligible && project.convexProjectId && (
-                    // Load the editor as a document so its frame-src policy is in effect.
-                    <a
-                      ref={focusReturningProject}
-                      id={projectAnchor(project.convexProjectId)}
-                      href={editorPath(project.convexProjectId)}
-                      aria-label={`Edit in Studio, ${project.name}`}
-                      className="shell-button-primary mt-1 flex min-h-11 items-center justify-center gap-2 px-3 text-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text motion-reduce:transition-none"
-                    >
-                      <Component size={16} aria-hidden />
-                      Edit in Studio
-                    </a>
-                  )}
-                </li>
+                  </>}
+                />
               );
             })}
           </ul>

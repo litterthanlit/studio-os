@@ -50,21 +50,28 @@ async function firstRun(browser: Browser, bundle: Awaited<ReturnType<typeof owne
   const geist = readFileSync("prototypes/matter-editor/geist.woff2").toString("base64");
   const html = bundle.html + `<style>@font-face{font-family:GeistSans;src:url(data:font/woff2;base64,${geist});font-weight:100 900}</style>`;
   const builds: object[] = [];
+  let answer = () => {};
   const { button, check } = await serveOwner(page, { ...bundle, html }, async body => {
     const { action } = body as { action: string };
     if (action === "screens") return { screens: [{ route: "/", image }] };
     assert.equal(action, "build");
     builds.push(body);
+    await new Promise<void>(resolve => { answer = resolve; });
     return { catalog: listing([candidate("/", { file: "app/page.tsx" })], { requestedPage: "/", skipped: ["contentlayer dev"] }) };
   });
   const clipped: string[] = [];
   for (const [width, height] of [[1366, 850], [1280, 720], [390, 844]]) {
     await page.setViewportSize({ width, height });
     await page.goto(origin + "/cloud/editor?projectId=shop&canvas=demo&route=/");
-    const run = button("Open my app");
+    const picture = page.locator("main img"), run = button("Open my app");
+    await page.getByText("Opening Home…").waitFor();
+    await page.waitForFunction(() => document.querySelector("main[data-alone]") && !document.getAnimations().some(it => it instanceof CSSTransition));
+    const place = await picture.boundingBox();
+    answer();
     await run.waitFor();
     await page.getByRole("heading", { name: "Open Home" }).waitFor();
-    const picture = page.locator("main img");
+    assert.deepEqual(await picture.boundingBox(), place, "The page stays where it is, behind the question");
+    assert(!await page.getByText(/^(Starting|Opening Home…)$/).first().isVisible(), "Nothing starts before they say yes");
     await picture.evaluate(el => (el as HTMLImageElement).decode());
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     if (evidence) await page.screenshot({ path: join(evidence, `permission-home-${width}.png`) });

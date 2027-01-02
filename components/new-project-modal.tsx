@@ -27,6 +27,7 @@ import {
   matchProjectsByRepoKey,
 } from "@/components/new-project/ExistingRepoView";
 import { CanvasTheme, grow, Opening } from "@/app/cloud/editor/Opening";
+import { appPath } from "@/app/cloud/editor/visit";
 import { ownerRequest } from "@/app/cloud/editor/request";
 import { RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
 import { useDialogFocus } from "@/components/new-project/useDialogFocus";
@@ -217,7 +218,7 @@ function ProjectForm({
     // What stands here stays until the canvas is there to go on with it.
     openEditor: (projectId, query) => React.startTransition(() => {
       onClose();
-      router.push("/canvas?" + new URLSearchParams({ project: projectId, edit: query }));
+      router.push(appPath(projectId, query));
     }),
     onRepoAlreadyExists: (existing, target) => {
       setRepeated(target.kind === "folder" ? null : target);

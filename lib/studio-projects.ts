@@ -128,7 +128,8 @@ export function resolveStudioProjectTitle(
 export function describeProjectAge(iso: string): string {
   const created = new Date(iso).getTime();
   if (!Number.isFinite(created) || created <= 0) return "recently";
-  const days = Math.floor((Date.now() - created) / 86_400_000);
+  const day = (at: number) => new Date(at).setHours(0, 0, 0, 0);
+  const days = Math.round((day(Date.now()) - day(created)) / 86_400_000);
   if (days < 1) return "today";
   if (days === 1) return "yesterday";
   if (days < 14) return `${days} days ago`;

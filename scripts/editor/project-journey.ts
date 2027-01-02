@@ -15,7 +15,7 @@ import { expectSize } from "./owner-browser";
 import { recoveryChecks, type SignIn } from "./project-recovery";
 
 const commit = "a".repeat(40);
-const edit = (page: Page) => page.getByRole("link", { name: /^Edit in Studio/ });
+const card = (page: Page) => page.getByRole("link", { name: "Open Flora Tea", exact: true });
 
 export async function connectProject(page: Page, base: string, convexUrl: string) {
   const auth = await page.evaluate(() =>
@@ -36,7 +36,8 @@ export async function connectProject(page: Page, base: string, convexUrl: string
   });
   await page.goto(base + "/home");
   await page.getByText("flora/tea-shop", { exact: true }).waitFor();
-  if (!hostedEditorEnabled()) assert.equal(await edit(page).count(), 0, "Hidden with the editor off");
+  const leads = new URL((await card(page).getAttribute("href"))!, base).searchParams;
+  assert.deepEqual([leads.get("project"), leads.has("edit")], ["tea-shop", hostedEditorEnabled()], "With the editor off, a project opens its canvas");
   return projectId;
 }
 
@@ -91,24 +92,18 @@ export async function projectJourney(page: Page, base: string, projectId: string
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await page.screenshot({ path: join(evidence, name + ".png") });
   };
+  const picker = base + "/cloud/editor?projectId=" + projectId;
   const enter = async () => {
-    await edit(page).waitFor();
-    assert.equal(await edit(page).count(), 1, "The blank project has no editor link");
-    await edit(page).focus();
-    const picker = base + "/cloud/editor?projectId=" + projectId;
-    const response = page.waitForResponse(r => r.url() === picker && r.request().resourceType() === "document");
-    await page.keyboard.press("Enter");
-    assert.match((await response).headers()["content-security-policy"], /frame-src 'none'/);
-    await page.waitForURL(picker);
+    const response = await page.goto(picker);
+    assert.match(response!.headers()["content-security-policy"], /frame-src 'none'/);
   };
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(base + "/home");
-  await edit(page).waitFor();
+  await card(page).waitFor();
   await shot("projects-desktop");
   await page.setViewportSize(phone);
   await shot("projects-phone");
   await enter();
-  const picker = page.url();
   await page.getByText("Finding components…").waitFor();
   catalog.resolve();
   const checkout = page.getByRole("button", { name: /Checkout.*src\/Checkout.jsx/ });
@@ -175,8 +170,9 @@ export async function projectJourney(page: Page, base: string, projectId: string
   assert(pendingKey, "The owner's unsaved change has a backup in this tab");
   mode = "normal";
   await back.click();
-  await edit(page).waitFor();
-  assert(await edit(page).evaluate(el => el === document.activeElement));
+  await card(page).waitFor();
+  assert(await card(page).evaluate(el => el === document.activeElement));
+  await page.getByRole("listitem").filter({ has: card(page) }).getByText("Edited today, not in your code yet").waitFor();
   await enter();
   const reopen = page.getByRole("link", { name: /Checkout.*Reopen/ });
   await reopen.waitFor();

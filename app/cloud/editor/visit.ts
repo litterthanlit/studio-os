@@ -41,6 +41,11 @@ export const pathFrom = (visit: Visit, params: Record<string, string> = {}) =>
 export const canvasPath = (visit: Visit) =>
   "/canvas?" + new URLSearchParams({ project: visit.canvas!, ...place(visit) });
 
+/** A page of an app opens with the canvas behind it. `edit` is what the editor is asked for. */
+export const pageQuery = (projectId: string, canvas: string, route?: string) =>
+  pathFrom({ projectId, canvas, screen: route }, route ? { route } : {}).split("?")[1];
+export const appPath = (canvas: string, edit: string) => "/canvas?" + new URLSearchParams({ project: canvas, edit });
+
 /** With a key held, a link opens in a place of its own. */
 export const plain = (event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }) =>
   !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);

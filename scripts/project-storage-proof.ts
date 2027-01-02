@@ -502,6 +502,10 @@ function checkProjectPreviewSummaryAndMerge() {
     now: 123456,
   });
   assert.equal(summary.coverImageUrl, "https://cdn.example.com/home.jpg", "prefers captured '/' homepage over other routes");
+  assert.deepEqual(summary.pages, [
+    { route: "/", image: "https://cdn.example.com/home.jpg" },
+    { route: "/pricing", image: "https://cdn.example.com/pricing.jpg" },
+  ], "each page with its picture, the homepage first");
   assert.equal(summary.screenCount, 3, "2 captured screens + 1 uncaptured artboard (paired '/' artboard not double-counted)");
   assert.equal(summary.frameCount, 1);
   assert.equal(summary.refCount, 1, "only inspiration references count in refCount");
@@ -517,6 +521,7 @@ function checkProjectPreviewSummaryAndMerge() {
     ],
   });
   assert.equal(inlineOnly.coverImageUrl, "https://cdn.example.com/inspo-only.jpg");
+  assert.equal(inlineOnly.pages, undefined, "a picture that only this browser has stays out of the summary");
 
   // mergeStudioProjects carries Convex preview forward
   const merged = mergeStudioProjects(

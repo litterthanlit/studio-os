@@ -20,7 +20,7 @@ export async function editScreen(page: Page, projectId: string, item: ReferenceI
     "next/dynamic": "export default () => () => null",
     "@/app/cloud/Account": "export const Account = () => null",
     "./SavedScreen": "export default () => null",
-    "@/components/new-project/ProjectWave": "export const ProjectWave = () => null",
+    "@/components/new-project/ProjectWave": "export const ProjectWave = () => null, appIdentity = repo => repo?.fullName",
   };
   const { outputFiles } = await build({
     outdir: "build/test", stdin: { contents: `

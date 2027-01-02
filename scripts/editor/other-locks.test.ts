@@ -156,6 +156,24 @@ test("a peer keeps the peers it was given", () => {
   assert.deepEqual([react(""), react("two")], ["1", "2"]);
 });
 
+test("a folder with another React keeps its packages on that very copy", () => {
+  for (const tool of ["pnpm", "yarn-1", "yarn-4"] as const) {
+    // A folder without React shares what the app has.
+    let files = text(repository(tool), "packages/words/package.json", it => it.replace('"name"', '"dependencies": { "debug": "4.3.4" }, "name"'));
+    files = text(files, "packages/ui/package.json", it => it.replace('"ms": "2.0.0"', '"ms": "2.0.0", "react": "18.3.1"'));
+    if (tool === "pnpm") files = text(files, "pnpm-lock.yaml", it => it
+      .replace("specifier: '*'\n        version: 19.2.0", "specifier: 18.3.1\n        version: 18.3.1").replace("version: 1.6.0(react@19.2.0)", "version: 1.6.0(react@18.3.1)")
+      .replace(/  packages\/words: \{\}\n/, "  packages/words:\n    dependencies:\n      debug:\n        specifier: 4.3.4\n        version: 4.3.4\n")
+      .replace(/(snapshots:\n)/, "$1\n  use-sync-external-store@1.6.0(react@18.3.1):\n    dependencies:\n      react: 18.3.1\n"));
+    const packages = packagesOf(prepareEditor(files, root)), hook = found(packages, "packages/ui", "use-sync-external-store");
+    assert.equal(packages[found(packages, "packages/ui", "react")].version, "18.3.1", tool);
+    assert.equal(found(packages, hook, "react"), found(packages, "packages/ui", "react"), tool);
+    assert.equal(packages[found(packages, root, "react")].version, "19.2.0", tool);
+    assert.equal(found(packages, found(packages, root, "react-dom"), "react"), found(packages, root, "react"), tool);
+    assert.equal(found(packages, "packages/words", "debug"), found(packages, root, "debug"), tool);
+  }
+});
+
 test("packages that take each other as peers in a circle still end", () => {
   const needs = (...ids: string[]) => new Map(ids.map(id => [id, { id }]));
   const packages = new Map([["x", { needs: needs("y"), peers: ["y", "z"] }], ["y", { needs: needs("x", "z"), peers: ["x"] }], ["z", { needs: needs("x"), peers: ["y", "x"] }]]);

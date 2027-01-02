@@ -260,7 +260,7 @@ async function main() {
     };
     await projectJourney(page, base, projectId, createVisitor, signBackIn)
       .then(() => screensJourney(page, base, projectId, convexUrl))
-      .then(() => emptyCanvasJourney(page, base, projectId, convexUrl)).catch(async error => {
+      .then(() => emptyCanvasJourney(page, base, convexUrl)).catch(async error => {
       await page.screenshot({ path: FAILURE_SCREENSHOT }).catch(() => {});
       throw error;
     });

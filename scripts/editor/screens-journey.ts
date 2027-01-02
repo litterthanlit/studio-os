@@ -48,10 +48,14 @@ function withScript(text: string) {
   };
 }
 
-export async function screenFixture(page: Page, base: string, projectId: string, convexUrl: string, pictured = true) {
+async function asOwner(page: Page, convexUrl: string) {
   const auth = await page.evaluate(() =>
     Object.entries(localStorage).find(([key]) => key.startsWith("__convexAuthJWT"))?.[1]);
-  const db = new ConvexHttpClient(convexUrl, { auth });
+  return new ConvexHttpClient(convexUrl, { auth });
+}
+
+export async function screenFixture(page: Page, base: string, projectId: string, convexUrl: string, pictured = true) {
+  const db = await asOwner(page, convexUrl);
   const commit = "a".repeat(40);
   const { _id, slug } = (await db.query(api.projects.listMine, {})).find(project => project._id === projectId)!;
   const saved = await db.query(api.projects.loadCanvas, { projectId: _id });
@@ -653,10 +657,15 @@ export default function Home() { useEffect(() => { setTimeout(() => Promise.reje
 }
 
 /** An app without a public address comes without pictures. Studio's own server takes them of the page it built, and that part is real here too. */
-export async function emptyCanvasJourney(page: Page, base: string, projectId: string, convexUrl: string) {
+export async function emptyCanvasJourney(page: Page, base: string, convexUrl: string) {
+  const projectId = await (await asOwner(page, convexUrl)).mutation(api.projects.upsertBySlug, {
+    slug: "seed-shop", name: "Flora Seeds", linkedRepo: {
+      source: "github", fullName: "flora/seed-shop", githubRepoId: 21, installationId: 17,
+      defaultBranch: "main", lastSyncedRef: "a".repeat(40), rootPath: "",
+    },
+  });
   const { slug, folder, built, control, canvas } = await screenFixture(page, base, projectId, convexUrl, false);
   control.tip = "e".repeat(40);
-  control.files = withScript("console.log('Summer prices')");
   const editor = page.frameLocator('iframe[title="Screen editor"]');
   const heading = editor.frameLocator(".object iframe").locator("h1"), consent = editor.getByRole("button", { name: "Open my app" });
   const start = page.getByRole("link", { name: "Open my app" }), home = page.getByRole("img", { name: "/", exact: true });

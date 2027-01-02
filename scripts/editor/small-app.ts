@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { buildSync } from "esbuild";
 import type { Browser } from "playwright";
+import type { checkPlace } from "../../lib/editor/check";
 import type { openFrame } from "../../lib/editor/frame";
 import { writePage } from "../../lib/editor/lock";
 import { openParts, type Opening } from "../../lib/editor/source/open";
@@ -13,6 +14,7 @@ const script = (file: string, globalName: string) => buildSync({
 }).outputFiles[0].text;
 const runtime = script("lib/editor/page/runtime.ts", "StudioEditable");
 const bridge = script("lib/editor/frame.ts", "bridge");
+const check = script("lib/editor/check.ts", "check");
 
 export type Files = Record<string, string | Buffer>;
 export const nextFiles = (files: Files): Files => ({
@@ -77,5 +79,10 @@ export async function framed(browser: Browser, html: string, width = 1440) {
       return frame.offsetHeight;
     }),
     resize: (width: number) => page.evaluate(width => { document.querySelector("iframe")!.style.width = width + "px"; }, width),
+    /** What the editor says about this page next to another copy of it. */
+    async compared() {
+      await page.addScriptTag({ content: check });
+      return page.evaluate(html => (window as unknown as { check: { checkPlace: typeof checkPlace } }).check.checkPlace({ before: html, after: html, width: 1440 }), html);
+    },
   };
 }

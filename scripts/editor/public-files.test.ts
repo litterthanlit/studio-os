@@ -87,10 +87,11 @@ for (const next of [false, true]) test((next ? "Next.js" : "Vite") + " shows a p
   : viteFiles({ ...shared, "src/index.css": css, "src/sheet.svg": icons, "src/App.jsx": source({ ...ways, ...inVite }, `import logo from "/leaf.svg";\nimport sheet from "./sheet.svg";`) }),
 async (_, open) => {
   const { html, reads } = await open({ file: next ? "app/page.jsx" : "src/App.jsx", name: "default", ...(next ? { next } : {}) });
-  const { page, app, height, problems } = await framed(await (browser ??= launchBrowser()), html);
+  const { page, app, height, problems, compared } = await framed(await (browser ??= launchBrowser()), html);
   await app.locator("main").waitFor();
   await height();
   assert.deepEqual(await app.evaluate(missing), []);
+  assert.equal((await compared()).words, "Stays as it is.", "A copy of the page, where the files have other addresses");
   assert.equal(await app.evaluate(() => document.getElementById("leaf")!.localName), "i", "The names on a sheet stay out of the app's way");
   assert.deepEqual(problems, []);
   // The page doesn't carry what nothing names. A change to one it shows means there is newer code.

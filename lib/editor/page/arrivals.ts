@@ -108,4 +108,6 @@ export function arrivals(files: Record<string, string>, location: Location) {
       }
     }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: attributes });
   }, { once: true });
+  /** A style with the addresses the app wrote. The ones its files have here are different in every copy of the page. */
+  return (css: string) => css.includes("blob:") ? [...names].reduce((text, [path, name]) => text.replaceAll(name, path), css) : css;
 }

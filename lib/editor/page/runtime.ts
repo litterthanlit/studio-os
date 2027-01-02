@@ -52,7 +52,7 @@ export function start(hosted = false, { whole = false, files = {}, notes = [] }:
   /** The page kept growing with its frame, so its app hears of a window that stays as it is. */
   let steady = false;
   const { location, scope } = browser(document.documentElement.getAttribute(AT) ?? undefined, () => steady ? windowHeight(innerWidth) : innerHeight);
-  arrivals(files, location);
+  const asWritten = arrivals(files, location);
   const code = pieces(scope, (names) => say({ type: "later", names }));
   Object.defineProperty(globalThis, "__studio", { value: Object.freeze({ ...code.page, location, scope }) });
   let stopped = false;
@@ -455,7 +455,7 @@ export function start(hosted = false, { whole = false, files = {}, notes = [] }:
       const e = every(part)[0];
       if (!e) return [];
       const style = getComputedStyle(e);
-      return [[part, Object.fromEntries(properties.map((p) => [p, style.getPropertyValue(p)]))]];
+      return [[part, Object.fromEntries(properties.map((p) => [p, asWritten(style.getPropertyValue(p))]))]];
     }));
     still.remove();
     return values;
@@ -509,7 +509,7 @@ export function start(hosted = false, { whole = false, files = {}, notes = [] }:
       const style = getComputedStyle(e);
       const text = [...e.childNodes].flatMap((n) => (n.nodeType === 3 ? [(n as Text).data] : [])).join(" ").trim().slice(0, 2000);
       const box = boxOf(e);
-      const it = { box, visible: visible(e) && within(e, box), css: Object.fromEntries(LOOKS.map((p) => [p, style.getPropertyValue(p).slice(0, 1000)])), text };
+      const it = { box, visible: visible(e) && within(e, box), css: Object.fromEntries(LOOKS.map((p) => [p, asWritten(style.getPropertyValue(p)).slice(0, 1000)])), text };
       return [PART, USE, LENT].flatMap((name) => {
         const part = e.getAttribute(name);
         if (!part) return [];

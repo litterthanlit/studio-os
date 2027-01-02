@@ -135,8 +135,8 @@ export function yarnTree(bytes: Uint8Array, home: string, manifest: (folder: str
   };
   const targets = (deps: Record<string, string>, asker: Asker) => new Map(Object.entries(deps).map(([name, range]) => [name, target(name, range, asker)]));
   /** Yarn writes a plain range or a tag such as `latest` down as it is. Without an entry for it, the package.json has changed since. */
-  const asked = (folder: string) => new Map(Object.entries(rangesOf(manifest(folder))).filter(([name, range]) =>
-    (old && folderFor(name, range) !== undefined) || !/^(?:npm:(?:(?:@[^/@]+\/)?[^/@:]+@)?)?[\^~<>=\w*][^:/]*$/.test(range) || find(name, range, manifest(folder), true)));
+  const asked = (folder: string) => new Map<string, undefined>(Object.entries(rangesOf(manifest(folder))).filter(([name, range]) =>
+    (old && folderFor(name, range) !== undefined) || !/^(?:npm:(?:(?:@[^/@]+\/)?[^/@:]+@)?)?[\^~<>=\w*][^:/]*$/.test(range) || find(name, range, manifest(folder), true)).map(([name]) => [name, undefined]));
   const graph: Graph = {
     folders: new Map(["", home, ...named.values()].map(folder => [folder, targets(rangesOf(manifest(folder)), manifest(folder))])),
     packages: new Map(lock.packages.map(({ id, ...it }) => [id, { ...it, needs: targets({ ...it.dependencies, ...it.optionalDependencies }, it),

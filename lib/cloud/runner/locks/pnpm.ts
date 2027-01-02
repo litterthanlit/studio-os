@@ -16,6 +16,7 @@ const lock = importer.extend({
   lockfileVersion: z.string().regex(/^(?:6|9)\.\d+$/),
   overrides: z.record(z.string(), z.unknown()).optional(), pnpmfileChecksum: z.string().optional(),
   importers: z.record(z.string(), importer).optional(),
+  catalogs: z.record(z.string(), z.record(z.string(), z.object({ specifier: z.string() }).transform(it => it.specifier))).optional(),
   packages: z.record(z.string(), pkg).optional(),
   snapshots: z.record(z.string(), z.object({ dependencies: texts.optional(), optionalDependencies: texts.optional() })).optional(),
 });
@@ -68,7 +69,7 @@ export function pnpmTree(bytes: Uint8Array, home: string): Read {
       needs: targets({ ...dependencies, ...optionalDependencies }),
     });
   }
-  return { tree: hoist(graph, home), forced: overrides(top.overrides ?? {}),
+  return { tree: hoist(graph, home), forced: overrides(top.overrides ?? {}), catalogs: { catalogs: top.catalogs },
     // A script of the repository can change any request.
     asked: top.pnpmfileChecksum ? undefined : new Map([...wants].map(([folder, it]) => [folder, new Map(it.map(([name, { specifier }]) => [name, specifier]))])) };
 }

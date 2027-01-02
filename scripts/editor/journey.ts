@@ -209,12 +209,15 @@ async function journey(browser: Browser, app: ScreenCase) {
     await expectSize(second.title, 43);
     await second.button("Keep").click();
     await second.button("Open it again").click();
-    await second.button("Undo all").waitFor(deadline);
+    await second.page.locator(".object iframe").waitFor(deadline);
     await second.page.waitForFunction(() => !document.body.innerText.includes("Opening the code again"), undefined, deadline);
     await expectSize(second.title, 43);
     assert.equal(component.parse((await record()).doc).source.commit, tip);
     assert.equal(await second.title.getAttribute("data-studio-part"), part);
     const beforeUndo = await record();
+    // A whole page keeps this in its menu, and a part of one has it in the first row.
+    const menu = second.page.getByRole("button", { name: /, page menu$/ });
+    if (await menu.count()) await menu.click();
     await twice(second.button("Undo all"));
     await expectSize(second.title, size);
     await settled();

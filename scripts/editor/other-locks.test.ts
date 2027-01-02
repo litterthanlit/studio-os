@@ -228,6 +228,12 @@ test("a rule for a version that changed after the lockfile is not opened with th
     else assert.throws(rules(it => it.replace('"scheduler": "0.26.0"', "")), /(?:is missing|was written before) scheduler/, tool + ", removed");
     assert.throws(rules(it => it.replace('"scheduler"', '"ms": "3.0.0", "scheduler"')), /(?:is missing|was written before) ms/, tool + ", added");
   }
+  // The first rule of a repository counts as much as a later one.
+  for (const [tool, field, was] of [["pnpm", '"pnpm": { "overrides": { "ms": "2.0.0" } }', "overrides:\n  scheduler: 0.26.0\n"], ["bun", '"overrides": { "ms": "2.0.0" }', '  "overrides": {\n    "scheduler": "0.26.0",\n  },\n']] as const) {
+    const none = text(text(repository(tool), lockOf(repository(tool)), it => it.replace(was, "")), "package.json", it => it.replace(/"(?:pnpm|resolutions)": \{.*\}(?= \})/, '"license": "MIT"'));
+    prepareEditor(none, root);
+    assert.throws(() => prepareEditor(text(none, "package.json", it => it.replace('"license": "MIT"', field)), root), /was written before ms changed/, tool);
+  }
   // pnpm's own settings file can hold the rules too, and can point to the catalog.
   const files = text(text(repository("pnpm"), "package.json", it => it.replace('"pnpm"', '"was"')), "pnpm-workspace.yaml", it => it + "overrides:\n  scheduler: 'catalog:'\ncatalog:\n  scheduler: 0.26.0\n");
   prepareEditor(files, root);

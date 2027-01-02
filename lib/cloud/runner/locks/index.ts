@@ -76,9 +76,9 @@ function catalog(from: unknown) {
 }
 
 /** The package of a rule that changed since the lockfile was written. Each version of a tool reads the rules from other
- * places, so the lockfile has to match one of them. */
+ * places, so the lockfile has to match one of them. A place without rules says nothing while another one has some. */
 function changedRule(then: Record<string, string> = {}, now: Record<string, string>[], plain: (name: string, to: string) => string) {
-  const differ = now.map(rules => Object.keys({ ...then, ...rules }).find(rule => {
+  const differ = now.filter((rules, i) => !i || Object.keys(rules).length).map(rules => Object.keys({ ...then, ...rules }).find(rule => {
     const { name } = ruled(rule);
     return then[rule] === undefined || rules[rule] === undefined || plain(name, then[rule]) !== plain(name, rules[rule]);
   }));

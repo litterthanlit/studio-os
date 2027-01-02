@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { VitePlugin } from "./vite";
 
@@ -12,13 +12,14 @@ type Vite = { createServer(config: object): Promise<ViteServer>; build(config: o
 export async function viteOf(folder: string): Promise<Vite> {
   const manifest = resolve(folder, "package.json");
   if (!existsSync(manifest)) throw new Error(`There is no app in ${folder}.`);
-  let entry: string;
+  let home: string;
   try {
-    entry = createRequire(manifest).resolve("vite");
+    home = dirname(createRequire(manifest).resolve("vite/package.json"));
   } catch {
     throw new Error("This works with apps built with Vite, and Vite is not installed here. Run npm install first.");
   }
-  return (await import(pathToFileURL(entry).href)) as Vite;
+  // Asking for "vite" from here would find its CommonJS entry, and before version 6 that one has no names to import.
+  return (await import(pathToFileURL(resolve(home, "dist/node/index.js")).href)) as Vite;
 }
 
 export async function serve(folder: string, plugins: (VitePlugin | { name: string; configureServer(server: ViteServer): void })[], { port = 0, cache = "plain" } = {}): Promise<Server> {

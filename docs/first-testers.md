@@ -4,7 +4,7 @@
 
 **What testers can try.** Sign in, connect a personal GitHub repository, choose an app and open a screen. Edit over the canvas, compare with Original, review the exact file changes in Keep and copy a draft. Return to the same project and make a second change. Hosted Keep never writes to GitHub. On a local checkout, a separate approval and Write can change files. The first-run sample is an editable canvas that stays in the browser.
 
-**What can’t open.** Use a Next.js or Vite React app with a supported dev script and public npm v3 lockfile. A public URL or folder alone gives a canvas. Organization, suspended and other people’s installations are excluded. Pages open signed out. A live backend, private package registry, secret, remote asset, middleware or server-only data dependency can prevent a complete preview. Try an exported JSX or TSX component with sample data. Hash-only routes may need a component selected by name. [Full limits](chat-editor.md#open-a-linked-component)
+**What can’t open.** Use a Next.js or Vite React app whose dev script [starts one of them](editor-installs.md#the-dev-script). It needs a public npm v3 lockfile, or one that [pnpm, Yarn or Bun](editor-installs.md#pnpm-yarn-and-bun) wrote. A public URL or folder alone gives a canvas. Organization, suspended and other people’s installations are excluded. Pages open signed out. A live backend, private package registry, secret, remote asset, middleware or server-only data dependency can prevent a complete preview. Try an exported JSX or TSX component with sample data. Hash-only routes may need a component selected by name. [Full limits](chat-editor.md#open-a-linked-component)
 
 ## Done
 

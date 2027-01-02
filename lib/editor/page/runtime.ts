@@ -22,13 +22,21 @@ const MOST = 1500;
 const TALLEST = 20_000;
 const PSEUDO = { hover: ":hover", active: ":active", focus: ":focus-visible" };
 
-/** `whole` is for the app's own page, which fills a window. A part of one is as tall as what it draws. */
-export function start(hosted = false, fontFallback = false, whole = false) {
-  if (fontFallback) addEventListener("DOMContentLoaded", () => {
+/** What a build says about the page it made. */
+export type Made = {
+  /** It is the app's own page, which fills a window. A part of one is as tall as what it draws. */
+  whole?: boolean;
+  /** The app's public files that go with it, by address. */
+  files?: Record<string, string>;
+  /** What isn't the way a browser would show it. */
+  notes?: string[];
+};
+export function start(hosted = false, { whole = false, files = {}, notes = [] }: Made = {}) {
+  if (notes.length) addEventListener("DOMContentLoaded", () => {
     const note = document.createElement("div");
     note.setAttribute("role", "status");
     note.style.cssText = "position:fixed;bottom:8px;right:8px;z-index:2147483646;pointer-events:none;padding:6px 10px;border-radius:6px;background:#252525;color:white;font:12px/1.4 system-ui";
-    note.textContent = "A Google font is unavailable offline. Preview uses the system font instead.";
+    note.textContent = notes.join(" ");
     document.body.append(note);
   }, { once: true });
   let port: MessagePort | undefined;
@@ -44,7 +52,7 @@ export function start(hosted = false, fontFallback = false, whole = false) {
   /** The page kept growing with its frame, so its app hears of a window that stays as it is. */
   let steady = false;
   const { location, scope } = browser(document.documentElement.getAttribute(AT) ?? undefined, () => steady ? windowHeight(innerWidth) : innerHeight);
-  arrivals();
+  arrivals(files, location);
   const code = pieces(scope, (names) => say({ type: "later", names }));
   Object.defineProperty(globalThis, "__studio", { value: Object.freeze({ ...code.page, location, scope }) });
   let stopped = false;

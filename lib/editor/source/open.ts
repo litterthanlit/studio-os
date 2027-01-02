@@ -10,12 +10,14 @@ import { nextApp, providersIn, type Around, type With } from "./next";
 import { isPage } from "../cloud/pages";
 import { rootOf } from "./root";
 import { quietServices } from "./services";
+import { served } from "./served";
 import { ComponentIssue } from "./issues";
 import { inspectComponents } from "./props";
 import { designPart, readFile, type ReadPart } from "./read";
 import { cut, inPage, nameIn, startOf, type Chunk, type Piece } from "./pieces";
 import { hashOf } from "./write";
 import { writePage, type PageParts } from "../lock";
+import type { Made } from "../page/runtime";
 import { PHONE, windowed } from "../page/window";
 import { componentsIn, passedOn } from "./exports";
 export { componentsIn } from "./exports";
@@ -55,7 +57,7 @@ export type OpenedParts = {
 };
 
 type Plugin = { name: string; enforce?: "pre"; resolveId?(id: string, importer?: string): string | undefined; load?(id: string): string | undefined; transform?(this: { resolve(from: string, by: string): Promise<{ id: string } | null> }, code: string, id: string): Promise<{ code: string; map: null } | undefined> };
-type Config = Record<string, unknown> & { plugins?: unknown[] };
+type Config = Record<string, unknown> & { plugins?: unknown[]; publicDir?: string | false };
 type Output = { type: "asset"; fileName: string; source: string | Uint8Array } | ({ type: "chunk" } & Chunk);
 type Vite = { rolldownVersion?: string; build(config: object): Promise<unknown>; loadConfigFromFile(env: object, file: undefined, root: string): Promise<{ path: string; config: Config; dependencies: string[] } | null> };
 
@@ -144,6 +146,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   const around = adapter?.around ?? { layouts: [], providers: app && tried.way !== "nothing" ? providersIn(folder, app.main, app.around) : [] };
   /** The app's own page, and not a part of one. */
   const fills = !!app || (entry === "default" && isPage(file));
+  const shared = adapter ? "public" : theirs.publicDir ?? "public";
 
   const parts = new Map<string, ReadPart>();
   const files: Record<string, string> = {};
@@ -221,7 +224,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
     configFile: false,
     mode: "production",
     logLevel: "error",
-    publicDir: false,
+    publicDir: shared,
     plugins: [...(absent.size ? [short] : []), mark, start, quietServices, ...plugins],
     resolve: resolving ?? { alias: aliasesOf(folder) },
     // Next puts the first name in every browser bundle, and code written for it expects it there. A document's own
@@ -229,7 +232,7 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
     define: { "process.env.NODE_ENV": '"production"', "document.location": "__studio.location", ...(define as object | undefined) },
     ...(css ? { css } : {}), ...(esbuild ? { esbuild } : {}), ...(oxc ? { oxc } : {}),
     build: {
-      write: false, target: "es2022", modulePreload: false, cssCodeSplit: false, cssMinify: false, assetsInlineLimit: 100_000_000, reportCompressedSize: false,
+      write: false, copyPublicDir: false, target: "es2022", modulePreload: false, cssCodeSplit: false, cssMinify: false, assetsInlineLimit: 100_000_000, reportCompressedSize: false,
       // A file that only holds a constant would vanish into the code that uses it, and nobody could tell it was read.
       rollupOptions: { input: { [START]: START }, output, ...(vite.rolldownVersion ? { optimization: { inlineConst: false } } : {}) },
     },
@@ -272,9 +275,17 @@ async function draw({ folder: at, file, name, props = {}, example, repo = null, 
   const table = Object.fromEntries(used.map((p): [string, Part] => [p.id, designPart(p, look.tailwind)]));
   const doc = newDoc({ repo, commit, root, entry: { file, name: entry }, files: known, look, ...(example !== undefined ? { drawn: { example } } : Object.keys(props).length ? { drawn: { props } } : {}) }, table);
   const { html, body, scripts } = page;
+  const main = inPieces ? startOf(all.entry, pieces) : "await " + inPage(pieces[0].code, "async ");
+  const own = `${runtime ?? await buildRuntime()};StudioEditable.start`;
+  const site = served(shared ? resolve(folder, shared) : "", { runtime: own, styles: windowed(adapter ? adapter.css(styles) : styles), main,
+    later: whole ? [] : all.later.map((it) => it.code) }, large);
+  const made: Made = { whole: fills, files: site.files, notes: [
+    ...(adapter?.fontFallback ? ["A Google font is unavailable offline. Preview uses the system font instead."] : []),
+    ...(site.boxes ? ["Some pictures are too large to show here. Gray boxes keep their place."] : []),
+  ] };
   return {
-    reads: madeOf(folder, [...behind, ...chunks.flatMap((it) => it.moduleIds.map((id) => id.split("?")[0]))]),
-    doc, page: { html, body, scripts, styles: [PHONE, ...(adapter && fills ? ["#root{display:contents}"] : []), windowed(adapter ? adapter.css(styles) : styles)], runtime: `${runtime ?? await buildRuntime()};StudioEditable.start(${!!runtime || !!adapter},${!!adapter?.fontFallback},${fills});`, main: inPieces ? startOf(all.entry, pieces) : "await " + inPage(pieces[0].code, "async ") },
+    reads: madeOf(folder, [...behind, ...site.from, ...chunks.flatMap((it) => it.moduleIds.map((id) => id.split("?")[0]))]),
+    doc, page: { html, body, scripts, styles: [PHONE, ...(adapter && fills ? ["#root{display:contents}"] : []), site.styles], runtime: `${own}(${!!runtime || !!adapter},${JSON.stringify(made)});`, main },
     ...(whole ? {} : { later: all.later.map((it) => {
       const own = drawnBy.get(it.name)!;
       return { ...it, parts: own.map((p) => p.id), files: Object.fromEntries(own.map((p) => [p.file, files[p.file]])), classes: classesOf(own) };

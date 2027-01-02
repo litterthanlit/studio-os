@@ -220,8 +220,9 @@ async function hosted(browser: Browser) {
   await button("Keep editing").click();
   const title = page.frameLocator(".object iframe").locator("h1");
   await selectInArtboard(page, title);
+  // The button chosen before this has a type size too.
+  await page.getByRole("complementary", { name: "Checkout" }).waitFor();
   const size = page.getByLabel("Type size value", { exact: true });
-  await size.waitFor();
   const warning = page.locator(".inspector").getByText(/Keep may leave out/);
   const before = await warning.isVisible();
   if (evidence) await page.screenshot({ path: join(evidence, "runtime-styles-phone.png") });

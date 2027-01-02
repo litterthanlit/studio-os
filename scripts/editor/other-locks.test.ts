@@ -218,6 +218,18 @@ test("a folder can go by another name, and only as its package.json says", () =>
   for (const range of ["workspace:*", "workspace:@shop/words@*"]) assert.throws(() => prepareEditor(alias(range), root), /workspaces don’t name: ui-alias/, range);
 });
 
+test("a package that the lockfile asks for and doesn't have is never another version", () => {
+  const without: Partial<Record<typeof tools[number], (it: string) => string>> = {
+    pnpm: it => it.replace(/\n  ms@2\.1\.2:\n(?:    .*\n)+/, "\n").replace(/\n  ms@2\.1\.2: \{\}\n/, "\n"),
+    "yarn-1": it => it.replace(/\n"?ms@2\.1\.2"?:\n(?:  .*\n)+/, "\n"),
+    "yarn-4": it => it.replace(/\n"ms@npm:2\.1\.2":\n(?:  .*\n)+/, "\n"),
+  };
+  for (const [tool, change] of Object.entries(without)) {
+    const files = text(repository(tool as "pnpm"), tool === "pnpm" ? "pnpm-lock.yaml" : "yarn.lock", change);
+    assert.throws(() => prepareEditor(files, root), /is missing ms\./, tool);
+  }
+});
+
 test("a package.json that changed after its lockfile is not opened with the old packages", () => {
   for (const tool of tools) {
     for (const [folder, from, to, why] of [

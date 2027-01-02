@@ -131,6 +131,7 @@ export function layOut(tree: Tree, home: string, folder: {
 
   const place = (path: string, from: string): Why | undefined => {
     const it = at(path), name = nameAt(path);
+    if (tree[path] === null) return "missing";
     if (!it) return "private";
     if (it.link) {
       if (links.has(path)) return;

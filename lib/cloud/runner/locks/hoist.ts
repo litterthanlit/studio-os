@@ -141,7 +141,8 @@ export function hoist({ folders, packages }: Graph, home: string): Tree {
           continue;
         }
         const pkg = packages.get(want.target.id);
-        if (!pkg) continue;
+        // The lockfile asks for this one and doesn't have it. The hole keeps another version further up from standing in.
+        if (!pkg) { tree[path] = null; continue; }
         if (++places > MOST) throw new CloudError(refusals.tooManyPackages, 413);
         const { needs, peers, ...entry } = pkg;
         tree[path] = entry;

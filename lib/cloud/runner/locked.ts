@@ -88,13 +88,19 @@ function asks(it: Manifest, dev: boolean) {
   return found;
 }
 
+/** The name of the folder that a dependency means: `workspace:@shop/ui@*` can go by another one. Any name when it gives a path. */
+function folderName(it: Manifest, name: string) {
+  const range = { ...it.peerDependencies, ...it.devDependencies, ...it.dependencies, ...it.optionalDependencies }[name] ?? "";
+  return /^workspace:\.{1,2}(?:\/|$)/.test(range) ? undefined : /^workspace:((?:@[^/@]+\/)?[^/@]+)@/.exec(range)?.[1] ?? name;
+}
+
 const MOST_PACKAGES = 8000, MOST_FOLDERS = 128;
 const tooManyPackages = () => new CloudError(refusals.tooManyPackages, 413);
 
 /** Follows what the app asks for. Only the app and the folders it links can bring in another folder of the repository:
  * a package from the registry, or a link that nothing declares, never adds a file to what leaves it. */
 export function layOut(tree: Tree, home: string, folder: {
-  /** The folder's own package.json, or nothing when this app may not use the folder. */
+  /** The folder's own package.json, or nothing when this app may not use the folder, or it has another name. */
   manifest(path: string, name?: string): Manifest | undefined;
   /** Names its files mention. They count when they are installed, as they do for the app itself. */
   mentions?(path: string): Iterable<string>;
@@ -124,7 +130,7 @@ export function layOut(tree: Tree, home: string, folder: {
     if (it.link) {
       if (links.has(path)) return;
       if (!folders.has(from) || !it.resolved) return "folder";
-      const manifest = folders.get(it.resolved) ?? folder.manifest(it.resolved, name);
+      const manifest = folders.get(it.resolved) ?? folder.manifest(it.resolved, folderName(folders.get(from)!, name));
       if (!manifest) return "folder";
       links.set(path, it.resolved);
       folders.set(it.resolved, manifest);

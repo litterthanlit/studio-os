@@ -163,6 +163,18 @@ test("packages that take each other as peers in a circle still end", () => {
   assert(Object.keys(tree).length < 50, String(Object.keys(tree).length));
 });
 
+test("a folder can go by another name, and only as its package.json says", () => {
+  const alias = (range: string) => {
+    const files = text(repository("pnpm"), root + "/package.json", it => it.replace('"@shop/ui"', `"ui-alias": "${range}",\n    "@shop/ui"`));
+    return text(files, "pnpm-lock.yaml", it => it.replace(/(  apps\/shop:\n    dependencies:\n)/, `$1      ui-alias:\n        specifier: ${range}\n        version: link:../../packages/ui\n`));
+  };
+  for (const range of ["workspace:@shop/ui@*", "workspace:../../packages/ui"]) {
+    const packages = packagesOf(prepareEditor(alias(range), root));
+    assert.deepEqual(packages[found(packages, root, "ui-alias")], { link: true, resolved: "packages/ui" }, range);
+  }
+  for (const range of ["workspace:*", "workspace:@shop/words@*"]) assert.throws(() => prepareEditor(alias(range), root), /workspaces don’t name: ui-alias/, range);
+});
+
 test("only public packages and declared folders, each with a reason the owner can use", () => {
   const pnpm = repository("pnpm"), yarn = repository("yarn-4"), classic = repository("yarn-1"), bun = repository("bun");
   const ms = /(ms@2\.1\.3:\n {4}resolution: \{)integrity: [^}]+\}/;

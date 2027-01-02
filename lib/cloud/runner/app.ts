@@ -61,7 +61,7 @@ export function readApp(files: Files, root: string, skipped: string[]) {
       const at = posix.join(base, path, manifestName);
       if (skipped.includes(at)) throw cannotRun("Studio left out " + at + " because it may contain credentials. Remove them and re-sync the project.");
       const own = readEntry(readJson(files[at]));
-      return own && (path === home || own.name === name) ? named(path, own) : undefined;
+      return own && (path === home || name === undefined || own.name === name) ? named(path, own) : undefined;
     },
     mentions: declared ? path => mentions(files, path) : undefined,
   });

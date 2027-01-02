@@ -41,10 +41,9 @@ export async function firstRun(signedIn: Page, base: string, signUp: (page: Page
     await dialog.waitFor({ state: "hidden" });
     await focused(send);
     await send.press("Enter");
-    const [submission] = await Promise.all([
-      page.waitForRequest(base + "/api/feedback"),
-      dialog.getByRole("button", { name: "Send report" }).click(),
-    ]);
+    const report = dialog.getByRole("button", { name: "Send report" });
+    await report.waitFor();
+    const [submission] = await Promise.all([page.waitForRequest(base + "/api/feedback"), report.click()]);
     const headers = await submission.allHeaders();
     assert(!headers.authorization && !headers.cookie, "feedback must omit account credentials");
     assert.equal(headers.referer, base + "/");

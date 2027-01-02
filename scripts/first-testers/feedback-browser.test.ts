@@ -64,6 +64,13 @@ test("a 390 px feedback report is explicit, safe to retry and leaves focus on th
     assert(await opener.evaluate(el => el === document.activeElement));
     assert.equal(reports.length, 0);
     await opener.click();
+    // A browser says one frame later that a dialog closed. Whoever asks again before that must not lose the new one.
+    await dialog.evaluate(el => new Promise<void>(closed => {
+      el.addEventListener("close", () => closed(), { once: true });
+      (el as HTMLDialogElement).close();
+      document.querySelector<HTMLElement>('[aria-label="Send feedback"]')!.click();
+    }));
+    assert(await dialog.isVisible(), "The dialog they just opened stays open");
     await dialog.getByRole("combobox").selectOption("wrong");
     const send = dialog.getByRole("button", { name: /Send report|Try again/ });
     await send.click();

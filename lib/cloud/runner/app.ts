@@ -71,6 +71,7 @@ export function readApp(files: Files, root: string, skipped: string[]) {
     mentions: declared ? path => mentions(files, path) : undefined,
   });
   if (!read.checked) layout.gaps.push(...unvouched(layout));
+  if (read.stale) layout.gaps.push({ name: read.stale, why: "outdated", by: "" });
   const gap = layout.gaps[0];
   if (gap) throw cannotRun(refusals.gaps[gap.why](gap.name, tool));
 

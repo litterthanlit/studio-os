@@ -14,7 +14,7 @@ const asked = z.record(z.string(), z.union([z.string().transform(version => ({ v
 const importer = z.object({ dependencies: asked, devDependencies: asked, optionalDependencies: asked });
 const lock = importer.extend({
   lockfileVersion: z.string().regex(/^(?:6|9)\.\d+$/),
-  overrides: z.record(z.string(), z.unknown()).optional(), pnpmfileChecksum: z.string().optional(),
+  overrides: texts.optional(), pnpmfileChecksum: z.string().optional(),
   importers: z.record(z.string(), importer).optional(),
   catalogs: z.record(z.string(), z.record(z.string(), z.object({ specifier: z.string() }).transform(it => it.specifier))).optional(),
   packages: z.record(z.string(), pkg).optional(),
@@ -27,14 +27,16 @@ function parts(id: string) {
   return { bare, name: bare.slice(0, end), version: bare.slice(end + 1) };
 }
 
+const split = (it: string) => { const end = it.indexOf("@", 1); return end < 0 ? [it] : [it.slice(0, end), it.slice(end + 1)]; };
+/** What a rule such as `debug@4>ms@2` is for. In `ms@>1` the sign belongs to the range. */
+export function ruled(rule: string) {
+  const end = rule.search(/[^ |@]>/), [name, range] = split(end < 0 ? rule : rule.slice(end + 2));
+  return { by: end < 0 ? undefined : split(rule.slice(0, end + 1))[0], name, range };
+}
+
 /** An override is written down in place of the request it changes. Its rule is `ms`, `ms@2` or, for one package's request, `debug@4>ms@2`. */
-function overrides(rules: Record<string, unknown>): Read["forced"] {
-  const split = (it: string) => { const end = it.indexOf("@", 1); return end < 0 ? [it] : [it.slice(0, end), it.slice(end + 1)]; };
-  const all = Object.entries(rules).map(([rule, to]) => {
-    // In `ms@>1` the sign belongs to the range.
-    const end = rule.search(/[^ |@]>/), [name, range] = split(end < 0 ? rule : rule.slice(end + 2));
-    return { by: end < 0 ? undefined : split(rule.slice(0, end + 1))[0], name, range, to: String(to) };
-  });
+function overrides(rules: Record<string, string>): Read["forced"] {
+  const all = Object.entries(rules).map(([rule, to]) => ({ ...ruled(rule), to }));
   const meets = (one: string, other: string) => one === other || validRange(one) !== null && validRange(other) !== null && intersects(one, other);
   return (by, name, range, written) => all.some(it => it.name === name && (!it.by || it.by === by) && (!it.range || meets(it.range, range))
     && (it.to === written || /^(?:file|link):/.test(it.to)));
@@ -69,7 +71,7 @@ export function pnpmTree(bytes: Uint8Array, home: string): Read {
       needs: targets({ ...dependencies, ...optionalDependencies }),
     });
   }
-  return { tree: hoist(graph, home), forced: overrides(top.overrides ?? {}), catalogs: { catalogs: top.catalogs },
+  return { tree: hoist(graph, home), forced: overrides(top.overrides ?? {}), catalogs: { catalogs: top.catalogs }, rules: top.overrides,
     // A script of the repository can change any request.
     asked: top.pnpmfileChecksum ? undefined : new Map([...wants].map(([folder, it]) => [folder, new Map(it.map(([name, { specifier }]) => [name, specifier]))])) };
 }

@@ -177,6 +177,22 @@ test("whatever the Vite config and the preparation import counts as part of the 
   assert(counts("build/parts.tsx", "./more", "build/more.jsx", { "vite.config.ts": 'import "./build/parts";' }), "an import of an import");
   assert(!counts("src/Checkout.jsx", "./Row", "src/Row.jsx"), "Pages are drawn, not run");
   assert(!counts("vite.config.ts", "./build/parts", "build/other.tsx"), "Nothing imports it");
+
+  const runs = (code: string, from = "vite.config.ts") => {
+    const now = (text: string) => ask({ [from]: code, "build/parts.js": text });
+    return now("export default 1") !== now("export default 2");
+  };
+  for (const code of [
+    'import it from /* a helper */ "./build/parts.js";', 'import it from // a helper\n"./build/parts.js";',
+    'export * from /* all of it */ "./build/parts.js";', 'const it = await import(/* @vite-ignore */ `./build/parts.js`);',
+    'const it = require(/* as before */ "./build/parts.js");', 'const it = module.require("./build/parts.js");',
+    'import it = require(/* as before */ "./build/parts.js");', 'import it from "./build\\u002fparts.js";',
+    // Newer than the parser. Whatever runs the code may know it.
+    'import defer * as it from "./build/parts.js";', "/* Don't wait */ import defer * as it from \"./build/parts.js\"; // It's large",
+  ]) assert(runs(code), code);
+  assert(runs('const it = <b/>; import("./build/parts.js");', "vite.config.js"), "JSX in a .js file");
+  for (const code of ['// import it from "./build/parts.js";', 'import type { It } from "./build/parts.js";', 'const from = "./build/parts.js";'])
+    assert(!runs(code), code);
 });
 
 test("nested Vite config and predev read only the named styles after network isolation", async () => {

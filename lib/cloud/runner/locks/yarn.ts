@@ -13,28 +13,20 @@ const nameOf = (descriptor: string) => descriptor.slice(0, descriptor.indexOf("@
 type Asker = { name?: string; version?: string };
 /** Finds the entry a range leads to. An override in package.json puts it under another range. Its rule ends in
  * `name` or `name@range`, and can start with the package it is meant for, such as `debug/ms`. */
-function finder(entries: Map<string, string>, overrides: Record<string, string>, folders: Map<string, string>) {
-  const only = new Map<string, string | null>(), forced = new Map<string, { range: string; to: string; by?: string; version?: string }[]>();
-  for (const [descriptor, id] of entries) {
-    const name = nameOf(descriptor), known = only.get(name);
-    only.set(name, known === undefined || known === id ? id : null);
-  }
+function finder(entries: Map<string, string>, overrides: Record<string, string>) {
+  const forced = new Map<string, { range: string; to: string; by?: string; version?: string }[]>();
   const plain = (range = "") => range.replace(/^npm:/, "");
   for (const [rule, to] of Object.entries(overrides)) {
     const [, by, version, name, range] = /(?:((?:@[^/@]+\/)?[^/@]+)(?:@([^/]+))?\/)?((?:@[^/@]+\/)?[^/@]+)(?:@(.+))?$/.exec(rule.replace(/^(?:\*\*\/)+/, "")) ?? [];
     if (name) forced.set(name, [...forced.get(name) ?? [], { range: plain(range), to, by, version: version && plain(version) }]);
   }
-  return (name: string, range: string, asker: Asker, exactly = false) => {
-    const rules = (forced.get(name) ?? []).filter(it => !it.range || it.range === plain(range));
-    const meant = rules.filter(it => !it.by || it.by === asker.name && (!it.version || it.version === asker.version))
+  return (name: string, range: string, asker: Asker) => {
+    const meant = (forced.get(name) ?? []).filter(it => (!it.range || it.range === plain(range))
+      && (!it.by || it.by === asker.name && (!it.version || it.version === asker.version)))
       .sort((a, b) => Number(!!b.by) - Number(!!a.by));
-    // A rule for somebody else only helps when nothing is under the range itself. It never shows that the lockfile knows this request.
-    for (const it of [...meant.map(rule => rule.to), range, ...(exactly ? [] : rules.map(rule => rule.to))]) {
-      const id = entries.get(name + "@" + it) ?? entries.get(name + "@npm:" + it);
-      if (id) return id;
-    }
-    // Yarn 1 has no entry for a package that comes from a folder of the repository.
-    return folders.has(name) || exactly ? undefined : only.get(name) ?? undefined;
+    // Without an entry for what the rule says, the rule is newer than the lockfile.
+    const it = meant[0]?.to ?? range;
+    return entries.get(name + "@" + it) ?? entries.get(name + "@npm:" + it);
   };
 }
 
@@ -122,7 +114,7 @@ export function yarnTree(bytes: Uint8Array, home: string, manifest: (folder: str
   members: () => Map<string, string>, elsewhere: (name: string) => boolean) {
   const text = Buffer.from(bytes).toString("utf8"), old = /^# yarn lockfile v1$/m.test(text);
   const lock = old ? classic(text) : modern(bytes);
-  const named = members(), find = finder(lock.entries, manifest("").resolutions ?? {}, named);
+  const named = members(), find = finder(lock.entries, manifest("").resolutions ?? {});
   /** Yarn 1 doesn't write down that a request leads to a folder. It does when the folder's version fits, like for any package. */
   const folderFor = (name: string, range: string) => {
     const folder = named.get(name), version = folder !== undefined && manifest(folder).version;
@@ -136,7 +128,7 @@ export function yarnTree(bytes: Uint8Array, home: string, manifest: (folder: str
   const targets = (deps: Record<string, string>, asker: Asker) => new Map(Object.entries(deps).map(([name, range]) => [name, target(name, range, asker)]));
   /** Yarn writes a plain range or a tag such as `latest` down as it is. Without an entry for it, the package.json has changed since. */
   const asked = (folder: string) => new Map<string, undefined>(Object.entries(rangesOf(manifest(folder))).filter(([name, range]) =>
-    (old && folderFor(name, range) !== undefined) || !/^(?:npm:(?:(?:@[^/@]+\/)?[^/@:]+@)?)?[\^~<>=\w*][^:/]*$/.test(range) || find(name, range, manifest(folder), true)).map(([name]) => [name, undefined]));
+    (old && folderFor(name, range) !== undefined) || !/^(?:npm:(?:(?:@[^/@]+\/)?[^/@:]+@)?)?[\^~<>=\w*][^:/]*$/.test(range) || find(name, range, manifest(folder))).map(([name]) => [name, undefined]));
   const graph: Graph = {
     folders: new Map(["", home, ...named.values()].map(folder => [folder, targets(rangesOf(manifest(folder)), manifest(folder))])),
     packages: new Map(lock.packages.map(({ id, ...it }) => [id, { ...it, needs: targets({ ...it.dependencies, ...it.optionalDependencies }, it),

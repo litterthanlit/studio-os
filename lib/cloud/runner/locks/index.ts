@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { publicRegistry, readEntry, workspaces, type Manifest, type Tree } from "../locked";
+import { publicRegistry, rangesOf, readEntry, workspaces, type Manifest, type Tree } from "../locked";
 import { readJson } from "../plan";
 import type { RenderInput } from "../../types";
-import { bunTree } from "./bun";
-import { pnpmTree } from "./pnpm";
+import { bunTree, everywhere } from "./bun";
+import { pnpmTree, ruled } from "./pnpm";
 import { readYaml, texts } from "./yaml";
 import { yarnTree } from "./yarn";
 
@@ -18,6 +18,7 @@ const registries = z.object({
 });
 const catalogs = z.object({ catalog: texts.optional(), catalogs: z.record(z.string(), texts).optional() });
 const resolutions = z.object({ resolutions: z.record(z.string(), z.string()) });
+const rules = z.object({ overrides: texts, resolutions: texts, pnpm: z.object({ overrides: texts }).catch({ overrides: {} }) }).partial();
 
 export type Lock = {
   tool: "pnpm" | "Yarn" | "Bun"; file: string;
@@ -74,14 +75,30 @@ function catalog(from: unknown) {
   };
 }
 
-/** A catalog can change while every package.json that points to it stays the same. */
-function recorded(read: Read, now: ReturnType<typeof catalog>): Read {
+/** The package of a rule that changed since the lockfile was written. Each version of a tool reads the rules from other
+ * places, so the lockfile has to match one of them. */
+function changedRule(then: Record<string, string> = {}, now: Record<string, string>[], plain: (name: string, to: string) => string) {
+  const differ = now.map(rules => Object.keys({ ...then, ...rules }).find(rule => {
+    const { name } = ruled(rule);
+    return then[rule] === undefined || rules[rule] === undefined || plain(name, then[rule]) !== plain(name, rules[rule]);
+  }));
+  return differ[0] && differ.every(Boolean) ? ruled(differ[0]).name : undefined;
+}
+
+/** A catalog or a rule can change while every package.json that asks for the package stays the same. */
+function recorded(read: Read, now: ReturnType<typeof catalog>, top: unknown, forced: Record<string, string>[]): Read {
   const then = catalog(read.catalogs);
   for (const asked of read.asked?.values() ?? []) for (const [name, range] of asked) {
     const before = then(name, range);
     if (before !== undefined && before !== now(name, range)) asked.set(name, before);
   }
-  return read;
+  const direct = rangesOf(readEntry(top) ?? {});
+  // `$react` is the range that the top package.json has for React.
+  const plain = (name: string, to: string) => {
+    const range = to.startsWith("$") ? direct[to.slice(1)] ?? to : to;
+    return now(name, range) ?? range;
+  };
+  return { ...read, stale: changedRule(read.rules, forced, plain) };
 }
 
 export type Read = { tree: Tree;
@@ -89,6 +106,8 @@ export type Read = { tree: Tree;
   asked?: Map<string, Map<string, string | undefined>>;
   /** The repository's catalogs when the lockfile was written, as `catalog` and `catalogs`. */
   catalogs?: unknown;
+  /** The rules for versions when the lockfile was written, and the package of one that changed since. */
+  rules?: Record<string, string>; stale?: string;
   /** Whether a rule of the repository put `written` in the lockfile in place of what the package called `by` asks for. */
   forced?(by: string | undefined, name: string, range: string, written: string): boolean };
 
@@ -98,8 +117,15 @@ export function readLock(files: Files, lock: Lock, root: string): Read & { check
   if (bytes.length > LARGEST) throw new Error("Too large");
   // An app with a lockfile of its own is the top of what that file describes.
   const home = base === root ? "" : root, under = base && base + "/", top = readJson(files[under + "package.json"]);
-  if (tool === "pnpm") return { ...recorded(pnpmTree(bytes, home), catalog(yaml(files[under + "pnpm-workspace.yaml"]))), checked: true };
-  if (tool === "Bun") return { ...recorded(bunTree(bytes), catalog({ ...top, ...top?.workspaces as object })), checked: true };
+  if (tool === "pnpm") {
+    const settings = yaml(files[under + "pnpm-workspace.yaml"]);
+    const { resolutions, pnpm } = rules.safeParse(top).data ?? {}, own = { ...resolutions, ...pnpm?.overrides }, beside = rules.safeParse(settings).data?.overrides ?? {};
+    return { ...recorded(pnpmTree(bytes, home), catalog(settings), top, [{ ...own, ...beside }, own, beside]), checked: true };
+  }
+  if (tool === "Bun") {
+    const own = everywhere(top?.overrides), other = everywhere(top?.resolutions);
+    return { ...recorded(bunTree(bytes), catalog({ ...top, ...top?.workspaces as object }), top, [{ ...other, ...own }, own, other]), checked: true };
+  }
   const shared = catalog(yaml(files[under + ".yarnrc.yml"]));
   const plain = (ranges?: Record<string, string>) => ranges && Object.fromEntries(Object.entries(ranges).map(([name, range]) => [name, shared(name, range) ?? range]));
   const at = (folder: string) => [base, folder, "package.json"].filter(Boolean).join("/");

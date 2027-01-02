@@ -3,7 +3,7 @@
 import { posix } from "node:path";
 import { CloudError } from "../edits";
 import type { RenderInput } from "../types";
-import { layOut, nearest, npmFiles, readEntry, workspaces, type Gap, type Layout, type Manifest } from "./locked";
+import { keptAway, layOut, nearest, npmFiles, readEntry, workspaces, type Gap, type Layout, type Manifest } from "./locked";
 import { findLock, readLock } from "./locks";
 import { cannotRun, packageName, readJson, validPath } from "./plan";
 import { refusals } from "./refusals";
@@ -49,7 +49,7 @@ export function readApp(files: Files, root: string, skipped: string[]) {
     throw cannotRun(refusals.unreadable[tool]);
   }
 
-  const member = declared && workspaces(declared), names = new Map<string, string>();
+  const member = declared && workspaces(declared), away = declared && keptAway(declared), names = new Map<string, string>();
   const named = (path: string, it: Manifest) => {
     names.set(path, it.name && packageName.test(it.name) ? it.name : "studio-folder");
     return it;
@@ -75,10 +75,10 @@ export function readApp(files: Files, root: string, skipped: string[]) {
   const gap = layout.gaps[0];
   if (gap) throw cannotRun(refusals.gaps[gap.why](gap.name, tool));
 
-  // A folder of the repository that this app doesn't link stays behind, even inside one that it does.
+  // A folder of the repository that this app doesn't link stays behind, even inside one that it does. So does one the repository keeps away.
   const selected = new Set(layout.folders.map(folder => posix.join(base, folder)).map(folder => folder === "." ? "" : folder));
   const excluded = new Set(!member ? [] : [...Object.keys(files), ...skipped].filter(path => path.endsWith("/" + manifestName))
-    .map(path => posix.dirname(path)).filter(path => !selected.has(path) && member(path)));
+    .map(path => posix.dirname(path)).filter(path => !selected.has(path) && (member(path) || away!(path))));
   const inScope = (path: string) => {
     for (let dir = posix.dirname(path); ; dir = posix.dirname(dir)) {
       const folder = dir === "." ? "" : dir;

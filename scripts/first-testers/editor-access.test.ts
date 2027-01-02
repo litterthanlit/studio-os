@@ -1161,11 +1161,16 @@ for (const timing of ["ready", "late"]) {
   });
 }
 
-async function open(page: Page) {
-  const unexpected: string[] = [];
+const picture = "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='1440' height='900'><rect width='1440' height='900' fill='tan'/></svg>");
+/** With `routes` it is the home page of an app that has pictures of these. Only /orders has code of its own. */
+async function open(page: Page, routes: string[] = []) {
+  const unexpected: string[] = [], whole = routes.length > 0;
   const owner = await serveOwner(page, bundle, async body => {
     const { action, revision, steps } = body as { action: string; revision: number; steps?: unknown[] };
-    if (action === "page") return { doc, revision: 1, page: "test", text: gzipSync(html).toString("base64") };
+    if (action === "page") return { doc: whole ? { ...doc, source: { ...doc.source, route: "/" } } : doc, revision: 1, page: "test", text: gzipSync(html).toString("base64") };
+    if (action === "screens") return { screens: routes.map(route => ({ route, image: picture })) };
+    if (action === "recent") return { recent: [] };
+    if (action === "catalog" && whole) return { candidates: [{ file: "src/pages/orders.jsx", name: "default", id: "orders", route: "/orders", props: [] }], more: false };
     if (action === "sync") return { revision: steps?.length ? revision + 1 : revision };
     if (action === "newer") return { newer: false };
     if (action === "reach") return { of: ["Card"], parts: [headingId], places: [], clear: [] };
@@ -1183,7 +1188,7 @@ async function open(page: Page) {
     unexpected.push(action);
     throw new Error("Unexpected request");
   });
-  await page.goto(origin + "/cloud/editor?projectId=shop&designId=orders1234");
+  await page.goto(origin + "/cloud/editor?projectId=shop&designId=orders1234" + (whole ? "&route=%2F" : ""));
   await owner.title.waitFor();
   return { ...owner, check: () => { owner.check(); assert.deepEqual(unexpected, []); } };
 }
@@ -1379,6 +1384,52 @@ for (const width of [390, 768, 1360]) {
     await expectSize(title, 42);
     assert.equal(await title.innerText(), "Recent orders");
     await audit(page);
+    check();
+  });
+}
+
+for (const dark of [false, true]) {
+  test("a whole page and the pages beside it can be read and used without a mouse" + (dark ? ", in the dark" : ""), async t => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    const { button, field, select, check } = await open(page, ["/", "/orders", "/gone"]);
+    const pages = page.getByRole("navigation", { name: "Pages" });
+    await pages.getByText("Can’t open yet").waitFor();
+    await page.locator("main[data-done]").waitFor({ state: "attached" });
+    if (dark) {
+      await page.keyboard.press("t");
+      await page.locator("[data-code].dark").waitFor();
+    }
+    const order = [];
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press("Tab");
+      const at = page.locator(":focus");
+      order.push(await at.evaluate(el => el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.textContent));
+      await ring(at);
+    }
+    assert.deepEqual(order, ["Back to project", "Home, page menu", "Layers (L)", "Edit (E)", "Use the app (I)", "Desktop · 1440 px", "Phone · 390 px",
+      "Keep", "Orders", "All pages and parts"], "From the left to the right, and then down the pages");
+    assert.equal(await pages.getByRole("link", { name: /Gone/ }).count(), 0, "What can’t open is no link");
+    const fine = async (when: string) => {
+      const small = await page.locator("[data-code] :is(a[href], button:enabled):visible").evaluateAll(all => all.filter(el => {
+        const { width, height } = el.getBoundingClientRect();
+        return width < 24 || height < 24;
+      }).map(el => el.getAttribute("aria-label") ?? el.textContent));
+      assert.deepEqual(small, [], "Too small to hit, " + when);
+      await audit(page);
+    };
+    await fine("at first");
+    await button("Home, page menu").click();
+    await button("Capture this moment").waitFor();
+    await fine("with the menu open");
+    await page.keyboard.press("Escape");
+    for (const width of [1440, 1000]) {
+      await page.setViewportSize({ width, height: 900 });
+      await select();
+      await field.waitFor();
+      await fine("with the controls open at " + width);
+      await button("Close").click();
+    }
     check();
   });
 }

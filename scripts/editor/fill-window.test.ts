@@ -37,14 +37,15 @@ async function open(body: string, room?: number) {
     if (room) w.line.fill(room);
   }, { html, room });
   await page.waitForFunction(() => (window as unknown as Owner).sizes.length);
-  const tall = () => page.evaluate(async () => {
-    const w = window as unknown as Owner;
-    // Anything it has to say about its size comes before this answer.
-    await w.line.read({});
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    await w.line.read({});
-    return w.sizes.at(-1);
-  });
+  const app = page.frameLocator("iframe");
+  const answer = () => page.evaluate(() => (window as unknown as Owner).line.read({}));
+  const tall = async () => {
+    await answer();
+    // The page measures itself once in each of its own frames, and says so before it answers again.
+    await app.locator("#root").evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await answer();
+    return page.evaluate(() => (window as unknown as Owner).sizes.at(-1));
+  };
   return {
     tall, close: () => page.close(),
     sizes: () => page.evaluate(() => (window as unknown as Owner).sizes),
@@ -52,7 +53,7 @@ async function open(body: string, room?: number) {
       await page.evaluate(height => (window as unknown as Owner).line.fill(height), height);
       return tall();
     },
-    app: page.frameLocator("iframe"),
+    app,
   };
 }
 

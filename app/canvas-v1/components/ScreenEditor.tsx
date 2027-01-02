@@ -152,7 +152,7 @@ export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; e
     if (!matchesCanvas(search, canvas, projectId)) return;
     opener.current = link;
     const addr = new URL(location.href);
-    startWait(link.dataset.picture);
+    startWait(link.dataset.picture, !!link.dataset.alone);
     addr.searchParams.set("edit", search);
     history.pushState({ studioScreen: true }, "", addr);
     owned.current = true;
@@ -229,8 +229,8 @@ export function ScreenEditorHost({ canvas, edit, children }: { canvas: string; e
     }} className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none border-0 p-0">
       <iframe ref={attach} title="Screen editor" hidden={!!lockedOut}
         className={lockedOut ? "hidden" : cn("block h-full w-full border-0", !ready && "invisible")} src={editor + "?" + query}
-        // Without a word from the editor, whatever loaded in its place explains itself.
-        onLoad={() => setReady(true)} />
+        // The editor says when it can draw. Before that it has no picture yet. Whatever else loaded in its place explains itself.
+        onLoad={event => { if (!event.currentTarget.contentDocument?.querySelector("[data-canvas-theme]")) setReady(true); }} />
       {!ready && !lockedOut && <CanvasTheme>
         <Opening query={query} onBack={event => { event.preventDefault(); back(); }} />
       </CanvasTheme>}

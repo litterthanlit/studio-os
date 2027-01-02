@@ -96,8 +96,9 @@ function outlook(route: string, code: Catalog | undefined, saved?: { designId: s
   return page.parts?.length ? { note: "In parts" } : page.problem ? { note: "Can’t open yet", closed: true } : {};
 }
 
-/** How far down the list they are. The cover draws it before the editor does, and both show the same part. */
-let scrolled = 0;
+/** How far down the list they are, and when it came. The cover draws it before the editor does, and nobody sees them change over. */
+let scrolled = 0, came = 0;
+const FADE = 200;
 
 /** The app's other pages, beside the open one. One press puts any of them in its place. */
 export function OtherPages({ visit, here, pages, code, onOpen, onLeave }: {
@@ -111,7 +112,11 @@ export function OtherPages({ visit, here, pages, code, onOpen, onLeave }: {
     return route === undefined ? [] : { ...it, route };
   });
   const list = useRef<HTMLElement>(null);
-  useLayoutEffect(() => { list.current!.scrollTop = scrolled; }, []);
+  useLayoutEffect(() => {
+    list.current!.scrollTop = scrolled;
+    const since = Date.now() - (came ||= Date.now());
+    if (since < FADE) list.current!.animate({ opacity: [0, 1] }, { duration: FADE, easing: "ease-out" }).currentTime = since;
+  }, []);
   return <nav className={others.pages} aria-label="Pages" ref={list} onScroll={event => { scrolled = event.currentTarget.scrollTop; }}>
     <ul>
       {besides(pages, here).map(([route, image]) => {

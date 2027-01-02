@@ -485,6 +485,7 @@ export function ScreenEdits({ item }: { item: CanvasItem }) {
 /** Opens the page that draws this screen in the component editor. Shows nothing for a screen it can't open. */
 export function EditScreen({ item, className, ref }: { item: CanvasItem; className?: string; ref?: Ref<HTMLAnchorElement> }) {
   const live = useContext(Context);
+  const { state } = useCanvas();
   const route = screenRoute(item);
   const { edited, waiting, local } = useSavedScreen(item);
   if (!live?.editPath || !route) return null;
@@ -494,8 +495,9 @@ export function EditScreen({ item, className, ref }: { item: CanvasItem; classNa
   // even when a dynamic page has more than one saved version.
   const designId = waiting ? local : live.saved.find((it) => it.route === route)?.designId;
   const label = local ? "Check edits" : edited ? "Continue editing" : "Edit";
+  const alone = !state.items.some(it => it.kind === "reference" && it.imageUrl && (screenRoute(it) ?? route) !== route);
   // Load the editor as a document so its frame-src policy is in effect.
-  return <a ref={ref} data-screen-editor data-picture={item.kind === "reference" ? item.imageUrl : undefined}
+  return <a ref={ref} data-screen-editor data-picture={item.kind === "reference" ? item.imageUrl : undefined} data-alone={alone || undefined}
     href={live.editPath(route, item.id, designId)} data-testid="edit-selected-screen" aria-label={label + " " + route}
     onClick={event => {
       if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;

@@ -13,23 +13,26 @@ import { RAIL } from "@/prototypes/matter-editor/room.mjs";
 import { canvasPath, visitIn, type Visit } from "./visit";
 import styles from "./opening.module.css";
 
-/** One wait, from the press to the page. Whichever part of Studio shows it goes by this clock and this picture. */
-let wait: { since: number; picture?: string } | undefined;
-export function startWait(picture?: string) { wait = { since: Date.now(), picture }; }
+/** One wait, from the press to the page. Whichever part of Studio shows it goes by this clock and this picture.
+ *  `alone` is for an app that has no picture of another page, as far as anyone knows at the press. */
+let wait: { since: number; picture?: string; alone?: boolean } | undefined;
+export function startWait(picture?: string, alone?: boolean) { wait = { since: Date.now(), picture, alone }; }
 export function endWait() { wait = undefined; }
 function current() {
   if (wait) return wait;
   const shared = (window.frameElement as HTMLElement | null)?.dataset;
-  wait = { since: Number(shared?.since) || Date.now(), picture: shared?.picture };
+  wait = { since: Number(shared?.since) || Date.now(), picture: shared?.picture, alone: !!shared?.alone };
   delete shared?.since;
   delete shared?.picture;
+  delete shared?.alone;
   return wait;
 }
 /** The canvas opens the editor in a frame. The wait goes on in there. */
 export function shareWait(frame: HTMLElement) {
-  const { since, picture } = current();
+  const { since, picture, alone } = current();
   frame.dataset.since = String(since);
   if (picture) frame.dataset.picture = picture;
+  if (alone) frame.dataset.alone = "true";
 }
 
 /** The picture on the card, or the one they pressed, grows into the window that the page opens in. */
@@ -122,11 +125,12 @@ export function Opening({ query, title, image, whole = new URLSearchParams(query
   query: string; title?: string; image?: string; done?: boolean; onBack?: MouseEventHandler<HTMLAnchorElement>;
   /** A whole page has the window to itself. A part of one stands in the middle, and nobody can say yet how large. */
   whole?: boolean;
-  /** The app's other pages. Their place is kept until Studio knows that there are none. */
+  /** The app's other pages. Their place is kept unless there are none. */
   pages?: ReactNode;
 }) {
   const params = new URLSearchParams(query), visit = visitIn(params);
   const ready = useBrowser(), page = title ?? wantedTitle(params), app = useAppName(visit.projectId);
+  const alone = pages === undefined ? ready && current().alone : pages === null;
   const root = useRef<HTMLElement>(null);
   // Several parts of Studio draw this in turn. Every animation counts from the press, so nobody sees them change over.
   useLayoutEffect(() => {
@@ -141,7 +145,7 @@ export function Opening({ query, title, image, whole = new URLSearchParams(query
     const timers = [15_000, 60_000].map((after, i) => setTimeout(() => lose(i + 1), since + after - Date.now()));
     return () => timers.forEach(clearTimeout);
   }, []);
-  return <main ref={root} className={styles.opening} data-whole={whole || undefined} data-alone={pages === null || undefined}
+  return <main ref={root} className={styles.opening} data-whole={whole || undefined} data-alone={alone || undefined}
     data-done={done || undefined} suppressHydrationWarning>
     {whole && !ready && <script dangerouslySetInnerHTML={{ __html: railBeforePaint }} />}
     <Top visit={visit} title={page} onBack={onBack}>

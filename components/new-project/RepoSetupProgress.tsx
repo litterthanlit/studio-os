@@ -30,8 +30,8 @@ export function RepoSetupProgress({ setup, label, root, headingRef, github, back
   /** The way to fix access, when that is what stopped the import. */
   github: { action: { label: string; busy: boolean; onClick: () => void } | null; notice: string | null; error: string | null };
   back: () => void;
-  /** To the running app, or to the canvas. `picture` shows the page as it was last seen. */
-  onOpen: (editor: boolean, picture?: string) => void;
+  /** To the running app, or to the canvas. `picture` shows the page as it was last seen, and `alone` that no other page has one. */
+  onOpen: (editor: boolean, picture?: string, alone?: boolean) => void;
 }) {
   const { phase, state, analysis, opens, error, checkingOpen } = setup;
   const heading = { id: "new-project-title", ref: headingRef, tabIndex: -1 } as const;
@@ -63,7 +63,8 @@ export function RepoSetupProgress({ setup, label, root, headingRef, github, back
   const [words, reach, seconds] = stepOf(state);
   const page = opens?.is === "page" ? opens : undefined;
   // Only ever the page they are about to see. Another page's picture would promise the wrong one.
-  const picture = state.pages.find(it => it.path === (page?.route ?? "/"))?.imageUrl;
+  const shown = page?.route ?? "/", picture = state.pages.find(it => it.path === shown)?.imageUrl;
+  const alone = !state.pages.some(it => it.imageUrl && it.path !== shown);
   const canvas = phase === "ready" && (!opens || opens.is === "nothing");
   const asks = page && page.runs.allowed !== "yes";
 
@@ -92,7 +93,7 @@ export function RepoSetupProgress({ setup, label, root, headingRef, github, back
       <button type="button" className={card.quiet} onClick={back}>Back to repos</button>
     </> : working ? <button type="button" className={card.quiet} onClick={back}>Cancel</button> : <>
       <button type="button" className={card.run} disabled={checkingOpen} aria-describedby={asks ? "setup-line" : undefined}
-        onClick={() => onOpen(!canvas, picture)}>
+        onClick={() => onOpen(!canvas, picture, alone)}>
         {checkingOpen ? "Checking…" : canvas ? "Open the canvas" : opens?.is === "parts" ? "Choose a part" : "Open my app"}</button>
       {asks && <WhatRuns runs={page.runs} />}
       {!canvas && <button type="button" className={card.quiet} disabled={checkingOpen} onClick={() => onOpen(false)}>Open the canvas instead</button>}

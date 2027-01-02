@@ -246,20 +246,23 @@ async function canvasReturn(browser: Browser, bundle: Awaited<ReturnType<typeof 
   console.log("PASS exact canvas return · " + how);
 }
 
-/** Under the owner's yes a link opens its page. Starting over, or values somebody put in it, still wait for a press. */
-async function linkAsks(browser: Browser, bundle: Awaited<ReturnType<typeof ownerPage>>, what: "page" | "part", brings: "nothing" | "a new design" | "values") {
+/** Under the owner's yes a link opens what it leads to. Starting over, or values somebody put in it, still wait for a press. */
+async function linkAsks(browser: Browser, bundle: Awaited<ReturnType<typeof ownerPage>>, what: "page" | "page's file" | "part" | "only match", brings: "nothing" | "a new design" | "values") {
   const page = await browser.newPage();
-  const it = what === "page" ? candidate("/pricing")
-    : { id: "panel", name: "Panel", file: "src/Panel.tsx", props: [{ name: "title", kind: "text", required: false }] } satisfies Candidate;
-  const target: Record<string, string> = what === "page" ? { route: "/pricing" } : { file: it.file, name: it.name };
-  const link: Record<string, string> = { projectId: "shop", ...target,
+  const routed = what.startsWith("page");
+  const it = routed ? candidate("/pricing")
+    : { id: "panel", name: "Panel", file: "src/Panel.tsx", props: what === "part" ? [{ name: "title", kind: "text", required: false }] : [] } satisfies Candidate;
+  const target = routed ? { route: "/pricing" } : { entry: { file: it.file, name: it.name } };
+  const leads = { page: { route: "/pricing" }, "page's file": { file: it.file }, part: { file: it.file, name: it.name },
+    "only match": { ...(brings === "values" ? { file: it.file } : { words: "Panel" }) } }[what];
+  const link = { projectId: "shop", ...leads,
     ...(brings === "a new design" ? { fresh: "1" } : brings === "values" ? { props: '{"title":"Sale"}' } : {}) };
   const builds: object[] = [];
   const { check, button } = await serveOwner(page, bundle, async body => {
     const { action } = body as { action: string };
     if (action === "screens") return { screens: [] };
     if (action === "page") throw new Error("End of link test");
-    if (action === "catalog") return listing([it], { allowed: "yes", requestedPage: what === "page" ? it.id : undefined });
+    if (action === "catalog") return listing([it], { allowed: "yes", requestedPage: routed ? it.id : undefined });
     assert.equal(action, "build");
     builds.push(body);
     return { designId: "orders1234" };
@@ -270,16 +273,16 @@ async function linkAsks(browser: Browser, bundle: Awaited<ReturnType<typeof owne
     if (brings === "values") assert.equal(await page.getByLabel("title").inputValue(), "Sale");
     else assert(await page.getByText("This link starts a new design. The ones you have stay as they are.").isVisible());
     assert.deepEqual(builds, [], "A link alone starts nothing");
-    if (evidence) await page.screenshot({ path: join(evidence, `link-${what}-${brings.split(" ").at(-1)}.png`) });
+    if (evidence) await page.screenshot({ path: join(evidence, `link-${what.replace(/\W+/g, "-")}-${brings.split(" ").at(-1)}.png`) });
     await button("Open").click();
   }
   await page.waitForURL(url => url.searchParams.has("designId"));
-  assert.deepEqual(builds, [{ action: "build", projectId: "shop", ...(what === "page" ? target : { entry: target }),
+  assert.deepEqual(builds, [{ action: "build", projectId: "shop", ...target,
     ...(brings === "a new design" ? { fresh: true } : {}),
     ...(brings === "nothing" ? {} : { runs: "a".repeat(64), props: brings === "values" ? { title: "Sale" } : {} }) }]);
   check();
   await page.close();
-  console.log(`PASS a link to a ${what} that brings ${brings}`);
+  console.log(`PASS a link to ${what === "only match" ? "the" : "a"} ${what} that brings ${brings}`);
 }
 
 /** A long wait says what it is waiting for and how to leave, and never starts a second build. */
@@ -332,7 +335,7 @@ async function proof() {
       ...(["saved", "build", "same"] as const).map(how => canvasReturn(browser, bundle, how)),
       ...[true, false].map(routed => slowBuild(browser, bundle, routed)),
     ]);
-    await Promise.all((["page", "part"] as const).flatMap(what =>
+    await Promise.all((["page", "page's file", "part", "only match"] as const).flatMap(what =>
       (["nothing", "a new design", "values"] as const).map(brings => linkAsks(browser, bundle, what, brings))));
   } finally { await browser.close(); }
 }

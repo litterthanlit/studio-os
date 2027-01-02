@@ -73,6 +73,8 @@ export type Runs = {
   /** The app's own scripts, which run before the build. */
   prepare: string[];
   install: string; workspaces: string[]; sharedFiles: string[]; omitted: string[]; next: boolean;
+  /** What the app's dev script also does, and Studio doesn't. */
+  skipped: string[];
 };
 export type Catalog = Runs & {
   candidates: Candidate[];
@@ -186,7 +188,7 @@ function runsOf(plan: Plan, link: CloudLink, agreed: (string | null | undefined)
   return { key, allowed: agreed.includes(key) ? "yes" : agreed.some(Boolean) ? "changed" : "no",
     repo: link.repoKey, root: link.rootPath, commit: link.baseSha,
     prepare: plan.generators, install: plan.install, workspaces: plan.workspaces, sharedFiles: plan.sharedFiles,
-    omitted: plan.omitted, next: plan.framework === "next" };
+    omitted: plan.omitted, next: plan.framework === "next", skipped: plan.skipped };
 }
 
 // The owner alone can enumerate a private repo. Search is static. No npm, Vite,

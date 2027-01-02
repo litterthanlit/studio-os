@@ -39,7 +39,7 @@ const candidate = (route: string, more: Partial<Candidate> = {}): Candidate =>
   ({ id: route, name: "default", file: "app" + route + "/page.tsx", route, props: [], ...more });
 const listing = (candidates: Candidate[], more: Partial<Catalog> = {}): Catalog => ({
   key: "a".repeat(64), allowed: "no", repo: "studio/shop", root: "", commit: "b".repeat(40), install: "npm ci", next: true,
-  prepare: [], workspaces: [], sharedFiles: [], omitted: [], candidates, more: false, ...more,
+  prepare: [], workspaces: [], sharedFiles: [], omitted: [], skipped: [], candidates, more: false, ...more,
 });
 
 // A click would scroll the button into view and hide that it was out of sight.
@@ -55,7 +55,7 @@ async function firstRun(browser: Browser, bundle: Awaited<ReturnType<typeof owne
     if (action === "screens") return { screens: [{ route: "/", image }] };
     assert.equal(action, "build");
     builds.push(body);
-    return { catalog: listing([candidate("/", { file: "app/page.tsx" })], { requestedPage: "/" }) };
+    return { catalog: listing([candidate("/", { file: "app/page.tsx" })], { requestedPage: "/", skipped: ["contentlayer dev"] }) };
   });
   const clipped: string[] = [];
   for (const [width, height] of [[1366, 850], [1280, 720], [390, 844]]) {
@@ -82,6 +82,7 @@ async function firstRun(browser: Browser, bundle: Awaited<ReturnType<typeof owne
     await page.keyboard.press("Space");
     await page.getByText("vite build", { exact: true }).waitFor();
     assert(await policy.isVisible());
+    assert.deepEqual(await page.getByRole("list", { name: /^Also in your dev script/ }).getByRole("listitem").allTextContents(), ["contentlayer dev"]);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (evidence) await page.screenshot({ path: join(evidence, `permission-home-what-runs-${width}.png`) });
   }

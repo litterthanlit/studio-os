@@ -48,7 +48,7 @@ const messages: [RegExp, string][] = [
   [/^This app installs another folder that/, "This app uses another folder of the repository that its workspaces don’t name. Studio can open it once they name both folders."],
   [/^This app installs another folder/, "This app uses another folder of the repository. Studio can open it once the top package.json lists both folders under workspaces."],
   [/^Studio found no app to start/, "There’s no app to start in this folder. Import the folder whose package.json has a dev script."],
-  [/^Studio can start apps whose dev script is plain/, "This app starts in its own way. So far Studio can open apps whose dev script is just “vite” or “next dev”."],
+  [/^Studio can open apps whose dev script starts Vite/, "This app starts in its own way. So far Studio can open apps whose dev script starts Vite or Next.js in the app’s own folder."],
   [/^Add (?:Next\.js|Vite) to this app’s package\.json/, "This app runs Next.js or Vite without listing it in its package.json. Add it there, then open this project again."],
   [/^(?:Too many app preparation steps|App preparation requires)/, "This app runs something of its own before it starts, in a way Studio can’t repeat yet."],
   [/^(?:Unsupported repository entry|Invalid archive path)/, "Studio can’t read this repository yet. It may have more than 15,000 files, one over 12 MB, or a link from one file to another."],

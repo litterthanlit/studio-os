@@ -63,6 +63,10 @@ export function readApp(files: Files, root: string, skipped: string[]) {
       const own = readEntry(readJson(files[at]));
       return own && (path === home || name === undefined || own.name === name) ? named(path, own) : undefined;
     },
+    changed: read.asked && ((path, name, range) => {
+      const then = read.asked!.get(path);
+      return !then?.has(name) ? "missing" : (then.get(name) ?? range) !== range ? "outdated" : undefined;
+    }),
     mentions: declared ? path => mentions(files, path) : undefined,
   });
   if (!read.checked) layout.gaps.push(...unvouched(layout));

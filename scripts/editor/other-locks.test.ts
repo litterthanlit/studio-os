@@ -95,7 +95,7 @@ test("an app with a lockfile of its own stands alone", () => {
     const page = { "src/App.jsx": files[root + "/src/App.jsx"] };
     // The lockfile knows this app as one of its folders, and the folder's own lockfile calls it the top.
     const own = lock === "pnpm-lock.yaml" ? text(files, lock, it => it.replace(/^ {2}\.: \{\}\n/m, "").replace("  apps/shop:", "  .:"))[lock]
-      : lock === "bun.lock" ? text(files, lock, it => it.replace(/"shop\//g, '"gone/'))[lock] : files[lock];
+      : lock === "bun.lock" ? text(files, lock, it => it.replace(/"shop\//g, '"gone/').replace(/"": \{\n.*\n {4}\},\n/, "").replace('"apps/shop": {', '"": {'))[lock] : files[lock];
     for (const folder of ["", "site"]) {
       const under = folder && folder + "/";
       const plan = prepareEditor(Object.fromEntries(Object.entries({ "package.json": Buffer.from(JSON.stringify(app)), [lock]: own, ...page })
@@ -173,6 +173,31 @@ test("a folder can go by another name, and only as its package.json says", () =>
     assert.deepEqual(packages[found(packages, root, "ui-alias")], { link: true, resolved: "packages/ui" }, range);
   }
   for (const range of ["workspace:*", "workspace:@shop/words@*"]) assert.throws(() => prepareEditor(alias(range), root), /workspaces don’t name: ui-alias/, range);
+});
+
+test("a package.json that changed after its lockfile is not opened with the old packages", () => {
+  for (const tool of tools) {
+    for (const [folder, from, to, why] of [
+      [root, '"debug": "4.3.4"', '"debug": "^9.0.0"', /debug/], [root, '"old-ms": "npm:ms@2.0.0"', '"old-ms": "npm:ms@2.1.3"', /old-ms/],
+      ["packages/ui", '"use-sync-external-store": "1.6.0"', '"use-sync-external-store": "^2.0.0"', /use-sync-external-store/],
+      ["packages/words", '"name"', '"dependencies": { "debug": "^9.0.0" },\n  "name"', /debug/],
+    ] as const) {
+      const files = text(repository(tool), folder + "/package.json", it => it.replace(from, to));
+      assert.throws(() => prepareEditor(files, root), (error: Error) => {
+        assert.match(error.message, /^This app’s (?:pnpm-lock\.yaml|yarn\.lock|bun\.lock) (?:is missing|was written before) /, tool + " " + to);
+        assert.match(error.message, why);
+        assert.match(ownerMessage(error.message, 422, "build"), /is out of date/);
+        return true;
+      }, tool + " " + to);
+    }
+    // Yarn has both versions of this one, and takes the one that is asked for now.
+    const files = text(repository(tool), root + "/package.json", it => it.replace('"ms": "2.1.3"', '"ms": "2.0.0"'));
+    if (!tool.startsWith("yarn")) assert.throws(() => prepareEditor(files, root), /was written before ms changed/, tool);
+    else assert.equal(packagesOf(prepareEditor(files, root))["node_modules/ms"].version, "2.0.0");
+  }
+  // pnpm writes an override in place of the request it changes.
+  const files = text(text(repository("pnpm"), "pnpm-lock.yaml", it => it.replace("scheduler: 0.26.0", "scheduler: 0.26.0\n  ms@2: 2.1.3")), root + "/package.json", it => it.replace('"ms": "2.1.3"', '"ms": "^2.0.0"'));
+  assert.equal(packagesOf(prepareEditor(files, root))["node_modules/ms"].version, "2.1.3");
 });
 
 test("only public packages and declared folders, each with a reason the owner can use", () => {

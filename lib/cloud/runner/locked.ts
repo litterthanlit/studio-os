@@ -26,9 +26,9 @@ export type Tree = Record<string, unknown>;
 /** A package from the public registry. One that arrives inside another package has no download of its own. */
 export type Installed = Pick<Entry, "os" | "cpu" | "libc"> & { name: string; version: string; url?: string; integrity?: string; bundles?: string[]; optional?: boolean;
   /** Yarn 4's checksum of its own zip. Empty when Yarn has none. yarn-packages.mjs checks it before the install. */ yarnChecksum?: string };
-/** Why Studio can't install a package: the lockfile doesn't have it, it isn't public, it has no checksum,
- * or it is a folder of the repository that the workspaces don't name. */
-export type Why = "missing" | "private" | "unchecked" | "folder";
+/** Why Studio can't install a package: the lockfile doesn't have it or has it for an older request, it isn't public,
+ * it has no checksum, or it is a folder of the repository that the workspaces don't name. */
+export type Why = "missing" | "outdated" | "private" | "unchecked" | "folder";
 export type Gap = { name: string; why: Why; /** The folder or package that asks for it. */ by: string };
 type Use = { path: string; optional: boolean; /** An optional peer, which the package only uses when the app does. */ extra?: boolean };
 export type Layout = {
@@ -78,6 +78,9 @@ function download(it: Entry, installed: string, checked: boolean): Installed | W
     ...(Array.isArray(bundleDependencies) && { bundles: bundleDependencies.filter(id => packageName.test(id)) }) };
 }
 
+/** What a folder asks for by itself. An optional dependency wins over a plain one. */
+export const rangesOf = (it: Manifest): Record<string, string> => ({ ...it.devDependencies, ...it.dependencies, ...it.optionalDependencies });
+
 /** By name, whether doing without it is fine. npm lists an optional package among the required ones too. */
 function asks(it: Manifest, dev: boolean) {
   const found = new Map<string, { optional: boolean; peer: boolean }>();
@@ -90,7 +93,7 @@ function asks(it: Manifest, dev: boolean) {
 
 /** The name of the folder that a dependency means: `workspace:@shop/ui@*` can go by another one. Any name when it gives a path. */
 function folderName(it: Manifest, name: string) {
-  const range = { ...it.peerDependencies, ...it.devDependencies, ...it.dependencies, ...it.optionalDependencies }[name] ?? "";
+  const range = { ...it.peerDependencies, ...rangesOf(it) }[name] ?? "";
   return /^workspace:\.{1,2}(?:\/|$)/.test(range) ? undefined : /^workspace:((?:@[^/@]+\/)?[^/@]+)@/.exec(range)?.[1] ?? name;
 }
 
@@ -104,6 +107,8 @@ export function layOut(tree: Tree, home: string, folder: {
   manifest(path: string, name?: string): Manifest | undefined;
   /** Names its files mention. They count when they are installed, as they do for the app itself. */
   mentions?(path: string): Iterable<string>;
+  /** What is wrong when the folder asked for something else, or not for this, at the time the lockfile was written. */
+  changed?(path: string, name: string, range: string): Why | undefined;
   /** Whether this kind of lockfile has checksums of the public downloads. Yarn 4's are of something else. */
   checked: boolean;
 }): Layout {
@@ -151,6 +156,12 @@ export function layOut(tree: Tree, home: string, folder: {
     for (const [name, { optional, peer }] of wants) {
       if (own.has(name)) continue;
       const path = nearest(tree, from, name);
+      const range = folders.has(from) ? rangesOf(folders.get(from)!)[name] : undefined;
+      const changed = declared && range !== undefined && folder.changed?.(from, name, range);
+      if (changed) {
+        gaps.push({ name, why: changed, by: from });
+        continue;
+      }
       const why = path ? place(path, from) : "missing";
       if (!why) own.set(name, { path: path!, optional, ...(peer && optional && { extra: true }) });
       // npm can be told to ignore a missing peer, so the lockfile is right to go without it.

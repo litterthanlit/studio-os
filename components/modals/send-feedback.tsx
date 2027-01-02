@@ -11,7 +11,7 @@ export function useFeedback(screen: Screen) {
   function show() {
     // Check for a visible alert without reading the contents of the document.
     const alert = [...document.querySelectorAll('[role="alert"]')].some(el => el.getClientRects().length);
-    open(currentIssue(screen, alert));
+    open({ ...currentIssue(screen, alert) });
   }
   return { show, dialog: issue && createPortal(<Report screen={screen} issue={issue} close={() => open(null)} />, document.body) };
 }
@@ -37,10 +37,9 @@ function Report({ screen, issue, close }: { screen: Screen; issue: Issue; close:
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState("");
   const [receipt, setReceipt] = useState("");
-  useEffect(() => {
-    dialog.current?.showModal();
-    return () => request.current?.abort();
-  }, []);
+  // Every press brings an issue of its own, also while the browser hasn't said yet that the last dialog closed.
+  useEffect(() => dialog.current?.showModal(), [issue]);
+  useEffect(() => () => request.current?.abort(), []);
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (request.current) return;
@@ -74,7 +73,7 @@ function Report({ screen, issue, close }: { screen: Screen; issue: Issue; close:
   }
 
   return <dialog data-report ref={dialog} role="dialog" aria-modal="true" aria-labelledby={title}
-    onKeyDown={event => event.stopPropagation()} onClose={close}
+    onKeyDown={event => event.stopPropagation()} onClose={event => { if (!event.currentTarget.open) close(); }}
     className="m-auto w-[min(380px,calc(100%-32px))] rounded-sheet bg-bg-primary p-6 text-[14px] leading-relaxed text-text-primary shadow-shell-panel backdrop:bg-black/40">
     <h2 id={title} className="text-[20px] font-medium">Send feedback</h2>
     {receipt ? <div role="status" className="mt-4 space-y-3">

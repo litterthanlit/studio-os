@@ -14,7 +14,7 @@ import card from "./card.module.css";
 import styles from "./workshop.module.css";
 
 /** Something from the app's list, with what the list says about running it. */
-export type Choice = { catalog: Catalog; it: Candidate };
+export type Choice = { catalog: Catalog; it: Candidate; /** Nobody pressed it. Nothing else fits the link. */ only?: boolean };
 /** The list as it was just read, and the path they asked for when nothing in it can open that. */
 export type Listed = { catalog: Catalog; route?: string; page?: Candidate };
 
@@ -38,7 +38,8 @@ export function Opener({ query, visit, post, wanted, chosen, image, onOpened, on
   const { projectId } = visit;
   const suggested = Object.keys(link.given).length > 0;
   // A part on its own can take values the page would have given it. A page brings its own.
-  const asks = ({ catalog, it }: Choice) => catalog.allowed !== "yes" || suggested || it.props.some(prop => prop.required || !it.route);
+  const asks = ({ catalog, it, only }: Choice) => catalog.allowed !== "yes" || suggested || (only && link.fresh) ||
+    it.props.some(prop => prop.required || !it.route);
   const [choice, choose] = useState(chosen);
   const [given, give] = useState(link.given);
   const [step, go] = useState<Step>(() => ({ is: chosen && asks(chosen) ? "asking" : "opening" }));

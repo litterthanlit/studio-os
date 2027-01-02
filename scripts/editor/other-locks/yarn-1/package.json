@@ -1,0 +1,1 @@
+{ "name": "shops", "private": true, "workspaces": ["apps/shop", "apps/other", "packages/ui", "packages/words"], "resolutions": { "scheduler": "0.26.0" } }

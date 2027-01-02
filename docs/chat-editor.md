@@ -39,7 +39,7 @@ If Studio asks you to sign in, leave the editor open. **Sign in** opens another 
 
 ### Which styles can a nested app read outside its folder?
 
-For a nested app with its own npm lock, **What runs** lists each file under **Also copied, for this app**. Studio looks for direct, top-level `readFileSync` calls in the listed `predev` scripts and, for Vite apps, the active Vite config. It can follow literal paths and simple Node path expressions relative to the app or script. It reads no environment values from the host.
+For a nested app with its own lockfile, **What runs** lists each file under **Also copied, for this app**. Studio looks for direct, top-level `readFileSync` calls in the listed `predev` scripts and, for Vite apps, the active Vite config. It can follow literal paths and simple Node path expressions relative to the app or script. It reads no environment values from the host.
 
 Only individually named CSS files from that same commit can be added. The credential filter applies to them too. Studio skips other packages, directory scans, dynamic paths and imported helpers. Check that the list includes the files your scripts need. Studio adds them after network access is off and keeps edits inside the app. A build may fail if it needs a file outside this list.
 

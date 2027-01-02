@@ -19,6 +19,7 @@ const { build, remove } = laterApp(buildSync({
 after(() => { outside.close(); remove(); });
 
 const fixture = (path: string) => readFileSync("scripts/cloud/runner/vite/" + path, "utf8");
+const sea = "<svg xmlns='http://www.w3.org/2000/svg' width='1440' height='900'><rect width='1440' height='900' fill='rgb(0,0,200)'/></svg>";
 const shop = (address: string) => Object.fromEntries(Object.entries({
   "package.json": fixture("package.json"), "package-lock.json": fixture("package-lock.json"), "index.html": fixture("index.html"),
   "src/main.jsx": `import { createRoot } from "react-dom/client";
@@ -37,7 +38,7 @@ function Start({ go }) {
   useEffect(() => { setTimeout(() => { history.replaceState(null, "", "/orders"); go(1); }, 100); }, []);
   return red;
 }
-const painted = URL.createObjectURL(new Blob(["<svg xmlns='http://www.w3.org/2000/svg' width='1440' height='900'><rect width='1440' height='900' fill='rgb(0,0,200)'/></svg>"], { type: "image/svg+xml" }));
+const painted = URL.createObjectURL(new Blob(["${sea}"], { type: "image/svg+xml" }));
 function Curious() {
   useEffect(() => {
     fetch("${address}").catch(() => {});
@@ -51,12 +52,14 @@ export default function App() {
   if (location.pathname === "/orders") return <Suspense fallback={<p>Loading</p>}><Orders /></Suspense>;
   if (location.pathname === "/slow") return <Slow />;
   if (location.pathname === "/painted") return <img src={painted} style={{ display: "block" }} />;
+  if (location.pathname === "/public") return <img src="/sea.svg" style={{ display: "block" }} />;
   if (location.pathname === "/curious") return <Curious />;
   if (location.pathname === "/broken") throw new Error("No data");
   if (location.pathname === "/start") return <Start go={go} />;
   return red;
 }
 `,
+  "public/sea.svg": sea,
   // More parts than one page is sent with, so this comes after it.
   "src/Orders.jsx": `export default function Orders() {
   return (
@@ -74,7 +77,7 @@ test("a page is pictured at each address once it has drawn, and it reaches nothi
   const { html, later = [] } = await build({ files, rootPath: "", repo: "test/shop", commit: "a".repeat(40), wanted: { file: "src/App.jsx", name: "default" }, large: true });
   const code = new Map((later as LaterCode[]).map(it => [it.name, it.script])), brought: string[] = [];
   const { taken, width, height } = await pictures({ html, later: async names => names.map(name => { brought.push(name); return code.get(name)!; }) },
-    [undefined, "/orders", "/slow", "/broken", "/curious", "/start", "/painted"]);
+    [undefined, "/orders", "/slow", "/broken", "/curious", "/start", "/painted", "/public"]);
   assert.deepEqual([width, height], [2048, 1280]);
   const colors = await Promise.all(taken.map(async shot => {
     if (!shot) return;
@@ -83,8 +86,8 @@ test("a page is pictured at each address once it has drawn, and it reaches nothi
     const [r, g, b] = await image.extract({ left: 1500, top: 900, width: 1, height: 1 }).raw().toBuffer();
     return [r, g, b].map(n => n > 100 ? 1 : 0).join("");
   }));
-  assert.deepEqual(colors, ["100", "010", "001", undefined, "100", "010", "001"]);
-  assert.deepEqual(taken.map(it => it?.at), ["/", "/orders", "/slow", undefined, "/curious", "/orders", "/painted"]);
+  assert.deepEqual(colors, ["100", "010", "001", undefined, "100", "010", "001", "001"]);
+  assert.deepEqual(taken.map(it => it?.at), ["/", "/orders", "/slow", undefined, "/curious", "/orders", "/painted", "/public"]);
   assert(brought.length, "The orders came with the page");
   assert.equal(asked, 0, "The page reached something outside");
 });

@@ -13,6 +13,7 @@ import type { Values } from "../lib/editor/frame";
 import { fromPage, type FromPage } from "../lib/editor/page/protocol";
 import type { Checked } from "../lib/editor/check";
 import { editorPage } from "../prototypes/matter-editor/page.mjs";
+import { selectInArtboard } from "./editor/browser";
 import { openComponent } from "../lib/editor/source/open";
 import { serveEditor } from "../lib/editor/source/serve";
 import { changedFiles, openChanged } from "../lib/editor/source/rebuild";
@@ -390,8 +391,7 @@ async function controls(browser: Browser) {
 
     // The space between parts is pulled on the canvas, and Studio's own Layout block says the same number.
     assert.equal(await page.locator(".gap-handle").count(), 0, "words have nothing to space out");
-    const button = (await page.frameLocator(".object iframe").getByText("Export").boundingBox())!;
-    await page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
+    await selectInArtboard(page, page.frameLocator(".object iframe").getByText("Export"));
     await page.getByRole("button", { name: "Every Button" }).waitFor();
     await page.keyboard.press("Escape");
     const gap = page.locator(".gap-handle").first();
@@ -519,7 +519,11 @@ async function spaces(browser: Browser) {
     await until(`${id} while pulled`, () => gaps(id), want);
     const pulled = `Gap ${id === "#stack" ? want[0] : want[1]}`;
     await until(`${id} says the gap that is pulled`, () => page.locator(".measurement").innerText(), pulled);
-    await until(`${id} follows the pointer`, async () => Math.abs(edgeOf((await handle.boundingBox())!) - edgeOf(at) - (by[0] + by[1]) * zoom) < 1.5, true);
+    // The handle is drawn anew as its part moves, so a look in between finds none.
+    await until(`${id} follows the pointer`, async () => {
+      const now = await handle.boundingBox();
+      return !!now && Math.abs(edgeOf(now) - edgeOf(at) - (by[0] + by[1]) * zoom) < 1.5;
+    }, true);
     await page.mouse.up();
     await until(`${id} stays`, () => gaps(id), want);
   }

@@ -11,20 +11,20 @@ type Owner = Window & { bridge: { openFrame: typeof openFrame }; line: Live; siz
 const bundle = (entry: string, globalName: string) => buildSync({
   entryPoints: [entry], globalName, format: "iife", bundle: true, write: false, minify: true,
 }).outputFiles[0].text;
-const runtime = bundle("lib/editor/page/runtime.ts", "StudioEditable") + ";StudioEditable.start(true)";
+const runtime = bundle("lib/editor/page/runtime.ts", "StudioEditable") + ";StudioEditable.start(true,{whole:true})";
 const bridge = bundle("lib/editor/frame.ts", "bridge");
 let browser: Browser;
 before(async () => { browser = await launchBrowser(); });
 after(() => browser.close());
 
 /** A page that is already open in a window this tall, or that nobody has said anything to. */
-async function open(body: string, room?: number) {
+async function open(body: string, room?: number, css = "") {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(10_000);
   await page.route("https://studio.invalid/", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><iframe style='width:1440px;height:900px;border:0'></iframe>" }));
   await page.goto("https://studio.invalid/");
   await page.addScriptTag({ content: bridge });
-  const html = writePage({ html: "", body: "", scripts: [], runtime, styles: ["body,h1{margin:0}.screen{min-height:calc(var(--studio-vh, 9px) * 100)}"],
+  const html = writePage({ html: "", body: "", scripts: [], runtime, styles: ["body,h1{margin:0}.screen{min-height:calc(var(--studio-vh, 9px) * 100)}" + css],
     main: `document.querySelector("#root").innerHTML=${JSON.stringify(body)}` });
   await page.evaluate(({ html, room }) => {
     const w = window as unknown as Owner, frame = document.querySelector("iframe")!;
@@ -64,6 +64,20 @@ test("a page as tall as its window is as tall as the one around it, from its fir
   assert.equal(await page.fill(950), 950, "a smaller one");
   assert.equal(await page.fill(900), 900);
   await page.close();
+});
+
+test("a page that fills its parents, up to the document, fills the window too", async () => {
+  const css = "html,body,#root,main{height:100%}";
+  const page = await open("<main><h1>Sign in</h1></main>", 1088, css);
+  const main = () => page.app.locator("main").evaluate(el => el.getBoundingClientRect().height);
+  assert.equal(await main(), 1088);
+  assert.equal(await page.fill(1412), 1412);
+  assert.equal(await main(), 1412);
+  await page.close();
+  const long = await open('<main><section style="height:2000px">Hello</section></main>', 1088, css);
+  assert.equal(await long.tall(), 2000);
+  assert.equal(await long.app.locator("main").evaluate(el => el.getBoundingClientRect().height), 900, "A longer page keeps the window it is pictured in");
+  await long.close();
 });
 
 test("a page keeps the height of a laptop's window until Studio says how tall its own is", async () => {

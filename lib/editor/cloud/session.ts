@@ -65,7 +65,7 @@ export type Recent = Awaited<ReturnType<CloudDesignStore["recent"]>>[number];
 type Drawing = Entry & { props?: Record<string, unknown> };
 /** Everything Studio runs and copies to open this app. The owner agrees to it once for a project. */
 export type Runs = {
-  /** Changes with the commands and the scripts they run, and with nothing else. */
+  /** Changes with what the owner says yes to: the commands, the scripts they run, and the folders and files copied along. */
   key: string;
   /** Whether the owner said yes to it. "changed" is when that was to something else. */
   allowed: "yes" | "no" | "changed";

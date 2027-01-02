@@ -18,12 +18,14 @@ async function code() {
       import { createRoot } from "react-dom/client";
       import { flushSync } from "react-dom";
       import { ScreenEditor, ScreenEditorHost } from "./app/canvas-v1/components/ScreenEditor";
+      import { CanvasNotice } from "./lib/canvas/canvas-notice";
       const edit = new URLSearchParams(location.search).get("edit") ?? undefined;
       const root = createRoot(document.querySelector("main"));
       // Nothing is known of the project until the canvas says so.
       window.connect = known => flushSync(() => root.render(<ScreenEditorHost canvas="shop" edit={edit}>
-        {known && <ScreenEditor {...known} />}<button>On the canvas</button>
-        <a data-screen-editor data-picture="data:image/gif;base64," data-alone href="/cloud/editor?projectId=a&route=%2F&canvas=shop&screen=%2F">Edit</a>
+        {known?.notice ? <CanvasNotice title={known.notice}><a href="/home">View my projects</a></CanvasNotice>
+          : <>{known && <ScreenEditor {...known} />}<button>On the canvas</button>
+            <a data-screen-editor data-picture="data:image/gif;base64," data-alone href="/cloud/editor?projectId=a&route=%2F&canvas=shop&screen=%2F">Edit</a></>}
       </ScreenEditorHost>));
       window.connect();
     `, resolveDir: process.cwd(), loader: "tsx" },
@@ -97,6 +99,7 @@ test("a project this browser doesn’t know is covered until the canvas finds it
 
 for (const [what, known, remembered] of [
   ["whose project isn’t theirs", { settled: true }, undefined],
+  ["whose project isn’t theirs any more", { settled: true }, "a"],
   ["whose project has another owner now", { projectId: "b", settled: true }, "a"],
 ] as const) test("an address " + what + " ends on the canvas", async t => {
   const { page, cover, canvas, frame, connect } = await arrive(edit("a"), remembered);
@@ -106,6 +109,42 @@ for (const [what, known, remembered] of [
   await cover.waitFor({ state: "detached" });
   assert.equal(await frame.count(), 0);
   await canvas.click();
+});
+
+for (const remembered of [undefined, "a"]) test("nothing covers the canvas’s reason for not opening a project this browser " + (remembered ? "remembers" : "doesn’t know"), async t => {
+  const { page, cover, frame, connect } = await arrive(edit("a"), remembered);
+  t.after(() => page.close());
+  await cover.waitFor();
+  await connect({ notice: "This canvas is private" });
+  await cover.waitFor({ state: "detached" });
+  assert.equal(await frame.count(), 0);
+  assert(await page.getByRole("alert").getByText("This canvas is private").isVisible());
+  await page.getByRole("link", { name: "View my projects" }).click();
+  await page.waitForURL(origin + "/home");
+});
+
+test("an editor the canvas has confirmed stays when the canvas loses sight of the project for a moment", async t => {
+  const { page, frame, connect } = await arrive(edit("a"));
+  t.after(() => page.close());
+  await connect({ projectId: "a", settled: true });
+  await frame.waitFor();
+  const same = await frame.elementHandle();
+  await connect({ settled: true });
+  await connect({ projectId: "a", settled: true });
+  assert(await same!.evaluate(el => el.isConnected));
+});
+
+test("edits made before the canvas said no are kept behind the editor’s lock", async t => {
+  const { page, frame, connect } = await arrive(edit("a"), "a");
+  t.after(() => page.close());
+  await frame.waitFor({ state: "attached" });
+  await frame.evaluate(el => {
+    const { contentDocument } = el as HTMLIFrameElement;
+    for (const name of ["studio:check-close", "studio:lock-draft"]) contentDocument!.addEventListener(name, event => event.preventDefault());
+  });
+  await connect({ settled: true });
+  assert.equal(await frame.count(), 1, "the only copy of an edit stays open");
+  assert(await page.locator("dialog").evaluate(el => el.matches(":modal")), "and the canvas stays out of reach");
 });
 
 test("the canvas by itself, or the list of pages, has no cover", async t => {

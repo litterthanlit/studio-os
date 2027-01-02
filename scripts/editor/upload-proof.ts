@@ -190,6 +190,8 @@ test("nested Vite config and predev read only the named styles after network iso
   assert(shared.every(path => !editable(path, "web")));
   const commands = (path: string, text: string) => prepareEditor({ ...nested, [path]: Buffer.from(text) }, "web").commands;
   for (const path of [...shared, "design/assets/unused.css"]) assert.equal(commands(path, "changed"), plan.commands, "Styles are read, never run");
+  const { [shared[1]]: _, ...fewer } = nested;
+  assert.notEqual(prepareEditor(fewer, "web").commands, plan.commands, "A file from outside the app is copied along only after the owner saw it");
   const script = nested["web/scripts/sync.mjs"] + "\nconsole.log('more');";
   assert.notEqual(commands("web/scripts/sync.mjs", script), plan.commands);
 

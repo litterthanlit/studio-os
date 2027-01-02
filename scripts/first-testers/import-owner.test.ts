@@ -109,6 +109,7 @@ async function modal(local = false) {
       import {createRoot} from "react-dom/client";
       import {flushSync} from "react-dom";
       import {NewProjectModalProvider, useNewProjectModal} from "./components/new-project-modal";
+      import {Opening} from "./app/cloud/editor/Opening";
       import {decodeStoredCanvasState} from "./lib/canvas/canvas-state-codec";
       import {removeProjectBackups} from "./lib/project-deletion";
       import {getProjects} from "./lib/project-store";
@@ -208,7 +209,8 @@ async function modal(local = false) {
             canvas.width = canvas.height = 8;
             const jpegBase64 = canvas.toDataURL("image/jpeg").split(",")[1];
             const paths = window.pause.startsWith("partial") ? ["/", "/orders"] : ["/"];
-            return Response.json({pages:paths.map(path => ({ok:true, path, width:8, height:8, jpegBase64}))});
+            const missed = window.pause === "sign-in" ? [{ok:false, path:"/orders", reason:"login_wall"}] : [];
+            return Response.json({pages:[...paths.map(path => ({ok:true, path, width:8, height:8, jpegBase64})), ...missed]});
           }
           return new Promise(resolve => {window.completeCapture = () => resolve(Response.json({pages:[]}))});
         }
@@ -230,6 +232,8 @@ async function modal(local = false) {
         window.user = id && {_id:id};
         flushSync(() => root.render(<NewProjectModalProvider editorEnabled={!!window.opens}><Open/></NewProjectModalProvider>));
       };
+      // Another project's way in, later in the same tab.
+      window.arrive = query => createRoot(document.body.appendChild(document.createElement("section"))).render(<Opening query={query}/>);
       window.unmount = () => root.unmount();
       window.show("A");
     `, resolveDir: process.cwd(), loader: "tsx" }, platform: "browser", jsx: "automatic", bundle: true, minify: true, write: false,
@@ -461,7 +465,8 @@ const line = /runs a private copy of your code\. Your GitHub stays as it is\./;
 test("An import ends on what the editor can open, and runs nothing before a press", async suite => {
   async function imported(opens: unknown, pause = "") {
     const { page, button } = await open("saving");
-    await page.evaluate(given => { Object.assign(window, given); }, { opens, pause });
+    const routes = [...analysis.routes, { ...analysis.routes[0], path: "/orders" }];
+    await page.evaluate(given => { Object.assign(window, given); }, { opens, pause, ...(pause === "sign-in" && { analysis: { ...analysis, routes } }) });
     await page.evaluate('window.show("A")');
     await button("Continue").click();
     return { page, button, card: page.getByRole("dialog"), opened: () => page.evaluate<string[]>("window.opened"),
@@ -471,10 +476,10 @@ test("An import ends on what the editor can open, and runs nothing before a pres
   for (const [what, opens, says, press, leads, yes] of [
     ["the home page", listed([screen("/"), part]), line, "Open my app", at("/"), true],
     ["the first page that needs no server", listed([screen("/", fromServer), screen("/menu"), part]),
-      /Home gets its content from your server, so it opens at Menu\. .*private copy/, "Open my app", at("/menu"), true],
+      /Home gets its content from your server, so it opens at Menu\.$/m, "Open my app", at("/menu"), true],
     ["the page a home page sends people to", listed([screen("/", { problem: "It only sends people on to another page." }), screen("/menu")]),
       /Home sends visitors to another page, so it opens at Menu\./, "Open my app", at("/menu"), true],
-    ["an app with no home page", listed([screen("/menu")], null), /^It opens at Menu\. /m, "Open my app", at("/menu"), true],
+    ["an app with no home page", listed([screen("/menu")], null), /^It opens at Menu\.$/m, "Open my app", at("/menu"), true],
     ["the parts, when every page needs the server", listed([screen("/", fromServer), part]),
       /get their content from your server.*You can open the parts they are made of\./, "Choose a part", editor({ canvas: "private-shop" }), false],
     ["an app the editor already may run", [200, { ...listed([screen("/")])[1] as object, allowed: "yes" }], undefined, "Open my app", at("/"), false],
@@ -541,6 +546,57 @@ test("An import ends on what the editor can open, and runs nothing before a pres
     await page.clock.runFor(250);
     assert.deepEqual(await opened(), []);
     assert.equal(await button("Open my app").count(), 0);
+  });
+
+  for (const [pause, says] of [
+    ["incomplete", /GitHub only sent part of the file list\. Some pages may be missing\./],
+    ["partial", /Studio saved 1 of 2 page pictures\./],
+    ["sign-in", /Studio opens pages signed out\. \/orders needs sign-in\.$/m],
+  ] as const) await suite.test("what went wrong on the way stands above the button · " + pause, async t => {
+    const { page, button, card } = await imported(listed([screen("/")]), pause);
+    t.after(() => page.close());
+    await button("Open my app").waitFor();
+    const text = await card.innerText();
+    assert.match(text, says);
+    assert.match(text, line);
+    assert(text.search(says) < text.search(line), "what the press allows stays next to the button");
+    assert.doesNotMatch(text, /Edit in Studio/, "the card leads there by itself");
+  });
+
+  await suite.test("a second try starts its own wait, with the same picture", async t => {
+    const { page, button, card } = await imported(listed([screen("/")]));
+    t.after(() => page.close());
+    const picture = await card.locator("img").getAttribute("src");
+    await page.evaluate('window.check = "wait"');
+    await button("Open my app").click();
+    await page.getByText("Opening Home…").waitFor();
+    await page.clock.fastForward(16_000);
+    await button("Try again").click();
+    await page.getByText("Opening Home…", { exact: true }).waitFor();
+    await page.clock.runFor(250);
+    assert.equal(await card.getByRole("status").innerText(), "Opening Home…");
+    assert.equal(await card.locator("img").getAttribute("src"), picture);
+  });
+
+  for (const how of ["failed", "was left"]) await suite.test("a way in that " + how + " lends nothing to another project’s", async t => {
+    const { page, button } = await imported(listed([screen("/")]));
+    t.after(() => page.close());
+    await page.evaluate('window.check = "wait"');
+    await button("Open my app").click();
+    await page.getByText("Opening Home…").waitFor();
+    await page.clock.fastForward(how === "failed" ? 16_000 : 14_000);
+    if (how === "failed") await button("Try again").waitFor();
+    else {
+      await page.keyboard.press("Escape");
+      await button("Start").waitFor();
+      await page.clock.fastForward(5_000);
+    }
+    await page.evaluate('window.arrive("projectId=project-b&route=/")');
+    const next = page.locator("section");
+    await next.getByText("Opening Home…", { exact: true }).waitFor();
+    await page.clock.runFor(250);
+    assert.equal(await next.getByRole("status").innerText(), "Opening Home…");
+    assert.equal(await next.locator("img").count(), 0, "never a picture of somebody else’s page");
   });
 
   await suite.test("the cover keeps the picture, and goes away when the project is gone", async t => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { reportEditor } from "./CanvasBridge";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefObject } from "react";
 import { LayoutGrid, MessageSquarePlus } from "lucide-react";
 import { useFeedback } from "@/components/modals/send-feedback";
 import { chatHost, type SyncReply } from "@/lib/editor/chat";
@@ -78,9 +78,13 @@ function Design({ ownerId, query, visit, designId, title, image, post, conflict,
   const leaving = useLeaving(view?.host);
   const question = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (recovery) question.current?.focus(); }, [recovery]);
+  const arrived = useEffectEvent(() => onDrawn(!!source?.app));
   useEffect(() => {
     if (!view) return;
-    if (drawn) return endWait();
+    if (drawn) {
+      endWait();
+      return arrived();
+    }
     const timer = setTimeout(() => reveal(at ?? ""), SHOW_ANYWAY);
     return () => clearTimeout(timer);
   }, [view, drawn, at]);
@@ -225,12 +229,12 @@ function Design({ ownerId, query, visit, designId, title, image, post, conflict,
   const cover = <Opening key={route} query={query} title={route ? undefined : title} image={image} done={drawn} pages={pages} />;
   if (!view) return cover;
   return <div className={styles.editor}>
-    {/* Owner supplies a separate sign-in screen while the editor is private. */}
-    <div className={styles.frame} data-component-editor="" hidden={notice === "account"}>
+    {/* Owner supplies a separate sign-in screen while the editor is private. Nobody can use it while it is covered. */}
+    <div className={styles.frame} data-component-editor="" hidden={notice === "account"} inert={!drawn}>
       {/* A rejected sign-in can hide the private backup values. It cannot
           make a reload safe if the live editor still holds the only copy. */}
       <div id="app" ref={setRoot}>
-        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend} behind={behind} onDrawn={() => { reveal(at ?? ""); onDrawn(!!source?.app); }}
+        {root && <CodeEditor {...view} root={root} loadInspector={loadInspector} loadParts={loadParts} mend={mend} behind={behind} onDrawn={() => reveal(at ?? "")}
           app={app} at={at}
           // Until the cover goes, its own column is the one on screen. Here they only have their room.
           pages={pages === null ? undefined : (drawn && pages) || <></>}

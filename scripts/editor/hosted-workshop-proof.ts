@@ -98,7 +98,7 @@ async function main() {
 
     // Explicitly beginning a new design must still work when Recent is down.
     inject = action => {
-      if (action === "build") return { catalog: single };
+      if (action === "catalog") return single;
       if (action === "recent") throw new Error("Service unavailable");
     };
     await visitPicker({ fresh: "1", route: "/" });

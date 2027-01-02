@@ -240,7 +240,9 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.locator("[data-testid=saved-screen][data-drawn]").waitFor();
     assert.equal(await loading.count(), 0, "Remove the cover when the edited page is drawn");
     assert.equal(await savedPage.count(), 1, "Only the edited screen is drawn again");
-    assert.equal(await savedPage.evaluate(el => getComputedStyle(el).opacity), "1", "Only the updated picture is visible");
+    // Reduced motion gives every change on the canvas a hundredth of a millisecond, and the old value stands until that is over.
+    const opacity = await savedPage.evaluate(el => Promise.all(el.getAnimations().map(it => it.finished)).then(() => getComputedStyle(el).opacity));
+    assert.equal(opacity, "1", "Only the updated picture is visible");
     assert.equal(await savedPage.contentFrame().locator("iframe").contentFrame().locator("h1").evaluate(el => getComputedStyle(el).fontSize), "80px");
     assert.equal(await page.locator("meta[data-studio-frames]").count(), 0);
     assert.equal(built.length, 1);
@@ -525,10 +527,19 @@ export async function screensJourney(page: Page, base: string, projectId: string
     await page.setViewportSize({ width: 1440, height: 900 });
     console.log("ok  the page follows a finger on a phone");
 
+    // A link that starts over waits for a press every time, because each one makes another design.
+    const startOver = async (route: string) => {
+      const before = built.length;
+      await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route, fresh: "1" }));
+      const press = page.getByRole("button", { name: "Open", exact: true });
+      await press.waitFor();
+      assert.equal(built.length, before, "A link alone never starts a new design");
+      await press.click();
+    };
     // Newer code that runs the same commands is covered by the yes they gave.
     const standaloneHeading = page.frameLocator(".object iframe").locator("h1");
     control.tip = "b".repeat(40);
-    await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/pricing", fresh: "1" }));
+    await startOver("/pricing");
     await standaloneHeading.waitFor();
     assert.equal(built.length, 3);
     // Once a script they run says something else, neither a link nor a click starts anything.
@@ -593,7 +604,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
 
     // The same repair asks first when the newer code runs something else. Opening saved work never starts commands nobody has seen.
     writeFileSync(home, "export default function Home() { if (Date.now()) throw Error('No key'); return <h1>Never</h1>; }");
-    await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/", fresh: "1" }));
+    await startOver("/");
     await page.getByRole("button", { name: "Build it again" }).waitFor();
     const saved = page.url(), newer = "d".repeat(40);
     writeFileSync(home, good);
@@ -622,7 +633,7 @@ export async function screensJourney(page: Page, base: string, projectId: string
     writeFileSync(home, `"use client";
 import { useEffect } from "react";
 export default function Home() { useEffect(() => { setTimeout(() => Promise.reject(Error("No price")), 700); }, []); return <button>Buy tea</button>; }`);
-    await page.goto(base + "/cloud/editor?" + new URLSearchParams({ projectId, route: "/", fresh: "1" }));
+    await startOver("/");
     const buy = page.frameLocator(".object iframe").getByRole("button", { name: "Buy tea" });
     await buy.waitFor();
     const small = page.url(), once = built.length;

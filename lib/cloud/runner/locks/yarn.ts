@@ -142,6 +142,13 @@ export function yarnTree(bytes: Uint8Array, home: string, manifest: (folder: str
     packages: new Map(lock.packages.map(({ id, ...it }) => [id, { ...it, needs: targets({ ...it.dependencies, ...it.optionalDependencies }, it),
       ...("peerDependencies" in it && { peers: Object.keys(it.peerDependencies ?? {}) }) }])),
   };
+  // Yarn 1 doesn't write down which packages take React from whoever asks for them. Any of them could, and a package
+  // with another React than the code around it can't draw. A folder without a React of its own finds the app's.
+  const react = old && graph.folders.get(home)?.get("react");
+  if (react) {
+    for (const needs of graph.folders.values()) if (!needs.has("react")) needs.set("react", react);
+    for (const it of graph.packages.values()) if (it.name !== "react" && !it.needs.has("react")) it.peers = ["react"];
+  }
   if (!old) for (const it of graph.packages.values()) if (it.name && elsewhere(it.name)) it.version = undefined;
   return { tree: hoist(graph, home), asked: new Map([...graph.folders.keys()].map(folder => [folder, asked(folder)])), checked: old };
 }

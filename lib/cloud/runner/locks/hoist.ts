@@ -57,9 +57,9 @@ export function hoist({ folders, packages }: Graph, home: string): Tree {
     for (const [name, want] of asked) wants.set(name, want);
     return wants;
   };
+  const peersOf = ({ target }: Want) => "id" in target ? packages.get(target.id)?.peers ?? [] : [];
   /** Two copies of a package are different packages when anything they reach through their peers is different. */
   const withPeers = (name: string, want: Want, wants: Map<string, Want>, given: Map<string, Want>): Want => {
-    const peersOf = ({ target }: Want) => "id" in target ? packages.get(target.id)?.peers ?? [] : [];
     if (!peersOf(want).length) return want;
     const beside = new Map([[name, want]]), above = new Map<string, Want | undefined>();
     for (const it of beside.values()) for (const peer of peersOf(it)) {
@@ -80,6 +80,28 @@ export function hoist({ folders, packages }: Graph, home: string): Tree {
     return { target: want.target, key: short.get(text)!, ids };
   };
 
+  /** What a package shares with the one that asks for it. pnpm lists a peer among the needs, already decided. */
+  const shared = (want: Want, wants: Map<string, Want>) => {
+    const it = "id" in want.target ? packages.get(want.target.id) : undefined;
+    return [...it?.peers ?? [], ...Object.keys(it?.peerDependencies ?? {}).filter(name => {
+      const own = it!.needs.get(name);
+      return own && wants.get(name)?.key === keyOf(own);
+    })];
+  };
+  /** A package comes after its peers, because it can't go above the copy of them that its asker uses. */
+  const peersFirst = (wants: Map<string, Want>) => {
+    const order = new Set<string>(), seen = new Set<string>();
+    const visit = (name: string) => {
+      const want = wants.get(name);
+      if (!want || seen.has(name)) return;
+      seen.add(name);
+      for (const peer of shared(want, wants)) visit(peer);
+      order.add(name);
+    };
+    for (const name of wants.keys()) visit(name);
+    return [...order].map(name => [name, wants.get(name)!] as const);
+  };
+
   const queue: { path: string; name?: string; want?: Want; wants: Map<string, Want> }[] = [];
   const seen = new Set<string>();
   const enter = (folder: string) => {
@@ -91,10 +113,12 @@ export function hoist({ folders, packages }: Graph, home: string): Tree {
   const settle = () => {
     for (let it = queue.shift(); it; it = queue.shift()) {
       const { path: from, wants } = it;
-      const up = levels(from);
-      for (const [name, want] of wants) {
+      // Where this package or folder finds each name. Its own is in the level that holds it.
+      const up = levels(from), heights = new Map(it.name ? [[it.name, 1]] : []);
+      for (const [name, want] of peersFirst(wants)) {
+        const highest = Math.min(up.length - 1, ...shared(want, wants).map(peer => heights.get(peer) ?? Infinity));
         let spot = -1, found = -1, free = true;
-        for (let i = 0; i < up.length; i++) {
+        for (let i = 0; i <= highest; i++) {
           const have = at.get(up[i])?.get(name);
           if (have !== undefined) {
             if (have === want.key) found = i;
@@ -106,6 +130,7 @@ export function hoist({ folders, packages }: Graph, home: string): Tree {
         const level = found >= 0 ? found : spot;
         // The top folder comes after the app, and may find a name taken.
         if (level < 0) continue;
+        heights.set(name, level);
         for (const below of up.slice(0, level)) passed.set(below, (passed.get(below) ?? new Set()).add(name));
         if (found >= 0) continue;
         const place = up[level], path = (place ? place + "/" : "") + "node_modules/" + name;

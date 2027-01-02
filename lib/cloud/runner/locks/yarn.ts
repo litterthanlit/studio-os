@@ -13,7 +13,7 @@ const allOf = (it: Manifest) => ({ ...it.devDependencies, ...it.optionalDependen
 type Asker = { name?: string; version?: string };
 /** Finds the entry a range leads to. An override in package.json puts it under another range. Its rule ends in
  * `name` or `name@range`, and can start with the package it is meant for, such as `debug/ms`. */
-function finder(entries: Map<string, string>, overrides: Record<string, string>) {
+function finder(entries: Map<string, string>, overrides: Record<string, string>, folders: Map<string, string>) {
   const only = new Map<string, string | null>(), forced = new Map<string, { range: string; to: string; by?: string; version?: string }[]>();
   for (const [descriptor, id] of entries) {
     const name = nameOf(descriptor), known = only.get(name);
@@ -33,7 +33,8 @@ function finder(entries: Map<string, string>, overrides: Record<string, string>)
       const id = entries.get(name + "@" + it) ?? entries.get(name + "@npm:" + it);
       if (id) return id;
     }
-    return only.get(name) ?? undefined;
+    // Yarn 1 has no entry for a package that comes from a folder of the repository.
+    return folders.has(name) ? undefined : only.get(name) ?? undefined;
   };
 }
 
@@ -121,8 +122,7 @@ export function yarnTree(bytes: Uint8Array, home: string, manifest: (folder: str
   members: () => Map<string, string>, elsewhere: (name: string) => boolean) {
   const text = Buffer.from(bytes).toString("utf8"), old = /^# yarn lockfile v1$/m.test(text);
   const lock = old ? classic(text) : modern(bytes);
-  const find = finder(lock.entries, manifest("").resolutions ?? {});
-  const named = members();
+  const named = members(), find = finder(lock.entries, manifest("").resolutions ?? {}, named);
   const target = (name: string, range: string, asker: Asker): Target => {
     const id = find(name, range, asker), folder = id ? /@workspace:(.+)$/.exec(id)?.[1] : named.get(name);
     if (folder !== undefined) return { folder: folder.replace(/^\.$/, "") };

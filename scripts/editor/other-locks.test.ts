@@ -115,6 +115,14 @@ test("an override for one package leaves the others alone", () => {
   assert.deepEqual([version(found(packages, root, "debug")), version(root)], ["2.0.0", "2.1.3"]);
 });
 
+test("a folder of the repository comes before a published package with its name", () => {
+  // Yarn 1 has no entry for the folder. Here another package also asks for an older, published one.
+  const files = text(repository("yarn-1"), "yarn.lock", it => it +
+    '\n"@shop/words@^0.9.0":\n  version "0.9.0"\n  resolved "https://registry.yarnpkg.com/@shop/words/-/words-0.9.0.tgz#' + "0".repeat(40) + '"\n');
+  const packages = packagesOf(prepareEditor(files, root));
+  assert.deepEqual(packages[found(packages, "packages/ui", "@shop/words")], { link: true, resolved: "packages/words" });
+});
+
 test("two folders can use one name for different packages", () => {
   const isNumber = 'same@npm:is-number@2.0.0:\n  version "2.0.0"\n  resolved "https://registry.yarnpkg.com/is-number/-/is-number-2.0.0.tgz#' + "0".repeat(40) + '"\n\n';
   let files = text(repository("yarn-1"), "yarn.lock", it => it.replace(/^("?)ms@2\.0\.0/m, isNumber + "$1same@npm:ms@2.0.0$1, $1ms@2.0.0"));

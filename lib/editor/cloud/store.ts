@@ -156,11 +156,11 @@ export function cloudStore(db: Client, access: Access) {
       return { ...snapshot(designId, 1, doc), initial: { page: saved.page, text: saved.packed, doc, revision: 1 } };
     },
     /** Puts a saved design on a fresh build of its component. Resolves nothing when an edit landed meanwhile. */
-    async reopen(record: DesignRecord, built: HostedBuilt, pin: CloudLink) {
+    async reopen(record: DesignRecord, built: HostedBuilt, pin: CloudLink, unmoved?: boolean) {
       const { designId, revision, hand, handSaves, agent, notes } = record;
       const sourceRevision = sourceRevisionFor(record, built.doc);
       const saved = await packed(built);
-      const done = await db.mutation(api.editorDesigns.reopen, { ...access, pin, designId, expected: revision, ...saved,
+      const done = await db.mutation(api.editorDesigns.reopen, { ...access, pin, designId, expected: revision, ...(unmoved && { unmoved }), ...saved,
         ...described(built, { hand, handSaves, agent, notes, sourceRevision }) });
       return done ? { ...snapshot(designId, revision + 1, built.doc), sourceRevision,
         initial: { page: saved.page, text: saved.packed, doc: built.doc, revision: revision + 1, sourceRevision,

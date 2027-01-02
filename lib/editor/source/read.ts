@@ -11,7 +11,7 @@ export type Words = Span & { text: string; maybe: boolean };
 export type Classes =
   | { how: "none" }
   /** `styles.card` names a rule in another file. */
-  | { how: "written"; words: Words[]; modules: { file: string; name: string }[]; joined?: true }
+  | { how: "written"; words: Words[]; modules: { file: string; name: string }[]; joined?: true; opaque?: true }
   | { how: "code" };
 export type Inline =
   | { how: "none" }
@@ -239,6 +239,7 @@ function classesOf(value: Node | null, source: string, modules: Map<string, stri
   const found: { file: string; name: string }[] = [];
   let unread = false;
   let joined = false;
+  let opaque = false;
   const edge = (n: Node, side: "left" | "right") => {
     while (n.type === "BinaryExpression" && n.operator === "+") n = n[side] as Node;
     return n.type === "StringLiteral" ? String(n.value) : "";
@@ -251,8 +252,17 @@ function classesOf(value: Node | null, source: string, modules: Map<string, stri
     if (/[\\&]/.test(text) && !/^[^\\]*\[&[^\\]*$/.test(text)) unread = true;
     else words.push({ start, end, text, maybe });
   };
-  const look = (n: Node, maybe: boolean): void => {
+  const look = (n: Node, maybe: boolean, inJoiner = false): void => {
+    if (n.type === "ParenthesizedExpression" || n.type === "TSAsExpression" || n.type === "TSNonNullExpression" || n.type === "TSSatisfiesExpression") {
+      return look(n.expression as Node, maybe, inJoiner);
+    }
     if (n.type === "StringLiteral") return take(n.start + 1, n.end - 1, maybe);
+    if (n.type === "NullLiteral" || n.type === "BooleanLiteral") return;
+    if (n.type === "Identifier") {
+      if (n.name === "undefined" || n.name === "className") return;
+      opaque = true;
+      return;
+    }
     if (n.type === "TemplateLiteral") {
       const literals = n.quasis as Node[];
       for (const [i, q] of literals.entries()) {
@@ -263,29 +273,75 @@ function classesOf(value: Node | null, source: string, modules: Map<string, stri
         if ((i > 0 && !/^\s/.test(text)) || (i < literals.length - 1 && !/\s$/.test(text))) joined = true;
         take(q.start, q.end, maybe);
       }
-      for (const e of n.expressions as Node[]) look(e, maybe);
+      for (const e of n.expressions as Node[]) look(e, maybe, false);
       return;
     }
     if (n.type === "BinaryExpression" && n.operator === "+") {
       const left = n.left as Node, right = n.right as Node;
       if (!/\s$/.test(edge(left, "right")) && !/^\s/.test(edge(right, "left"))) joined = true;
-      look(left, maybe);
-      return look(right, maybe);
+      look(left, maybe, false);
+      return look(right, maybe, false);
     }
-    if (n.type === "ConditionalExpression") return look(n.consequent as Node, true), look(n.alternate as Node, true);
-    if (n.type === "LogicalExpression") return look(n.right as Node, true);
-    if (n.type === "CallExpression" && JOINERS.test(String((n.callee as Node).name))) return (n.arguments as Node[]).forEach((a) => look(a, maybe));
-    if (n.type === "ArrayExpression") return (n.elements as (Node | null)[]).forEach((e) => e && look(e, maybe));
+    if (n.type === "ConditionalExpression") return look(n.consequent as Node, true, inJoiner), look(n.alternate as Node, true, inJoiner);
+    if (n.type === "LogicalExpression") {
+      if (n.operator === "&&") return look(n.right as Node, true, inJoiner);
+      return look(n.left as Node, true, inJoiner), look(n.right as Node, true, inJoiner);
+    }
+    if (n.type === "CallExpression") {
+      const callee = n.callee as Node;
+      if (callee.type === "Identifier" && JOINERS.test(String(callee.name))) {
+        for (const a of n.arguments as Node[]) {
+          if (a.type === "SpreadElement") opaque = true;
+          else look(a, maybe, true);
+        }
+        return;
+      }
+      opaque = true;
+      return;
+    }
+    if (n.type === "ArrayExpression") {
+      for (const e of n.elements as (Node | null)[]) {
+        if (!e) continue;
+        if (e.type === "SpreadElement") opaque = true;
+        else look(e, maybe, inJoiner);
+      }
+      return;
+    }
+    if (n.type === "ObjectExpression") {
+      if (!inJoiner) {
+        opaque = true;
+        return;
+      }
+      for (const p of n.properties as Node[]) {
+        if (p.type !== "ObjectProperty" || p.computed) {
+          opaque = true;
+          continue;
+        }
+        const val = p.value as Node;
+        if (val.type === "BooleanLiteral" && !val.value) continue;
+        const key = p.key as Node;
+        if (key.type === "StringLiteral") take(key.start + 1, key.end - 1, true);
+        else if (key.type === "Identifier") take(key.start, key.end, true);
+        else opaque = true;
+      }
+      return;
+    }
     if (n.type === "MemberExpression") {
-      const at = modules.get(String((n.object as Node).name));
-      const key = n.computed ? (n.property as Node).value : (n.property as Node).name;
+      const obj = n.object as Node;
+      const prop = n.property as Node;
+      if (!n.computed && obj.type === "Identifier" && obj.name === "props" && prop.type === "Identifier" && prop.name === "className") return;
+      const at = obj.type === "Identifier" ? modules.get(String(obj.name)) : undefined;
+      const key = n.computed ? prop.value : prop.name;
       if (at && typeof key === "string" && !maybe) found.push({ file: at, name: key });
+      opaque = true;
+      return;
     }
+    opaque = true;
   };
   look(value, false);
   // With no name of its own to add to, the whole value is worked out somewhere else.
   return unread || (!words.some((w) => !w.maybe) && !found.length) ? { how: "code" }
-    : { how: "written", words, modules: found, ...(joined ? { joined: true } : {}) };
+    : { how: "written", words, modules: found, ...(joined ? { joined: true } : {}), ...(opaque ? { opaque: true } : {}) };
 }
 
 function inlineOf(value: Node | null): Inline {

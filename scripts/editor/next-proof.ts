@@ -3,12 +3,19 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { createGzip } from "node:zlib";
 import { pack } from "tar-stream";
+import type { Browser } from "playwright";
+import { applyEdits } from "../../lib/cloud/edits";
 import { unpackEditor } from "../../lib/cloud/github";
 import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
+import { applyOps } from "../../lib/editor/document";
+import { stylesFromHtml } from "../../lib/editor/source/rebuild";
+import { compiledClassesOf } from "../../lib/editor/source/tailwind-theme";
+import { changeFor } from "../../lib/editor/source/write";
 import { launchBrowser } from "./browser";
-import { journey } from "./next-journey";
+import { journey, type Checkout } from "./next-journey";
 import { refusals } from "./next-errors";
 import { packageBoundaries, quietPackages } from "./next-packages";
+import { testBuild } from "./test-build";
 
 const root = "apps/shop";
 const folders = [root, "packages/content", "packages/labels"];
@@ -67,6 +74,73 @@ export default function Club() { return <h1 style={{ fontSize: 40 }}>Club of {us
 `,
 }).map(([path, text]) => [join(root, "src/app", path), Buffer.from(text)]));
 
+/** End-to-end Tailwind v3 (`tailwindcss@3.4.19`, `prefix: "tw-"`) Keep build, rebuild, compiled CSS and Chromium check. */
+async function tailwindV3Keep(browser: Browser, checkout: Checkout) {
+  const file = "src/ui/HarvestCard.jsx";
+  const wanted = { file, name: "HarvestCard" };
+  const opened = await testBuild(
+    { files: checkout.files, rootPath: checkout.root, repo: checkout.repo, commit: checkout.commit, wanted },
+    checkout.folders,
+    checkout.forbidden,
+  );
+  assert.equal(opened.doc.source.look.tailwind, true);
+  assert.equal(opened.doc.source.look.v4, false);
+  assert.equal(opened.doc.source.look.theme?.prefix, "tw-");
+  assert.equal(opened.doc.source.look.theme?.colors?.leaf, "#244a40");
+
+  const buttonId = Object.keys(opened.doc.parts).find((id) => id.endsWith(".button.1"));
+  assert.ok(buttonId, "Expected HarvestCard button part");
+  const { doc: edited, refused } = applyOps(opened.doc, {
+    op: "style",
+    part: buttonId,
+    set: { padding: 18, borderRadius: 4, background: "#2563eb", fontSize: 18 },
+  });
+  assert.deepEqual(refused, []);
+  const change = changeFor(edited, checkout.files, []);
+  assert.ok(change.ok, JSON.stringify(change));
+  assert.deepEqual(change.unresolved, []);
+  assert.match(
+    change.diff,
+    /<button className="tw-rounded tw-p-\[18px\] tw-bg-blue-600 tw-text-white tw-text-lg\/\[inherit\]" onClick=\{\(\) => setBags\(bags \+ 1\)\}>/,
+  );
+
+  const paths = [...new Set(change.edits.map((e) => e.path))];
+  const after = applyEdits(checkout.files, { rootPath: checkout.root, paths }, change.edits);
+  const rebuilt = await testBuild(
+    { files: after, rootPath: checkout.root, repo: checkout.repo, commit: checkout.commit, wanted },
+    checkout.folders,
+    checkout.forbidden,
+  );
+  const compiled = compiledClassesOf(stylesFromHtml(rebuilt.html));
+  for (const cls of ["tw-rounded", "tw-p-[18px]", "tw-bg-blue-600", "tw-text-lg/[inherit]"]) {
+    assert.ok(compiled.has(cls), `Expected ${cls} to be compiled by Tailwind v3`);
+  }
+
+  const page = await browser.newPage();
+  try {
+    await page.setContent(rebuilt.html);
+    await page.locator("button").waitFor();
+    const computed = await page.locator("button").evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        paddingTop: style.paddingTop,
+        borderRadius: style.borderTopLeftRadius,
+        backgroundColor: style.backgroundColor,
+        fontSize: style.fontSize,
+      };
+    });
+    assert.deepEqual(computed, {
+      paddingTop: "18px",
+      borderRadius: "4px",
+      backgroundColor: "rgb(37, 99, 235)",
+      fontSize: "18px",
+    });
+  } finally {
+    await page.close();
+  }
+  console.log("PASS HarvestCard Tailwind v3 (prefix tw-) compiled & verified in Chromium");
+}
+
 async function main() {
   process.env.STUDIO_CLOUD_RUNNER = "vercel";
   await buildEditorRunner(process.cwd());
@@ -82,12 +156,13 @@ async function main() {
     const before = '<h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">';
     await journey(browser, { files: fresh, root: "", repo: "test/fresh-next", commit: "b".repeat(40), folders: [], forbidden }, {
       file: "app/page.tsx", name: "default", selector: "h1", text: "To get started, edit the page.tsx file.",
-      font: "Geist", size: 30, edit: 36, change: { before, after: before.slice(0, -1) + " style={{ fontSize: 36 }}>" },
+      font: "Geist", size: 30, edit: 36, change: { before, after: before.replace("text-3xl", "text-4xl") },
       async inspect(frame) {
         assert.equal(await frame.locator("main").evaluate(el => getComputedStyle(el).paddingTop), "128px");
         assert.equal(await frame.locator("main").evaluate(el => getComputedStyle(el).display), "flex");
       },
     });
+    await tailwindV3Keep(browser, checkout);
     await journey(browser, checkout, {
       file: "src/ui/HarvestCard.jsx", name: "HarvestCard", selector: "h2", text: "Spring harvest",
       font: "Inter", size: 24, edit: 32, change: { file: "src/ui/HarvestCard.module.css", before: "font-size: 24px", after: "font-size: 32px" },

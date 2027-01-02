@@ -17,6 +17,7 @@ import { openComponent } from "../lib/editor/source/open";
 import { serveEditor } from "../lib/editor/source/serve";
 import { changedFiles, openChanged } from "../lib/editor/source/rebuild";
 import { changeFor, optionFor, type Change, type Kept } from "../lib/editor/source/write";
+import { tailwindKeepProof } from "./editor/tailwind-keep-proof";
 
 const root = process.cwd();
 const temporary: string[] = [];
@@ -230,7 +231,8 @@ async function tailwind(browser: Browser, code: string) {
   assert.match(now, /<main className="[^"]*\bp-5\b[^"]*">/);
   assert.doesNotMatch(now, /\bp-6\b|md:p-10/);
   assert.match(now, /rounded-card/);
-  assert.match(now, />People</);
+  assert.match(now, /<h1 className="text-3xl\/\[1\.4\] font-semibold">People<\/h1>/);
+  assert.doesNotMatch(now, /\btext-xl\b/);
   assert.match(now, /gap-4\.5/);
   assert.match(now, /<Button className="bg-\[#111111\]!? hover:bg-\[#333333\]!?">Invite/);
   assert.match(now, /className=\{`rounded-card bg-blue-600/);
@@ -322,7 +324,11 @@ async function byHand(browser: Browser) {
   const preview = await page.locator(".object iframe").elementHandle();
   await dialog.getByRole("button", { name: "Write to my files" }).click();
   await dialog.waitFor({ state: "hidden", timeout: 30_000 });
-  assert.match(app.read("src/Team.tsx"), new RegExp(`font-semibold text-\\[${shown}px\\]">People<`));
+  const scaleName: Record<string, string> = { "30": "text-3xl", "36": "text-4xl", "48": "text-5xl", "60": "text-6xl", "72": "text-7xl" };
+  const expectedSize = scaleName[shown!] ?? `text-[${shown}px]`;
+  const written = app.read("src/Team.tsx");
+  assert.ok(written.includes(`<h1 className="${expectedSize}/[1.4] font-semibold">People</h1>`), written);
+  assert.doesNotMatch(written, /\btext-xl\b/);
   // The dialog closes on write. The old preview already shows the hand
   // edit, so only a new frame can prove what the rebuilt files render.
   await page.waitForFunction(old => !old.isConnected, preview);
@@ -611,8 +617,12 @@ async function main() {
   try {
     await toTheCode();
     console.log("ok an edit becomes the code, and the app builds with it");
-    if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") return void console.log("skip the browser part (STUDIO_OS_DISABLE_SCREENSHOT is set)");
+    if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
+      await tailwindKeepProof();
+      return void console.log("skip the browser part (STUDIO_OS_DISABLE_SCREENSHOT is set)");
+    }
     browser = await chromium.launch({ executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined });
+    await tailwindKeepProof(browser);
     const code = await script();
     await plain(browser, code);
     console.log("ok plain CSS, CSS modules, inline styles and words");

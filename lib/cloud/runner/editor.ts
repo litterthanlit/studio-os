@@ -31,6 +31,41 @@ const leftOut = z.strictObject({ issue: z.literal("packages") });
 const properties = z.array(z.string().max(128)).max(256).optional();
 const classes = z.record(z.string(), z.object({ base: properties, screen: properties, state: properties }));
 const piece = z.string().regex(PIECE_NAME);
+const tokenKey = z.string().regex(/^[\w.-]{1,128}$/);
+const numTokens = z.record(tokenKey, z.number().nonnegative().finite()).refine(r => Object.keys(r).length <= 256);
+const strTokens = z.record(tokenKey, z.string().max(128)).refine(r => Object.keys(r).length <= 512);
+const numUnset = z.array(tokenKey).max(256).optional();
+const strUnset = z.array(tokenKey).max(512).optional();
+const numSection = z.object({ replace: z.boolean().optional(), tokens: numTokens, unset: numUnset });
+const strSection = z.object({ replace: z.boolean().optional(), tokens: strTokens, unset: strUnset });
+const tailwindTheme = z.object({
+  prefix: z.string().max(32).optional(),
+  separator: z.string().max(8).optional(),
+  important: z.boolean().optional(),
+  rootFontSize: z.number().positive().finite().max(256).optional(),
+  dynamicRootFontSize: z.boolean().optional(),
+  replaceSpacing: z.boolean().optional(),
+  spacing: numTokens.optional(),
+  unsetSpacing: numUnset,
+  padding: numSection.optional(),
+  gap: numSection.optional(),
+  replaceRadii: z.boolean().optional(),
+  unsetRadii: numUnset,
+  replaceFontSizes: z.boolean().optional(),
+  fontSizes: z.record(tokenKey, z.object({
+    px: z.number().nonnegative().finite(),
+    lineHeight: z.string().max(64).optional(),
+  })).refine(r => Object.keys(r).length <= 128).optional(),
+  unsetFontSizes: z.array(tokenKey).max(128).optional(),
+  replaceColors: z.boolean().optional(),
+  colors: strTokens.optional(),
+  unsetColors: strUnset,
+  textColors: strSection.optional(),
+  bgColors: strSection.optional(),
+  borderColors: strSection.optional(),
+  disabled: z.array(z.string().max(64)).max(32).optional(),
+  unsafe: z.boolean().optional(),
+});
 const result = z.object({
   page: z.object({ html: z.string(), body: z.string(), styles: z.array(z.string()), runtime: z.string(), scripts: z.array(z.string()).max(64), main: z.string().min(1) }),
   doc: z.object({
@@ -39,8 +74,9 @@ const result = z.object({
       files: z.record(z.string(), z.string()),
       look: z.object({
         tailwind: z.boolean(), v4: z.boolean(), step: z.number().finite(),
-        radii: z.record(z.string().regex(/^[\w-]{1,128}$/), z.number().nonnegative().finite()),
+        radii: z.record(tokenKey, z.number().nonnegative().finite()),
         classes,
+        theme: tailwindTheme.optional(),
       }),
     }),
     parts: z.record(z.string(), z.object({ file: z.string() })),

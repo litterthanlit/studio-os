@@ -3,17 +3,27 @@
 import postcss, { type Container, type Declaration, type Rule } from "postcss";
 import type { Look } from "../document";
 import { longhands } from "../properties";
+import { extractTailwindTheme, unescapeCssIdent } from "./tailwind-theme";
 
 const FIRST_CLASS = /^\.((?:\\.|[\w-]|[^\x00-\x7f])+)/;
-const unescape = (name: string) => name.replace(/\\([0-9a-f]{1,6}) ?/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16))).replace(/\\(.)/g, "$1");
+const DARK_CLASS_CHILD = /^\.(?:dark|light)\s+\.((?:\\.|[\w-]|[^\x00-\x7f])+)$/;
 
 /** One class name's own rules in a built stylesheet. Rules for what is inside or beside the element are left out. */
-export function lookOf(css: string, names: Iterable<string>): Look {
+export function lookOf(
+  css: string,
+  names: Iterable<string>,
+  extra?: { folder?: string; entryCssFiles?: string[] },
+): Look {
   const wanted = new Set(names);
   const found = new Map<string, { base: Set<string>; screen: Set<string>; state: Set<string> }>();
-  const theme = new Map<string, string>();
-  const root = postcss.parse(css);
-  root.walkDecls((d) => {
+  let root: postcss.Root | undefined;
+  try {
+    root = postcss.parse(css);
+  } catch {
+    root = undefined;
+  }
+  root?.walkDecls((d) => {
+    if (d.prop.startsWith("--")) return;
     let name: string | undefined;
     let when: "base" | "screen" | "state" = "base";
     for (let up = d.parent as Container | undefined; up && up.type !== "root"; up = up.parent as Container | undefined) {
@@ -24,36 +34,40 @@ export function lookOf(css: string, names: Iterable<string>): Look {
         continue;
       }
       const { selector } = up as Rule;
-      if (d.prop.startsWith("--") && !d.prop.startsWith("--tw-")) {
-        // A name that means something else under another theme can't stand for one number.
-        if (/^(?::root|:host)(?:\s*,\s*(?::root|:host))*$/.test(selector.trim()) && when === "base" && (theme.get(d.prop) ?? d.value) === d.value) theme.set(d.prop, d.value);
-        else theme.set(d.prop, "");
-        return;
-      }
       if (selector.startsWith("&")) {
         if (/^&\s|^&\s*[>+~]/.test(selector)) return;
         when = "state";
         continue;
       }
+      if (/[^\\],/.test(selector)) return;
+      const darkChild = DARK_CLASS_CHILD.exec(selector.trim());
+      if (darkChild) {
+        name = unescapeCssIdent(darkChild[1]);
+        when = "state";
+        continue;
+      }
       const own = FIRST_CLASS.exec(selector);
-      if (!own || /[^\\],/.test(selector)) return;
-      name = unescape(own[1]);
+      if (!own) return;
+      name = unescapeCssIdent(own[1]);
       const rest = selector.slice(own[0].length);
       if (/^\s*[>+~]|^\s/.test(rest) || /^:(?:where|is)\(&/.test(rest)) return;
       if (rest) when = "state";
     }
-    if (!name || !wanted.has(name) || d.prop.startsWith("--")) return;
+    if (!name || !wanted.has(name)) return;
     if (!found.has(name)) found.set(name, { base: new Set(), screen: new Set(), state: new Set() });
     for (const property of longhands(d.prop)) found.get(name)![when].add(property);
   });
   const classes: Look["classes"] = {};
   for (const [name, sets] of found) classes[name] = Object.fromEntries(Object.entries(sets).flatMap(([when, set]) => (set.size ? [[when, [...set]]] : [])));
-  const px = (value: string | undefined) => (value && /^[\d.]+(?:px|rem)$/.test(value) ? parseFloat(value) * (value.endsWith("rem") ? 16 : 1) : undefined);
-  const radii: Record<string, number> = {};
-  for (const [key, value] of theme) if (/^--radius-[\w-]+$/.test(key) && px(value) !== undefined) radii[key.slice(9)] = px(value)!;
-  // Tailwind says so itself in the banner of what it builds. Its reset names a variable no one else does.
-  const tailwind = /tailwindcss v|--tw-|@layer theme/.test(css);
-  return { tailwind, v4: /tailwindcss v[4-9]|@layer theme/.test(css), step: tailwind ? (px(theme.get("--spacing")) ?? 4) : 0, radii: tailwind ? radii : {}, classes };
+  const extracted = extractTailwindTheme(extra?.folder ?? "", css, extra?.entryCssFiles);
+  return {
+    tailwind: extracted.tailwind,
+    v4: extracted.v4,
+    step: extracted.step,
+    radii: extracted.radii,
+    classes,
+    ...(extracted.theme ? { theme: extracted.theme } : {}),
+  };
 }
 
 export type Put = { start: number; end: number; text: string };

@@ -11,9 +11,25 @@ import { takesLook, type Takes } from "./accept";
 import { hasRule, plainColor, putInRule, type Put } from "./css";
 import type { Places } from "./places";
 import { canAddClass, readFile, type ReadFile, type ReadPart, type Words } from "./read";
+import {
+  classifyUtility,
+  formatUtility,
+  isCorePluginEnabled,
+  leadingModifierFor,
+  resolveFontSizeToken,
+  stripPrefix,
+  type ParsedToken,
+} from "./tailwind-theme";
 import { classFor, gathered } from "./words";
 
 export type { Change, Files, Kept, Lost, NoChange, Unresolved } from "./change";
+export type EmittedTailwind = { part: PartId; property: string; className: string; state?: keyof typeof STATES };
+export type ChangeOptions = {
+  /** Properties whose Tailwind class failed to compile and must fall back to CSS rules / inline styles. */
+  fallback?: Lost[];
+  /** Called for every emitted Tailwind class so Keep can verify it compiled into the rebuilt stylesheet. */
+  onTailwindClass?: (entry: EmittedTailwind) => void;
+};
 
 export const pathIn = (root: string, file: string) => [root, file].filter(Boolean).join("/");
 export const hashOf = (file: string | Uint8Array) => createHash("sha256").update(file).digest("hex");
@@ -23,8 +39,16 @@ const utf8 = (file: string | Uint8Array) => (typeof file === "string" ? file : B
  * `lost` is what a check of the built page found losing to another class. It is written as important.
  * `app` knows the files that aren't open: which component a use draws, and who else takes their look from a rule.
  * `onForwardStyle` lets the local workshop recheck callers at Write without adding data to a saved change.
+ * `options` lets Keep track emitted Tailwind utilities and fall back per property when a utility did not compile.
  */
-export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?: Pick<Places, "usedBy" | "sharesRule" | "canForwardStyle">, onForwardStyle?: (component: Entry) => void): Change | NoChange {
+export function changeFor(
+  doc: EditorDoc,
+  files: Files,
+  lost: Lost[] = [],
+  app?: Pick<Places, "usedBy" | "sharesRule" | "canForwardStyle">,
+  onForwardStyle?: (component: Entry) => void,
+  options?: ChangeOptions,
+): Change | NoChange {
   const { source } = doc;
   const puts = new Map<string, Put[]>();
   const unresolved: Unresolved[] = [];
@@ -42,6 +66,40 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
   };
   const add = (file: string, ...more: Put[]) => puts.set(file, [...(puts.get(file) ?? []), ...more]);
   const doors = new Map<string, { component: Entry; door: NonNullable<Takes["door"]> }>();
+  const tailwindActive = source.look.tailwind && !source.look.theme?.unsafe;
+
+  const fallbackWrite = (
+    part: ReadPart,
+    parts: ReadPart[],
+    restCss: Declarations,
+    restStates: [keyof typeof STATES, Declarations][],
+    no: Refuse,
+    stateWhy: string,
+    drawn?: Entry,
+    takes?: Takes,
+  ) => {
+    if (Object.keys(restCss).length) {
+      if (drawn && takes && !takes.style) {
+        if (!takes.door || !app?.canForwardStyle(drawn)) {
+          const why = takes.why ?? "It could start applying a style it currently ignores in another place.";
+          for (const property of Object.keys(restCss)) no(property, `${part.tag} can’t look different in one place yet. ${why} Change it everywhere, or ask your agent.`);
+        } else {
+          const writes = addInline(part, restCss, no);
+          add(part.file, ...writes);
+          if (writes.length) {
+            doors.set(`${drawn.file}#${drawn.name}`, { component: drawn, door: takes.door });
+            notes.add(`${part.tag} now takes a style where it is used. Every other place it is used stays as it was, based on the code Studio could read.`);
+          }
+        }
+      } else {
+        const { rest } = putRules(part, parts, restCss, source.files, open, add, app);
+        add(part.file, ...addInline(part, rest, no));
+      }
+    }
+    for (const [state, values] of restStates) {
+      for (const property of Object.keys(values)) no(`${property} on ${state}`, stateWhy);
+    }
+  };
 
   try {
     for (const [id, edit] of Object.entries(activeOf(doc).edits)) {
@@ -65,37 +123,57 @@ export function changeFor(doc: EditorDoc, files: Files, lost: Lost[] = [], app?:
         else if (edit.text !== it.text) add(part.file, { start: it.start, end: it.end, text: it.quoted ? JSON.stringify(edit.text) : /[{}<>&]|^\s|\s$|^$/.test(edit.text) ? `{${JSON.stringify(edit.text)}}` : edit.text });
       }
       const css = cssOf(edit.style);
+      const states = stateCss(edit.style);
       // Only here. A component can ignore the look it is given where it is used, and then the code would say it for nothing.
       const drawn = part.use ? app?.usedBy(id) : undefined;
       const inner = drawn && source.files[drawn.file] ? open(drawn.file) : undefined;
-      if (drawn && inner !== undefined) {
-        const takes = takesLook(inner, drawn.file, drawn.name);
-        if (!(source.look.tailwind ? takes.className : takes.style)) {
-          const states = stateCss(edit.style);
-          for (const [state, values] of states) for (const property of Object.keys(values)) no(`${property} on ${state}`, `${part.tag} can’t take this for one place yet. Change it everywhere, or ask your agent.`);
-          if (!Object.keys(css).length) continue;
-          if (!takes.style && (!takes.door || !app?.canForwardStyle(drawn))) {
-            const why = takes.why ?? "It could start applying a style it currently ignores in another place.";
-            for (const property of Object.keys(css)) no(property, `${part.tag} can’t look different in one place yet. ${why} Change it everywhere, or ask your agent.`);
-            continue;
-          }
-          const own = putInline(part, text, css, no);
-          const writes = [...own.puts, ...addInline(part, own.rest, no)];
-          add(part.file, ...writes);
-          if (takes.door && writes.length) {
-            doors.set(`${drawn.file}#${drawn.name}`, { component: drawn, door: takes.door });
-            notes.add(`${part.tag} now takes a style where it is used. Every other place it is used stays as it was, based on the code Studio could read.`);
-          }
+      const takes = drawn && inner !== undefined ? takesLook(inner, drawn.file, drawn.name) : undefined;
+      if (drawn && takes && !(tailwindActive ? takes.className : takes.style)) {
+        for (const [state, values] of states) for (const property of Object.keys(values)) no(`${property} on ${state}`, `${part.tag} can’t take this for one place yet. Change it everywhere, or ask your agent.`);
+        if (!Object.keys(css).length) continue;
+        if (!takes.style && (!takes.door || !app?.canForwardStyle(drawn))) {
+          const why = takes.why ?? "It could start applying a style it currently ignores in another place.";
+          for (const property of Object.keys(css)) no(property, `${part.tag} can’t look different in one place yet. ${why} Change it everywhere, or ask your agent.`);
           continue;
         }
+        const own = putInline(part, text, css, no);
+        const writes = [...own.puts, ...addInline(part, own.rest, no)];
+        add(part.file, ...writes);
+        if (takes.door && writes.length) {
+          doors.set(`${drawn.file}#${drawn.name}`, { component: drawn, door: takes.door });
+          notes.add(`${part.tag} now takes a style where it is used. Every other place it is used stays as it was, based on the code Studio could read.`);
+        }
+        continue;
       }
       const inline = putInline(part, text, css, no);
       add(part.file, ...inline.puts);
-      if (source.look.tailwind) add(part.file, ...putClasses(part, text, inline.rest, stateCss(edit.style), source.look, lost.filter((l) => l.part === id).map((l) => l.property), no, (n) => notes.add(n)));
-      else {
-        const { rest } = putRules(part, parts, inline.rest, source.files, open, add, app);
-        add(part.file, ...addInline(part, rest, no));
-        for (const [state, values] of stateCss(edit.style)) for (const property of Object.keys(values)) no(`${property} on ${state}`, "This needs a style rule of its own. Ask your agent to add one.");
+      if (!source.look.tailwind) {
+        fallbackWrite(part, parts, inline.rest, states, no, "This needs a style rule of its own. Ask your agent to add one.");
+      } else if (!tailwindActive || !canAddClass(part.classes)) {
+        const stateWhy = !tailwindActive
+          ? "This needs a style rule of its own. Ask your agent to add one."
+          : "The app sets this style elsewhere. Studio can’t safely change it here.";
+        fallbackWrite(part, parts, inline.rest, states, no, stateWhy, drawn, takes);
+      } else {
+        const partLost = lost.filter((l) => l.part === id).map((l) => l.property);
+        const partFallback = (options?.fallback ?? []).filter((l) => l.part === id).map((l) => l.property);
+        const result = putClasses(
+          part,
+          text,
+          inline.rest,
+          states,
+          source.look,
+          partLost,
+          partFallback,
+          Object.hasOwn(css, "line-height"),
+          no,
+          (n) => notes.add(n),
+          options?.onTailwindClass ? (entry) => options.onTailwindClass!({ part: id, ...entry }) : undefined,
+        );
+        add(part.file, ...result.puts);
+        if (Object.keys(result.fallback).length || result.fallbackStates.length) {
+          fallbackWrite(part, parts, result.fallback, result.fallbackStates, no, "This needs a style rule of its own. Ask your agent to add one.", drawn, takes);
+        }
       }
     }
     for (const { component, door } of doors.values()) {
@@ -224,91 +302,399 @@ function putRules(part: ReadPart, parts: ReadPart[], css: Declarations, known: R
 
 const STATES = { hover: "hover:", active: "active:", focus: "focus-visible:" };
 type Token = { name: string; start: number; end: number; word: Words };
+type TokenInfo = {
+  parsed: ParsedToken;
+  base: string[];
+  screen: string[];
+  state: string[];
+  isFontSize: boolean;
+  isLineHeight: boolean;
+  bundledLineHeight?: string;
+};
+type PutClassesResult = {
+  puts: Put[];
+  fallback: Declarations;
+  fallbackStates: [keyof typeof STATES, Declarations][];
+};
+
+const SCREEN_SEGMENT = /^(?:sm|md|lg|xl|2xl|(?:min|max)-.+|@.+)$/;
+function variantParts(prefix: string, sep = ":"): string[] {
+  const parts: string[] = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < prefix.length; i += 1) {
+    if (prefix[i] === "[" || prefix[i] === "(") depth += 1;
+    else if (prefix[i] === "]" || prefix[i] === ")") depth -= 1;
+    else if (!depth && prefix.startsWith(sep, i)) {
+      parts.push(prefix.slice(start, i));
+      start = i + sep.length;
+      i = start - 1;
+    }
+  }
+  return parts;
+}
+const isPureScreenVariant = (prefix: string, sep = ":") => {
+  const parts = variantParts(prefix, sep);
+  return parts.length > 0 && parts.every((p) => SCREEN_SEGMENT.test(p));
+};
+const statePrefix = (state: keyof typeof STATES, look: Look) =>
+  STATES[state].slice(0, -1) + (look.theme?.separator || ":");
+const sameSet = (a: string[], b: string[]) => a.length > 0 && covers(a, b) && covers(b, a);
+
+function normalizeLineHeight(value: string, root: number): string {
+  const trimmed = value.trim().replace(/\s+/g, " ");
+  const calc = /^calc\(\s*([\d.]+)\s*\/\s*([\d.]+)\s*\)$/.exec(trimmed);
+  if (calc) return String(Math.round((+calc[1] / +calc[2]) * 10000) / 10000);
+  const rem = /^([\d.]+)rem$/.exec(trimmed);
+  if (rem) return `${Math.round(+rem[1] * root * 1000) / 1000}px`;
+  const px = /^([\d.]+)px$/.exec(trimmed);
+  if (px) return `${Math.round(+px[1] * 1000) / 1000}px`;
+  return /^[\d.]+$/.test(trimmed) ? String(Math.round(+trimmed * 10000) / 10000) : trimmed;
+}
+
+function classifyToken(name: string, look: Look): TokenInfo {
+  const parsed = stripPrefix(name, look);
+  const util = classifyUtility(name, look);
+  if (Object.hasOwn(look.classes, name)) {
+    const compiled = look.classes[name];
+    let base = [...new Set((compiled?.base ?? []).flatMap(longhands))];
+    let screen = [...new Set((compiled?.screen ?? []).flatMap(longhands))];
+    let state = [...new Set((compiled?.state ?? []).flatMap(longhands))];
+    const sep = look.theme?.separator || ":";
+    // A variant token (such as dark: or hover:) must never be treated as an unconditional base rule.
+    if (parsed.variantPrefix && base.length) {
+      if (isPureScreenVariant(parsed.variantPrefix, sep)) screen = [...new Set([...screen, ...base])];
+      else state = [...new Set([...state, ...base])];
+      base = [];
+    }
+    const isPairedFontSize = (props: string[]) =>
+      parsed.body.startsWith("text-") && props.includes("font-size") && props.every((p) => p === "font-size" || p === "line-height");
+    let isFontSize = false;
+    if (isPairedFontSize(base)) {
+      isFontSize = true;
+      base = ["font-size"];
+    }
+    if (isPairedFontSize(screen)) {
+      isFontSize = true;
+      screen = ["font-size"];
+    }
+    if (isPairedFontSize(state)) {
+      isFontSize = true;
+      state = ["font-size"];
+    }
+    const isLineHeight = !isFontSize && (
+      (base.length === 1 && base[0] === "line-height") ||
+      (screen.length === 1 && screen[0] === "line-height") ||
+      (state.length === 1 && state[0] === "line-height")
+    );
+    const bundledLineHeight = isFontSize && util?.isFontSize ? util.bundledLineHeight : undefined;
+    return { parsed, base, screen, state, isFontSize, isLineHeight, ...(bundledLineHeight ? { bundledLineHeight } : {}) };
+  }
+  if (util) {
+    const isFontSize = !!util.isFontSize;
+    const isLineHeight = !!util.isLineHeight;
+    const props = isFontSize ? ["font-size"] : [...new Set(util.properties.flatMap(longhands))];
+    return {
+      parsed,
+      base: util.kind === "base" ? props : [],
+      screen: util.kind === "screen" ? props : [],
+      state: util.kind === "state" ? props : [],
+      isFontSize,
+      isLineHeight,
+      bundledLineHeight: util.bundledLineHeight,
+    };
+  }
+  return { parsed, base: [], screen: [], state: [], isFontSize: false, isLineHeight: false };
+}
 
 /** The class that says something now gives way to the one that says it instead. The rest stay where they are. */
-function putClasses(part: ReadPart, source: string, css: Declarations, states: [keyof typeof STATES, Declarations][], look: Look, lost: string[], no: Refuse, note: (n: string) => void): Put[] {
-  if (!Object.keys(css).length && !states.length) return [];
-  const unavailable = (styles: Declarations) => {
-    const why = "The app sets this style elsewhere. Studio can’t safely change it here.";
-    for (const property of Object.keys(styles)) no(property, why);
-    for (const [state, values] of states) for (const property of Object.keys(values)) no(`${property} on ${state}`, why);
-    return [];
-  };
-  if (!canAddClass(part.classes)) return unavailable(css);
+function putClasses(
+  part: ReadPart,
+  source: string,
+  css: Declarations,
+  states: [keyof typeof STATES, Declarations][],
+  look: Look,
+  lost: string[],
+  partFallback: string[],
+  editedLineHeight: boolean,
+  no: Refuse,
+  note: (n: string) => void,
+  onTailwindClass?: (entry: Omit<EmittedTailwind, "part">) => void,
+): PutClassesResult {
+  const fallback: Declarations = {};
+  const fallbackStates: [keyof typeof STATES, Declarations][] = [];
+  if (!Object.keys(css).length && !states.length) return { puts: [], fallback, fallbackStates };
   const words = part.classes.how === "written" ? part.classes.words : [];
   const tokens: Token[] = words.flatMap((word) => [...word.text.matchAll(/\S+/g)].map((m) => ({ name: m[0], start: word.start + m.index, end: word.start + m.index + m[0].length, word })));
-  const gone = new Set<Token>();
-  const fresh: string[] = [];
-  const word = (property: string, value: string, prefix = "") => {
-    const important = meets(lost, longhands(property));
-    return `${prefix}${important && !look.v4 ? "!" : ""}${classFor(property, value, look)}${important && look.v4 ? "!" : ""}`;
+  const infoCache = new Map<string, TokenInfo>();
+  const infoOf = (token: Token) => {
+    let info = infoCache.get(token.name);
+    if (!info) infoCache.set(token.name, (info = classifyToken(token.name, look)));
+    return info;
   };
-  // Tailwind's reset already makes every border solid.
-  const want = Object.fromEntries(Object.entries(css).filter(([p, v]) => !(p === "border-style" && v === "solid")));
+
+  const lostLonghands = lost.flatMap(longhands);
+  const baseFallback = partFallback.filter((f) => !/ on (?:hover|active|focus)$/.test(f)).flatMap(longhands);
+  const stateFallback = (state: keyof typeof STATES) =>
+    partFallback.filter((f) => f.endsWith(` on ${state}`)).flatMap((f) => longhands(f.slice(0, -(4 + state.length))));
+
+  const want: Declarations = {};
+  for (const [p, v] of Object.entries(css)) {
+    if (meets(baseFallback, longhands(p)) || !isCorePluginEnabled(p, look)) {
+      fallback[p] = v;
+      continue;
+    }
+    // Tailwind's reset already makes every border solid.
+    if (p === "border-style" && v === "solid" && !Object.hasOwn(fallback, "border-width")) continue;
+    want[p] = v;
+  }
 
   for (const [property] of Object.entries(want)) {
-    const by = tokens.filter((t) => t.word.maybe && meets(look.classes[t.name]?.base ?? [], longhands(property)));
+    const by = tokens.filter((t) => t.word.maybe && meets(infoOf(t).base, longhands(property)));
     if (!by.length) continue;
     delete want[property];
     no(property, `The code chooses this with a condition (${[...new Set(by.map((t) => t.name))].join(" or ")}).`);
   }
+
+  // When an opaque expression (cva, variants[v], styles.card) sits beside static words, only edit Tailwind
+  // when replacing an explicit static token; route brand-new base properties to the safe fallback path.
+  if (part.classes.how === "written" && part.classes.opaque && Object.keys(want).length) {
+    const allWantLonghands = Object.keys(want).flatMap(longhands);
+    for (const [prop] of gathered(want)) {
+      const propLonghands = longhands(prop);
+      const replacesStatic = tokens.some((t) => {
+        if (t.word.maybe) return false;
+        const { base, screen } = infoOf(t);
+        return (base.length > 0 && covers(allWantLonghands, base) && meets(propLonghands, base)) ||
+          (screen.length > 0 && covers(allWantLonghands, screen) && meets(propLonghands, screen));
+      });
+      if (replacesStatic) continue;
+      for (const k of Object.keys(want)) {
+        if (covers(propLonghands, longhands(k))) {
+          fallback[k] = want[k];
+          delete want[k];
+        }
+      }
+      if (prop === "border-width" && css["border-style"] === "solid") fallback["border-style"] = "solid";
+    }
+  }
+
+  const twStates: [keyof typeof STATES, Declarations][] = [];
+  for (const [state, values] of states) {
+    const fbSet = stateFallback(state);
+    const keep: Declarations = {};
+    const fb: Declarations = {};
+    for (const [p, v] of Object.entries(values)) {
+      if (meets(fbSet, longhands(p)) || !isCorePluginEnabled(p, look)) fb[p] = v;
+      else if (p === "border-style" && v === "solid") continue;
+      else keep[p] = v;
+    }
+    if (Object.keys(fb).length) fallbackStates.push([state, fb]);
+    if (Object.keys(keep).length) twStates.push([state, keep]);
+  }
+
+  if (!Object.keys(want).length && !twStates.length) return { puts: [], fallback, fallbackStates };
+
+  const gone = new Set<Token>();
   const mine = Object.keys(want).flatMap(longhands);
+  const screenOverrides: { variantPrefix: string; property: string; value: string }[] = [];
+  const seenScreenOverride = new Set<string>();
+
   for (const token of tokens) {
-    const { base = [], screen = [] } = look.classes[token.name] ?? {};
+    const { base, screen, parsed } = infoOf(token);
     if (!token.word.maybe && base.length && covers(mine, base)) gone.add(token);
     if (!meets(screen, mine)) continue;
     if (!token.word.maybe && covers(mine, screen)) {
       gone.add(token);
       note(`${part.name} no longer changes with the screen size (${token.name} is gone), because the edit was the same at every size.`);
-    } else {
-      const prefix = token.name.slice(0, variantEnd(token.name));
-      fresh.push(...gathered(Object.fromEntries(Object.entries(want).filter(([p]) => meets(longhands(p), screen)))).map(([p, v]) => word(p, v, prefix)));
+    } else if (parsed.variantPrefix) {
+      for (const [p, v] of gathered(Object.fromEntries(Object.entries(want).filter(([prop]) => meets(longhands(prop), screen))))) {
+        const key = `${parsed.variantPrefix}\0${p}`;
+        if (seenScreenOverride.has(key)) continue;
+        seenScreenOverride.add(key);
+        screenOverrides.push({ variantPrefix: parsed.variantPrefix, property: p, value: v });
+      }
     }
   }
-  fresh.unshift(...gathered(want).map(([p, v]) => word(p, v)));
-  for (const [state, values] of states) {
+
+  for (const [state, values] of twStates) {
     const set = Object.keys(values).flatMap(longhands);
-    for (const token of tokens) if (!token.word.maybe && token.name.slice(0, variantEnd(token.name)) === STATES[state] && covers(set, look.classes[token.name]?.state ?? ["?"])) gone.add(token);
-    fresh.push(...gathered(values).map(([p, v]) => word(p, v, STATES[state])));
+    const expectedPrefix = statePrefix(state, look);
+    for (const token of tokens) {
+      const info = infoOf(token);
+      if (!token.word.maybe && info.parsed.variantPrefix === expectedPrefix && info.state.length && covers(set, info.state)) gone.add(token);
+    }
   }
-  const now = [...new Set(fresh)].filter((name) => !tokens.some((t) => t.name === name && !t.word.maybe && !gone.has(t)));
-  if (!words.length && part.classes.how === "none") return now.length ? [{ start: part.at, end: part.at, text: ` className="${now.join(" ").replaceAll('"', "'")}"` }] : [];
+
+  const rootFontSize = look.theme?.rootFontSize ?? 16;
+  const hasExplicitLeading = tokens.some((t) => !t.word.maybe && !gone.has(t) && infoOf(t).isLineHeight && !infoOf(t).parsed.variantPrefix);
+  const replacedSize = tokens.filter((t) => !t.word.maybe && infoOf(t).isFontSize && !infoOf(t).parsed.variantPrefix).at(-1);
+
+  type DraftEmission = {
+    property: string;
+    value: string;
+    longhands: string[];
+    state?: keyof typeof STATES;
+    variantPrefix: string;
+    matched?: Token;
+    token?: string;
+  };
+  const drafts: DraftEmission[] = [
+    ...gathered(want).map(([property, value]) => ({ property, value, longhands: longhands(property), variantPrefix: "" })),
+    ...screenOverrides.map(({ variantPrefix, property, value }) => ({ property, value, longhands: longhands(property), variantPrefix })),
+    ...twStates.flatMap(([state, values]) =>
+      gathered(values).map(([property, value]) => ({ property, value, longhands: longhands(property), state, variantPrefix: statePrefix(state, look) })),
+    ),
+  ];
+
+  // Match each emission to its own removed slot: exact property match first, then earliest overlapping removed token.
+  const goneOrdered = [...gone].sort((a, b) => a.start - b.start);
+  const claimed = new Set<Token>();
+  const candidatesFor = (d: DraftEmission) =>
+    goneOrdered.filter((t) => {
+      const info = infoOf(t);
+      if (d.state) return info.parsed.variantPrefix === statePrefix(d.state, look) && meets(info.state, d.longhands);
+      if (d.variantPrefix) return info.parsed.variantPrefix === d.variantPrefix && meets(info.screen, d.longhands);
+      return (info.base.length > 0 && meets(info.base, d.longhands)) || (info.screen.length > 0 && meets(info.screen, d.longhands));
+    });
+  const propsOf = (t: Token, d: DraftEmission) => {
+    const info = infoOf(t);
+    if (d.state) return info.state;
+    if (d.variantPrefix) return info.screen;
+    return info.base.length ? info.base : info.screen;
+  };
+  for (const d of drafts) {
+    const cands = candidatesFor(d);
+    const exact = cands.find((t) => !claimed.has(t) && sameSet(propsOf(t, d), d.longhands))
+      ?? cands.find((t) => sameSet(propsOf(t, d), d.longhands));
+    if (exact) {
+      d.matched = exact;
+      claimed.add(exact);
+    }
+  }
+  for (const d of drafts) {
+    if (d.matched) continue;
+    const cands = candidatesFor(d);
+    // Prefer an unclaimed base candidate over a screen candidate, then earliest overlapping removed token.
+    const baseCands = !d.state && !d.variantPrefix ? cands.filter((t) => infoOf(t).base.length > 0) : cands;
+    const pool = baseCands.length ? baseCands : cands;
+    const pick = pool.find((t) => !claimed.has(t)) ?? pool[0];
+    if (pick) {
+      d.matched = pick;
+      claimed.add(pick);
+    }
+  }
+
+  for (const d of drafts) {
+    const matchedInfo = d.matched ? infoOf(d.matched) : undefined;
+    const important = Boolean(matchedInfo?.parsed.important) || meets(lostLonghands, d.longhands);
+    if (d.property === "font-size") {
+      const resolved = resolveFontSizeToken(d.value, look);
+      const utility = resolved?.utility ?? classFor(d.property, d.value, look);
+      let modifier: string | undefined;
+      if (matchedInfo?.parsed.modifier && !editedLineHeight) {
+        modifier = matchedInfo.parsed.modifier.startsWith("/") ? matchedInfo.parsed.modifier : `/${matchedInfo.parsed.modifier}`;
+      } else if (!d.state && !d.variantPrefix && !editedLineHeight && !hasExplicitLeading) {
+        const sizeToken = matchedInfo?.isFontSize ? matchedInfo : replacedSize ? infoOf(replacedSize) : undefined;
+        if (sizeToken?.parsed.modifier) {
+          modifier = sizeToken.parsed.modifier.startsWith("/") ? sizeToken.parsed.modifier : `/${sizeToken.parsed.modifier}`;
+        } else if (sizeToken?.bundledLineHeight) {
+          if (!resolved?.defaultLineHeight || normalizeLineHeight(resolved.defaultLineHeight, rootFontSize) !== normalizeLineHeight(sizeToken.bundledLineHeight, rootFontSize)) {
+            modifier = leadingModifierFor(sizeToken.bundledLineHeight, look);
+          }
+        } else if (resolved?.defaultLineHeight) {
+          modifier = "/[inherit]";
+        }
+      }
+      d.token = formatUtility(utility, look, { variantPrefix: d.variantPrefix || undefined, important, modifier });
+    } else {
+      const utility = classFor(d.property, d.value, look);
+      d.token = formatUtility(utility, look, { variantPrefix: d.variantPrefix || undefined, important });
+    }
+    onTailwindClass?.({ property: d.property, className: d.token, ...(d.state ? { state: d.state } : {}) });
+  }
+
+  if (!words.length && part.classes.how === "none") {
+    const allNew = [...new Set(drafts.map((d) => d.token!))];
+    return { puts: allNew.length ? [{ start: part.at, end: part.at, text: ` className="${allNew.join(" ").replaceAll('"', "'")}"` }] : [], fallback, fallbackStates };
+  }
+
+  const slots = new Map<Token, string[]>();
+  const append: string[] = [];
+  const emittedTokens = new Set<string>();
+  for (const d of drafts) {
+    const tok = d.token!;
+    if (d.matched) {
+      const list = slots.get(d.matched) ?? [];
+      if (!list.includes(tok)) list.push(tok);
+      slots.set(d.matched, list);
+      emittedTokens.add(tok);
+    } else if (!emittedTokens.has(tok) && !tokens.some((t) => t.name === tok && !t.word.maybe && !gone.has(t))) {
+      append.push(tok);
+      emittedTokens.add(tok);
+    }
+  }
+
+  const home = words.find((w) => !w.maybe && w.text.trim()) ?? goneOrdered[0]?.word ?? words.find((w) => !w.maybe);
+  if (!home) {
+    for (const [p, v] of Object.entries(want)) fallback[p] = v;
+    for (const entry of twStates) fallbackStates.push(entry);
+    return { puts: [], fallback, fallbackStates };
+  }
 
   const puts: Put[] = [];
-  const first = [...gone].sort((a, b) => a.start - b.start)[0];
-  const home = first?.word ?? words.find((w) => !w.maybe && w.text.trim()) ?? words.find((w) => !w.maybe);
-  if (!home) return unavailable(want);
-  // A quote that would end the string can't be in it.
-  const ends = source[home.start - 1];
-  const joined = now.join(" ").replaceAll(ends === "'" ? "'" : '"', ends === "'" ? '"' : "'");
-  for (const token of gone) {
-    if (token === first && joined) {
-      puts.push({ start: token.start, end: token.end, text: joined });
+  for (const word of words) {
+    if (word.maybe) continue;
+    const wTokens = tokens.filter((t) => t.word === word);
+    const addHere = word === home ? append : [];
+    const hasChanges = wTokens.some((t) => gone.has(t)) || addHere.length > 0;
+    if (!hasChanges) continue;
+    // A quote that would end the string can't be in it.
+    const ends = source[word.start - 1];
+    const quoteSafe = (s: string) => s.replaceAll(ends === "'" ? "'" : '"', ends === "'" ? '"' : "'");
+    const items: { state: "keep" | "replace" | "delete"; text: string }[] = wTokens.map((t) => {
+      if (!gone.has(t)) return { state: "keep", text: t.name };
+      const repl = slots.get(t);
+      return repl?.length ? { state: "replace", text: quoteSafe(repl.join(" ")) } : { state: "delete", text: "" };
+    });
+    if (addHere.length) {
+      const extra = quoteSafe(addHere.join(" "));
+      let lastSurviving = -1;
+      for (let i = items.length - 1; i >= 0; i -= 1) {
+        if (items[i].state !== "delete") {
+          lastSurviving = i;
+          break;
+        }
+      }
+      if (lastSurviving >= 0) {
+        items[lastSurviving] = { state: "replace", text: `${items[lastSurviving].text} ${extra}` };
+      } else {
+        const lead = source[word.start - 1] === "}" && /^\s/.test(word.text) ? " " : "";
+        const trail = source[word.end] === "$" && /\s$/.test(word.text) ? " " : "";
+        puts.push({ start: word.start, end: word.end, text: `${lead}${extra}${trail}` });
+        continue;
+      }
+    }
+    if (items.length && items.every((it) => it.state === "delete")) {
+      // Preserve a separating space between two adjacent `${...}` template expressions.
+      const keepSpace = source[word.start - 1] === "}" && source[word.end] === "$" && /^\s/.test(word.text) && /\s$/.test(word.text);
+      puts.push({ start: word.start, end: word.end, text: keepSpace ? " " : "" });
       continue;
     }
-    const before = token.start > token.word.start;
-    let [start, end] = [token.start, token.end];
-    if (before) while (start > token.word.start && /\s/.test(source[start - 1])) start -= 1;
-    else while (end < token.word.end && /\s/.test(source[end])) end += 1;
-    puts.push({ start, end, text: "" });
+    for (let i = 0; i < wTokens.length; i += 1) {
+      const it = items[i];
+      if (it.state === "keep") continue;
+      if (it.state === "replace") {
+        if (it.text !== wTokens[i].name) puts.push({ start: wTokens[i].start, end: wTokens[i].end, text: it.text });
+        continue;
+      }
+      let j = i;
+      while (j + 1 < wTokens.length && items[j + 1].state === "delete") j += 1;
+      if (i > 0) puts.push({ start: wTokens[i - 1].end, end: wTokens[j].end, text: "" });
+      else puts.push({ start: wTokens[0].start, end: wTokens[j + 1].start, text: "" });
+      i = j;
+    }
   }
-  if (!first && joined) {
-    const at = home.start + home.text.trimEnd().length;
-    puts.push({ start: at, end: at, text: home.text.trim() ? ` ${joined}` : joined });
-  }
-  return puts;
-}
-
-/** Where `sm:hover:` ends and the class itself begins. A colon in brackets is part of a value. */
-function variantEnd(name: string) {
-  let depth = 0;
-  let end = 0;
-  for (let i = 0; i < name.length; i += 1) {
-    if (/[[(]/.test(name[i])) depth += 1;
-    else if (/[\])]/.test(name[i])) depth -= 1;
-    else if (name[i] === ":" && !depth) end = i + 1;
-  }
-  return end;
+  return { puts, fallback, fallbackStates };
 }
 
 /* From characters to a change someone can read */

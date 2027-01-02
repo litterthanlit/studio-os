@@ -4,10 +4,39 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, 
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { applyEdits } from "@/lib/cloud/edits";
-import { pathIn, type Change, type Files } from "./write";
+import { compiledClassesOf } from "./tailwind-theme";
+import { pathIn, type Change, type EmittedTailwind, type Files, type Lost } from "./write";
 import { openComponent, type Opened, type Opening } from "./open";
 
 const HEAVY = new Set(["node_modules", ".git", ".next", ".turbo", ".vercel", "dist", "build", "out", "coverage"]);
+
+/** Extracts `<style>` blocks from a built page's `<head>` without reading `<script>` bodies. */
+export function stylesFromHtml(html: string): string {
+  const headEnd = html.indexOf("</head>");
+  const head = (headEnd >= 0 ? html.slice(0, headEnd) : html).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  const css: string[] = [];
+  for (const match of head.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
+    css.push(match[1].replace(/<\\\/(style)/gi, "</$1"));
+  }
+  return css.join("\n");
+}
+
+/** Returns `{ part, property }` entries for emitted Tailwind classes absent from the rebuilt stylesheet. */
+export function missingTailwindClasses(emitted: EmittedTailwind[], compiledOrCss: Set<string> | string): Lost[] {
+  if (!emitted.length) return [];
+  const compiled = compiledOrCss instanceof Set ? compiledOrCss : compiledClassesOf(compiledOrCss);
+  const seen = new Set<string>();
+  const missing: Lost[] = [];
+  for (const entry of emitted) {
+    if (compiled.has(entry.className)) continue;
+    const property = entry.state ? `${entry.property} on ${entry.state}` : entry.property;
+    const key = `${entry.part}\0${property}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    missing.push({ part: entry.part, property });
+  }
+  return missing;
+}
 
 /** What the files say with the change made. */
 export function changedFiles(files: Files, change: Change, rootPath: string): Map<string, string> {

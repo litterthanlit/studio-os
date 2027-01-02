@@ -994,6 +994,8 @@ test("Home deletes the confirmed project and only that project", async suite => 
       localStorage.setItem("studio-os:canvas-v3:studio", "saved");
       localStorage.setItem("studio-os:canvas-guides:studio", "guides");
       localStorage.setItem("studio-os:canvas-v3:cloud", "saved");
+      localStorage.setItem("studio-os:pictured:cloud", "pages");
+      localStorage.setItem("studio-os:pictured:cloud-two", "pages");
       sessionStorage.setItem("studio-play:cloud:version", "1");
       for (const scope of [["owner","cloud"],["visitor","cloud"],["owner","cloud-two"]]) {
         const key = JSON.stringify([...scope, "second"]);
@@ -1025,7 +1027,8 @@ test("Home deletes the confirmed project and only that project", async suite => 
       assert(remaining.includes("studio:agreed:" + JSON.stringify(scope)));
     }
     assert.equal((await keys()).length, 2);
-    assert(!remaining.some(key => /^(studio:agreed:|studio:pending:)\["owner","cloud"[\],]|^studio-play:cloud:|^studio-os:canvas-/.test(key)));
+    assert(!remaining.some(key => /^(studio:agreed:|studio:pending:)\["owner","cloud"[\],]|^studio-play:cloud:|^studio-os:canvas-|^studio-os:pictured:cloud$/.test(key)));
+    assert(remaining.includes("studio-os:pictured:cloud-two"));
     assert.deepEqual(await editor.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith("studio:"))), []);
     assert.match(warning, /unsaved.*tabs/i);
     assert.match(warning, /GitHub/i);

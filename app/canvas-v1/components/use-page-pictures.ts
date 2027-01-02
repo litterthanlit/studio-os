@@ -7,6 +7,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { markFitOnOpen } from "@/lib/canvas/fit-on-open";
 import type { ReferenceItem } from "@/lib/canvas/unified-canvas-state";
+import { PICTURED_PREFIX } from "@/lib/project-store";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { AT_ONCE, ownPictures, picturesOn, placePages, wantedPictures, type OpenPage } from "@/lib/repo/page-pictures";
 import { uploadPictures } from "@/lib/repo/setup-requests";
@@ -16,7 +17,7 @@ import { useOpenPage } from "./ScreenEditor";
 const AGAIN = 5_000;
 /** The pages that had their picture on this canvas before, each with the page whose picture it shows. */
 type Placed = Record<string, string>;
-const placedKey = (projectId: string) => "studio:pictured:" + projectId;
+const placedKey = (projectId: string) => PICTURED_PREFIX + projectId;
 function placedOn(projectId: string): Placed {
   try {
     const kept: unknown = JSON.parse(localStorage.getItem(placedKey(projectId)) ?? "{}");

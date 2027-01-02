@@ -12,7 +12,7 @@ import type { z } from "zod";
 type Plan = Pick<ReturnType<typeof prepareEditor>, "prefix" | "framework" | "sources" | "workspaces" | "metadata" | "generators">;
 type Entry = z.infer<typeof npmEntry>;
 type Locked = Record<string, Entry | { link: true; resolved: string }>;
-type Package = { path: string; url: string; integrity: string } & Pick<Entry, "os" | "cpu" | "libc" | "optional">;
+type Package = { path: string; url: string; integrity?: string } & Pick<Entry, "os" | "cpu" | "libc" | "optional">;
 /** What packages.mjs reads. A link points at a folder, both from the folder that gets node_modules. */
 export type PackageList = { packages: Package[]; links: [path: string, target: string][] };
 export type Chosen = { list: PackageList; /** Installed paths that were left out, from the app's own folder. */ left: string[] };
@@ -25,7 +25,7 @@ export function packageList(locked: Locked, keep: (path: string) => boolean = ()
     if (!/(?:^|\/)node_modules\//.test(path)) continue;
     if (isLink(it)) links.push([path, it.resolved]);
     // A bundled package arrives inside the one that holds it.
-    else if (!it.inBundle && keep(path)) packages.push({ path, url: it.resolved!, integrity: it.integrity!, os: it.os, cpu: it.cpu, libc: it.libc, optional: it.optional || it.devOptional });
+    else if (!it.inBundle && keep(path)) packages.push({ path, url: it.resolved!, integrity: it.integrity, os: it.os, cpu: it.cpu, libc: it.libc, optional: it.optional || it.devOptional });
   }
   return { packages, links };
 }
@@ -76,7 +76,7 @@ function importsOf(file: string, code: string): string[] {
 function needed(plan: Plan, file: string, locked: Locked): Set<string> {
   const { sources, workspaces } = plan;
   const home = plan.prefix.slice(0, -1), root = workspaces.length ? home : "";
-  const folders = workspaces.length ? workspaces : [home];
+  const folders = [...new Set([home, ...workspaces])];
   const texts = new Map(folders.map(folder => {
     const under = folder ? folder + "/" : "", files: Sources = {};
     for (const [path, bytes] of Object.entries(sources))

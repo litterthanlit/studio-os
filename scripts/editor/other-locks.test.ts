@@ -1,0 +1,147 @@
+/** Apps that pnpm, Yarn or Bun installs. Every lockfile here was written by the tool itself, for the same small repository. */
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, posix } from "node:path";
+import { test } from "node:test";
+import { editorInput, prepareEditor } from "../../lib/cloud/runner/editor-plan";
+import { buildEditorRunner } from "../../lib/cloud/runner/tools/editor-pack";
+import type { WorkshopServices } from "../../lib/editor/cloud/session";
+import { ownerMessage } from "../../lib/editor/cloud/owner-errors";
+import { launchBrowser } from "./browser";
+import { journey } from "./next-journey";
+import { testBuild } from "./test-build";
+
+const root = "apps/shop", folders = [root, "packages/ui", "packages/words"];
+const forbidden = /apps\/other|packages\/old|left-pad/;
+const tools = ["pnpm", "pnpm-v6", "yarn-1", "yarn-4", "bun"] as const;
+type Files = Record<string, Buffer>;
+type Locked = Record<string, { version?: string; name?: string; integrity?: string; resolved?: string; link?: boolean; os?: string[]; optional?: boolean }>;
+
+function read(dir: string, under = ""): Files {
+  return Object.fromEntries(readdirSync(join(dir, under)).flatMap(name => {
+    const path = posix.join(under, name);
+    return statSync(join(dir, path)).isDirectory() ? Object.entries(read(dir, path)) : [[path, readFileSync(join(dir, path))]];
+  }));
+}
+const repository = (tool: typeof tools[number]): Files => ({ ...read("scripts/editor/other-locks/repo"), ...read("scripts/editor/other-locks/" + tool) });
+const lockOf = (files: Files) => Object.keys(files).find(path => /^(?:pnpm-lock\.yaml|yarn\.lock|bun\.lock)$/.test(path))!;
+const text = (files: Files, path: string, change: (text: string) => string): Files => {
+  const before = files[path].toString(), after = change(before);
+  assert.notEqual(after, before, "The change must be there: " + path);
+  return { ...files, [path]: Buffer.from(after) };
+};
+const packagesOf = ({ metadata }: ReturnType<typeof prepareEditor>) => (metadata["package-lock.json"] as { packages: Locked }).packages;
+
+/** What Node finds from a folder or a package. */
+function found(packages: Locked, from: string, name: string): string {
+  for (let at = from; ; at = at.slice(0, Math.max(0, at.lastIndexOf("/node_modules/")))) {
+    const path = (at ? at + "/" : "") + "node_modules/" + name;
+    if (packages[path]) return path;
+    assert(at, name + " can't be found from " + from);
+  }
+}
+
+for (const tool of tools) {
+  test(tool + " puts every package where the code that asks for it finds the right one", () => {
+    const files = repository(tool), { files: snapshot, plan } = editorInput(files, root, []);
+    const packages = packagesOf(plan);
+    const version = (from: string, name: string) => packages[found(packages, from, name)].version;
+    assert.equal(version(root, "react"), "19.2.0");
+    assert.equal(version(root, "react-dom"), "19.2.0");
+    assert.equal(version(found(packages, root, "react-dom"), "scheduler"), "0.26.0", "An override counts");
+    assert.equal(version(root, "ms"), "2.1.3");
+    assert.equal(version(found(packages, root, "debug"), "ms"), "2.1.2");
+    assert.equal(version("packages/ui", "ms"), "2.0.0");
+    const alias = packages[found(packages, root, "old-ms")];
+    assert.deepEqual([alias.version, alias.resolved], ["2.0.0", "https://registry.npmjs.org/ms/-/ms-2.0.0.tgz"]);
+    const react = found(packages, root, "react");
+    assert.equal(found(packages, "packages/ui", "react"), react, "One copy of React");
+    assert.equal(found(packages, found(packages, "packages/ui", "use-sync-external-store"), "react"), react);
+    const linux = packages[found(packages, found(packages, root, "vite"), "esbuild").replace("esbuild", "@esbuild/linux-x64")];
+    assert.deepEqual([linux.os, linux.optional], [["linux"], true], "Packages for another computer can be passed over");
+
+    assert.deepEqual(plan.workspaces, folders);
+    assert.deepEqual(Object.keys(plan.sources).filter(path => !folders.some(folder => path.startsWith(folder + "/"))), []);
+    assert(!Object.keys(packages).some(path => path.endsWith("/left-pad")), "Nothing uses it");
+    for (const [path, it] of Object.entries(packages)) {
+      if (!it.version) continue;
+      assert.match(it.resolved!, /^https:\/\/registry\.npmjs\.org\//, path);
+      if (tool === "yarn-4") assert.equal(it.integrity, undefined);
+      else assert.match(it.integrity!, /^sha512-/, path);
+    }
+    assert.doesNotMatch(JSON.stringify(plan.metadata), /never run this|workspace:/);
+    // Opening, reopening and Keep read the files again after everything else is gone.
+    const again = prepareEditor(snapshot, root);
+    assert.deepEqual([again.metadata, again.sources, again.commands], [plan.metadata, plan.sources, plan.commands]);
+  });
+}
+
+test("moving to another tool doesn't ask the owner again, and npm stays first", () => {
+  const plans = tools.map(tool => prepareEditor(repository(tool), root));
+  assert.equal(new Set(plans.map(plan => plan.commands)).size, 1);
+  // A lockfile npm can't use here is npm's to explain.
+  assert.throws(() => prepareEditor({ ...repository("yarn-1"), "package-lock.json": Buffer.from("{}") }, root), /npm/);
+});
+
+test("an app with a lockfile of its own stands alone", () => {
+  for (const tool of ["pnpm", "yarn-1", "yarn-4", "bun"] as const) {
+    const files = repository(tool), lock = lockOf(files);
+    const app = { scripts: { dev: "vite" }, dependencies: { react: "19.2.0", "react-dom": "19.2.0" }, devDependencies: { vite: "^7.0.0" } };
+    const page = { "src/App.jsx": files[root + "/src/App.jsx"] };
+    // The lockfile knows this app as one of its folders, and the folder's own lockfile calls it the top.
+    const own = lock === "pnpm-lock.yaml" ? text(files, lock, it => it.replace(/^ {2}\.: \{\}\n/m, "").replace("  apps/shop:", "  .:"))[lock]
+      : lock === "bun.lock" ? text(files, lock, it => it.replace(/"shop\//g, '"gone/'))[lock] : files[lock];
+    for (const folder of ["", "site"]) {
+      const under = folder && folder + "/";
+      const plan = prepareEditor(Object.fromEntries(Object.entries({ "package.json": Buffer.from(JSON.stringify(app)), [lock]: own, ...page })
+        .map(([path, bytes]) => [under + path, bytes])), folder);
+      const { packages } = plan.metadata[under + "package-lock.json"] as { packages: Locked };
+      assert.deepEqual([plan.workspaces, packages["node_modules/react"].version, packages["node_modules/react-dom"].version], [[], "19.2.0", "19.2.0"], tool);
+      assert(!Object.values(packages).some(it => it.link));
+    }
+  }
+});
+
+test("only public packages and declared folders, each with a reason the owner can use", () => {
+  const pnpm = repository("pnpm"), yarn = repository("yarn-4"), classic = repository("yarn-1"), bun = repository("bun");
+  const ms = /(ms@2\.1\.3:\n {4}resolution: \{)integrity: [^}]+\}/;
+  for (const [what, files, why] of [
+    ["a file from somewhere else", text(pnpm, "pnpm-lock.yaml", it => it.replace(ms, "$1tarball: https://example.invalid/ms.tgz}")), /isn’t on the public npm registry: ms/],
+    ["a package without a checksum", text(pnpm, "pnpm-lock.yaml", it => it.replace(ms, "$1}")), /without a checksum: ms/],
+    ["another registry in Yarn 1", text(classic, "yarn.lock", it => it.replace("https://registry.yarnpkg.com/ms/-/ms-2.1.3.tgz", "https://example.invalid/ms-2.1.3.tgz")), /public npm registry: ms/],
+    ["a repository in Yarn 4", text(yarn, "yarn.lock", it => it.replace('resolution: "ms@npm:2.1.3"', 'resolution: "ms@https://example.invalid/ms.git#commit=1"')), /public npm registry: ms/],
+    ["a company's registry for everything", { ...yarn, ".yarnrc.yml": Buffer.from("npmRegistryServer: https://npm.example.invalid\n") }, /public npm registry/],
+    ["a repository in Bun", text(bun, "bun.lock", it => it.replace(/"shop\/ms": \[.*\],/, '"shop/ms": ["ms@github:vercel/ms#1c6264b", {}, "vercel-ms-1c6264b"],')), /public npm registry: ms/],
+    ["a folder nobody declared", text(pnpm, "pnpm-workspace.yaml", it => it.replace("packages/*", "packages/ui")), /workspaces don’t name: @shop\/words/],
+    ["a lockfile older than package.json", text(pnpm, "apps/shop/package.json", it => it.replace('"debug"', '"brand-new": "1.0.0",\n    "debug"')), /pnpm-lock\.yaml is missing brand-new/],
+    ["a lockfile with a merge conflict", text(yarn, "yarn.lock", it => "<<<<<<< HEAD\n" + it), /can’t read this app’s yarn\.lock/],
+    ["a pnpm lockfile Studio doesn't know", text(pnpm, "pnpm-lock.yaml", it => it.replace("'9.0'", "'5.4'")), /can’t read this app’s pnpm-lock\.yaml/],
+    ["Bun's old lockfile", { ...Object.fromEntries(Object.entries(bun).filter(([path]) => path !== "bun.lock")), "bun.lockb": Buffer.from([0]) }, /can’t read bun\.lockb/],
+    ["an app without React", text(classic, "apps/shop/package.json", it => it.replace(/.*"(?:react|@shop).*\n/g, "").replace('"npm:ms@2.0.0",', '"npm:ms@2.0.0"')), /React app/],
+  ] as const) assert.throws(() => prepareEditor(files, root), (error: Error & { status?: number }) => {
+    assert.match(error.message, why, what);
+    assert.equal(error.status, 422, what);
+    const said = ownerMessage(error.message, 422, "build");
+    assert.notEqual(said, ownerMessage("something else", 422, "build"), what + " needs its own sentence");
+    assert.doesNotMatch(said, /sandbox|lockfile|[<>]|example\.invalid|brand-new/, what);
+    return true;
+  }, what);
+  // A scope of one's own only matters to the packages in it.
+  prepareEditor({ ...yarn, ".yarnrc.yml": Buffer.from('npmScopes:\n  acme:\n    npmRegistryServer: "https://npm.example.invalid"\n') }, root);
+});
+
+test("a design opens, changes and is kept in an app of every tool", { timeout: 400_000 }, async t => {
+  process.env.STUDIO_CLOUD_RUNNER = "vercel";
+  await buildEditorRunner(process.cwd());
+  const browser = await launchBrowser();
+  t.after(() => browser.close());
+  const build: WorkshopServices["build"] = input => testBuild(input, folders, forbidden, { framework: "vite", measure() {} });
+  for (const tool of tools) await t.test(tool, async () => void await journey(browser, { files: repository(tool), root, repo: "test/" + tool, commit: "a".repeat(40), folders, forbidden }, {
+    file: "src/App.jsx", name: "default", selector: "h1", text: "Ready in 1 minute", size: 32, edit: 48,
+    change: { before: "<h1>", after: "<h1 style={{ fontSize: 48 }}>" },
+    async inspect(frame) {
+      // Only the older ms, which this folder asks for, doesn't know weeks.
+      assert.equal(await frame.locator("p").innerText(), "Tea 1s old");
+    },
+  }, build));
+});

@@ -1,0 +1,107 @@
+import { CloudError } from "../../edits";
+import type { Manifest, Tree } from "../locked";
+import { refusals } from "../refusals";
+
+/** What one name leads to: another package, or a folder of the repository. */
+export type Target = { id: string } | { folder: string };
+export type Locked = Manifest & {
+  integrity?: string; os?: string[]; cpu?: string[]; libc?: string[];
+  needs: Map<string, Target>;
+  /** Names it takes from whoever asks for it. pnpm has already put those among its needs. */
+  peers?: string[];
+};
+export type Graph = {
+  /** What each folder of the repository asks for. "" is where the lockfile is. */
+  folders: Map<string, Map<string, Target>>;
+  packages: Map<string, Locked>;
+};
+
+type Want = { target: Target; key: string };
+const keyOf = (target: Target) => "id" in target ? target.id : "folder:" + target.folder;
+/** More places than any real app fills. Packages that need each other in a circle could go on for ever. */
+const MOST = 40_000;
+
+/**
+ * Gives every package a place where Node finds the right version of everything it asks for, as high up as that allows.
+ * pnpm and Yarn only write down who needs what. The app goes first, so it gets the shared places.
+ */
+export function hoist({ folders, packages }: Graph, home: string): Tree {
+  const tree: Tree = Object.create(null);
+  let places = 0;
+  /** What is installed at each level, and the names that something below found above it. Those can't be used there any more. */
+  const at = new Map<string, Map<string, string>>(), passed = new Map<string, Set<string>>();
+  const levels = (from: string) => {
+    const list = [from];
+    while (from) {
+      const end = from.lastIndexOf("/node_modules/");
+      list.push(from = end < 0 ? "" : from.slice(0, end));
+    }
+    return list;
+  };
+
+  const wantsOf = (it: Locked, parent: Map<string, Want>, self?: { name: string; want: Want }) => {
+    const wants = new Map<string, Want>();
+    for (const [name, target] of it.needs) wants.set(name, { target, key: keyOf(target) });
+    for (const name of it.peers ?? []) {
+      const given = parent.get(name) ?? (self?.name === name ? self.want : undefined);
+      if (given && !wants.has(name)) wants.set(name, given);
+    }
+    // Two copies of a package with different peers are different packages.
+    for (const [name, want] of wants) {
+      const peers = "id" in want.target ? packages.get(want.target.id)?.peers ?? [] : [];
+      if (peers.length) wants.set(name, { ...want, key: keyOf(want.target) + peers.map(peer => "|" + peer + "=" + keyOf(wants.get(peer)?.target ?? { id: "" })).join("") });
+    }
+    return wants;
+  };
+
+  const queue: { path: string; name?: string; want?: Want; wants: Map<string, Want> }[] = [];
+  const seen = new Set<string>();
+  const enter = (folder: string) => {
+    const needs = folders.get(folder);
+    if (!needs || seen.has(folder)) return;
+    seen.add(folder);
+    queue.push({ path: folder, wants: wantsOf({ needs }, new Map()) });
+  };
+  const settle = () => {
+    for (let it = queue.shift(); it; it = queue.shift()) {
+      const { path: from, wants } = it;
+      const up = levels(from);
+      for (const [name, want] of wants) {
+        let spot = -1, found = -1, free = true;
+        for (let i = 0; i < up.length; i++) {
+          const have = at.get(up[i])?.get(name);
+          if (have !== undefined) {
+            if (have === want.key) found = i;
+            break;
+          }
+          free &&= !passed.get(up[i])?.has(name);
+          if (free) spot = i;
+        }
+        const level = found >= 0 ? found : spot;
+        // The top folder comes after the app, and may find a name taken.
+        if (level < 0) continue;
+        for (const below of up.slice(0, level)) passed.set(below, (passed.get(below) ?? new Set()).add(name));
+        if (found >= 0) continue;
+        const place = up[level], path = (place ? place + "/" : "") + "node_modules/" + name;
+        at.set(place, (at.get(place) ?? new Map()).set(name, want.key));
+        if ("folder" in want.target) {
+          tree[path] = { link: true, resolved: want.target.folder };
+          enter(want.target.folder);
+          continue;
+        }
+        const pkg = packages.get(want.target.id);
+        if (!pkg) continue;
+        if (++places > MOST) throw new CloudError(refusals.tooManyPackages, 413);
+        const { needs, peers, ...entry } = pkg;
+        tree[path] = entry;
+        const self = it.name && it.want ? { name: it.name, want: it.want } : undefined;
+        queue.push({ path, name, want, wants: wantsOf(pkg, wants, self) });
+      }
+    }
+  };
+  enter(home);
+  settle();
+  enter("");
+  settle();
+  return tree;
+}

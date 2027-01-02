@@ -52,8 +52,7 @@ export async function builderFiles(tools: string) {
 // metadata selected after all validation. The consent pin additionally covers
 // sources and is deliberately independent of the install.
 export function installKey(files: RenderInput["files"], plan: Plan, builder: BuilderFile[], chosen: PackageList | undefined) {
-  const lock = (plan.workspaces.length ? "" : plan.prefix) + "package-lock.json";
-  return digest(["editor-npm-v2", chosen ?? null, sandboxImage, plan.prefix, plan.framework, plan.workspaces, sha(files[lock]),
+  return digest(["editor-npm-v2", chosen ?? null, sandboxImage, plan.prefix, plan.framework, plan.workspaces, sha(files[plan.lock]),
     plan.metadata, installArgs, appEnvironment, builder.length && builderInstall(posix.dirname(builder[0].path)),
     builder.map(file => [file.path, sha(file.content)])]);
 }

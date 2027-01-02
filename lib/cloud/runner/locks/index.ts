@@ -1,0 +1,84 @@
+import { z } from "zod";
+import { publicRegistry, readEntry, workspaces, type Manifest, type Tree } from "../locked";
+import { readJson } from "../plan";
+import type { RenderInput } from "../../types";
+import { bunTree } from "./bun";
+import { pnpmTree } from "./pnpm";
+import { readYaml } from "./yaml";
+import { yarnTree } from "./yarn";
+
+type Files = RenderInput["files"];
+const LARGEST = 20_000_000;
+const members = z.array(z.string().max(512)).max(256);
+const inManifest = z.object({ workspaces: z.union([members, z.object({ packages: members }).transform(it => it.packages)]) });
+const inYaml = z.object({ packages: members });
+const registries = z.object({
+  npmRegistryServer: z.string().optional(),
+  npmScopes: z.record(z.string(), z.object({ npmRegistryServer: z.string().optional() }).nullable().catch(null)).optional(),
+});
+const resolutions = z.object({ resolutions: z.record(z.string(), z.string()) });
+
+export type Lock = {
+  tool: "pnpm" | "Yarn" | "Bun"; file: string;
+  /** The folder the lockfile is in, and what it declares as the repository's own packages. */
+  base: string; declared: string[] | null;
+  /** What was read to decide this, outside the app's own folder. */
+  beside: string[];
+};
+const tools = { "pnpm-lock.yaml": "pnpm", "yarn.lock": "Yarn", "bun.lock": "Bun", "bun.lockb": "Bun" } as const;
+type Name = keyof typeof tools;
+const settings = { pnpm: ["pnpm-workspace.yaml"], Yarn: [".yarnrc.yml"], Bun: [] };
+
+/** The lockfile that installs this folder, when that isn't npm's. The one at the top of the repository comes first if it covers the folder. */
+export function findLock(files: Files, root: string): Lock | undefined {
+  for (const base of root ? ["", root] : [""]) {
+    const under = base && base + "/", manifest = readJson(files[under + "package.json"]);
+    const said = String(manifest?.packageManager ?? "").split("@")[0];
+    // An app that moved to another tool can have both lockfiles.
+    const names = (Object.keys(tools) as Name[]).filter(name => files[under + name])
+      .sort((a, b) => Number(tools[b].toLowerCase() === said) - Number(tools[a].toLowerCase() === said));
+    const [name] = names;
+    if (!name) continue;
+    const tool = tools[name];
+    const list = base ? undefined : tool === "pnpm" ? inYaml.safeParse(yaml(files["pnpm-workspace.yaml"])).data?.packages : inManifest.safeParse(manifest).data?.workspaces;
+    const declared = list?.length ? list : null;
+    if (!base && root && !(declared && workspaces(declared)(root))) continue;
+    return { tool, file: under + name, base, declared,
+      beside: [...new Set([under + "package.json", under + name, ...settings[tool].flatMap(it => [it, under + it])])] };
+  }
+}
+
+function yaml(bytes: Uint8Array | undefined) {
+  try { return bytes && readYaml(bytes); }
+  catch { return; }
+}
+
+/** Yarn's newer lockfiles have no checksum for a public download. So a name that belongs to a company's own registry must never be looked up in the public one. */
+function ownRegistry(files: Files, { beside }: Lock) {
+  const found = beside.filter(path => path.endsWith(".yarnrc.yml") && files[path]).map(path => registries.parse(yaml(files[path]) ?? {}));
+  const elsewhere = (server: string | undefined) => server !== undefined && !publicRegistry(server.replace(/\/*$/, "/"));
+  return (name: string) => found.some(({ npmRegistryServer, npmScopes }) => {
+    const scope = name.startsWith("@") ? npmScopes?.[name.slice(1).split("/")[0]] : undefined;
+    return elsewhere(scope?.npmRegistryServer ?? npmRegistryServer);
+  });
+}
+
+/** Where everything the app asks for goes, as if npm had installed it. Throws when the file isn't what its name says. */
+export function readLock(files: Files, lock: Lock, root: string): { tree: Tree; checked: boolean } {
+  const { base, declared, tool } = lock, bytes = files[lock.file];
+  if (bytes.length > LARGEST) throw new Error("Too large");
+  // An app with a lockfile of its own is the top of what that file describes.
+  const home = base === root ? "" : root;
+  if (tool === "pnpm") return { tree: pnpmTree(bytes, home), checked: true };
+  if (tool === "Bun") return { tree: bunTree(bytes), checked: true };
+  const at = (folder: string) => [base, folder, "package.json"].filter(Boolean).join("/");
+  const manifest = (folder: string): Manifest & { resolutions?: Record<string, string> } => {
+    const json = readJson(files[at(folder)]);
+    return { ...readEntry(json), ...resolutions.safeParse(json).data };
+  };
+  const member = declared && workspaces(declared);
+  return yarnTree(bytes, home, manifest, () => new Map(!member ? [] : Object.keys(files).filter(path => path.endsWith("/package.json")).flatMap(path => {
+    const folder = path.slice(0, -"/package.json".length), name = member(folder) && readJson(files[path])?.name;
+    return typeof name === "string" ? [[name, folder] as const] : [];
+  })), ownRegistry(files, lock));
+}

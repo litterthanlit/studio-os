@@ -1,11 +1,10 @@
 // What a project's lockfile has installed, and the part of it one app needs. Every version is exact and every download
-// is named by Studio and has a checksum, so an installer has no range, override or peer dependency left to settle.
+// is named by Studio and checked when the lockfile has a checksum, so an installer has no range, override or peer dependency left to settle.
 import { z } from "zod";
 import { CloudError } from "../edits";
-import { validPath } from "./plan";
+import { packageName, validPath } from "./plan";
 import { refusals } from "./refusals";
 
-export const packageName = /^(?:@[a-zA-Z0-9_-][\w.-]*\/)?[a-zA-Z0-9_-][\w.-]*$/;
 const wanted = z.record(z.string(), z.string()).optional();
 const platforms = z.union([z.string().transform(it => [it]), z.array(z.string())]).optional();
 /** One place in the `packages` map of an npm lockfile, or a package.json. Only these fields are ever read. */
@@ -29,7 +28,7 @@ export type Installed = Pick<Entry, "os" | "cpu" | "libc"> & { name: string; ver
  * or it is a folder of the repository that the workspaces don't name. */
 export type Why = "missing" | "private" | "unchecked" | "folder";
 export type Gap = { name: string; why: Why; /** The folder or package that asks for it. */ by: string };
-type Use = { path: string; optional: boolean };
+type Use = { path: string; optional: boolean; /** An optional peer, which the package only uses when the app does. */ extra?: boolean };
 export type Layout = {
   /** The app's folder first, then the folders of the repository it links. "" is where the lockfile is. */
   folders: string[];
@@ -59,15 +58,18 @@ const holderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/
 
 /** The public registry and the mirrors that Yarn and others write into a lockfile. */
 const PUBLIC = /^https?:\/\/(?:registry\.npmjs\.org|registry\.yarnpkg\.com|registry\.npmmirror\.com|cdn\.npmmirror\.com|registry\.npm\.taobao\.org)\//;
+export const publicRegistry = (url: string) => PUBLIC.test(url);
 const VERSION = /^\d+\.\d+\.\d+[\w.+-]*$/;
 
 /** The address is always made from the name and version. A lockfile can't send Studio anywhere else. */
-function download(it: Entry, installed: string): Installed | Why {
+function download(it: Entry, installed: string, checked: boolean): Installed | Why {
   // An alias sits under the name the code uses, and is published under its own.
   const name = it.name ?? installed;
   if (!packageName.test(name) || !it.version || !VERSION.test(it.version) || (it.resolved !== undefined && !PUBLIC.test(it.resolved))) return "private";
-  const integrity = it.integrity?.split(/\s+/).find(hash => /^sha512-[A-Za-z0-9+/]{86}==$/.test(hash));
-  if (!integrity) return "unchecked";
+  const hashes = it.integrity?.split(/\s+/) ?? [];
+  // Old packages can have nothing better than SHA-1.
+  const integrity = hashes.find(hash => /^sha512-[A-Za-z0-9+/]{86}==$/.test(hash)) ?? hashes.find(hash => /^sha1-[A-Za-z0-9+/]{27}=$/.test(hash));
+  if (!integrity && (checked || hashes.length)) return "unchecked";
   const { os, cpu, libc, bundleDependencies } = it;
   return { name, version: it.version, integrity, os, cpu, libc,
     url: "https://registry.npmjs.org/" + name + "/-/" + name.split("/").at(-1) + "-" + it.version + ".tgz",
@@ -94,6 +96,8 @@ export function layOut(tree: Tree, home: string, folder: {
   manifest(path: string, name?: string): Manifest | undefined;
   /** Names its files mention. They count when they are installed, as they do for the app itself. */
   mentions?(path: string): Iterable<string>;
+  /** Whether this kind of lockfile has checksums of the public downloads. */
+  checked: boolean;
 }): Layout {
   const packages = new Map<string, Installed>(), links = new Map<string, string>();
   const uses = new Map<string, Map<string, Use>>(), gaps: Gap[] = [];
@@ -128,7 +132,7 @@ export function layOut(tree: Tree, home: string, folder: {
     if (packages.has(path)) return;
     const found = !packageName.test(name) ? "private"
       : it.inBundle ? bundler(path) && it.version && VERSION.test(it.version) ? { name: it.name ?? name, version: it.version } : "unchecked"
-      : download(it, name);
+      : download(it, name, folder.checked);
     if (typeof found === "string") return found;
     packages.set(path, found);
     if (packages.size > MOST_PACKAGES) throw tooManyPackages();
@@ -140,7 +144,7 @@ export function layOut(tree: Tree, home: string, folder: {
       if (own.has(name)) continue;
       const path = nearest(tree, from, name);
       const why = path ? place(path, from) : "missing";
-      if (!why) own.set(name, { path: path!, optional });
+      if (!why) own.set(name, { path: path!, optional, ...(peer && optional && { extra: true }) });
       // npm can be told to ignore a missing peer, so the lockfile is right to go without it.
       else if (declared && !optional && !(peer && why === "missing")) gaps.push({ name, why, by: from });
     }
@@ -149,7 +153,7 @@ export function layOut(tree: Tree, home: string, folder: {
     follow(path, asks(manifest, path === home), true);
     if (!folder.mentions) continue;
     const names = [...folder.mentions(path)].filter(name => packageName.test(name) && name !== manifest.name).sort();
-    const dev = new Map(names.filter(name => manifest.devDependencies?.[name]).map(name => [name, { optional: false, peer: false }]));
+    const dev = new Map(names.filter(name => Object.hasOwn(manifest.devDependencies ?? {}, name)).map(name => [name, { optional: false, peer: false }]));
     follow(path, dev, true);
     // What another folder's packages happen to put within reach. Never another folder.
     follow(path, new Map(names.filter(name => { const to = nearest(tree, path, name); return to && !at(to)?.link; })
@@ -173,15 +177,20 @@ export function npmFiles({ folders, packages, links, uses }: Layout, prefix: str
   const asksOf = (path: string) => {
     const kinds: Record<"dependencies" | "optionalDependencies", Record<string, string>> = { dependencies: {}, optionalDependencies: {} };
     for (const [name, { path: to, optional }] of uses.get(path) ?? []) kinds[optional ? "optionalDependencies" : "dependencies"][name] = exact(name, to);
-    return Object.fromEntries(Object.entries(kinds).filter(([, it]) => Object.keys(it).length));
+    const extras = [...uses.get(path) ?? []].filter(([, it]) => it.extra).map(([name]) => [name, { optional: true }]);
+    return { ...Object.fromEntries(Object.entries(kinds).filter(([, it]) => Object.keys(it).length)),
+      ...(extras.length && { peerDependenciesMeta: Object.fromEntries(extras) }) };
   };
   const members = folders.filter(Boolean);
   const root = { private: true, ...(members.length && { workspaces: members }), ...(uses.has("") && asksOf("")) };
   const files: Record<string, object> = {}, locked: Record<string, object> = { "": root };
-  for (const path of members) {
-    files[path + "/package.json"] = locked[path] = { name: names.get(path), ...asksOf(path) };
-    locked["node_modules/" + names.get(path)] = { link: true, resolved: path };
-  }
+  members.forEach((path, i) => {
+    // npm links every folder under its own name. Another folder or a public package can have that name already.
+    const own = names.get(path)!, at = "node_modules/" + own;
+    const name = packages.has(at) || (links.get(at) ?? path) !== path || Object.hasOwn(locked, at) ? "studio-folder-" + i : own;
+    files[path + "/package.json"] = locked[path] = { name, ...asksOf(path) };
+    locked["node_modules/" + name] = { link: true, resolved: path };
+  });
   for (const [path, resolved] of links) locked[path] = { link: true, resolved };
   for (const [path, { name, version, url, integrity, bundles, os, cpu, libc, optional }] of packages) locked[path] = {
     ...(name !== nameAt(path) && { name }), version, ...(url ? { resolved: url, integrity } : { inBundle: true }),

@@ -1,11 +1,19 @@
-/** Why Studio can't open an app, in words for the person who chose it. They reach the owner exactly as they are. */
+import type { Why } from "./locked";
+
+type Tool = "pnpm" | "Yarn" | "Bun";
+const again = (tool: Tool, file: string) => "Ask the developer to run " + tool.toLowerCase() + " install and commit " + file + ", then open this project again.";
+const files = { pnpm: "pnpm-lock.yaml", Yarn: "yarn.lock", Bun: "bun.lock" };
+const unreadable = (tool: Tool) => "Studio can’t read this app’s " + files[tool] + ". " + again(tool, "the file");
+
+/** Why Studio can't install an app that pnpm, Yarn or Bun installs. */
 export const refusals = {
-  noApp: "There’s no app in this folder. Import the folder that holds your Next.js or Vite app.",
-  otherFramework: "Studio opens apps built with Next.js or Vite, and this one uses neither.",
-  noReact: "Studio opens React apps, and this one doesn’t use React.",
-  noVersions: "Studio needs the exact versions of this app’s packages. Ask the developer to commit package-lock.json, then choose Re-sync in Settings.",
-  unreadableVersions: "Studio can’t read this app’s package-lock.json. Ask the developer to install the packages again and commit the file, then choose Re-sync in Settings.",
-  oldVersions: "This app’s package-lock.json is missing packages the app needs. Ask the developer to install them again and commit the file, then choose Re-sync in Settings.",
+  binary: "Studio can’t read bun.lockb. Ask the developer to run bun install --save-text-lockfile and commit bun.lock, then open this project again.",
+  unreadable: { pnpm: unreadable("pnpm"), Yarn: unreadable("Yarn"), Bun: unreadable("Bun") },
   tooManyPackages: "This app uses more packages than Studio can install. Import a smaller app folder.",
-  tooLarge: "This project is larger than Studio can open. Import a smaller app folder.",
-} as const;
+  gaps: {
+    missing: (name, tool) => "This app’s " + files[tool] + " is missing " + name + ". " + again(tool, "the file"),
+    private: name => "This app installs a package that isn’t on the public npm registry: " + name + ".",
+    unchecked: name => "This app installs a package without a checksum: " + name + ".",
+    folder: name => "This app installs another folder that the workspaces don’t name: " + name + ".",
+  } satisfies Record<Why, (name: string, tool: Tool) => string>,
+};

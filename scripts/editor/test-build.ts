@@ -49,7 +49,8 @@ export async function testBuild(input: EditorBuildInput, folders: string[], forb
     routes: [],
     async update({ networkPolicy }: { networkPolicy: string }) {
       assert.equal(networkPolicy, "deny-all");
-      const appInstall = Object.hasOwn(input.files, "package-lock.json") ? project : project + "/" + input.rootPath;
+      const top = ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock"].some(lock => Object.hasOwn(input.files, lock));
+      const appInstall = top ? project : project + "/" + input.rootPath;
       const expected = options?.framework === "vite" ? [appInstall] : [home + "/studio", appInstall];
       assert.deepEqual(installs, times.hit ? [] : expected);
       assert.equal(fallback.size, 0, "A failed quick install must finish through npm before upload");

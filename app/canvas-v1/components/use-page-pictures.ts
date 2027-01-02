@@ -29,8 +29,8 @@ function notePlaced(projectId: string, more: Placed) {
   try { localStorage.setItem(placedKey(projectId), JSON.stringify({ ...placedOn(projectId), ...more })); } catch { /* A full browser still has the canvas. */ }
 }
 
-/** One build of one page is asked for once. A page that draws nothing would be asked for again and again. */
-const askedFor = (page: OpenPage, route: string) => JSON.stringify([page.designId, page.commit, route]);
+/** A page is asked for once in each build. One that draws nothing would be asked for again and again. */
+const buildOf = (page: OpenPage) => JSON.stringify([page.designId, page.commit]);
 
 /** Takes a picture of the app that is open in the editor wherever the canvas lacks one, a few pages at a time.
  *  Nobody waits for it, so a failure stays quiet. Gives the pages that are new here, each in the place its picture will have. */
@@ -38,17 +38,16 @@ export function usePagePictures(projectId: string, canvas: string | undefined, t
   const { state, dispatch, savedCanvasLoaded } = useCanvas();
   const convex = useConvex();
   const { opened, answer } = useOpenPage();
-  const [asked, note] = useState<ReadonlySet<string>>(() => new Set());
   const [job, start] = useState<{ page: OpenPage; routes: string[] }>();
   const page = canvas && projectId && savedCanvasLoaded && opened?.projectId === projectId ? opened : undefined;
   const before = useMemo(() => projectId ? placedOn(projectId) : {}, [projectId]), [since, place] = useState<Placed>({});
   const shows = useMemo(() => ({ ...before, ...since }), [before, since]), placed = useMemo(() => new Set(Object.keys(shows)), [shows]);
   const own = useMemo(() => picturesOn(state.items), [state.items]), on = own.map(([route]) => route);
-  const [last, see] = useState<Shown>({ on, off: [] });
+  const [last, see] = useState<Shown>(() => ({ on, off: [], asked: new Map() }));
   const shown = last.opened === opened && last.on.join() === on.join() ? last : takenOff(last, on, opened);
   if (shown !== last) see(shown);
-  const { off } = shown;
-  const wanted = useMemo(() => page ? wantedPictures(state.items, page, placed).filter(it => !off.includes(it) && !asked.has(askedFor(page, it))) : [],
+  const { off, asked } = shown;
+  const wanted = useMemo(() => page ? wantedPictures(state.items, page, placed).filter(it => !off.includes(it) && asked.get(it) !== buildOf(page)) : [],
     [page, state.items, placed, off, asked]);
   if (!job && page && wanted.length) start({ page, routes: wanted.slice(0, AT_ONCE) });
   const coming = useMemo(() => [...new Set([...job?.routes ?? [], ...wanted])].filter(it => !off.includes(it)), [job, wanted, off]);
@@ -64,7 +63,7 @@ export function usePagePictures(projectId: string, canvas: string | undefined, t
     place(was => ({ ...was, ...more }));
     // Without an answer, the rest of this app wouldn't get one either.
     const done = commit === undefined ? coming : job.routes;
-    note(was => new Set([...was, ...done.map(it => askedFor(job.page, it))]));
+    see(was => ({ ...was, asked: new Map([...was.asked, ...done.map((it): [string, string] => [it, buildOf(job.page)])]) }));
     start(undefined);
   });
   const seen = useRef({ build: "", pages: new Map<string, string>() });
@@ -78,7 +77,7 @@ export function usePagePictures(projectId: string, canvas: string | undefined, t
         await new Promise(done => setTimeout(done, AGAIN));
         return signal.aborted ? undefined : ask(job, signal);
       }).catch(() => undefined);
-      const build = askedFor(job.page, "");
+      const build = buildOf(job.page);
       if (seen.current.build !== build) seen.current = { build, pages: new Map() };
       const { own, same } = ownPictures(reply?.pages ?? [], job.page.route, seen.current.pages);
       const taken = own.length && !signal.aborted ? await uploadPictures(own, convex, projectId as Id<"projects">, signal) : [];

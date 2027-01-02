@@ -70,14 +70,16 @@ test("a picture they removed stays away until they open that page", () => {
 });
 
 test("what they take off the canvas stays off it until they open that page again", () => {
-  const start = takenOff({ on: [], off: [] }, ["/", "/orders"], home);
+  const asked = new Map([["/", "b1"], ["/orders", "b1"]]);
+  const start = takenOff({ on: [], off: [], asked }, ["/", "/orders"], home);
   assert.deepEqual(start.off, []);
   const removed = takenOff(start, ["/orders"], home);
   assert.deepEqual(removed.off, ["/"]);
   assert.deepEqual(takenOff(removed, ["/", "/orders"], home).off, [], "Undo brings it back");
   const elsewhere = takenOff(removed, ["/orders"], { ...home, route: "/orders" });
-  assert.deepEqual(elsewhere.off, ["/"], "Another page says nothing about this one");
-  assert.deepEqual(takenOff(elsewhere, ["/orders"], { ...home }).off, []);
+  assert.deepEqual([elsewhere.off, elsewhere.asked], [["/"], asked], "Another page says nothing about this one");
+  const back = takenOff(elsewhere, ["/orders"], { ...home });
+  assert.deepEqual([back.off, [...back.asked.keys()]], [[], ["/orders"]], "Opened again, it gets a new picture from the same build");
 });
 
 test("two addresses of one page have one picture between them, and the open page always has its own", () => {

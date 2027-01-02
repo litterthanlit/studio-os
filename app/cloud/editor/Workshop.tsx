@@ -295,7 +295,9 @@ export function Workshop({ ownerId, query, post, ...session }: { ownerId: string
   const beside: Beside = (here, leaving, app) => pages && (besides(pages, here).length
     ? <OtherPages {...{ visit, here }} code={app ? undefined : code} onLeave={leaving?.leave}
         pages={{ ...pages, recent: pages.recent.filter(it => it.designId !== params.get("designId")) }}
-        onOpen={(route, image, picture, own) => {
+        onOpen={(route, image, event, own) => {
+          const picture = event.currentTarget.firstElementChild as HTMLElement;
+          byKey.current = !event.detail;
           // The whole app keeps its edits from page to page. Any other page is work of its own, so this one is saved first.
           const stays = app && !own, open = () => turn(route, image, picture, stays);
           if (leaving && !stays) void leaving.save(open);
@@ -303,8 +305,16 @@ export function Workshop({ ownerId, query, post, ...session }: { ownerId: string
         }} />
     : null);
 
+  // The link they pressed is gone from the list, and the page it opened has its name in the first row.
+  const byKey = useRef(false);
+  function arrive(app: boolean) {
+    read(!app);
+    if (byKey.current && document.activeElement === document.body) document.querySelector<HTMLElement>("#app .brand")?.focus();
+    byKey.current = false;
+  }
+
   const image = route && pages?.pictures.get(route);
-  if (place.is === "design") return <Design key={place.design.designId} image={image} {...place} {...place.design} {...session} {...{ ownerId, query: link, visit, post, initial, beside }} onDrawn={app => read(!app)} />;
+  if (place.is === "design") return <Design key={place.design.designId} image={image} {...place} {...place.design} {...session} {...{ ownerId, query: link, visit, post, initial, beside }} onDrawn={arrive} />;
   if (place.is === "opening") {
     const { wanted, chosen, given } = place;
     const route = "route" in wanted ? wanted.route : chosen?.it.route;

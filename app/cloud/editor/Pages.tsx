@@ -103,7 +103,7 @@ let scrolled = 0;
 export function OtherPages({ visit, here, pages, code, onOpen, onLeave }: {
   visit: Visit; here?: string | null; pages: AppPages; code?: Catalog;
   /** `own` is for a page with saved work of its own. */
-  onOpen(route: string, image: string, picture: HTMLElement, own: boolean): void;
+  onOpen(route: string, image: string, event: MouseEvent<HTMLAnchorElement>, own: boolean): void;
   onLeave?(event: MouseEvent<HTMLAnchorElement>): void;
 }) {
   const saved = pages.recent.flatMap(it => {
@@ -120,7 +120,7 @@ export function OtherPages({ visit, here, pages, code, onOpen, onLeave }: {
           <a href={closed ? undefined : pathFrom(visitTo(visit, route), { route })} onClick={event => {
             if (closed || !plain(event)) return;
             event.preventDefault();
-            onOpen(route, image, event.currentTarget.firstElementChild as HTMLElement, !!own);
+            onOpen(route, image, event, !!own);
           }}>
             {/* eslint-disable-next-line @next/next/no-img-element -- A capture from the project's own storage, already the right size. */}
             <span className={others.picture}><img src={image} alt="" decoding="sync" draggable={false} /></span>

@@ -6,7 +6,7 @@ import { prepare } from "../../lib/cloud/runner/plan";
 import { startOf } from "../../lib/cloud/runner/start";
 import { ownerMessage } from "../../lib/editor/cloud/owner-errors";
 
-const scripts = { "mask:watch": "node mask.js", web: "next dev -p 3000", "dev:db": "turso dev", "dev:next": "next dev --turbopack", loop: "npm run loop" };
+const scripts = { "mask:watch": "node mask.js", web: "next dev -p 3000", ui: "vite", "dev:db": "turso dev", "dev:next": "next dev --turbopack", loop: "npm run loop" };
 const start = (dev: string) => startOf({ ...scripts, dev });
 
 test("a dev script says which framework it starts, and what else it does", () => {
@@ -17,6 +17,8 @@ test("a dev script says which framework it starts, and what else it does", () =>
     ["NODE_OPTIONS='--max-old-space-size=8192 --inspect' vite dev --port ${PORT:-8082}", "vite", ["NODE_OPTIONS=…"]],
     ["concurrently \"contentlayer dev\" \"next dev\"", "next", ["contentlayer dev"]],
     ["concurrently -r -n a,b \"yarn run mask:watch\" \"npm:web\"", "next", ["yarn run mask:watch"]],
+    ["npm-run-all -p -l dev:*", "next", ["dev:db"]], ["npm-run-all --parallel watch -n web", "next", ["watch"]],
+    ["npm run web -- --hostname 0.0.0.0", "next"],
     ["run-p db:file dev:*", "next", ["db:file", "dev:db"]],
     ["pnpm icons:dev & next dev --port 4000", "next", ["pnpm icons:dev"]],
     ["pnpm prisma:generate && concurrently --kill-others \"next dev --port 8888\"", "next", ["pnpm prisma:generate"]],
@@ -27,7 +29,19 @@ test("a dev script says which framework it starts, and what else it does", () =>
 
 test("a script that starts something else, or another folder or config, is not guessed at", () => {
   for (const dev of ["turbo run dev", "node server.js", "next start", "next dev apps/web", "vite build --watch", "vite ./site", "vite --config other.config.ts", "vite -c other.config.ts",
-    "pnpm --filter web dev", "cd apps/web && next dev", "npm run db; cd web && npm run web", "echo 'next dev'", "npm run loop", "npm run nothing", "remix vite:dev", ""]) assert.equal(start(dev), undefined, dev);
+    "pnpm --filter web dev", "cd apps/web && next dev", "npm run db; cd web && npm run web", "echo 'next dev'", "npm run loop", "npm run ui -- --config other.config.ts", "yarn ui ./site", "npm run nothing", "remix vite:dev", ""]) assert.equal(start(dev), undefined, dev);
+});
+
+test("scripts that call each other, or are huge, are refused quickly", () => {
+  const many = Object.fromEntries(Array.from({ length: 3_000 }, (_, i) => ["s" + i, "run-p * *"]));
+  const began = performance.now();
+  for (const [dev, scripts] of [["run-p *", many], ["run-p * & next dev", many], ["\"" + "\\\"".repeat(1_000_000) + " && vite", {}],
+    ["run-p " + "*a".repeat(400) + " & vite --open", { ["a".repeat(100_000)]: "vite" }]] as const) {
+    const start = startOf({ ...scripts, dev });
+    assert((start?.skipped ?? []).join().length < 20_000, dev.slice(0, 30));
+  }
+  assert(performance.now() - began < 1_000, "Took " + (performance.now() - began) + " ms");
+  assert.equal(startOf({ ...many, dev: "run-p *" }), undefined);
 });
 
 test("the editor opens such an app under the same permission, and Play keeps its own rule", () => {

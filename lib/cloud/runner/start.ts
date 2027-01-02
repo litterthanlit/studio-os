@@ -24,14 +24,31 @@ const TAKES = /^(?:-p|--port|-H|--hostname|--host|-l|--logLevel|-m|--mode|--base
 const plain = (args: string[]) => args.filter((it, i) => !it.startsWith("-") && !TAKES.test(args[i - 1] ?? ""));
 const elsewhere = (args: string[]) => plain(args).some(it => it !== "." && it !== "./");
 
-export function startOf(scripts: Scripts, script = scripts.dev ?? "", depth = 0): Start | undefined {
+/** Plenty for a real app. Scripts that call each other, or never end, could keep the server busy. */
+const MOST = 10_000, LONGEST = 2_000, SHOWN = 200;
+const short = (text: string) => text.length > SHOWN ? text.slice(0, SHOWN - 1) + "…" : text;
+
+/** The names that `dev:*` stands for. */
+function matching(scripts: Scripts, pattern: string, budget: { left: number }) {
+  if (!pattern.includes("*")) return [pattern];
+  const names = Object.keys(scripts);
+  budget.left -= names.length;
+  if (budget.left < 0 || pattern.split(/\*+/).length > 3) return [pattern];
+  const named = new RegExp("^" + pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*+/g, stars => stars === "*" ? "[^:]*" : ".*") + "$");
+  const found = names.filter(name => name.length <= SHOWN && named.test(name));
+  return found.length ? found : [pattern];
+}
+
+export function startOf(scripts: Scripts, script = scripts.dev ?? "", budget = { left: MOST }): Start | undefined {
+  budget.left -= script.length + 50;
+  if (script.length > LONGEST || budget.left < 0) return undefined;
   let framework: Start["framework"] | undefined;
   const skipped: string[] = [];
   const take = (found: Start | undefined, text: string) => {
     if (found && (!framework || framework === found.framework)) {
       framework = found.framework;
       skipped.push(...found.skipped);
-    } else skipped.push(settingless(text));
+    } else skipped.push(short(settingless(text)));
   };
   for (const command of commands(script)) {
     const list = words(command), set: string[] = [];
@@ -49,22 +66,22 @@ export function startOf(scripts: Scripts, script = scripts.dev ?? "", depth = 0)
     } else if (tool === "vite" && !args.some(it => /^(?:-c|--config)(?:=|$)/.test(it)) &&
         !elsewhere(/^(?:dev|serve)$/.test(args[0] ?? "") ? args.slice(1) : args)) {
       take({ framework: "vite", skipped: settings }, command);
-    } else if (depth < 4 && tool === "concurrently") {
-      for (const it of plain(args)) take(startOf({ ...scripts, dev: undefined }, it.replace(/^(npm|pnpm|yarn|bun):/, "$1 run "), depth + 1), it);
+    } else if (tool === "concurrently") {
+      for (const it of plain(args)) take(startOf({ ...scripts, dev: undefined }, it.replace(/^(npm|pnpm|yarn|bun):/, "$1 run "), budget), it);
       skipped.push(...settings);
-    } else if (depth < 4 && SEVERAL.test(tool ?? "")) {
-      for (const it of plain(args)) {
-        const named = new RegExp("^" + it.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\*/g, "[^:]*") + "$");
-        const names = Object.keys(scripts).filter(name => named.test(name));
-        for (const name of names.length ? names : [it]) take(startOf(scripts, scripts[name] ?? "", depth + 1), name);
-      }
+    } else if (SEVERAL.test(tool ?? "")) {
+      // Here -p, -l, -n and -c are switches.
+      for (const it of args.filter((it, i) => !it.startsWith("-") && !/^--(?:max-parallel|npm-path)$/.test(args[i - 1] ?? "")))
+        for (const name of matching(scripts, it, budget)) take(startOf(scripts, scripts[name] ?? "", budget), name);
       skipped.push(...settings);
-    } else if (depth < 4 && RUN.test(tool ?? "")) {
+    } else if (RUN.test(tool ?? "")) {
       const name = plain(args).find(it => it !== "run");
       const inner = name !== undefined && !args.some(it => /^(?:-C|--dir|--cwd|--filter|-F|-w|--workspace|--prefix|-r|--recursive)(?:=|$)/.test(it)) ? scripts[name] : undefined;
-      const found = inner === undefined ? undefined : startOf(scripts, inner, depth + 1);
+      // What follows the name goes to the end of that script.
+      const more = args.slice(args.indexOf(name!) + 1).filter(it => it !== "--").map(it => ` "${it}"`).join("");
+      const found = inner === undefined ? undefined : startOf(scripts, inner + more, budget);
       take(found && { ...found, skipped: [...found.skipped, ...settings] }, command);
     } else take(undefined, command);
   }
-  return framework && { framework, skipped: [...new Set(skipped)] };
+  return framework && budget.left >= 0 ? { framework, skipped: [...new Set(skipped)] } : undefined;
 }

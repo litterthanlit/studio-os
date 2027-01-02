@@ -123,6 +123,12 @@ test("a folder of the repository comes before a published package with its name"
   assert.deepEqual(packages[found(packages, "packages/ui", "@shop/words")], { link: true, resolved: "packages/words" });
 });
 
+test("an optional dependency wins over a plain one with its name", () => {
+  const files = text(repository("yarn-1"), root + "/package.json", it => it.replace('"devDependencies"', '"optionalDependencies": { "ms": "2.0.0" },\n  "devDependencies"'));
+  const packages = packagesOf(prepareEditor(files, root));
+  assert.equal(packages[found(packages, root, "ms")].version, "2.0.0");
+});
+
 test("two folders can use one name for different packages", () => {
   const isNumber = 'same@npm:is-number@2.0.0:\n  version "2.0.0"\n  resolved "https://registry.yarnpkg.com/is-number/-/is-number-2.0.0.tgz#' + "0".repeat(40) + '"\n\n';
   let files = text(repository("yarn-1"), "yarn.lock", it => it.replace(/^("?)ms@2\.0\.0/m, isNumber + "$1same@npm:ms@2.0.0$1, $1ms@2.0.0"));

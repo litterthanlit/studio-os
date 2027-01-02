@@ -8,7 +8,7 @@ import { optionals, readYaml, texts } from "./yaml";
 /** The name of a package, and the real one behind an alias: `npm:string-width@^4.2.0`. */
 const realName = (range: string) => /^npm:((?:@[^/@]+\/)?[^/@]+)@/.exec(range)?.[1];
 const nameOf = (descriptor: string) => descriptor.slice(0, descriptor.indexOf("@", 1));
-const allOf = (it: Manifest) => ({ ...it.devDependencies, ...it.optionalDependencies, ...it.dependencies });
+const allOf = (it: Manifest) => ({ ...it.devDependencies, ...it.dependencies, ...it.optionalDependencies });
 
 type Asker = { name?: string; version?: string };
 /** Finds the entry a range leads to. An override in package.json puts it under another range. Its rule ends in

@@ -282,8 +282,9 @@ function framesOf(parts, places) {
  *  page came from (`nav`, which shows less when a whole page has the window) and what else its menu offers (`more`).
  *  `at` is the address to show when the design is a whole app.
  *  `behind` is the commit GitHub has newer code for, if that is the one on screen.
- *  `onDrawn` hears when there is something to see, or a reason there isn't.
- *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, app?: string, at?: string, nav?: (whole: boolean) => React.ReactNode, pages?: React.ReactNode, more?: React.ReactNode, mend?: () => boolean, behind?: string, onDrawn?: (fine: boolean) => void, onLinks?: (links: import("@/lib/editor/page/protocol").PageLink[]) => void }} props */
+ *  `onDrawn` hears when there is something to see, or a reason there isn't, and `onSeen` which changed parts a whole
+ *  app has at the address it is at.
+ *  @param {{ host: any, opened: any, root: any, loadInspector: any, loadParts: any, app?: string, at?: string, nav?: (whole: boolean) => React.ReactNode, pages?: React.ReactNode, more?: React.ReactNode, mend?: () => boolean, behind?: string, onDrawn?: (fine: boolean) => void, onLinks?: (links: import("@/lib/editor/page/protocol").PageLink[]) => void, onSeen?: (at: string, parts: string[]) => void }} props */
 export function CodeEditor(props) {
   const { host } = props;
   // The document learns what is in the code before the page runs it. Only what shows that has to be drawn again.
@@ -296,7 +297,7 @@ export function CodeEditor(props) {
   return <Rest.Provider value={host.later && rest}><At.Provider value={props.at}><Editor {...props} learned={learned} /></At.Provider></Rest.Provider>;
 }
 
-function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pages, more, mend, behind, onDrawn, onLinks, learned }) {
+function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pages, more, mend, behind, onDrawn, onLinks, onSeen, learned }) {
   const rail = useRailResize({ side: "right", ...RAIL });
   const [html, setHtml] = state(opened.html);
   const [doc, save] = state(opened.doc);
@@ -355,6 +356,10 @@ function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pa
   const [blank, setBlank] = state(false);
   const stopped = blank && !!frameProblem;
   const drawnTall = ref(0);
+  /** Where the app is, by the address people know it by. */
+  const [address, locate] = state(null);
+  const landed = ref("");
+  const used = ref(false);
   const born = ref(0);
   const blankTimer = ref(null);
   const [slow, setSlow] = state(false);
@@ -601,6 +606,7 @@ function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pa
     pop(null);
     setHover(null);
     setMode(next);
+    if (next === "play") used.current = true;
   };
   // Whoever has changed something once knows how it starts.
   const [unsure, settle] = state(() => {
@@ -642,7 +648,12 @@ function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pa
     line.current?.send({ type: "select", spot, state: STATES[forced] });
   }, [spot, forced, html, at, frameRun]);
   const hear = (message) => {
-    if (message.type === "links") onLinks?.(message.links);
+    if (message.type === "links") {
+      onLinks?.(message.links);
+      // An address can lead on to another by itself, and is still the one they chose. Only someone who uses the app goes elsewhere.
+      if (!landed.current || !used.current) landed.current = message.at;
+      if (onSeen) locate({ at: (message.at === landed.current && at) || message.at });
+    }
     if (message.type === "problem" || (message.type === "size" && !message.waiting)) onDrawn?.(message.type === "size");
     if (message.type === "size") {
       drawnTall.current = message.height;
@@ -673,6 +684,9 @@ function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pa
     }
     else if (message.type === "ready") {
       born.current = performance.now();
+      landed.current = "";
+      used.current = mode === "play";
+      locate(null);
       setFrameProblem("");
     }
   };
@@ -707,6 +721,16 @@ function Editor({ host, opened, root, loadInspector, loadParts, app, at, nav, pa
     select(next, found);
     if (single) list(false);
   };
+
+  // A change shows wherever the app uses that part, and only the page knows whether it does here.
+  const edited = address ? Object.keys(variant.edits).join("\n") : "";
+  const told = useStable({ seen: (parts) => onSeen(address.at, parts) });
+  effect(() => {
+    if (!edited || gesture) return;
+    let here = true;
+    void line.current?.has(edited.split("\n")).then((parts) => here && parts.length && told.seen(parts));
+    return () => { here = false; };
+  }, [edited, address, !!gesture, size?.height, told]);
 
   /* The layers list. Groups live in the document, so undo and saving work as they do for any edit. */
 

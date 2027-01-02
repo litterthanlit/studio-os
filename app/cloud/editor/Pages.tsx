@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
 import dynamic from "next/dynamic";
 import type { LoadPage } from "@/app/canvas-v1/components/SavedScreen";
 import { pageFor, pageTitle, savedPageFor, savedRoute } from "@/lib/editor/cloud/pages";
@@ -14,9 +14,9 @@ const SavedScreen = dynamic(() => import("@/app/canvas-v1/components/SavedScreen
 /** Pictures of the app's pages, by path. */
 export type Pictures = ReadonlyMap<string, string>;
 
-/** The page as they left it, for one that has no picture or has changed since. */
-export type Saved = { projectId: string; post: Post; design: Recent };
-function Latest({ projectId, post, design: { designId } }: Saved) {
+/** The page as they left it, for one that has no picture or has changed since. `at` says which, for a design of the whole app. */
+export type Saved = { projectId: string; post: Post; design: Recent; edited: boolean; at?: string };
+function Latest({ projectId, post, design: { designId }, at }: Saved) {
   const [width, measure] = useState(0);
   const card = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -26,7 +26,7 @@ function Latest({ projectId, post, design: { designId } }: Saved) {
   }, []);
   const load = useCallback<LoadPage>((signal, more) => post({ action: "page", projectId, designId, ...more }, signal), [post, projectId, designId]);
   return <span className={styles.latest} ref={card}>
-    {!!width && <SavedScreen width={width} height={width * 10 / 16} load={load} />}
+    {!!width && <SavedScreen width={width} height={width * 10 / 16} load={load} at={at} />}
   </span>;
 }
 
@@ -35,7 +35,7 @@ export function Picture({ image, saved }: { image?: string; saved?: Saved }) {
   return <span className={styles.picture} aria-hidden>
     {/* eslint-disable-next-line @next/next/no-img-element -- A capture from the project's own storage, already the right size. */}
     {image && <img src={image} alt="" decoding="async" draggable={false} />}
-    {saved && (saved.design.edited || !image) && <Latest key={saved.design.designId + saved.design.updatedAt} {...saved} />}
+    {saved && (saved.edited || !image) && <Latest key={saved.design.designId + saved.design.updatedAt} {...saved} />}
   </span>;
 }
 
@@ -44,14 +44,15 @@ export type AppPages = { pictures: Pictures; recent: Recent[]; coming: ReadonlyS
 const unknown: AppPages = { pictures: new Map(), recent: [], coming: new Set() };
 
 /** Nothing until it is known. Studio works without it too, so a failure stays quiet and keeps what was there.
- *  It is read again for every `place`, because the page they just left can have new work on it. */
-export function useAppPages(projectId: string, post: Post, place: string | undefined, withWork: boolean): AppPages | undefined {
+ *  It is read again for every `place`, because the page they just left can have new work on it. That can still be `saving`. */
+export function useAppPages(projectId: string, post: Post, place: string | undefined, withWork: boolean, saving: RefObject<Promise<void> | undefined>): AppPages | undefined {
   const [pages, show] = useState<AppPages>();
   useEffect(() => {
     if (place === undefined) return;
     const controller = new AbortController();
     const { signal } = controller;
     queueMicrotask(async () => {
+      await saving.current;
       if (signal.aborted) return;
       const ask = (action: string) => post({ action, projectId }, signal).catch(() => undefined);
       const [screens, saved] = await Promise.all([ask("screens"), withWork ? ask("recent") : undefined]) as [{ screens: Screen[] }?, { recent: Recent[] }?];
@@ -62,7 +63,7 @@ export function useAppPages(projectId: string, post: Post, place: string | undef
       }));
     });
     return () => controller.abort();
-  }, [projectId, post, place, withWork]);
+  }, [projectId, post, place, withWork, saving]);
   // The canvas behind the editor is ahead of what it has saved.
   const [canvas, hear] = useState<CanvasPages>();
   useEffect(() => {
@@ -97,8 +98,9 @@ export const besides = ({ pictures }: AppPages, named: string[] = [], here?: str
   [...new Set([...named, ...pictures.keys()])].filter(route => route !== here);
 
 /** What to expect of a page, when that isn't simply the page. A link to one that can't open leads nowhere, so there is none. */
-function outlook(route: string, code: Catalog | undefined, saved?: { designId: string; edited?: boolean }) {
+function outlook(route: string, code: Catalog | undefined, edited?: string[], saved?: { designId: string; edited?: boolean }) {
   if (saved) return { note: hasStopped(saved.designId) ? "Didn’t open last time" : saved.edited ? "Edited" : undefined };
+  if (edited?.includes(route)) return { note: "Edited" };
   // The whole app draws pages that no file is named after.
   if (!code || code.candidates.some(it => it.app)) return {};
   const listed = code.candidates.filter(it => it.route), page = pageFor(listed, route);
@@ -121,8 +123,10 @@ function Card({ image }: { image?: string }) {
 }
 
 /** The app's other pages, beside the open one. One press puts any of them in its place. */
-export function OtherPages({ visit, routes, pages, code, onOpen, onLeave }: {
+export function OtherPages({ visit, routes, pages, edited, code, onOpen, onLeave }: {
   visit: Visit; routes: string[]; pages: AppPages; code?: Catalog;
+  /** The ones that show a change made in the design that is open, when it draws them too. */
+  edited?: string[];
   /** `own` is for a page with saved work of its own. */
   onOpen(route: string, image: string | undefined, event: MouseEvent<HTMLAnchorElement>, own: boolean): void;
   onLeave?(event: MouseEvent<HTMLAnchorElement>): void;
@@ -141,7 +145,7 @@ export function OtherPages({ visit, routes, pages, code, onOpen, onLeave }: {
     <ul>
       {routes.map(route => {
         const image = pages.pictures.get(route), pictured = image || pages.coming.has(route);
-        const own = savedPageFor(saved, route), { note, closed } = outlook(route, code, own);
+        const own = savedPageFor(saved, route), { note, closed } = outlook(route, code, edited, own);
         return <li key={route}>
           <a href={closed ? undefined : pathFrom(visitTo(visit, route), { route })} className={pictured ? undefined : others.named} onClick={event => {
             if (closed || !plain(event)) return;

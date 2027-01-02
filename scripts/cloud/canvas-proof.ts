@@ -2,6 +2,10 @@
  * authorization and the saved thread. A reopen or redraw must cost zero builds. */
 import assert from "node:assert/strict";
 import { build } from "esbuild";
+import { component } from "../../lib/editor/component";
+import { packedPage } from "../../lib/editor/cloud/store";
+import { newDoc, NO_LOOK } from "../../lib/editor/document";
+import { PROTOCOL } from "../../lib/editor/page/protocol";
 import { launchBrowser } from "./runner/browser";
 import { verifyPreloader } from "./preloader-proof";
 import { liveRoute, screenRoute, screenStrip } from "../../lib/cloud/canvas";
@@ -29,6 +33,27 @@ const item: ReferenceItem = {
   locked: false,
 };
 const original = "data:image/jpeg;base64,/9j/2Q==";
+/** Stands in for an app that draws every page itself. It says where it is, and then waits for the code of that page. */
+const wholeApp = {
+  doc: component.parse(newDoc({ entry: { file: "src/App.jsx", name: "default" }, files: {}, look: NO_LOOK, root: "", repo: "sample/brand", commit: "a".repeat(40), app: true, route: "/" },
+    { title: { name: "Title", file: "src/App.jsx", tag: "h1", line: 1, parent: null } })),
+  html: `<!doctype html><html><body></body><script>
+    addEventListener("message", ({data, ports: [port]}) => {
+      if (data?.studio !== "edit") return;
+      const size = {type: "size", width: 1440, height: 900};
+      port.onmessage = ({data}) => {
+        if (data.type === "later") port.postMessage(size);
+        if (data.type !== "show") return;
+        document.body.textContent = "Page " + document.documentElement.dataset.studioAt;
+        port.postMessage({...size, waiting: true});
+        port.postMessage({type: "drawn", seq: data.seq});
+        port.postMessage({type: "later", names: ["orders.js"]});
+      };
+      port.postMessage({type: "ready", protocol: ${PROTOCOL}});
+    });
+    parent.postMessage({studio: "editable", protocol: ${PROTOCOL}}, "*");
+  </script></html>`,
+};
 const saved: CloudResponse = {
   sessionUrl: "https://studio.invalid/cloud?projectId=project&sessionId=session",
   session: {
@@ -127,6 +152,7 @@ async function proof() {
       JSON.stringify(item) +
       '],selection:{activeItemId:null,selectedItemIds:["current"]}}});',
   };
+  const text = await packedPage(wholeApp.html);
   const b = await build({
     stdin: {
       resolveDir: process.cwd(),
@@ -145,6 +171,13 @@ async function proof() {
       let calls=0;
       window.fetch=async (url,options)=>{
         if(url!=="/api/cloud/editor") return fetch(url,options);
+        if (params.has("wholeApp")) {
+          const {action, later} = JSON.parse(options.body);
+          if (later) return new Promise(resolve=>window.releaseCode=()=>resolve(Response.json({code:[], missing:later})));
+          if (action === "page") return Response.json({page:"page", text:${JSON.stringify(text)}, doc:${JSON.stringify(wholeApp.doc)}});
+          return Response.json({recent:[{file:"src/App.jsx", name:"default", route:"/", app:true, designId:"whole", updatedAt:7, edited:!params.has("undone"),
+            ...(params.get("wholeApp") ? {pages:params.get("wholeApp").split(",")} : {})}]});
+        }
         if (params.has("localWords")) {
           window.readLists=(window.readLists??0)+1;
           const entry = {file:params.has("orderDetail")?"app/orders/[id]/page.tsx":"app/work/shop/page.tsx", name:"default", edited:false};
@@ -171,7 +204,10 @@ async function proof() {
       CloudPage({searchParams: Promise.resolve(Object.fromEntries(params))}).then(node=>root.render(node),e=>root.render(e.message));
     else if (location.pathname==="/home")
       root.render(["one","two"].map(id=><ProjectPlay key={id} projectId={id} name={id} version="abc"/>));
-    else root.render(<LiveScreens projectId="brand" editorEnabled={params.has("editor")}><div id="canvas">{(params.has("picture")||params.has("returning")||params.has("localWords"))&&<SavedScreen item={screen}/>}Saved canvas
+    else root.render(<LiveScreens projectId="brand" editorEnabled={params.has("editor")}><div id="canvas">{params.has("wholeApp")&&["/","/work/shop"].map(path=>{
+      const item={...screen, id:path, width:480, height:300, sourceUrl:"https://site.invalid"+path};
+      return <section key={path} aria-label={path}><div style={{position:"relative", width:480, height:300}}><SavedScreen item={item}/></div><EditScreen item={item}/><ScreenEdits item={item}/></section>;
+    })}{(params.has("picture")||params.has("returning")||params.has("localWords"))&&<SavedScreen item={screen}/>}Saved canvas
     <input aria-label="Local edit"/>{params.has("editor")&&<><EditScreen item={screen}/><ScreenEdits item={screen}/></>}<LiveCanvasStart>Local start</LiveCanvasStart><ScreenMenu/><RedesignScreen route="/work/shop"/><LiveScreenRow/></div></LiveScreens>);`,
     },
     define: { "process.env.NODE_ENV": '"production"', "process.env.STUDIO_CLOUD_ENABLED": "window.cloudEnabled",
@@ -597,6 +633,40 @@ async function proof() {
     assert.doesNotMatch((await edit.getAttribute("href"))!, /designId=/);
     await page.evaluate(key => localStorage.removeItem(key), journal);
     console.log("PASS stale reads cannot replace the last edit, failed picture refresh can be retried");
+
+    const onCanvas = (path: string) => page.getByRole("region", { name: path, exact: true });
+    const leads = async (path: string) => {
+      const link = onCanvas(path).getByTestId("edit-selected-screen"), to = new URL((await link.getAttribute("href"))!, origin).searchParams;
+      return [(await link.innerText()).trim(), to.get("designId"), to.get("route")];
+    };
+    const marked = async () => (await Promise.all(["/", "/work/shop"].map(async path => await onCanvas(path).getByText(/Edited in Studio/).count() ? [path] : []))).flat();
+    const loadingPage = onCanvas("/work/shop").getByText("Loading saved page…", { exact: true });
+    await page.goto(origin + "&editor&wholeApp=/work/shop");
+    await page.waitForFunction("!!window.releaseCode");
+    assert.deepEqual(await marked(), ["/work/shop"], "A change shows on the page that has it, not on the app's first one");
+    assert.deepEqual([await leads("/"), await leads("/work/shop")], [["Edit", "whole", "/"], ["Continue editing", "whole", "/work/shop"]]);
+    assert(await loadingPage.isVisible(), "A page whose code is still on its way is no picture yet");
+    await page.evaluate("window.releaseCode()");
+    await loadingPage.waitFor({ state: "detached" });
+    assert.equal(await onCanvas("/work/shop").frameLocator("iframe").frameLocator("iframe").locator("body").innerText(), "Page /work/shop",
+      "The app opens at the address of its card");
+    await page.goto(origin + "&editor&wholeApp");
+    await onCanvas("/").getByText(/Edited in Studio/).waitFor();
+    assert.deepEqual(await marked(), ["/"], "A change that nobody has seen on a page counts for the first");
+    await page.goto(origin + "&editor&wholeApp=/work/shop&undone");
+    await page.waitForFunction(() => document.querySelector("[aria-label='/'] a")?.getAttribute("href")?.includes("designId=whole"));
+    assert.deepEqual(await marked(), []);
+    const words = 'studio:unsaved:["current-owner","project","whole"]:tab';
+    await page.evaluate(key => {
+      localStorage.setItem(key, "private text");
+      localStorage.setItem("studio-os:opened:project", JSON.stringify({ route: "/work/shop", at: 1 }));
+    }, words);
+    await page.goto(origin + "&editor&wholeApp=/");
+    await onCanvas("/work/shop").getByText("Edits in this browser").waitFor();
+    assert.deepEqual([await marked(), await leads("/"), await leads("/work/shop")],
+      [["/"], ["Continue editing", "whole", "/"], ["Check edits", "whole", "/work/shop"]], "What only this browser has is on the page that was open last");
+    await page.evaluate(key => { localStorage.removeItem(key); localStorage.removeItem("studio-os:opened:project"); }, words);
+    console.log("PASS an app with one design for all of its pages shows each change on the page that has it");
     for (const mode of ["first", "resume"] as const) {
       landing = mode;
       const before: number = calls.length;

@@ -23,7 +23,7 @@ function closer(a: string, b: string) {
   return 0;
 }
 
-const cleanPath = (path: string) => path.length > 1 ? path.replace(/\/+$/, "") : path;
+export const cleanPath = (path: string) => path.length > 1 ? path.replace(/\/+$/, "") : path;
 
 /** The page that draws a path, as /orders/42 is drawn by /orders/[id]. A page written for exactly that path wins. */
 export function pageFor<P extends Page>(pages: P[], path: string): P | undefined {
@@ -74,6 +74,15 @@ export const COMPONENT_ONLY = "";
 /** The path a saved design draws whole. A page's file can export smaller parts, and work on one of those isn't the page. */
 export const savedRoute = ({ file, name, route }: { file: string; name: string; route?: string }) =>
   route === COMPONENT_ONLY ? undefined : route ?? (name === "default" ? pageRoute(file) : undefined);
+
+/** The most changed parts that Studio hears about a page at once, and remembers of it. */
+export const PARTS_SEEN = 40;
+/** The pages that show a change of this design. One of the whole app can have them anywhere, and a change that nobody
+ *  has seen on a page counts for the first. */
+export function editedPages({ edited, activeEdited = edited, pages, ...design }: Parameters<typeof savedRoute>[0] & { edited?: boolean; activeEdited?: boolean; pages?: string[] }) {
+  const route = savedRoute(design);
+  return !activeEdited || route === undefined ? [] : pages?.length ? pages : [route];
+}
 
 /** What people call what a design draws: the page, or the component by its own name. */
 export function drawnName({ entry, route }: { entry: { file: string; name: string }; route?: string }) {

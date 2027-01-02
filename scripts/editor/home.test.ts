@@ -28,6 +28,8 @@ test("Home hears where each app was left, and only from this person's own work o
   assert.deepEqual(await asked(), [{ projectId, page: { route: "/orders", at: 20 }, editedAt: 30 }]);
   assert.deepEqual(await db.withIdentity({ subject: otherId }).query(api.editorDesigns.lastWork, {}), []);
   assert.deepEqual(await db.query(api.editorDesigns.lastWork, {}), []);
+  await add(70, { file: "src/App.tsx", route: "/", app: true, edited: true, pages: [{ at: "/team", parts: ["title"], edited: false }, { at: "/cart", parts: ["price"], edited: true }] });
+  assert.deepEqual((await asked())[0].page, { route: "/cart", at: 70 }, "One design draws the whole app, and the last change shows on this page");
   // What somebody sees in a chat or in another app is about one project. It says nothing of the rest of the account.
   const sessionId = await db.run(async ctx => {
     const sessionId = await ctx.db.insert("authSessions", { userId: ownerId, expirationTime: Date.now() + DAY });

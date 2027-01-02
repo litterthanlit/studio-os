@@ -243,7 +243,10 @@ async function main() {
     // Keep the same origin and sign-in while turning on the editor for this local process.
     const stopped = once(server, "exit");
     server.kill();
+    // A browser connects before it knows what to ask. The server would wait for such a connection for good.
+    const late = setTimeout(() => server.kill("SIGKILL"), 5_000);
     await stopped;
+    clearTimeout(late);
     process.env.STUDIO_EDITOR_ENABLED = process.env.STUDIO_CLOUD_ENABLED = "1";
     process.env.STUDIO_CLOUD_RUNNER = "vercel";
     server = start();

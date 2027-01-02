@@ -18,10 +18,12 @@ let turn: Promise<unknown> = Promise.resolve();
 
 /** Once Studio knows the page changed, the imported picture is misleading
  * even during a slow read. Show it again only when the edit is undone. */
-export default function SavedScreen({ width, height, zoom = 1, load, onFailure }: {
+export default function SavedScreen({ width, height, zoom = 1, at, load, onFailure }: {
   onFailure?: () => void;
   zoom?: number;
   width: number; height: number; load: LoadPage;
+  /** Which page, for a design of the whole app. */
+  at?: string;
 }) {
   const holder = useRef<HTMLIFrameElement>(null);
   const [ready, prepare] = useState(false);
@@ -55,19 +57,27 @@ export default function SavedScreen({ width, height, zoom = 1, load, onFailure }
         const frame = body.ownerDocument.createElement("iframe");
         frame.style.height = tall + "px";
         await new Promise<void>(done => {
+          // It is a picture once its edits are on it and none of its code is still on the way.
+          let edits = false, complete = false, seen = false;
           // A frame can connect but never draw. Keep the queue moving
           // so one broken page cannot block all the other pictures.
-          const deadline = setTimeout(failed, 15_000);
+          const deadline = setTimeout(() => { if (edits) reveal(); else failed(); }, 15_000);
           const finish = () => { clearTimeout(deadline); done(); };
+          const reveal = () => {
+            if (seen) return;
+            seen = true;
+            show({ load, tall, drawn: true });
+            finish();
+          };
           signal.addEventListener("abort", finish, { once: true });
           live = openFrame(frame, html, message => {
             if (signal.aborted) return;
-            if (message.type === "problem" && message.blank !== false) failed();
-            if (message.type === "drawn") {
-              show({ load, tall, drawn: true });
-              finish();
-            }
+            if (message.type === "problem" && message.blank !== false) return failed();
+            if (message.type === "drawn") edits = true;
+            if (message.type === "size") complete = !message.waiting;
+            if (edits && complete) reveal();
           }, {
+            at,
             hand: (body.ownerDocument.defaultView as Window & NonNullable<Parameters<typeof openFrame>[3]>).hand,
             later: async names => (await bring(names, later => load(signal, { page, later }) as Promise<LaterReply>)).map(it => it.script),
           });
@@ -83,7 +93,7 @@ export default function SavedScreen({ width, height, zoom = 1, load, onFailure }
       live?.close();
       body.replaceChildren();
     };
-  }, [ready, load, tall, onFailure]);
+  }, [ready, load, tall, at, onFailure]);
   return <>
     {!drawn && <span role="status" className="pointer-events-none absolute inset-0 grid place-items-center bg-card-bg text-center text-text-secondary"
       style={{ fontSize: 13 / Math.max(zoom, 0.1) }}>

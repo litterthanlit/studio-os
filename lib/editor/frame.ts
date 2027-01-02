@@ -14,6 +14,8 @@ export type Live = {
   scan(shown: Shown[]): Promise<Scan>;
   /** Hear where these parts are, until the next call. A page saved before it could say stays quiet. */
   watch(parts: PartId[]): void;
+  /** Which of these parts are on the page now. */
+  has(parts: PartId[]): Promise<PartId[]>;
   /** How tall the window around the page is. A page made to fill its window then fills this one. */
   fill(height: number): void;
   close(): void;
@@ -79,6 +81,7 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   let closed = false;
   let watches = false;
   let watching: PartId[] = [];
+  let places: Record<PartId, unknown> = {};
   let seq = 0;
   let unanswered = 0;
   let sent = 0;
@@ -134,6 +137,7 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
       });
       return;
     }
+    if (data.type === "watched") places = data.boxes;
     hear(data);
   };
   // Some chat apps don't let a view run a page inside it. Without this it would only look empty.
@@ -152,18 +156,19 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
   frame.setAttribute("sandbox", "allow-scripts");
   frame.referrerPolicy = "no-referrer";
   frame.srcdoc = startingAt(html, at);
+  const under = (x: number, y: number) =>
+    new Promise<Path>((resolve) => {
+      if (!ready) return resolve([]);
+      asked.set(++seq, resolve);
+      send({ type: "at", seq, x, y });
+    });
   return {
     send,
     show(shown, live) {
       next = { shown, live };
       flush();
     },
-    at: (x, y) =>
-      new Promise((resolve) => {
-        if (!ready) return resolve([]);
-        asked.set(++seq, resolve);
-        send({ type: "at", seq, x, y });
-      }),
+    at: under,
     read: (ask) =>
       new Promise((resolve) => {
         reading.set(++seq, resolve);
@@ -177,6 +182,15 @@ export function openFrame(frame: HTMLIFrameElement, html: string, hear: (message
     watch(parts) {
       watching = parts;
       if (watches) port.postMessage({ type: "watch", parts } satisfies ToPage);
+    },
+    async has(parts) {
+      if (!watches) return [];
+      port.postMessage({ type: "watch", parts: [...new Set([...watching, ...parts])] } satisfies ToPage);
+      // The page answers in order. Once it says what is at a point, it has said where these are.
+      await under(0, 0);
+      const found = parts.filter((part) => Object.hasOwn(places, part));
+      port.postMessage({ type: "watch", parts: watching } satisfies ToPage);
+      return found;
     },
     fill(height) {
       room = { studio: "window", height };

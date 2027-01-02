@@ -43,6 +43,25 @@ export default function App() {
 }
 `,
 });
+/** Its own buttons lead from page to page, as a router does. One address only leads to another. */
+const moving = code({
+  "src/main.jsx": `import { createRoot } from "react-dom/client";
+import App from "./App";
+createRoot(document.getElementById("root")).render(<App />);
+`,
+  "src/App.jsx": `import { useEffect, useState } from "react";
+export default function App() {
+  const [path, go] = useState(location.pathname);
+  useEffect(() => { if (path === "/") { history.replaceState(null, "", "/today"); go("/today"); } }, [path]);
+  return (
+    <main style={{ fontFamily: "system-ui" }}>
+      {path === "/orders" ? <h1 style={{ margin: 24, fontSize: 48 }}>Your orders</h1> : <h1 style={{ margin: 24, fontSize: 48 }}>Fresh tea every week</h1>}
+      <button style={{ margin: 24 }} onClick={() => { history.pushState(null, "", "/orders"); go("/orders"); }}>See your orders</button>
+    </main>
+  );
+}
+`,
+});
 /** Nobody has a picture of this one. Its links say which pages it has. */
 const linked = code({
   "src/main.jsx": `import { createRoot } from "react-dom/client";
@@ -244,6 +263,65 @@ test("another page of an app that draws them all opens from the same build, with
   assert.equal(at().route, "/");
   assert.equal(await pages.getByText("Can’t open yet").count(), 0);
   assert.deepEqual(built, [home.file], "One build draws every address");
+  check();
+  await page.close();
+});
+
+test("a change belongs to the pages that show it", async () => {
+  const { page, wire, owner, heading, link, button, visit, resize, until, designId, check } = await studio();
+  const edited = async () => (await owner.recent())[0].pages;
+  const turn = async (to: string, title: string) => {
+    await link(to).click();
+    await heading(title).waitFor();
+  };
+  await visit({ designId, route: "/orders" });
+  wire.answer = action => action === "sync" ? page.waitForTimeout(1500) : undefined;
+  await resize(26, heading("Delivered on Friday"));
+  await button("Close").click();
+  // Nobody waits for an edit to be saved before they look at another page.
+  await turn("Home", "Fresh tea every week");
+  await link("Orders").getByText("Edited").waitFor();
+  wire.answer = undefined;
+  assert.deepEqual(await edited(), ["/orders"], "Only this page has the heading");
+  await page.keyboard.press("ControlOrMeta+z");
+  await until("Undo counts wherever they are", edited, []);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await until("and so does Redo", edited, ["/orders"]);
+
+  await resize(30);
+  await until("The name of the shop is on both, and nobody has looked at the other one yet", edited, ["/", "/orders"]);
+  await button("Close").click();
+  await turn("Orders", "Your orders");
+  await until("The page they see it on comes first", edited, ["/orders", "/"]);
+  await link("Home").getByText("Edited").waitFor();
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await until("The name is as it was", edited, ["/orders"]);
+  await link("All pages and parts").click();
+  const orders = page.getByRole("button", { name: /^Orders/ });
+  await orders.getByText("Continue editing").waitFor();
+  assert.equal(await page.getByRole("button", { name: /^Home/ }).innerText(), "Home\n/");
+  await expectSize(orders.frameLocator("iframe").frameLocator("iframe").getByText("Delivered on Friday"), 26);
+  check();
+  await page.close();
+});
+
+test("a change is on the page that the app went to, and a page that only leads to another keeps its name", async () => {
+  const { page, app, owner, heading, button, visit, resize, until, designId, check } = await studio({ files: moving });
+  const edited = async () => (await owner.recent())[0].pages;
+  await visit();
+  await resize(40, heading("Fresh tea every week"));
+  await until("It opened as Home, and that is the card it came from", edited, ["/"]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await until("Undo", edited, []);
+  await button("Close").click();
+  await button("Use the app (I)").click();
+  await selectInArtboard(page, app.getByRole("button", { name: "See your orders" }));
+  await heading("Your orders").waitFor();
+  await button("Edit (E)").click();
+  await resize(40, heading("Your orders"));
+  await until("They went on to another page inside the app", edited, ["/orders"]);
+  assert.equal(designId, (await owner.recent())[0].designId);
   check();
   await page.close();
 });

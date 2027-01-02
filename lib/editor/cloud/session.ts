@@ -11,10 +11,11 @@ import type { CloudLink } from "@/lib/cloud/store";
 import type { RenderInput } from "@/lib/cloud/types";
 import { component } from "../component";
 import { fileOf, knowing, linesOf, partsNamed, type EditorDoc, type Facts } from "../document";
+import { MAX_PART } from "../kind";
 import { MAX_LINK_PROPS } from "./enabled";
 import { editorPath } from "./link";
 import { fromServer } from "./owner-errors";
-import { COMPONENT_ONLY, pageFor, savedPageFor, savedRoute } from "./pages";
+import { cleanPath, COMPONENT_ONLY, pageFor, PARTS_SEEN, savedPageFor, savedRoute } from "./pages";
 import { targets } from "./search";
 import { packedPage } from "./store";
 import { DesignError, designRequest, designSession, pageRequest, propValues, refreshed, type DesignRecord, type DesignRequest, type DrawnPlace } from "../session";
@@ -49,6 +50,8 @@ const ownerInput = z.discriminatedUnion("action", [
     props: propValues.optional(), fresh: z.boolean().optional() }).strict().refine(it => !it.entry !== (it.route === undefined), "Choose a page or a component"),
   // What these pages look like, for the canvas. It shows the app as its code has it, without the edits.
   z.object({ action: z.literal("picture"), projectId, designId: pageRequest.shape.designId, routes: z.array(z.string().max(256)).min(1).max(AT_ONCE) }).strict(),
+  // The changed parts on the page at this address, for a design that draws them all.
+  z.object({ action: z.literal("seen"), projectId, designId: pageRequest.shape.designId, at: z.string().max(256), parts: z.array(z.string().max(MAX_PART)).min(1).max(PARTS_SEEN) }).strict(),
   pageRequest.omit({ page: true, later: true, about: true }).extend({ projectId, again: z.literal(true), at: z.literal(0).default(0),
     without: confirmation.optional(), runs: confirmation.optional() }),
 ]);
@@ -608,13 +611,18 @@ export async function hostedSession(services: WorkshopServices, input: Input) {
   const { projectId } = input;
   if (input.action === "approve" || input.action === "write" || input.action === "undo")
     throw new DesignError("Hosted component changes are drafts only.", 403);
-  if (input.action === "recent" || input.action === "screens" || input.action === "newer" || input.action === "allow" || input.action === "build" || input.action === "catalog" || input.action === "keep" || input.action === "reach" || input.action === "draw" || input.action === "picture") {
+  if (input.action === "recent" || input.action === "screens" || input.action === "newer" || input.action === "allow" || input.action === "build" || input.action === "catalog" || input.action === "keep" || input.action === "reach" || input.action === "draw" || input.action === "picture" || input.action === "seen") {
     if (role !== "owner") throw new DesignError("Only the signed-in owner can run or keep a component.", 403);
     if (input.action === "recent") return { recent: recentPages(await store.recent()) };
     if (input.action === "screens") return { screens: await store.screens() };
     if (input.action === "newer") return { newer: await isBehind(services, input.designId) };
     if (input.action === "allow") {
       await store.allow(input.runs);
+      return {};
+    }
+    if (input.action === "seen") {
+      const at = liveRoute("screen", cleanPath(input.at));
+      if (at) await store.seen(input.designId, at, input.parts);
       return {};
     }
     if (input.action === "keep") return keep(services, input);

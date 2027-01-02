@@ -19,10 +19,11 @@ import type { CanvasItem, ReferenceItem } from "@/lib/canvas/unified-canvas-stat
 import { liveRoute, screenLaunch, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
 import { browserDrafts, isBrowserDraft } from "@/lib/editor/cloud/draft";
 import { editorPath } from "@/lib/editor/cloud/link";
-import { captureRoutes, editable, savedPageFor, savedRoute } from "@/lib/editor/cloud/pages";
+import { captureRoutes, editable, editedPages, savedPageFor, savedRoute } from "@/lib/editor/cloud/pages";
 import type { Recent as SavedDesign } from "@/lib/editor/cloud/session";
 import { cn } from "@/lib/utils";
 import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
+import { openedPage } from "@/lib/project-store";
 import type { LoadPage } from "./SavedScreen";
 
 const SavedPage = dynamic(() => import("./SavedScreen"), {
@@ -59,8 +60,8 @@ type Bridge = {
   pictureFailed: (designId: string, updatedAt: number) => void;
   /** Pages of the app that Studio is taking a picture of, each in its place. */
   coming: ReferenceItem[];
-  /** Pages with work saved in the editor, by path. */
-  saved: { route: string; edited: boolean; local: boolean; designId: string; updatedAt: number }[];
+  /** Pages with work saved in the editor, by path. `at` is for a design of the whole app, which can show any of them. */
+  saved: { route: string; at?: string; edited: boolean; local: boolean; designId: string; updatedAt: number }[];
   /** A saved page, as it was built and with its edits. Never runs a build. */
   page: (designId: string, ...args: Parameters<LoadPage>) => Promise<object>;
 };
@@ -430,8 +431,12 @@ function useSavedPages(id: string, token: string, ownerId?: string) {
         if (signal.aborted) return;
         drafts = browserDrafts(ownerId, id, recent);
         const saved = recent.flatMap(it => {
-          const route = savedRoute(it);
-          return route ? [{ route, edited: it.activeEdited ?? !!it.edited, local: drafts.has(it.designId), designId: it.designId, updatedAt: it.updatedAt }] : [];
+          const first = savedRoute(it), edited = editedPages(it), { designId, updatedAt } = it;
+          if (!first) return [];
+          // What only this browser has was most likely made on the page that they opened last.
+          const unsaved = !drafts.has(designId) ? undefined : (it.app && openedPage(id)?.route) || first;
+          return [...new Set([first, ...edited, unsaved ?? first])].map(route => ({
+            route, ...(it.app && { at: route }), edited: edited.includes(route), local: route === unsaved, designId, updatedAt }));
         });
         // A second version at the same address must not hide a local
         // edit. Keep the server's newest-first order within each group.
@@ -491,12 +496,12 @@ export function SavedScreen({ item }: { item: CanvasItem }) {
   const { state } = useCanvas();
   const { page, pictureAttempt, pictureFailed } = useContext(Context) ?? {};
   const { edited, waiting } = useSavedScreen(item);
-  const { designId, updatedAt } = edited ?? {};
+  const { designId, updatedAt, at } = edited ?? {};
   const load = useCallback<LoadPage>((...args) => page!(designId!, ...args), [page, designId]);
   const onFailure = useCallback(() => pictureFailed?.(designId!, updatedAt!), [pictureFailed, designId, updatedAt]);
   if (waiting) return <span role="status" className="pointer-events-none absolute inset-0 grid place-items-center bg-card-bg text-center text-text-secondary"
     style={{ fontSize: 13 / Math.max(state.viewport.zoom, 0.1) }}>{waiting}</span>;
-  return page && designId ? <SavedPage key={[designId, updatedAt, pictureAttempt].join(":")}
+  return page && designId ? <SavedPage key={[designId, updatedAt, pictureAttempt].join(":")} at={at}
     width={item.width} height={item.height} zoom={state.viewport.zoom} load={load} onFailure={onFailure} /> : null;
 }
 

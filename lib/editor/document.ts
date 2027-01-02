@@ -34,18 +34,23 @@ export type TailwindTheme = {
   separator?: string;
   important?: boolean;
   rootFontSize?: number;
+  dynamicRootFontSize?: boolean;
   replaceSpacing?: boolean;
   spacing?: Record<string, number>;
-  padding?: { replace?: boolean; tokens: Record<string, number> };
-  gap?: { replace?: boolean; tokens: Record<string, number> };
+  unsetSpacing?: string[];
+  padding?: { replace?: boolean; tokens: Record<string, number>; unset?: string[] };
+  gap?: { replace?: boolean; tokens: Record<string, number>; unset?: string[] };
   replaceRadii?: boolean;
+  unsetRadii?: string[];
   replaceFontSizes?: boolean;
   fontSizes?: Record<string, { px: number; lineHeight?: string }>;
+  unsetFontSizes?: string[];
   replaceColors?: boolean;
   colors?: Record<string, string>;
-  textColors?: { replace?: boolean; tokens: Record<string, string> };
-  bgColors?: { replace?: boolean; tokens: Record<string, string> };
-  borderColors?: { replace?: boolean; tokens: Record<string, string> };
+  unsetColors?: string[];
+  textColors?: { replace?: boolean; tokens: Record<string, string>; unset?: string[] };
+  bgColors?: { replace?: boolean; tokens: Record<string, string>; unset?: string[] };
+  borderColors?: { replace?: boolean; tokens: Record<string, string>; unset?: string[] };
   disabled?: string[];
   unsafe?: boolean;
 };
@@ -215,6 +220,11 @@ function refusal(doc: EditorDoc, op: unknown): string | undefined {
 
 function themeFrom(raw: unknown): TailwindTheme | undefined {
   if (!plain(raw)) return;
+  const keys = (it: unknown, max: number) => {
+    if (!Array.isArray(it)) return;
+    const out = it.filter((k): k is string => typeof k === "string" && k.length > 0 && k.length <= 128).slice(0, max);
+    return out.length ? out : undefined;
+  };
   const nums = (it: unknown) => {
     if (!plain(it)) return;
     const out = Object.fromEntries(Object.entries(it).filter((e): e is [string, number] =>
@@ -231,13 +241,15 @@ function themeFrom(raw: unknown): TailwindTheme | undefined {
     if (!plain(it)) return;
     const tokens = nums(it.tokens) ?? {};
     const replace = it.replace === true;
-    return replace || Object.keys(tokens).length ? { ...(replace ? { replace: true } : {}), tokens } : undefined;
+    const unset = keys(it.unset, 256);
+    return replace || Object.keys(tokens).length || unset ? { ...(replace ? { replace: true } : {}), tokens, ...(unset ? { unset } : {}) } : undefined;
   };
   const strSection = (it: unknown) => {
     if (!plain(it)) return;
     const tokens = strs(it.tokens) ?? {};
     const replace = it.replace === true;
-    return replace || Object.keys(tokens).length ? { ...(replace ? { replace: true } : {}), tokens } : undefined;
+    const unset = keys(it.unset, 512);
+    return replace || Object.keys(tokens).length || unset ? { ...(replace ? { replace: true } : {}), tokens, ...(unset ? { unset } : {}) } : undefined;
   };
   const fontSizes = (() => {
     if (!plain(raw.fontSizes)) return;
@@ -249,20 +261,29 @@ function themeFrom(raw: unknown): TailwindTheme | undefined {
     return Object.keys(out).length ? out : undefined;
   })();
   const disabled = Array.isArray(raw.disabled) ? raw.disabled.filter((d): d is string => typeof d === "string" && d.length <= 64) : undefined;
+  const unsetSpacing = keys(raw.unsetSpacing, 256);
+  const unsetRadii = keys(raw.unsetRadii, 256);
+  const unsetFontSizes = keys(raw.unsetFontSizes, 128);
+  const unsetColors = keys(raw.unsetColors, 512);
   const theme: TailwindTheme = {
     ...(typeof raw.prefix === "string" && raw.prefix.length > 0 && raw.prefix.length <= 32 ? { prefix: raw.prefix } : {}),
     ...(typeof raw.separator === "string" && raw.separator.length > 0 && raw.separator.length <= 8 ? { separator: raw.separator } : {}),
     ...(raw.important === true ? { important: true } : {}),
     ...(typeof raw.rootFontSize === "number" && Number.isFinite(raw.rootFontSize) && raw.rootFontSize > 0 && raw.rootFontSize <= 256 ? { rootFontSize: raw.rootFontSize } : {}),
+    ...(raw.dynamicRootFontSize === true ? { dynamicRootFontSize: true } : {}),
     ...(raw.replaceSpacing === true ? { replaceSpacing: true } : {}),
     ...(nums(raw.spacing) ? { spacing: nums(raw.spacing) } : {}),
+    ...(unsetSpacing ? { unsetSpacing } : {}),
     ...(numSection(raw.padding) ? { padding: numSection(raw.padding) } : {}),
     ...(numSection(raw.gap) ? { gap: numSection(raw.gap) } : {}),
     ...(raw.replaceRadii === true ? { replaceRadii: true } : {}),
+    ...(unsetRadii ? { unsetRadii } : {}),
     ...(raw.replaceFontSizes === true ? { replaceFontSizes: true } : {}),
     ...(fontSizes ? { fontSizes } : {}),
+    ...(unsetFontSizes ? { unsetFontSizes } : {}),
     ...(raw.replaceColors === true ? { replaceColors: true } : {}),
     ...(strs(raw.colors) ? { colors: strs(raw.colors) } : {}),
+    ...(unsetColors ? { unsetColors } : {}),
     ...(strSection(raw.textColors) ? { textColors: strSection(raw.textColors) } : {}),
     ...(strSection(raw.bgColors) ? { bgColors: strSection(raw.bgColors) } : {}),
     ...(strSection(raw.borderColors) ? { borderColors: strSection(raw.borderColors) } : {}),

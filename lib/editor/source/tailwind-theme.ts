@@ -196,12 +196,13 @@ export function unescapeCssIdent(name: string): string {
   });
 }
 
-function parseLengthPx(value: string | undefined, rootFontSize = 16): number | undefined {
+function parseLengthPx(value: string | undefined, rootFontSize = 16, allowRem = true): number | undefined {
   if (!value) return undefined;
   const s = value.trim();
   if (s === "0") return 0;
   const m = /^(-?(?:\d+\.?\d*|\.\d+))(px|rem)$/.exec(s);
   if (!m) return undefined;
+  if (m[2] === "rem" && !allowRem) return undefined;
   const n = parseFloat(m[1]);
   if (!Number.isFinite(n)) return undefined;
   return m[2] === "rem" ? Math.round(n * rootFontSize * 1000) / 1000 : Math.round(n * 1000) / 1000;
@@ -474,10 +475,79 @@ function resolveStaticCssValue(
   if (varyingVars.has(name)) return undefined;
   const target = rootVars.get(name);
   if (target !== undefined) return resolveStaticCssValue(target, rootVars, varyingVars, depth + 1);
+  if (varRef[2] !== undefined) return resolveStaticCssValue(varRef[2], rootVars, varyingVars, depth + 1);
   return undefined;
 }
 
-/** Extract root html/:root font-size if static and != 16px. Returns `undefined` if standard 16px or dynamic. */
+/** Parse a static length or simple `calc(a + b)` / `calc(a - b)` / `calc(a * n)` / `calc(a / n)` (e.g. shadcn/ui `calc(var(--radius) - 4px)`). */
+function parseStaticLengthPx(
+  raw: string,
+  rootVars: Map<string, string>,
+  varyingVars: Set<string>,
+  rootFontSize: number,
+  allowRem: boolean,
+  depth = 0,
+): number | undefined {
+  if (depth > 6) return undefined;
+  const resolved = resolveStaticCssValue(raw, rootVars, varyingVars, depth);
+  if (resolved === undefined) return undefined;
+  const direct = parseLengthPx(resolved, rootFontSize, allowRem);
+  if (direct !== undefined) return direct;
+
+  const calc = /^calc\(\s*(.+)\s*\)$/i.exec(resolved);
+  if (!calc) return undefined;
+  const expr = calc[1].trim();
+
+  // Split top-level ` + ` / ` - ` (outside nested parens)
+  let parens = 0;
+  let splitAt = -1;
+  let op = "";
+  for (let i = 1; i < expr.length - 1; i += 1) {
+    const ch = expr[i];
+    if (ch === "(") parens += 1;
+    else if (ch === ")") parens = Math.max(0, parens - 1);
+    else if (parens === 0 && (ch === "+" || ch === "-") && /\s/.test(expr[i - 1]) && /\s/.test(expr[i + 1])) {
+      splitAt = i;
+      op = ch;
+    }
+  }
+  if (splitAt > 0) {
+    const left = parseStaticLengthPx(expr.slice(0, splitAt), rootVars, varyingVars, rootFontSize, allowRem, depth + 1);
+    const right = parseStaticLengthPx(expr.slice(splitAt + 1), rootVars, varyingVars, rootFontSize, allowRem, depth + 1);
+    if (left === undefined || right === undefined) return undefined;
+    const out = op === "+" ? left + right : left - right;
+    return Number.isFinite(out) ? Math.round(out * 1000) / 1000 : undefined;
+  }
+
+  // Split top-level `*` / `/`
+  parens = 0;
+  for (let i = 1; i < expr.length - 1; i += 1) {
+    const ch = expr[i];
+    if (ch === "(") parens += 1;
+    else if (ch === ")") parens = Math.max(0, parens - 1);
+    else if (parens === 0 && (ch === "*" || ch === "/")) {
+      const a = expr.slice(0, i).trim();
+      const b = expr.slice(i + 1).trim();
+      const aPx = parseStaticLengthPx(a, rootVars, varyingVars, rootFontSize, allowRem, depth + 1);
+      const bNum = /^-?(?:\d+\.?\d*|\.\d+)$/.test(b) ? parseFloat(b) : undefined;
+      if (aPx !== undefined && bNum !== undefined && (ch === "*" || bNum !== 0)) {
+        const out = ch === "*" ? aPx * bNum : aPx / bNum;
+        return Number.isFinite(out) ? Math.round(out * 1000) / 1000 : undefined;
+      }
+      if (ch === "*") {
+        const aNum = /^-?(?:\d+\.?\d*|\.\d+)$/.test(a) ? parseFloat(a) : undefined;
+        const bPx = parseStaticLengthPx(b, rootVars, varyingVars, rootFontSize, allowRem, depth + 1);
+        if (aNum !== undefined && bPx !== undefined) {
+          const out = aNum * bPx;
+          return Number.isFinite(out) ? Math.round(out * 1000) / 1000 : undefined;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Extract root html/:root font-size if static and != 16px. Marks `dynamic` for responsive/clamp/vw root sizes. */
 function extractRootFontSize(builtCss: string): { px?: number; dynamic?: boolean } {
   let root: postcss.Root;
   try {
@@ -492,7 +562,6 @@ function extractRootFontSize(builtCss: string): { px?: number; dynamic?: boolean
     if (!parent || parent.type !== "rule") return;
     const sel = (parent as Rule).selector.trim();
     if (!/^(?:html|:root)(?:\s*,\s*(?:html|:root|body))*$/.test(sel)) return;
-    // Skip rules inside media queries if they change root font-size responsively
     for (let up = parent.parent as Container | undefined; up && up.type !== "root"; up = up.parent as Container | undefined) {
       if (up.type === "atrule" && /^(?:media|container)$/i.test((up as AtRule).name)) {
         dynamic = true;
@@ -506,23 +575,47 @@ function extractRootFontSize(builtCss: string): { px?: number; dynamic?: boolean
     if (px !== undefined && px > 0) { found = px; return; }
     if (!/^(?:inherit|initial|unset)$/i.test(v)) dynamic = true;
   });
-  return { px: found && Math.abs(found - 16) > 1e-6 ? found : undefined, dynamic };
+  return { px: !dynamic && found && Math.abs(found - 16) > 1e-6 ? found : undefined, dynamic };
 }
 
-/** Collect `:root, :host` custom properties and detect any var that changes under dark/theme/media selectors. */
-function collectCssVars(sheets: string[]): { rootVars: Map<string, string>; varyingVars: Set<string> } {
+function isInThemeLayer(node: Container | undefined): boolean {
+  let inTheme = false;
+  for (let up = node; up && up.type !== "root"; up = up.parent as Container | undefined) {
+    if (up.type === "atrule") {
+      const { name, params } = up as AtRule;
+      if (/^(?:media|container)$/i.test(name)) return false;
+      if (name === "layer" && /\btheme\b/.test(params)) inTheme = true;
+    } else if (up.type === "rule") {
+      if (!isRootSelector((up as Rule).selector)) return false;
+    }
+  }
+  return inTheme;
+}
+
+/** Collect `:root, :host` custom properties, separating `@layer theme` vars from plain `:root` vars and detecting theme-varying vars. */
+function collectCssVars(
+  sourceSheets: string[],
+  builtCss: string,
+): {
+  rootVars: Map<string, string>;
+  plainRootVars: Map<string, string>;
+  themeLayerVars: Map<string, string>;
+  varyingVars: Set<string>;
+} {
   const rootVars = new Map<string, string>();
+  const plainRootVars = new Map<string, string>();
+  const themeLayerVars = new Map<string, string>();
   const varyingVars = new Set<string>();
-  for (const css of sheets) {
+
+  const scan = (css: string, isBuilt: boolean) => {
     let root: postcss.Root;
     try {
       root = postcss.parse(css);
     } catch {
-      continue;
+      return;
     }
     root.walkDecls((d) => {
       if (!d.prop.startsWith("--")) return;
-      // Ignore @theme blocks here — they are parsed separately with explicit precedence.
       for (let up = d.parent as Container | undefined; up && up.type !== "root"; up = up.parent as Container | undefined) {
         if (up.type === "atrule" && (up as AtRule).name === "theme") return;
       }
@@ -532,18 +625,20 @@ function collectCssVars(sheets: string[]): { rootVars: Map<string, string>; vary
         if (prev === undefined || prev !== val) varyingVars.add(d.prop);
         return;
       }
+      if (isBuilt && isInThemeLayer(d.parent as Container | undefined)) {
+        themeLayerVars.set(d.prop, val);
+      } else {
+        plainRootVars.set(d.prop, val);
+      }
       if (!varyingVars.has(d.prop)) {
-        const prev = rootVars.get(d.prop);
-        if (prev !== undefined && prev !== val) {
-          // Later unconditional :root declaration overrides earlier one in cascade order.
-          rootVars.set(d.prop, val);
-        } else {
-          rootVars.set(d.prop, val);
-        }
+        rootVars.set(d.prop, val);
       }
     });
-  }
-  return { rootVars, varyingVars };
+  };
+
+  for (const css of sourceSheets) scan(css, false);
+  scan(builtCss, true);
+  return { rootVars, plainRootVars, themeLayerVars, varyingVars };
 }
 
 /* ─── Static AST extraction for Tailwind v3 tailwind.config.{js,cjs,mjs,ts} ─── */
@@ -597,10 +692,12 @@ function extractLengthMap(
   node: Node | undefined,
   constants: Map<string, Node>,
   rootFontSize: number,
-): { tokens: Record<string, number>; dynamic: boolean } {
+  allowRem: boolean,
+): { tokens: Record<string, number>; unset: string[]; dynamic: boolean } {
   const obj = unwrapExpr(node, constants);
-  if (!obj || obj.type !== "ObjectExpression") return { tokens: {}, dynamic: true };
+  if (!obj || obj.type !== "ObjectExpression") return { tokens: {}, unset: [], dynamic: true };
   const tokens: Record<string, number> = {};
+  const unset = new Set<string>();
   let dynamic = false;
   for (const prop of obj.properties) {
     if (prop.type !== "ObjectProperty") { dynamic = true; continue; }
@@ -611,25 +708,36 @@ function extractLengthMap(
       const unwrapped = unwrapExpr(prop.value, constants);
       if (unwrapped?.type === "NumericLiteral" && unwrapped.value === 0) {
         tokens[key] = 0;
+        unset.delete(key);
         continue;
       }
       dynamic = true;
+      delete tokens[key];
+      unset.add(key);
       continue;
     }
-    const px = parseLengthPx(val, rootFontSize);
-    if (px !== undefined && px >= 0) tokens[key] = px;
+    const px = parseLengthPx(val, rootFontSize, allowRem);
+    if (px !== undefined && px >= 0) {
+      tokens[key] = px;
+      unset.delete(key);
+    } else {
+      delete tokens[key];
+      unset.add(key);
+    }
   }
-  return { tokens, dynamic };
+  return { tokens, unset: [...unset], dynamic };
 }
 
 function extractFontSizeMap(
   node: Node | undefined,
   constants: Map<string, Node>,
   rootFontSize: number,
-): { tokens: Record<string, { px: number; lineHeight?: string }>; dynamic: boolean } {
+  allowRem: boolean,
+): { tokens: Record<string, { px: number; lineHeight?: string }>; unset: string[]; dynamic: boolean } {
   const obj = unwrapExpr(node, constants);
-  if (!obj || obj.type !== "ObjectExpression") return { tokens: {}, dynamic: true };
+  if (!obj || obj.type !== "ObjectExpression") return { tokens: {}, unset: [], dynamic: true };
   const tokens: Record<string, { px: number; lineHeight?: string }> = {};
+  const unset = new Set<string>();
   let dynamic = false;
   for (const prop of obj.properties) {
     if (prop.type !== "ObjectProperty") { dynamic = true; continue; }
@@ -638,14 +746,25 @@ function extractFontSizeMap(
     const val = unwrapExpr(prop.value, constants);
     const asStr = staticString(val, constants);
     if (asStr !== undefined) {
-      const px = parseLengthPx(asStr, rootFontSize);
-      if (px !== undefined && px >= 0) tokens[key] = { px };
+      const px = parseLengthPx(asStr, rootFontSize, allowRem);
+      if (px !== undefined && px >= 0) {
+        tokens[key] = { px };
+        unset.delete(key);
+      } else {
+        delete tokens[key];
+        unset.add(key);
+      }
       continue;
     }
     if (val?.type === "ArrayExpression" && val.elements.length >= 1) {
       const first = staticString(val.elements[0] ?? undefined, constants);
-      const px = parseLengthPx(first, rootFontSize);
-      if (px === undefined || px < 0) { dynamic = true; continue; }
+      const px = parseLengthPx(first, rootFontSize, allowRem);
+      if (px === undefined || px < 0) {
+        dynamic = true;
+        delete tokens[key];
+        unset.add(key);
+        continue;
+      }
       let lineHeight: string | undefined;
       const second = unwrapExpr(val.elements[1] ?? undefined, constants);
       const lhStr = staticString(second, constants);
@@ -654,12 +773,16 @@ function extractFontSizeMap(
         const lhProp = getObjProp(second, "lineHeight", constants);
         lineHeight = staticString(lhProp.node, constants);
       }
+      if (lineHeight && lineHeight.length > 64) lineHeight = undefined;
       tokens[key] = { px, ...(lineHeight ? { lineHeight } : {}) };
+      unset.delete(key);
       continue;
     }
     dynamic = true;
+    delete tokens[key];
+    unset.add(key);
   }
-  return { tokens, dynamic };
+  return { tokens, unset: [...unset], dynamic };
 }
 
 function extractColorMap(
@@ -667,11 +790,12 @@ function extractColorMap(
   constants: Map<string, Node>,
   prefixKey = "",
   depth = 0,
-): { tokens: Record<string, string>; dynamic: boolean } {
-  if (depth > 4) return { tokens: {}, dynamic: true };
+): { tokens: Record<string, string>; unset: string[]; dynamic: boolean } {
+  if (depth > 4) return { tokens: {}, unset: [], dynamic: true };
   const obj = unwrapExpr(node, constants);
-  if (!obj || obj.type !== "ObjectExpression") return { tokens: {}, dynamic: true };
+  if (!obj || obj.type !== "ObjectExpression") return { tokens: {}, unset: [], dynamic: true };
   const tokens: Record<string, string> = {};
+  const unset = new Set<string>();
   let dynamic = false;
   for (const prop of obj.properties) {
     if (prop.type !== "ObjectProperty") { dynamic = true; continue; }
@@ -683,19 +807,34 @@ function extractColorMap(
       const norm = normalizeColor(str);
       if (norm && (norm.kind === "hex" || norm.kind === "transparent" || norm.kind === "oklch") && TOKEN_KEY.test(fullKey)) {
         tokens[fullKey] = norm.value;
+        unset.delete(fullKey);
+      } else if (TOKEN_KEY.test(fullKey)) {
+        delete tokens[fullKey];
+        unset.add(fullKey);
       }
       continue;
     }
     const nested = unwrapExpr(prop.value, constants);
     if (nested?.type === "ObjectExpression") {
       const sub = extractColorMap(nested, constants, fullKey, depth + 1);
-      Object.assign(tokens, sub.tokens);
+      for (const k of sub.unset) { delete tokens[k]; unset.add(k); }
+      for (const [k, v] of Object.entries(sub.tokens)) { tokens[k] = v; unset.delete(k); }
       if (sub.dynamic) dynamic = true;
     } else {
       dynamic = true;
+      if (!prefixKey && Object.hasOwn(V3_PALETTE, key)) {
+        unset.add(key);
+        for (const shade of SHADES) {
+          delete tokens[`${key}-${shade}`];
+          unset.add(`${key}-${shade}`);
+        }
+      } else if (TOKEN_KEY.test(fullKey)) {
+        delete tokens[fullKey];
+        unset.add(fullKey);
+      }
     }
   }
-  return { tokens, dynamic };
+  return { tokens, unset: [...unset], dynamic };
 }
 
 const CORE_PLUGINS = ["padding", "gap", "borderRadius", "fontSize", "textColor", "backgroundColor", "borderColor"] as const;
@@ -705,7 +844,7 @@ type V3ConfigResult = {
   theme: TailwindTheme;
 };
 
-function parseV3Config(source: string, rootFontSize: number): V3ConfigResult {
+function parseV3Config(source: string, rootFontSize: number, allowRem: boolean): V3ConfigResult {
   const radii: Record<string, number> = {};
   const theme: TailwindTheme = {};
   let program: ReturnType<typeof parse>["program"];
@@ -740,7 +879,6 @@ function parseV3Config(source: string, rootFontSize: number): V3ConfigResult {
 
   const config = unwrapExpr(exported, constants);
   if (!config || config.type !== "ObjectExpression") {
-    // Dynamic config wrapper (e.g. `module.exports = withPlugin(...)`): fall back to exact arbitrary values for scales.
     theme.replaceSpacing = true;
     theme.replaceRadii = true;
     theme.replaceFontSizes = true;
@@ -748,18 +886,17 @@ function parseV3Config(source: string, rootFontSize: number): V3ConfigResult {
     return { radii, theme };
   }
 
-  // Top-level prefix / separator / important / corePlugins
   const prefixProp = getObjProp(config, "prefix", constants);
   if (prefixProp.found) {
     const val = staticString(prefixProp.node, constants);
-    if (val === undefined) theme.unsafe = true;
+    if (val === undefined || val.length > 32) theme.unsafe = true;
     else if (val.length > 0) theme.prefix = val;
   }
 
   const sepProp = getObjProp(config, "separator", constants);
   if (sepProp.found) {
     const val = staticString(sepProp.node, constants);
-    if (val === undefined) theme.unsafe = true;
+    if (val === undefined || val.length > 8) theme.unsafe = true;
     else if (val !== ":") theme.separator = val;
   }
 
@@ -793,30 +930,36 @@ function parseV3Config(source: string, rootFontSize: number): V3ConfigResult {
     if (disabled.size) theme.disabled = [...disabled];
   }
 
-  // Theme & theme.extend
   const themeObj = getObjProp(config, "theme", constants).node;
   const extendObj = getObjProp(themeObj, "extend", constants).node;
 
-  const readLenSection = (section: string): { replace?: boolean; tokens: Record<string, number> } | undefined => {
+  const readLenSection = (section: string): { replace?: boolean; tokens: Record<string, number>; unset?: string[] } | undefined => {
     const rep = getObjProp(themeObj, section, constants);
     const ext = getObjProp(extendObj, section, constants);
     if (!rep.found && !ext.found) return undefined;
     const tokens: Record<string, number> = {};
+    const unset = new Set<string>();
     let replace = false;
     if (rep.found) {
       replace = true;
-      Object.assign(tokens, extractLengthMap(rep.node, constants, rootFontSize).tokens);
+      Object.assign(tokens, extractLengthMap(rep.node, constants, rootFontSize, allowRem).tokens);
     }
     if (ext.found) {
-      Object.assign(tokens, extractLengthMap(ext.node, constants, rootFontSize).tokens);
+      const res = extractLengthMap(ext.node, constants, rootFontSize, allowRem);
+      for (const k of res.unset) { delete tokens[k]; if (!replace) unset.add(k); }
+      for (const [k, v] of Object.entries(res.tokens)) { tokens[k] = v; unset.delete(k); }
     }
-    return replace || Object.keys(tokens).length ? { ...(replace ? { replace: true } : {}), tokens } : undefined;
+    const unsetArr = [...unset];
+    return replace || Object.keys(tokens).length || unsetArr.length
+      ? { ...(replace ? { replace: true } : {}), tokens, ...(unsetArr.length ? { unset: unsetArr } : {}) }
+      : undefined;
   };
 
   const spacing = readLenSection("spacing");
   if (spacing) {
     if (spacing.replace) theme.replaceSpacing = true;
     if (Object.keys(spacing.tokens).length) theme.spacing = spacing.tokens;
+    if (spacing.unset?.length) theme.unsetSpacing = spacing.unset;
   }
   const padding = readLenSection("padding");
   if (padding) theme.padding = padding;
@@ -827,44 +970,54 @@ function parseV3Config(source: string, rootFontSize: number): V3ConfigResult {
   if (borderRadius) {
     if (borderRadius.replace) theme.replaceRadii = true;
     Object.assign(radii, borderRadius.tokens);
+    if (borderRadius.unset?.length) theme.unsetRadii = borderRadius.unset;
   }
 
-  // fontSize
   const fsRep = getObjProp(themeObj, "fontSize", constants);
   const fsExt = getObjProp(extendObj, "fontSize", constants);
   if (fsRep.found || fsExt.found) {
     const tokens: Record<string, { px: number; lineHeight?: string }> = {};
+    const unset = new Set<string>();
     if (fsRep.found) {
       theme.replaceFontSizes = true;
-      Object.assign(tokens, extractFontSizeMap(fsRep.node, constants, rootFontSize).tokens);
+      Object.assign(tokens, extractFontSizeMap(fsRep.node, constants, rootFontSize, allowRem).tokens);
     }
     if (fsExt.found) {
-      Object.assign(tokens, extractFontSizeMap(fsExt.node, constants, rootFontSize).tokens);
+      const res = extractFontSizeMap(fsExt.node, constants, rootFontSize, allowRem);
+      for (const k of res.unset) { delete tokens[k]; if (!theme.replaceFontSizes) unset.add(k); }
+      for (const [k, v] of Object.entries(res.tokens)) { tokens[k] = v; unset.delete(k); }
     }
     if (Object.keys(tokens).length) theme.fontSizes = tokens;
+    if (unset.size) theme.unsetFontSizes = [...unset];
   }
 
-  // colors + textColor / backgroundColor / borderColor
-  const readColorSection = (section: string): { replace?: boolean; tokens: Record<string, string> } | undefined => {
+  const readColorSection = (section: string): { replace?: boolean; tokens: Record<string, string>; unset?: string[] } | undefined => {
     const rep = getObjProp(themeObj, section, constants);
     const ext = getObjProp(extendObj, section, constants);
     if (!rep.found && !ext.found) return undefined;
     const tokens: Record<string, string> = {};
+    const unset = new Set<string>();
     let replace = false;
     if (rep.found) {
       replace = true;
       Object.assign(tokens, extractColorMap(rep.node, constants).tokens);
     }
     if (ext.found) {
-      Object.assign(tokens, extractColorMap(ext.node, constants).tokens);
+      const res = extractColorMap(ext.node, constants);
+      for (const k of res.unset) { delete tokens[k]; if (!replace) unset.add(k); }
+      for (const [k, v] of Object.entries(res.tokens)) { tokens[k] = v; unset.delete(k); }
     }
-    return replace || Object.keys(tokens).length ? { ...(replace ? { replace: true } : {}), tokens } : undefined;
+    const unsetArr = [...unset];
+    return replace || Object.keys(tokens).length || unsetArr.length
+      ? { ...(replace ? { replace: true } : {}), tokens, ...(unsetArr.length ? { unset: unsetArr } : {}) }
+      : undefined;
   };
 
   const colors = readColorSection("colors");
   if (colors) {
     if (colors.replace) theme.replaceColors = true;
     if (Object.keys(colors.tokens).length) theme.colors = colors.tokens;
+    if (colors.unset?.length) theme.unsetColors = colors.unset;
   }
   const textColors = readColorSection("textColor");
   if (textColors) theme.textColors = textColors;
@@ -874,6 +1027,131 @@ function parseV3Config(source: string, rootFontSize: number): V3ConfigResult {
   if (borderColors) theme.borderColors = borderColors;
 
   return { radii, theme };
+}
+
+/* ─── Zod cap sanitization (matches lib/cloud/runner/editor.ts bounds) ─── */
+
+function capNumMap(map: Record<string, number> | undefined, max: number): Record<string, number> | undefined {
+  if (!map) return undefined;
+  const out: Record<string, number> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(map)) {
+    if (count >= max) break;
+    if (!TOKEN_KEY.test(k) || !Number.isFinite(v) || v < 0) continue;
+    out[k] = v;
+    count += 1;
+  }
+  return count ? out : undefined;
+}
+
+function capStrMap(map: Record<string, string> | undefined, max: number): Record<string, string> | undefined {
+  if (!map) return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(map)) {
+    if (count >= max) break;
+    if (!TOKEN_KEY.test(k) || !v || v.length > 128) continue;
+    out[k] = v;
+    count += 1;
+  }
+  return count ? out : undefined;
+}
+
+function capKeys(list: string[] | undefined, max: number): { keys?: string[]; overflow: boolean } {
+  if (!list?.length) return { overflow: false };
+  const valid = [...new Set(list)].filter(k => TOKEN_KEY.test(k));
+  if (valid.length > max) return { overflow: true };
+  return { keys: valid.length ? valid : undefined, overflow: false };
+}
+
+function sanitizeTheme(
+  rawRadii: Record<string, number>,
+  rawTheme: TailwindTheme,
+): { radii: Record<string, number>; theme?: TailwindTheme } {
+  const radii = capNumMap(rawRadii, 256) ?? {};
+  const theme: TailwindTheme = {};
+
+  if (rawTheme.prefix !== undefined) {
+    if (rawTheme.prefix.length > 32) theme.unsafe = true;
+    else if (rawTheme.prefix.length > 0) theme.prefix = rawTheme.prefix;
+  }
+  if (rawTheme.separator !== undefined) {
+    if (rawTheme.separator.length > 8) theme.unsafe = true;
+    else if (rawTheme.separator.length > 0) theme.separator = rawTheme.separator;
+  }
+  if (rawTheme.important) theme.important = true;
+  if (rawTheme.rootFontSize !== undefined && Number.isFinite(rawTheme.rootFontSize) && rawTheme.rootFontSize > 0 && rawTheme.rootFontSize <= 256) {
+    theme.rootFontSize = rawTheme.rootFontSize;
+  }
+  if (rawTheme.dynamicRootFontSize) theme.dynamicRootFontSize = true;
+  if (rawTheme.unsafe) theme.unsafe = true;
+
+  const spacing = capNumMap(rawTheme.spacing, 256);
+  const unsetSpacing = capKeys(rawTheme.unsetSpacing, 256);
+  if (rawTheme.replaceSpacing || unsetSpacing.overflow) theme.replaceSpacing = true;
+  if (spacing) theme.spacing = spacing;
+  if (!theme.replaceSpacing && unsetSpacing.keys) theme.unsetSpacing = unsetSpacing.keys;
+
+  const capNumSection = (sec: TailwindTheme["padding"]): TailwindTheme["padding"] => {
+    if (!sec) return undefined;
+    const tokens = capNumMap(sec.tokens, 256) ?? {};
+    const unset = capKeys(sec.unset, 256);
+    const replace = Boolean(sec.replace || unset.overflow);
+    if (!replace && !Object.keys(tokens).length && !unset.keys) return undefined;
+    return { ...(replace ? { replace: true } : {}), tokens, ...(!replace && unset.keys ? { unset: unset.keys } : {}) };
+  };
+  const padding = capNumSection(rawTheme.padding);
+  if (padding) theme.padding = padding;
+  const gap = capNumSection(rawTheme.gap);
+  if (gap) theme.gap = gap;
+
+  const unsetRadii = capKeys(rawTheme.unsetRadii, 256);
+  if (rawTheme.replaceRadii || unsetRadii.overflow) theme.replaceRadii = true;
+  if (!theme.replaceRadii && unsetRadii.keys) theme.unsetRadii = unsetRadii.keys;
+
+  if (rawTheme.fontSizes) {
+    const out: NonNullable<TailwindTheme["fontSizes"]> = {};
+    let count = 0;
+    for (const [k, v] of Object.entries(rawTheme.fontSizes)) {
+      if (count >= 128) break;
+      if (!TOKEN_KEY.test(k) || !Number.isFinite(v.px) || v.px < 0) continue;
+      const lh = v.lineHeight && v.lineHeight.length <= 64 ? v.lineHeight : undefined;
+      out[k] = { px: v.px, ...(lh ? { lineHeight: lh } : {}) };
+      count += 1;
+    }
+    if (count) theme.fontSizes = out;
+  }
+  const unsetFontSizes = capKeys(rawTheme.unsetFontSizes, 128);
+  if (rawTheme.replaceFontSizes || unsetFontSizes.overflow) theme.replaceFontSizes = true;
+  if (!theme.replaceFontSizes && unsetFontSizes.keys) theme.unsetFontSizes = unsetFontSizes.keys;
+
+  const colors = capStrMap(rawTheme.colors, 512);
+  const unsetColors = capKeys(rawTheme.unsetColors, 512);
+  if (rawTheme.replaceColors || unsetColors.overflow) theme.replaceColors = true;
+  if (colors) theme.colors = colors;
+  if (!theme.replaceColors && unsetColors.keys) theme.unsetColors = unsetColors.keys;
+
+  const capStrSection = (sec: TailwindTheme["textColors"]): TailwindTheme["textColors"] => {
+    if (!sec) return undefined;
+    const tokens = capStrMap(sec.tokens, 512) ?? {};
+    const unset = capKeys(sec.unset, 512);
+    const replace = Boolean(sec.replace || unset.overflow);
+    if (!replace && !Object.keys(tokens).length && !unset.keys) return undefined;
+    return { ...(replace ? { replace: true } : {}), tokens, ...(!replace && unset.keys ? { unset: unset.keys } : {}) };
+  };
+  const textColors = capStrSection(rawTheme.textColors);
+  if (textColors) theme.textColors = textColors;
+  const bgColors = capStrSection(rawTheme.bgColors);
+  if (bgColors) theme.bgColors = bgColors;
+  const borderColors = capStrSection(rawTheme.borderColors);
+  if (borderColors) theme.borderColors = borderColors;
+
+  if (rawTheme.disabled?.length) {
+    const disabled = [...new Set(rawTheme.disabled)].filter(d => d.length > 0 && d.length <= 64).slice(0, 32);
+    if (disabled.length) theme.disabled = disabled;
+  }
+
+  return { radii, theme: Object.keys(theme).length ? theme : undefined };
 }
 
 /* ─── Main extraction entry point ─── */
@@ -923,37 +1201,39 @@ export function extractTailwindTheme(
   }
 
   const rootInfo = extractRootFontSize(builtCss);
+  const allowRem = !rootInfo.dynamic;
   const rootFontSize = rootInfo.px ?? 16;
 
   // ── Tailwind v3 ──
   if (isV3) {
-    const step = Math.round(0.25 * rootFontSize * 1000) / 1000;
+    const step = allowRem ? Math.round(0.25 * rootFontSize * 1000) / 1000 : 0;
     const configText = configFile ? safeRead(configFile) : undefined;
-    const parsed = configText ? parseV3Config(configText, rootFontSize) : { radii: {}, theme: {} as TailwindTheme };
+    const parsed = configText ? parseV3Config(configText, rootFontSize, allowRem) : { radii: {}, theme: {} as TailwindTheme };
     if (rootInfo.px !== undefined) parsed.theme.rootFontSize = rootInfo.px;
-    const theme = Object.keys(parsed.theme).length ? parsed.theme : undefined;
-    return { tailwind: true, v4: false, step, radii: parsed.radii, ...(theme ? { theme } : {}) };
+    if (rootInfo.dynamic) parsed.theme.dynamicRootFontSize = true;
+    const clean = sanitizeTheme(parsed.radii, parsed.theme);
+    return { tailwind: true, v4: false, step, radii: clean.radii, ...(clean.theme ? { theme: clean.theme } : {}) };
   }
 
   // ── Tailwind v4 ──
-  const allSheets = [...cssFiles.map(c => c.content), builtCss];
-  const { rootVars, varyingVars } = collectCssVars(allSheets);
+  const { rootVars, plainRootVars, themeLayerVars, varyingVars } = collectCssVars(cssFiles.map(c => c.content), builtCss);
 
-  // Fallback prefix detection from built CSS (`--<prefix>-spacing` without `--spacing`)
-  if (!v4Prefix && !rootVars.has("--spacing")) {
-    for (const key of rootVars.keys()) {
-      const m = /^--([a-z][\w-]*)-spacing$/.exec(key);
+  // Fallback prefix detection ONLY from `@layer theme` vars, and NEVER when `@import "tailwindcss"` was parsed without `prefix(...)` or any unprefixed `@layer theme` var exists.
+  const hasUnprefixedThemeVar = [...themeLayerVars.keys()].some(k =>
+    /^--(?:spacing|color-|radius-|text-|font-|default-font-family)/.test(k));
+  if (!v4Prefix && !cssV4Import && !hasUnprefixedThemeVar) {
+    for (const key of themeLayerVars.keys()) {
+      const m = /^--([a-z][\w-]*)-(?:spacing|default-font-family|font-sans|color-white|color-black)$/.exec(key);
       if (m) { v4Prefix = m[1]; break; }
     }
   }
 
-  // If v4 bridges a legacy JS config via `@config`, read it as base layer before `@theme`.
   const radii: Record<string, number> = {};
   const theme: TailwindTheme = {};
   if (cssConfigPath) {
     const cfg = safeRead(cssConfigPath);
     if (cfg) {
-      const legacy = parseV3Config(cfg, rootFontSize);
+      const legacy = parseV3Config(cfg, rootFontSize, allowRem);
       Object.assign(radii, legacy.radii);
       Object.assign(theme, legacy.theme);
     }
@@ -961,19 +1241,24 @@ export function extractTailwindTheme(
   if (v4Prefix) theme.prefix = v4Prefix;
   if (v4Important) theme.important = true;
   if (rootInfo.px !== undefined) theme.rootFontSize = rootInfo.px;
+  if (rootInfo.dynamic) theme.dynamicRootFontSize = true;
 
-  let step = Math.round(0.25 * rootFontSize * 1000) / 1000;
+  let step = allowRem ? Math.round(0.25 * rootFontSize * 1000) / 1000 : 0;
   const customSpacing: Record<string, number> = { ...theme.spacing };
+  const unsetSpacing = new Set<string>(theme.unsetSpacing ?? []);
+  const unsetRadii = new Set<string>(theme.unsetRadii ?? []);
   const customFontSizes: Record<string, { px: number; lineHeight?: string }> = { ...theme.fontSizes };
+  const unsetFontSizes = new Set<string>(theme.unsetFontSizes ?? []);
   const pendingLineHeights = new Map<string, string>();
   const customColors: Record<string, string> = { ...theme.colors };
+  const unsetColors = new Set<string>(theme.unsetColors ?? []);
 
   const defaultRadiiMap = new Map<string, number>(V4_RADII.map(([k, r]) => [k, Math.round(r * rootFontSize * 1000) / 1000]));
   const defaultFontSizeMap = new Map<string, { px: number; lh: string }>(
     DEFAULT_FONT_SIZES.map(f => [f.key, { px: Math.round(f.rem * rootFontSize * 1000) / 1000, lh: f.v4LineHeight }]),
   );
 
-  // Helper to apply a single v4 theme declaration (from `@theme` or `:root`)
+  // Apply a single v4 theme declaration (from `@theme`, `@layer theme`, or a runtime override of an existing default var).
   const applyThemeDecl = (prop: string, rawVal: string, fromSourceTheme: boolean) => {
     const val = rawVal.trim();
     if (val === "initial") {
@@ -987,49 +1272,88 @@ export function extractTailwindTheme(
         for (const k of Object.keys(customSpacing)) delete customSpacing[k];
         for (const k of Object.keys(customFontSizes)) delete customFontSizes[k];
         for (const k of Object.keys(customColors)) delete customColors[k];
+        unsetSpacing.clear();
+        unsetRadii.clear();
+        unsetFontSizes.clear();
+        unsetColors.clear();
       } else if (prop === "--spacing-*") {
         theme.replaceSpacing = true;
         for (const k of Object.keys(customSpacing)) delete customSpacing[k];
+        unsetSpacing.clear();
       } else if (prop === "--spacing") {
         step = 0;
         theme.replaceSpacing = true;
       } else if (prop === "--radius-*") {
         theme.replaceRadii = true;
         for (const k of Object.keys(radii)) delete radii[k];
+        unsetRadii.clear();
       } else if (prop === "--text-*") {
         theme.replaceFontSizes = true;
         for (const k of Object.keys(customFontSizes)) delete customFontSizes[k];
+        unsetFontSizes.clear();
       } else if (prop === "--color-*") {
         theme.replaceColors = true;
         for (const k of Object.keys(customColors)) delete customColors[k];
+        unsetColors.clear();
+      } else if (prop.startsWith("--spacing-")) {
+        const key = prop.slice("--spacing-".length);
+        if (TOKEN_KEY.test(key)) { delete customSpacing[key]; unsetSpacing.add(key); }
+      } else if (prop === "--radius") {
+        delete radii.DEFAULT;
+        unsetRadii.add("DEFAULT");
+      } else if (prop.startsWith("--radius-")) {
+        const key = prop.slice("--radius-".length);
+        if (TOKEN_KEY.test(key)) { delete radii[key]; unsetRadii.add(key); }
+      } else if (prop.startsWith("--text-") && !prop.slice("--text-".length).includes("--")) {
+        const key = prop.slice("--text-".length);
+        if (TOKEN_KEY.test(key)) { delete customFontSizes[key]; unsetFontSizes.add(key); }
+      } else if (prop.startsWith("--color-")) {
+        const key = prop.slice("--color-".length);
+        if (TOKEN_KEY.test(key)) { delete customColors[key]; unsetColors.add(key); }
       }
       return;
     }
 
-    const resolved = resolveStaticCssValue(val, rootVars, varyingVars);
-    if (resolved === undefined) return;
-
     if (prop === "--spacing") {
-      const px = parseLengthPx(resolved, rootFontSize);
+      const px = parseStaticLengthPx(val, rootVars, varyingVars, rootFontSize, allowRem);
       if (px !== undefined && px > 0) step = px;
+      else step = 0;
       return;
     }
     if (prop.startsWith("--spacing-")) {
       const key = prop.slice("--spacing-".length);
-      const px = parseLengthPx(resolved, rootFontSize);
-      if (TOKEN_KEY.test(key) && px !== undefined && px >= 0) customSpacing[key] = px;
+      if (!TOKEN_KEY.test(key)) return;
+      const px = parseStaticLengthPx(val, rootVars, varyingVars, rootFontSize, allowRem);
+      if (px !== undefined && px >= 0) {
+        customSpacing[key] = px;
+        unsetSpacing.delete(key);
+      } else {
+        delete customSpacing[key];
+        unsetSpacing.add(key);
+      }
       return;
     }
     if (prop === "--radius") {
-      const px = parseLengthPx(resolved, rootFontSize);
-      if (px !== undefined && px >= 0) radii.DEFAULT = px;
+      const px = parseStaticLengthPx(val, rootVars, varyingVars, rootFontSize, allowRem);
+      if (px !== undefined && px >= 0) {
+        radii.DEFAULT = px;
+        unsetRadii.delete("DEFAULT");
+      } else {
+        delete radii.DEFAULT;
+        unsetRadii.add("DEFAULT");
+      }
       return;
     }
     if (prop.startsWith("--radius-")) {
       const key = prop.slice("--radius-".length);
-      const px = parseLengthPx(resolved, rootFontSize);
-      if (TOKEN_KEY.test(key) && px !== undefined && px >= 0) {
-        if (fromSourceTheme || defaultRadiiMap.get(key) !== px) radii[key] = px;
+      if (!TOKEN_KEY.test(key)) return;
+      const px = parseStaticLengthPx(val, rootVars, varyingVars, rootFontSize, allowRem);
+      if (px !== undefined && px >= 0) {
+        unsetRadii.delete(key);
+        if (fromSourceTheme || !allowRem || defaultRadiiMap.get(key) !== px) radii[key] = px;
+      } else {
+        delete radii[key];
+        unsetRadii.add(key);
       }
       return;
     }
@@ -1037,33 +1361,47 @@ export function extractTailwindTheme(
       const rest = prop.slice("--text-".length);
       const lhMatch = /^([\w.-]+)--line-height$/.exec(rest);
       if (lhMatch) {
-        pendingLineHeights.set(lhMatch[1], resolved);
+        const resolved = resolveStaticCssValue(val, rootVars, varyingVars);
+        if (resolved !== undefined && resolved.length <= 64) pendingLineHeights.set(lhMatch[1], resolved);
+        else pendingLineHeights.delete(lhMatch[1]);
         return;
       }
-      if (rest.includes("--")) return;
-      const px = parseLengthPx(resolved, rootFontSize);
-      if (TOKEN_KEY.test(rest) && px !== undefined && px >= 0) {
+      if (rest.includes("--") || !TOKEN_KEY.test(rest)) return;
+      const px = parseStaticLengthPx(val, rootVars, varyingVars, rootFontSize, allowRem);
+      if (px !== undefined && px >= 0) {
+        unsetFontSizes.delete(rest);
         const def = defaultFontSizeMap.get(rest);
-        if (fromSourceTheme || !def || Math.abs(def.px - px) > 1e-6) {
+        if (fromSourceTheme || !allowRem || !def || Math.abs(def.px - px) > 1e-6) {
           customFontSizes[rest] = { px, ...(customFontSizes[rest]?.lineHeight ? { lineHeight: customFontSizes[rest].lineHeight } : {}) };
         }
+      } else {
+        delete customFontSizes[rest];
+        unsetFontSizes.add(rest);
       }
       return;
     }
     if (prop.startsWith("--color-")) {
       const key = prop.slice("--color-".length);
       if (!TOKEN_KEY.test(key)) return;
-      const norm = normalizeColor(resolved);
-      if (!norm || (norm.kind !== "hex" && norm.kind !== "transparent" && norm.kind !== "oklch")) return;
-      const def = V4_DEFAULT_COLORS[key];
-      const defNorm = def ? normalizeColor(def) : undefined;
-      if (fromSourceTheme || !defNorm || defNorm.kind !== norm.kind || defNorm.value !== norm.value) {
-        customColors[key] = norm.value;
+      const resolved = resolveStaticCssValue(val, rootVars, varyingVars);
+      const norm = resolved !== undefined ? normalizeColor(resolved) : undefined;
+      if (norm && (norm.kind === "hex" || norm.kind === "transparent" || norm.kind === "oklch")) {
+        unsetColors.delete(key);
+        const def = V4_DEFAULT_COLORS[key];
+        const defNorm = def ? normalizeColor(def) : undefined;
+        if (fromSourceTheme || !defNorm || defNorm.kind !== norm.kind || defNorm.value !== norm.value) {
+          customColors[key] = norm.value;
+        }
+      } else {
+        delete customColors[key];
+        unsetColors.add(key);
       }
     }
   };
 
   // 1) Parse source CSS `@theme` blocks (`@theme default` first, then regular/inline/static `@theme`)
+  const declaredInSourceTheme = new Set<string>();
+  const inlinedInSourceTheme = new Set<string>();
   for (const pass of ["default", "normal"] as const) {
     for (const { content } of cssFiles) {
       if (!content.includes("@theme")) continue;
@@ -1072,32 +1410,65 @@ export function extractTailwindTheme(
       root.walkAtRules("theme", (atRule) => {
         const isDefault = /\bdefault\b/.test(atRule.params);
         if ((pass === "default") !== isDefault) return;
+        const isInline = /\binline\b/.test(atRule.params);
         atRule.walkDecls((d) => {
-          if (d.prop.startsWith("--")) applyThemeDecl(d.prop, d.value, true);
+          if (!d.prop.startsWith("--")) return;
+          declaredInSourceTheme.add(d.prop);
+          if (isInline) inlinedInSourceTheme.add(d.prop);
+          applyThemeDecl(d.prop, d.value, true);
         });
       });
     }
   }
 
-  // 2) Apply built `:root, :host` overrides (handling v4 prefix `--<prefix>-*` too, skipping varying vars!)
-  const varPrefix = v4Prefix ? `--${v4Prefix}-` : "--";
-  for (const [prop, val] of rootVars) {
-    if (varyingVars.has(prop)) continue;
-    let canonical: string | undefined;
-    if (v4Prefix && prop.startsWith(varPrefix)) {
+  const canonicalThemeVar = (prop: string): string | undefined => {
+    const varPrefix = v4Prefix ? `--${v4Prefix}-` : "--";
+    if (v4Prefix) {
+      if (!prop.startsWith(varPrefix)) return undefined;
       const suffix = prop.slice(varPrefix.length);
-      if (/^(?:spacing|radius|text|color)(?:-|$)/.test(suffix)) canonical = `--${suffix}`;
-    } else if (!v4Prefix && /^--(?:spacing|radius|text|color)(?:-|$)/.test(prop)) {
-      canonical = prop;
+      return /^(?:spacing|radius|text|color)(?:-|$)/.test(suffix) ? `--${suffix}` : undefined;
     }
-    if (canonical) applyThemeDecl(canonical, val, false);
+    return /^--(?:spacing|radius|text|color)(?:-|$)/.test(prop) ? prop : undefined;
+  };
+
+  // 2) Apply `@layer theme` vars from builtCss when not already explicitly declared in source `@theme`
+  for (const [prop, val] of themeLayerVars) {
+    const canonical = canonicalThemeVar(prop);
+    if (!canonical || declaredInSourceTheme.has(canonical)) continue;
+    if (varyingVars.has(prop)) {
+      applyThemeDecl(canonical, "initial", false);
+      continue;
+    }
+    applyThemeDecl(canonical, val, false);
+  }
+
+  // 3) Plain `:root` overrides NEVER invent new utilities (e.g. shadcn/ui `:root { --radius: 0.625rem }` or `:root { --color-brand }`),
+  //    but if plain `:root` or a dark/media rule overrides an existing built-in v4 runtime var (`--radius-lg`, `--spacing`, `--color-gray-500`)
+  //    that wasn't inlined by `@theme inline`, reflect/shadow it!
+  const isBuiltinRuntimeVar = (canonical: string): boolean => {
+    if (canonical === "--spacing") return true;
+    if (canonical.startsWith("--radius-")) return defaultRadiiMap.has(canonical.slice("--radius-".length));
+    if (canonical.startsWith("--text-")) return defaultFontSizeMap.has(canonical.slice("--text-".length));
+    if (canonical.startsWith("--color-")) return Object.hasOwn(V4_DEFAULT_COLORS, canonical.slice("--color-".length));
+    return false;
+  };
+  for (const [prop, val] of plainRootVars) {
+    const canonical = canonicalThemeVar(prop);
+    if (!canonical || !isBuiltinRuntimeVar(canonical) || inlinedInSourceTheme.has(canonical)) continue;
+    if (varyingVars.has(prop)) applyThemeDecl(canonical, "initial", false);
+    else applyThemeDecl(canonical, val, false);
+  }
+  for (const prop of varyingVars) {
+    const canonical = canonicalThemeVar(prop);
+    if (canonical && isBuiltinRuntimeVar(canonical) && !inlinedInSourceTheme.has(canonical)) applyThemeDecl(canonical, "initial", false);
   }
 
   // Attach any custom `--text-<name>--line-height` declarations
   for (const [key, lh] of pendingLineHeights) {
+    if (unsetFontSizes.has(key)) continue;
     if (Object.hasOwn(customFontSizes, key)) {
       customFontSizes[key].lineHeight = lh;
-    } else {
+    } else if (allowRem) {
       const def = defaultFontSizeMap.get(key);
       if (def && def.lh !== lh && !theme.replaceFontSizes) {
         customFontSizes[key] = { px: def.px, lineHeight: lh };
@@ -1106,11 +1477,15 @@ export function extractTailwindTheme(
   }
 
   if (Object.keys(customSpacing).length) theme.spacing = customSpacing;
+  if (unsetSpacing.size) theme.unsetSpacing = [...unsetSpacing];
+  if (unsetRadii.size) theme.unsetRadii = [...unsetRadii];
   if (Object.keys(customFontSizes).length) theme.fontSizes = customFontSizes;
+  if (unsetFontSizes.size) theme.unsetFontSizes = [...unsetFontSizes];
   if (Object.keys(customColors).length) theme.colors = customColors;
+  if (unsetColors.size) theme.unsetColors = [...unsetColors];
 
-  const finalTheme = Object.keys(theme).length ? theme : undefined;
-  return { tailwind: true, v4: true, step, radii, ...(finalTheme ? { theme: finalTheme } : {}) };
+  const clean = sanitizeTheme(radii, theme);
+  return { tailwind: true, v4: true, step, radii: clean.radii, ...(clean.theme ? { theme: clean.theme } : {}) };
 }
 
 /* ─── Token parsing, classification & formatting (Rules 2, 3, 4) ─── */
@@ -1314,10 +1689,25 @@ export function classifyUtility(tokenName: string, look: Look): ClassifiedUtilit
     return { kind, properties: ["line-height"], isLineHeight: true };
   }
 
+  // Compiled CSS is authoritative when present for ambiguous/custom `text-*`, `bg-*`, `border-*` utilities
+  const compiledDecls = Object.hasOwn(look.classes, tokenName)
+    ? (look.classes[tokenName][kind] ?? look.classes[tokenName].base ?? look.classes[tokenName].screen ?? look.classes[tokenName].state)
+    : undefined;
+
   // 5) Text (`text-*`: font-size vs color vs excluded alignment/wrap/shadow)
   if (body.startsWith("text-")) {
     const rest = body.slice("text-".length);
     if (!rest || TEXT_NON_SIZE_NON_COLOR.has(rest) || rest === "shadow" || rest.startsWith("shadow-")) return undefined;
+
+    if (compiledDecls) {
+      const onlyFontSize = compiledDecls.includes("font-size") && compiledDecls.every(p => p === "font-size" || p === "line-height");
+      if (onlyFontSize) {
+        const fs = defaultFontSizeEntry(rest, look);
+        const bundledLineHeight = modifier ?? fs?.lineHeight;
+        return { kind, properties: compiledDecls, isFontSize: true, ...(bundledLineHeight ? { bundledLineHeight } : {}) };
+      }
+      return { kind, properties: compiledDecls };
+    }
 
     // Arbitrary `text-[...]`
     if (rest.startsWith("[") && rest.endsWith("]")) {
@@ -1334,13 +1724,6 @@ export function classifyUtility(tokenName: string, look: Look): ClassifiedUtilit
       if (ARBITRARY_COLOR.test(inner)) {
         return { kind, properties: ["color"] };
       }
-      // Ambiguous arbitrary e.g. `text-[var(--foo)]`: consult compiled CSS in `look.classes` if available!
-      const compiled = look.classes[tokenName];
-      const decls = compiled?.[kind] ?? compiled?.base ?? compiled?.screen ?? compiled?.state;
-      if (decls?.includes("font-size")) {
-        return { kind, properties: decls, isFontSize: true, ...(modifier ? { bundledLineHeight: modifier } : {}) };
-      }
-      if (decls?.includes("color")) return { kind, properties: ["color"] };
       return undefined;
     }
 
@@ -1366,6 +1749,7 @@ export function classifyUtility(tokenName: string, look: Look): ClassifiedUtilit
 
   // 6) Background color (`bg-*`)
   if (body.startsWith("bg-")) {
+    if (compiledDecls) return { kind, properties: compiledDecls };
     const rest = body.slice("bg-".length);
     if (!rest || BG_NON_COLOR.has(rest) || /^(?:clip|origin|blend|gradient|linear|radial|conic|opacity|size|position)-/.test(rest)) return undefined;
     if (rest.startsWith("[") && rest.endsWith("]")) {
@@ -1379,6 +1763,7 @@ export function classifyUtility(tokenName: string, look: Look): ClassifiedUtilit
 
   // 7) Border color (`border-*`)
   if (body.startsWith("border-")) {
+    if (compiledDecls) return { kind, properties: compiledDecls };
     const rest = body.slice("border-".length);
     if (!rest || BORDER_STYLES.has(rest) || rest === "spacing" || rest.startsWith("spacing-") || rest.startsWith("opacity-")) return undefined;
     if (/^\d+(?:\.\d+)?$/.test(rest)) return undefined; // border-0, border-2, border-4, border-8 (width)
@@ -1467,7 +1852,8 @@ export function resolveSpacingToken(property: string, value: string, look: Look)
   }
 
   const root = look.theme?.rootFontSize ?? 16;
-  const px = parseLengthPx(value, root);
+  const allowRem = !look.theme?.dynamicRootFontSize;
+  const px = parseLengthPx(value, root, allowRem);
   if (px === undefined || px < 0) return `${prefix}-${any(value)}`;
 
   const section = (property === "padding" || property.startsWith("padding-"))
@@ -1476,10 +1862,24 @@ export function resolveSpacingToken(property: string, value: string, look: Look)
       ? look.theme?.gap
       : undefined;
 
+  const unset = new Set<string>([
+    ...(!section?.replace ? (look.theme?.unsetSpacing ?? []) : []),
+    ...(section?.unset ?? []),
+  ]);
+
   // Build custom token lookup (property-specific overrides general spacing)
   const custom: Record<string, number> = {};
-  if (!section?.replace && look.theme?.spacing) Object.assign(custom, look.theme.spacing);
-  if (section?.tokens) Object.assign(custom, section.tokens);
+  if (!section?.replace && look.theme?.spacing) {
+    for (const [k, v] of Object.entries(look.theme.spacing)) {
+      if (!section?.unset?.includes(k)) custom[k] = v;
+    }
+  }
+  if (section?.tokens) {
+    for (const [k, v] of Object.entries(section.tokens)) {
+      custom[k] = v;
+      unset.delete(k);
+    }
+  }
 
   for (const [k, v] of Object.entries(custom)) {
     if (Math.abs(v - px) < 1e-6) return `${prefix}-${k}`;
@@ -1488,20 +1888,21 @@ export function resolveSpacingToken(property: string, value: string, look: Look)
   const replaced = Boolean(section?.replace || look.theme?.replaceSpacing);
   if (!replaced) {
     if (look.v4) {
-      if (px === 0) return `${prefix}-0`;
-      if (px === 1 && !Object.hasOwn(custom, "px")) return `${prefix}-px`;
-      const step = look.step > 0 ? look.step : Math.round(0.25 * root * 1000) / 1000;
+      if (px === 0 && !unset.has("0") && !Object.hasOwn(custom, "0")) return `${prefix}-0`;
+      if (px === 1 && !unset.has("px") && !Object.hasOwn(custom, "px")) return `${prefix}-px`;
+      const step = look.step;
       if (step > 0) {
         const twice = (px / step) * 2;
         if (Math.abs(twice - Math.round(twice)) < 1e-6) {
           const key = trim(Math.round(twice) / 2);
-          if (!Object.hasOwn(custom, key)) return `${prefix}-${key}`;
+          if (!unset.has(key) && !Object.hasOwn(custom, key)) return `${prefix}-${key}`;
         }
       }
     } else {
       // Tailwind v3 finite 35-key spacing table (no `4.5`, no `13`, etc.!)
       for (const [key, spec] of V3_SPACING) {
-        if (Object.hasOwn(custom, key)) continue; // overridden to a different value
+        if (unset.has(key) || Object.hasOwn(custom, key)) continue;
+        if (spec.rem !== undefined && !allowRem) continue;
         const tokenPx = spec.px !== undefined ? spec.px : Math.round(spec.rem! * root * 1000) / 1000;
         if (Math.abs(tokenPx - px) < 1e-6) return `${prefix}-${key}`;
       }
@@ -1513,21 +1914,27 @@ export function resolveSpacingToken(property: string, value: string, look: Look)
 
 export function resolveRadiusToken(value: string, look: Look): string | undefined {
   const root = look.theme?.rootFontSize ?? 16;
-  const px = parseLengthPx(value, root);
+  const allowRem = !look.theme?.dynamicRootFontSize;
+  const px = parseLengthPx(value, root, allowRem);
   if (px === undefined) return `rounded-${any(value)}`;
-  if (px === 0) return "rounded-none";
-  if (px >= 9999) return "rounded-full";
+  const unset = new Set<string>(look.theme?.unsetRadii ?? []);
+  if (px === 0 && !unset.has("none")) return "rounded-none";
+  if (px >= 9999 && !unset.has("full")) return "rounded-full";
 
   const defaults = look.v4 ? V4_RADII : V3_RADII;
   const effective: Record<string, number> = {};
-  if (!look.theme?.replaceRadii) {
-    for (const [k, rem] of defaults) effective[k] = Math.round(rem * root * 1000) / 1000;
+  if (!look.theme?.replaceRadii && allowRem) {
+    for (const [k, rem] of defaults) {
+      if (!unset.has(k)) effective[k] = Math.round(rem * root * 1000) / 1000;
+    }
   }
-  for (const [k, v] of Object.entries(look.radii)) effective[k] = v;
+  for (const [k, v] of Object.entries(look.radii)) {
+    if (!unset.has(k)) effective[k] = v;
+  }
 
   // Prefer explicit/custom keys from `look.radii` first, then remaining defaults
   const orderedKeys = [
-    ...Object.keys(look.radii),
+    ...Object.keys(look.radii).filter(k => !unset.has(k)),
     ...Object.keys(effective).filter(k => !Object.hasOwn(look.radii, k)),
   ];
   for (const key of orderedKeys) {
@@ -1548,13 +1955,16 @@ export function resolveFontSizeToken(
   if (/^var\(/i.test(s)) return { utility: `text-[length:${any(s).slice(1, -1)}]` };
 
   const root = look.theme?.rootFontSize ?? 16;
-  const px = parseLengthPx(s, root);
+  const allowRem = !look.theme?.dynamicRootFontSize;
+  const px = parseLengthPx(s, root, allowRem);
   if (px === undefined) return { utility: `text-${any(s)}` };
 
+  const unset = new Set<string>(look.theme?.unsetFontSizes ?? []);
   const custom = look.theme?.fontSizes ?? {};
   const effective = new Map<string, { px: number; lineHeight?: string }>();
-  if (!look.theme?.replaceFontSizes) {
+  if (!look.theme?.replaceFontSizes && allowRem) {
     for (const f of DEFAULT_FONT_SIZES) {
+      if (unset.has(f.key)) continue;
       effective.set(f.key, {
         px: Math.round(f.rem * root * 1000) / 1000,
         lineHeight: look.v4 ? f.v4LineHeight : f.v3LineHeight,
@@ -1562,12 +1972,13 @@ export function resolveFontSizeToken(
     }
   }
   for (const [k, v] of Object.entries(custom)) {
+    if (unset.has(k)) continue;
     const prev = effective.get(k);
     effective.set(k, { px: v.px, lineHeight: v.lineHeight ?? prev?.lineHeight });
   }
 
   const orderedKeys = [
-    ...Object.keys(custom),
+    ...Object.keys(custom).filter(k => !unset.has(k)),
     ...[...effective.keys()].filter(k => !Object.hasOwn(custom, k)),
   ];
   for (const key of orderedKeys) {
@@ -1608,12 +2019,18 @@ export function resolveColorToken(
       if (n) effective.set(k, n);
     }
   }
+  if (!section?.replace && look.theme?.unsetColors) {
+    for (const k of look.theme.unsetColors) effective.delete(k);
+  }
   const customKeys: string[] = [];
   if (!section?.replace && look.theme?.colors) {
     for (const [k, v] of Object.entries(look.theme.colors)) {
       const n = normalizeColor(v);
       if (n) { effective.set(k, n); customKeys.push(k); }
     }
+  }
+  if (section?.unset) {
+    for (const k of section.unset) effective.delete(k);
   }
   if (section?.tokens) {
     for (const [k, v] of Object.entries(section.tokens)) {
@@ -1623,7 +2040,7 @@ export function resolveColorToken(
   }
 
   // Exact match only (kind AND canonical value must match — hex NEVER matches v4 OKLCH!).
-  const customSet = new Set(customKeys);
+  const customSet = new Set(customKeys.filter(k => effective.has(k)));
   const orderedKeys = [
     ...customSet,
     ...[...effective.keys()].filter(k => !customSet.has(k)),
@@ -1672,9 +2089,10 @@ export function leadingModifierFor(lineHeight: string, look: Look): string | und
 
   // Length (e.g. Tailwind v3 "1.75rem" -> "/7", "2.25rem" -> "/9")
   const root = look.theme?.rootFontSize ?? 16;
-  const px = parseLengthPx(s, root);
+  const allowRem = !look.theme?.dynamicRootFontSize;
+  const px = parseLengthPx(s, root, allowRem);
   if (px !== undefined && px >= 0) {
-    const step = look.step > 0 ? look.step : Math.round(0.25 * root * 1000) / 1000;
+    const step = look.step;
     if (step > 0) {
       if (look.v4) {
         const twice = (px / step) * 2;

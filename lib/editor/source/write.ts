@@ -354,6 +354,41 @@ function normalizeLineHeight(value: string, root: number): string {
 function classifyToken(name: string, look: Look): TokenInfo {
   const parsed = stripPrefix(name, look);
   const util = classifyUtility(name, look);
+  if (Object.hasOwn(look.classes, name)) {
+    const compiled = look.classes[name];
+    let base = [...new Set((compiled?.base ?? []).flatMap(longhands))];
+    let screen = [...new Set((compiled?.screen ?? []).flatMap(longhands))];
+    let state = [...new Set((compiled?.state ?? []).flatMap(longhands))];
+    const sep = look.theme?.separator || ":";
+    // A variant token (such as dark: or hover:) must never be treated as an unconditional base rule.
+    if (parsed.variantPrefix && base.length) {
+      if (isPureScreenVariant(parsed.variantPrefix, sep)) screen = [...new Set([...screen, ...base])];
+      else state = [...new Set([...state, ...base])];
+      base = [];
+    }
+    const isPairedFontSize = (props: string[]) =>
+      parsed.body.startsWith("text-") && props.includes("font-size") && props.every((p) => p === "font-size" || p === "line-height");
+    let isFontSize = false;
+    if (isPairedFontSize(base)) {
+      isFontSize = true;
+      base = ["font-size"];
+    }
+    if (isPairedFontSize(screen)) {
+      isFontSize = true;
+      screen = ["font-size"];
+    }
+    if (isPairedFontSize(state)) {
+      isFontSize = true;
+      state = ["font-size"];
+    }
+    const isLineHeight = !isFontSize && (
+      (base.length === 1 && base[0] === "line-height") ||
+      (screen.length === 1 && screen[0] === "line-height") ||
+      (state.length === 1 && state[0] === "line-height")
+    );
+    const bundledLineHeight = isFontSize && util?.isFontSize ? util.bundledLineHeight : undefined;
+    return { parsed, base, screen, state, isFontSize, isLineHeight, ...(bundledLineHeight ? { bundledLineHeight } : {}) };
+  }
   if (util) {
     const isFontSize = !!util.isFontSize;
     const isLineHeight = !!util.isLineHeight;
@@ -368,34 +403,7 @@ function classifyToken(name: string, look: Look): TokenInfo {
       bundledLineHeight: util.bundledLineHeight,
     };
   }
-  const compiled = look.classes[name];
-  let base = [...(compiled?.base ?? [])];
-  let screen = [...(compiled?.screen ?? [])];
-  let state = [...(compiled?.state ?? [])];
-  const sep = look.theme?.separator || ":";
-  // A variant token (such as dark: or hover:) must never be treated as an unconditional base rule.
-  if (parsed.variantPrefix && base.length) {
-    if (isPureScreenVariant(parsed.variantPrefix, sep)) screen = [...new Set([...screen, ...base])];
-    else state = [...new Set([...state, ...base])];
-    base = [];
-  }
-  const isPairedFontSize = (props: string[]) =>
-    parsed.body.startsWith("text-") && props.includes("font-size") && props.every((p) => p === "font-size" || p === "line-height");
-  let isFontSize = false;
-  if (isPairedFontSize(base)) {
-    isFontSize = true;
-    base = ["font-size"];
-  }
-  if (isPairedFontSize(screen)) {
-    isFontSize = true;
-    screen = ["font-size"];
-  }
-  if (isPairedFontSize(state)) {
-    isFontSize = true;
-    state = ["font-size"];
-  }
-  const isLineHeight = parsed.body.startsWith("leading-") || (base.length === 1 && base[0] === "line-height");
-  return { parsed, base, screen, state, isFontSize, isLineHeight };
+  return { parsed, base: [], screen: [], state: [], isFontSize: false, isLineHeight: false };
 }
 
 /** The class that says something now gives way to the one that says it instead. The rest stay where they are. */
@@ -660,12 +668,16 @@ function putClasses(
       if (lastSurviving >= 0) {
         items[lastSurviving] = { state: "replace", text: `${items[lastSurviving].text} ${extra}` };
       } else {
-        puts.push({ start: word.start, end: word.end, text: extra });
+        const lead = source[word.start - 1] === "}" && /^\s/.test(word.text) ? " " : "";
+        const trail = source[word.end] === "$" && /\s$/.test(word.text) ? " " : "";
+        puts.push({ start: word.start, end: word.end, text: `${lead}${extra}${trail}` });
         continue;
       }
     }
     if (items.length && items.every((it) => it.state === "delete")) {
-      puts.push({ start: word.start, end: word.end, text: "" });
+      // Preserve a separating space between two adjacent `${...}` template expressions.
+      const keepSpace = source[word.start - 1] === "}" && source[word.end] === "$" && /^\s/.test(word.text) && /\s$/.test(word.text);
+      puts.push({ start: word.start, end: word.end, text: keepSpace ? " " : "" });
       continue;
     }
     for (let i = 0; i < wTokens.length; i += 1) {

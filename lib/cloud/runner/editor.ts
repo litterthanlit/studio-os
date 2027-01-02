@@ -34,25 +34,32 @@ const piece = z.string().regex(PIECE_NAME);
 const tokenKey = z.string().regex(/^[\w.-]{1,128}$/);
 const numTokens = z.record(tokenKey, z.number().nonnegative().finite()).refine(r => Object.keys(r).length <= 256);
 const strTokens = z.record(tokenKey, z.string().max(128)).refine(r => Object.keys(r).length <= 512);
-const numSection = z.object({ replace: z.boolean().optional(), tokens: numTokens });
-const strSection = z.object({ replace: z.boolean().optional(), tokens: strTokens });
+const numUnset = z.array(tokenKey).max(256).optional();
+const strUnset = z.array(tokenKey).max(512).optional();
+const numSection = z.object({ replace: z.boolean().optional(), tokens: numTokens, unset: numUnset });
+const strSection = z.object({ replace: z.boolean().optional(), tokens: strTokens, unset: strUnset });
 const tailwindTheme = z.object({
   prefix: z.string().max(32).optional(),
   separator: z.string().max(8).optional(),
   important: z.boolean().optional(),
   rootFontSize: z.number().positive().finite().max(256).optional(),
+  dynamicRootFontSize: z.boolean().optional(),
   replaceSpacing: z.boolean().optional(),
   spacing: numTokens.optional(),
+  unsetSpacing: numUnset,
   padding: numSection.optional(),
   gap: numSection.optional(),
   replaceRadii: z.boolean().optional(),
+  unsetRadii: numUnset,
   replaceFontSizes: z.boolean().optional(),
   fontSizes: z.record(tokenKey, z.object({
     px: z.number().nonnegative().finite(),
     lineHeight: z.string().max(64).optional(),
   })).refine(r => Object.keys(r).length <= 128).optional(),
+  unsetFontSizes: z.array(tokenKey).max(128).optional(),
   replaceColors: z.boolean().optional(),
   colors: strTokens.optional(),
+  unsetColors: strUnset,
   textColors: strSection.optional(),
   bgColors: strSection.optional(),
   borderColors: strSection.optional(),

@@ -696,6 +696,154 @@ async function rule6RealBuildAndVerification(browser?: Browser) {
   });
 }
 
+/** Regression tests for all adversarial audit findings (#1–#4, #6; #5 runs in next-proof.ts). */
+function verifierRegressions() {
+  // #1: Compiled look.classes takes precedence over static text-/bg-/border- guesses
+  const customLook: Look = {
+    ...V4,
+    classes: {
+      "bg-mesh": { base: ["background-image"] },
+      "bg-panel": { base: ["background-color", "box-shadow"] },
+      "border-hairline": { base: ["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"] },
+      "text-hero": { base: ["font-size", "line-height"] },
+      "text-gray-500": { base: ["color"] },
+    },
+  };
+  assert.equal(
+    runEdit(`export function A(){ return <h1 className="text-hero text-gray-500">Hi</h1>; }`, customLook, { foreground: "#2B3A67" }).after,
+    `export function A(){ return <h1 className="text-hero text-[#2B3A67]">Hi</h1>; }`,
+  );
+  assert.equal(
+    runEdit(`export function A(){ return <h1 className="text-hero text-gray-500">Hi</h1>; }`, customLook, { fontSize: 36 }).after,
+    `export function A(){ return <h1 className="text-4xl/[inherit] text-gray-500">Hi</h1>; }`,
+  );
+  assert.equal(
+    runEdit(`export function A(){ return <div className="bg-mesh bg-panel">x</div>; }`, customLook, { background: "#F4F1EA" }).after,
+    `export function A(){ return <div className="bg-mesh bg-panel bg-[#F4F1EA]">x</div>; }`,
+  );
+  assert.equal(
+    runEdit(`export function A(){ return <div className="border-hairline">x</div>; }`, customLook, { borderColor: "#2B3A67" }).after,
+    `export function A(){ return <div className="border-hairline border-[#2B3A67]">x</div>; }`,
+  );
+
+  // #2: Plain :root vars outside @layer theme must never hijack v4 prefix or pollute @theme tokens
+  const rootDir = tempDir("studio-tw-root-");
+  const rootCss = path.join(rootDir, "app.css");
+  writeFileSync(rootCss, `@import "tailwindcss";\n:root { --letter-spacing: 0.02em; --radius: 0.625rem; --color-brand: #ff0000; }\n`);
+  const builtRootCss = [
+    `/*! tailwindcss v4.1.0 */`,
+    `@layer theme { :root, :host { --text-3xl: 1.875rem; } }`,
+    `:root { --letter-spacing: 0.02em; --radius: 0.625rem; --color-brand: #ff0000; }`,
+  ].join("\n");
+  const rootTheme = extractTailwindTheme(rootDir, builtRootCss, [rootCss]);
+  assert.equal(rootTheme.tailwind, true);
+  assert.equal(rootTheme.theme?.prefix, undefined, "Plain :root --letter-spacing must not invent prefix 'letter'");
+  assert.equal(rootTheme.radii.DEFAULT, undefined, "Plain :root --radius outside @theme must not set radii.DEFAULT");
+  assert.equal(rootTheme.theme?.colors?.brand, undefined, "Plain :root --color-brand outside @theme must not invent bg-brand");
+
+  // #3A: shadcn/ui Tailwind v4 @theme inline calc(var(--radius) ...) shadows built-in sm/md/xl
+  const shadcnDir = tempDir("studio-tw-shadcn-");
+  const shadcnCss = path.join(shadcnDir, "app.css");
+  writeFileSync(
+    shadcnCss,
+    `
+@import "tailwindcss";
+:root { --radius: 0.625rem; }
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+`,
+  );
+  const shadcnTheme = extractTailwindTheme(shadcnDir, "/*! tailwindcss v4.1.0 */", [shadcnCss]);
+  const shadcnLook: Look = { ...shadcnTheme, classes: {} };
+  assert.equal(
+    runEdit(`export function A(){ return <div className="rounded-lg">x</div>; }`, shadcnLook, { borderRadius: 4 }).after,
+    `export function A(){ return <div className="rounded-[4px]">x</div>; }`,
+  );
+  assert.equal(
+    runEdit(`export function A(){ return <div className="rounded-lg">x</div>; }`, shadcnLook, { borderRadius: 6 }).after,
+    `export function A(){ return <div className="rounded-sm">x</div>; }`,
+  );
+  assert.equal(
+    runEdit(`export function A(){ return <div className="rounded-lg">x</div>; }`, shadcnLook, { borderRadius: 12 }).after,
+    `export function A(){ return <div className="rounded-[12px]">x</div>; }`,
+  );
+  assert.equal(
+    runEdit(`export function A(){ return <div className="rounded-lg">x</div>; }`, shadcnLook, { borderRadius: 14 }).after,
+    `export function A(){ return <div className="rounded-xl">x</div>; }`,
+  );
+  // Dynamic viewport calc() shadows default sm/md without guessing
+  const dynCalcDir = tempDir("studio-tw-dyncalc-");
+  const dynCalcCss = path.join(dynCalcDir, "app.css");
+  writeFileSync(dynCalcCss, `@import "tailwindcss";\n@theme inline { --radius-sm: calc(1vw + 2px); --radius-md: clamp(4px, 1vw, 10px); }\n`);
+  const dynCalcLook: Look = { ...extractTailwindTheme(dynCalcDir, "/*! tailwindcss v4.1.0 */", [dynCalcCss]), classes: {} };
+  assert.equal(
+    runEdit(`export function A(){ return <div className="rounded-lg">x</div>; }`, dynCalcLook, { borderRadius: 4 }).after,
+    `export function A(){ return <div className="rounded-[4px]">x</div>; }`,
+  );
+  assert.equal(
+    runEdit(`export function A(){ return <div className="rounded-lg">x</div>; }`, dynCalcLook, { borderRadius: 6 }).after,
+    `export function A(){ return <div className="rounded-[6px]">x</div>; }`,
+  );
+
+  // #3B: Individual default resets (`initial`) and v3 dynamic theme.extend overrides shadow built-in scales
+  const resetDir = tempDir("studio-tw-unset-");
+  const resetCss = path.join(resetDir, "app.css");
+  writeFileSync(resetCss, `@import "tailwindcss";\n@theme { --radius-lg: initial; --text-xl: initial; }\n`);
+  const resetLook: Look = { ...extractTailwindTheme(resetDir, "/*! tailwindcss v4.1.0 */", [resetCss]), classes: {} };
+  assert.equal(
+    runEdit(`export function A(){ return <div className="rounded-md leading-6">x</div>; }`, resetLook, { borderRadius: 8, fontSize: 20 }).after,
+    `export function A(){ return <div className="rounded-[8px] leading-6 text-[20px]">x</div>; }`,
+  );
+
+  const v3ShadowDir = tempDir("studio-tw-v3shadow-");
+  const v3ShadowCss = path.join(v3ShadowDir, "app.css");
+  writeFileSync(v3ShadowCss, "@tailwind utilities;\n");
+  writeFileSync(
+    path.join(v3ShadowDir, "tailwind.config.js"),
+    `module.exports = { theme: { extend: { borderRadius: { lg: "var(--radius)" }, colors: { blue: { 600: "var(--brand)" } } } } };\n`,
+  );
+  const v3ShadowLook: Look = { ...extractTailwindTheme(v3ShadowDir, "/*! tailwindcss v3.4.19 */", [v3ShadowCss]), classes: {} };
+  assert.equal(
+    runEdit(`export function A(){ return <div className="rounded-md bg-white">x</div>; }`, v3ShadowLook, { borderRadius: 8, background: "#2563eb" }).after,
+    `export function A(){ return <div className="rounded-[8px] bg-[#2563eb]">x</div>; }`,
+  );
+
+  // #3C: Dynamic html { font-size: clamp(...) } prevents assuming 1rem === 16px
+  const dynRootDir = tempDir("studio-tw-dynroot-");
+  const dynRootCss = path.join(dynRootDir, "app.css");
+  writeFileSync(dynRootCss, `@import "tailwindcss";\nhtml { font-size: clamp(14px, 1vw, 18px); }\n`);
+  const dynRootLook: Look = { ...extractTailwindTheme(dynRootDir, "/*! tailwindcss v4.1.0 */\nhtml{font-size:clamp(14px,1vw,18px)}", [dynRootCss]), classes: {} };
+  assert.equal(
+    runEdit(`export function A(){ return <h1 className="p-2 text-3xl leading-10">x</h1>; }`, dynRootLook, { padding: 16, fontSize: 36 }).after,
+    `export function A(){ return <h1 className="p-[16px] text-[36px] leading-10">x</h1>; }`,
+  );
+
+  // #4: Hosted Zod caps enforced by extractTailwindTheme (colors <= 512, lineHeight <= 64 chars)
+  const capDir = tempDir("studio-tw-caps-");
+  const capCss = path.join(capDir, "app.css");
+  const manyColors = Array.from({ length: 600 }, (_, i) => `  --color-c${i}: #${(0x100000 + i).toString(16)};`).join("\n");
+  const longLH = `calc(1rem + 2px + 3px + 4px + 5px + 6px + 7px + 8px + 9px + 10px + 11px + 12px)`;
+  writeFileSync(capCss, `@import "tailwindcss";\n@theme {\n${manyColors}\n  --text-mega: 48px;\n  --text-mega--line-height: ${longLH};\n}\n`);
+  const capped = extractTailwindTheme(capDir, "/*! tailwindcss v4.1.0 */", [capCss]);
+  assert.ok(Object.keys(capped.theme?.colors ?? {}).length <= 512, "Colors must stay within hosted Zod cap (512)");
+  const megaLH = capped.theme?.fontSizes?.mega?.lineHeight;
+  assert.ok(megaLH === undefined || megaLH.length <= 64, "lineHeight must stay within hosted Zod cap (64 chars)");
+
+  // #6: Deleting or replacing all tokens in a middle template quasi preserves separating space
+  assert.equal(
+    runEdit("export function A({ a, b }: any){ return <div className={`p-4 ${a} px-4 ${b}`}>x</div>; }", V4, { padding: 20 }).after,
+    "export function A({ a, b }: any){ return <div className={`p-5 ${a} ${b}`}>x</div>; }",
+  );
+  assert.equal(
+    runEdit("export function A({ a, b }: any){ return <div className={`${a} px-4 ${b}`}>x</div>; }", V4, { padding: { left: 24, right: 24 } }).after,
+    "export function A({ a, b }: any){ return <div className={`${a} px-6 ${b}`}>x</div>; }",
+  );
+}
+
 export async function tailwindKeepProof(browser?: Browser) {
   try {
     rule1ThemeAndDetection();
@@ -704,9 +852,10 @@ export async function tailwindKeepProof(browser?: Browser) {
     rule4VariantsImportantAndOrder();
     rule5ComputedClassFallback();
     fiveRealComponentDiffs();
+    verifierRegressions();
     await rule7NonTailwindUnchanged();
     await rule6RealBuildAndVerification(browser);
-    console.log("ok Tailwind Keep rules 1–7, 5 families, 5 real diffs, Stage 1 fallback & Stage 2 retry");
+    console.log("ok Tailwind Keep rules 1–7, 5 families, 5 real diffs, verifier regressions, Stage 1 fallback & Stage 2 retry");
   } finally {
     for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
   }

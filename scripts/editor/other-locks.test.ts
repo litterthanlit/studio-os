@@ -164,14 +164,18 @@ test("packages that take each other as peers in a circle still end", () => {
 });
 
 test("a folder can go by another name, and only as its package.json says", () => {
-  const alias = (range: string) => {
-    const files = text(repository("pnpm"), root + "/package.json", it => it.replace('"@shop/ui"', `"ui-alias": "${range}",\n    "@shop/ui"`));
+  const alias = (range: string, before = repository("pnpm")) => {
+    const files = text(before, root + "/package.json", it => it.replace('"@shop/ui"', `"ui-alias": "${range}",\n    "@shop/ui"`));
     return text(files, "pnpm-lock.yaml", it => it.replace(/(  apps\/shop:\n    dependencies:\n)/, `$1      ui-alias:\n        specifier: ${range}\n        version: link:../../packages/ui\n`));
   };
   for (const range of ["workspace:@shop/ui@*", "workspace:../../packages/ui"]) {
     const packages = packagesOf(prepareEditor(alias(range), root));
     assert.deepEqual(packages[found(packages, root, "ui-alias")], { link: true, resolved: "packages/ui" }, range);
   }
+  // Code that Vite's settings import is code the owner says yes to, under any name.
+  const asked = (name: string, code: string) => prepareEditor(alias("workspace:@shop/ui@*", { ...repository("pnpm"), [root + "/vite.config.js"]: Buffer.from(`import "${name}";\nexport default {};`),
+    "packages/ui/src/plugin.js": Buffer.from(code) }), root).commands;
+  for (const name of ["@shop/ui", "ui-alias", "ui-alias/src/plugin.js"]) assert.notEqual(asked(name, "1"), asked(name, "2"), name);
   for (const range of ["workspace:*", "workspace:@shop/words@*"]) assert.throws(() => prepareEditor(alias(range), root), /workspaces don’t name: ui-alias/, range);
 });
 

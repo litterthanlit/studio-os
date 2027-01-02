@@ -249,16 +249,27 @@ function standalone(files: Files, root: string) {
   return { metadata, workspaces: [] as string[], sources, inScope };
 }
 
-/** The app's own code that its commands run: the preparation scripts, Vite's settings, and the files those import. */
-function scripts(sources: Files, prefix: string, framework: string, generators: string[]) {
+const ending = /\.[cm]?[jt]sx?$/;
+
+/** The owner's own code that the commands run: the preparation scripts, Vite's settings, and whatever those import.
+ * A name can stand for several files, and each tool picks by its own rules. So every one of them counts. */
+function scripts(sources: Files, prefix: string, framework: string, generators: string[], workspaces: string[]) {
   const config = framework === "vite" ? viteConfig(sources, prefix) : undefined;
   const found = new Set([...generators.map(script => prefix + script), ...(config ? [config] : [])]);
+  const code = Object.keys(sources).filter(path => ending.test(path));
+  const named = new Map<string, string[]>();
+  for (const path of code) {
+    const name = path.replace(ending, "");
+    named.set(name, [...named.get(name) ?? [], path]);
+  }
+  const packages = new Map(workspaces.map(path => [readJson(sources[path + "/" + manifest])?.name, path]));
   for (const path of found) {
-    for (const [, id] of Buffer.from(sources[path]).toString().matchAll(/\b(?:from|import|require)\s*\(?\s*["'](\.[^"'\n]+)["']/g)) {
-      const at = posix.join(posix.dirname(path), id);
-      const file = [at, at.replace(/js$/, "ts"), ...["js", "mjs", "cjs", "ts", "mts", "cts"].flatMap(ext => [at + "." + ext, at + "/index." + ext])]
-        .find(it => /\.[cm]?[jt]s$/.test(it) && Object.hasOwn(sources, it));
-      if (file) found.add(file);
+    for (const [, id] of Buffer.from(sources[path]).toString().matchAll(/\b(?:from|import|require)\s*\(?\s*["']([^"'\n]+)["']/g)) {
+      const at = id.startsWith(".") ? posix.join(posix.dirname(path), id) : packages.get(/^(?:@[^/]+\/)?[^/]+/.exec(id)?.[0] ?? "");
+      if (at === undefined) continue;
+      for (const name of [at, at.replace(ending, ""), at + "/index"]) named.get(name)?.forEach(it => found.add(it));
+      // A package says itself which of its files it starts with.
+      if (Object.hasOwn(sources, at + "/" + manifest)) for (const it of code) if (it.startsWith(at + "/")) found.add(it);
     }
   }
   return [...found].sort();
@@ -314,7 +325,7 @@ export function prepareEditor(input: Files, root: string, excluded: string[] = [
     : "Studio unpacks the public packages this page needs from your lockfile, checks each one and runs no install scripts.\nIf that can’t work: " + npm;
   // What the owner lets Studio run. Pages, styles and package versions come and go without changing it:
   // installing runs none of a package's own scripts, and the build has no network.
-  const commands = digest([dependency, installArgs, generators, scripts(sources, prefix, dependency, generators)
+  const commands = digest([dependency, installArgs, generators, scripts(sources, prefix, dependency, generators, workspaces)
     .map(path => [path, createHash("sha256").update(sources[path]).digest("hex")])]);
   return { kind: "component" as const, route: "/", prefix, framework: dependency, sources, workspaces, sharedFiles, omitted,
     metadata, generators, install, commands, lock, yarn, beside };

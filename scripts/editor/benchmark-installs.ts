@@ -82,7 +82,7 @@ async function measure(browser: Browser, bundle: Awaited<ReturnType<typeof owner
     const open = async (fresh: boolean) => {
       const query = new URLSearchParams({ projectId, file, ...(fresh ? { fresh: "1" } : {}) });
       await page.goto(origin + "/cloud/editor?" + query);
-      if (!fresh) await button("Open").click();
+      await button("Open").click();
       const openMs = await visible() - asked;
       assert.equal(builds.length, fresh ? 2 : 1);
       const build = builds.at(-1)!;

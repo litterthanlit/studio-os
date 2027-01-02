@@ -129,6 +129,31 @@ test("an edit to a part that came later is back after a reload, even when Studio
   check();
 });
 
+test("the keyboard can't reach the editor until its page is there to see", async () => {
+  const { page, settings, wire, visit, check } = await studio();
+  let send = () => {};
+  const slow = new Promise<void>(done => { send = done; });
+  wire.answer = async ({ later }) => { if (later) await slow; };
+  await visit();
+  await page.locator(".object iframe").waitFor({ state: "attached" });
+  await page.getByText("Opening your page…").waitFor();
+  const reached = async () => {
+    const places = new Set<string>();
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press("Tab");
+      places.add(await page.evaluate(() => document.activeElement?.closest("[data-component-editor]") ? "editor" : document.activeElement!.textContent!.trim()));
+    }
+    return places;
+  };
+  const covered = await reached();
+  assert(covered.has("Back to project") && !covered.has("editor"), [...covered].join(", "));
+  send();
+  await settings.waitFor();
+  await page.getByText("Opening your page…").waitFor({ state: "hidden" });
+  assert((await reached()).has("editor"));
+  check();
+});
+
 test("the page says when more code is on its way and when it isn't coming", async () => {
   const { page, app, settings, wire, button, visit, shot, check } = await studio();
   const all = app.getByRole("button", { name: "Show every order" }), last = app.getByText("Order 820", { exact: true });

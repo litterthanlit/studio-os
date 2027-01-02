@@ -312,9 +312,9 @@ export function prepareEditor(input: Files, root: string, excluded: string[] = [
   const npm = "npm " + installArgs.join(" ");
   const install = dependency !== "next" || generators.length ? npm
     : "Studio unpacks the public packages this page needs from your lockfile, checks each one and runs no install scripts.\nIf that can’t work: " + npm;
-  // What the owner lets Studio run. Pages, styles and package versions come and go without changing it:
-  // installing runs none of a package's own scripts, and the build has no network.
-  const commands = digest([dependency, installArgs, generators, scripts(sources, prefix, dependency, generators, workspaces)
+  // What the owner says yes to: the commands, the code they run, and the folders and files that come along.
+  // Other commits don't change it, not even one to Tailwind's or PostCSS's settings. No package runs its own scripts, and the build has no network.
+  const commands = digest([dependency, installArgs, generators, [...workspaces].sort(), sharedFiles, scripts(sources, prefix, dependency, generators, workspaces)
     .map(path => [path, createHash("sha256").update(sources[path]).digest("hex")])]);
   return { kind: "component" as const, route: "/", prefix, framework: dependency, sources, workspaces, sharedFiles, omitted,
     metadata, generators, install, commands };

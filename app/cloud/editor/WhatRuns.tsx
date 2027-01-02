@@ -20,7 +20,8 @@ export function WhatRuns({ runs, open }: { runs: Runs; open?: boolean }) {
       {!!(workspaces.length + sharedFiles.length) && <Files title="Also copied, for this app" paths={[...workspaces, ...sharedFiles]} />}
       {!!omitted.length && <Files title="Left out, because it may hold secrets" paths={omitted} />}
       <p>Agents you connect to this project can see the pages you open, their code and your edits. Pages behind sign-in open signed out.</p>
-      <p>Studio asks again only when these commands or the scripts they run change.{" "}
+      <p>Studio asks again only when these commands, the scripts they run or the folders and files copied along change.
+        Other commits run without asking, including changes to Tailwind and PostCSS settings.{" "}
         <a href="/project-data" target="_blank" rel="noopener noreferrer">What Studio reads, runs and stores</a></p>
     </div>
   </details>;

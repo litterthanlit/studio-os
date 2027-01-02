@@ -79,7 +79,8 @@ export function LiveScreens({ projectId, editorEnabled, overlay, children }: { p
     <BridgeProvider routes={routes} key={projectId} id={id ?? ""} ownerId={ownerId} canvas={opens ? projectId : undefined} name={project?.name ?? ""} token={token ?? ""}
       version={project?.linkedRepo?.lastSyncedRef}>
       <Setup.Provider value={setup}>
-        {overlay && editorEnabled && <ScreenEditor projectId={opens ? id : undefined} settled={!loading} routes={routes} />}
+        {/* The server knows nobody while an expired sign-in renews, but the token is still here then. */}
+        {overlay && editorEnabled && <ScreenEditor projectId={opens ? id : undefined} settled={!loading && (signedIn || !token)} routes={routes} />}
         {children}
       </Setup.Provider>
     </BridgeProvider>

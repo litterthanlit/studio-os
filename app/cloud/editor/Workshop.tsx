@@ -207,8 +207,8 @@ function Design({ ownerId, query, visit, designId, title, image, post, conflict,
   const cover = <Opening query={query} title={title} image={image} done={drawn} />;
   if (!view) return cover;
   return <div className={styles.editor}>
-    {/* Owner supplies a separate sign-in screen while the editor is private. */}
-    <div className={styles.frame} data-component-editor="" hidden={notice === "account"}>
+    {/* Owner supplies a separate sign-in screen while the editor is private. Nobody can use it while it is covered. */}
+    <div className={styles.frame} data-component-editor="" hidden={notice === "account"} inert={!drawn}>
       {/* A rejected sign-in can hide the private backup values. It cannot
           make a reload safe if the live editor still holds the only copy. */}
       <div id="app" ref={setRoot}>

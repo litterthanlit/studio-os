@@ -1576,6 +1576,31 @@ const cases: Record<string, () => Promise<void>> = {
     await act(async () => root.render(null));
     equal(localStorage.getItem(`studio-os:canvas-v3:${slug}`), null, "A stale link cannot create a new empty cache");
   },
+  async "the way into the editor never covers why its canvas can't open"() {
+    const edit = new URLSearchParams({ canvas: slug, projectId: "another", route: "/" }).toString();
+    const arrive = () => act(async () => root.render(
+      <AppRouterContext value={{} as AppRouterInstance}>
+        <UnifiedCanvasPage projectId={slug} cloudEnabled editorEnabled edit={edit} />
+      </AppRouterContext>,
+    ));
+    const shown = () => [...document.querySelectorAll("main:not([inert] *)")].map(it => it.querySelector("h1")?.textContent ?? it.textContent);
+    await publish(remote(40));
+    await act(async () => root.render(null));
+    server.signedIn = false;
+    session.token = null;
+    await arrive();
+    await advance(1500);
+    equal(shown(), ["This canvas is private"], "Signed out");
+    await act(async () => root.render(null));
+    localStorage.clear();
+    projectCard("first");
+    server.signedIn = true;
+    session.token = "first";
+    server.projectId = "";
+    await arrive();
+    await advance(1500);
+    equal(shown(), ["This project isn’t available"], "Not in this account");
+  },
   async "a token alone cannot expose a cached canvas, and its owner can return to an offline edit"() {
     await editWithoutCloud();
     server.signedIn = false;

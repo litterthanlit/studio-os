@@ -249,8 +249,13 @@ test("a package.json that changed after its lockfile is not opened with the old 
   const ranged = text(repository("yarn-1"), root + "/package.json", it => it.replace('"@shop/ui": "*"', '"@shop/ui": "^1.0.0"'));
   assert.deepEqual(packagesOf(prepareEditor(ranged, root))["node_modules/@shop/ui"], { link: true, resolved: "packages/ui" });
   // pnpm writes an override in place of the request it changes.
-  const files = text(text(repository("pnpm"), "pnpm-lock.yaml", it => it.replace("scheduler: 0.26.0", "scheduler: 0.26.0\n  ms@2: 2.1.3")), root + "/package.json", it => it.replace('"ms": "2.1.3"', '"ms": "^2.0.0"'));
-  assert.equal(packagesOf(prepareEditor(files, root))["node_modules/ms"].version, "2.1.3");
+  const own = JSON.parse(String(repository("pnpm")[root + "/package.json"])).name;
+  const forced = (rule: string, range: string) => prepareEditor(text(text(repository("pnpm"), "pnpm-lock.yaml", it => it.replace("scheduler: 0.26.0", "scheduler: 0.26.0\n  '" + rule + "': 2.1.3")), root + "/package.json", it => it.replace('"ms": "2.1.3"', '"ms": "' + range + '"')), root);
+  for (const [rule, range] of [["ms", "^999.0.0"], ["ms@2", "^2.0.0"], ["ms@>1", "^2.0.0"], [own + ">ms", "^999.0.0"], [own + "@1>ms@2", "^2.0.0"]])
+    assert.equal(packagesOf(forced(rule, range))["node_modules/ms"].version, "2.1.3", rule);
+  // A rule for other versions, or for another package's request, says nothing about this one.
+  for (const [rule, range] of [["ms@2", "^999.0.0"], ["ms@<2", "^2.0.0"], ["debug>ms", "^2.0.0"], ["ms@2", "latest"]])
+    assert.throws(() => forced(rule, range), /was written before ms changed/, rule);
 });
 
 test("only public packages and declared folders, each with a reason the owner can use", () => {

@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { intersects, validRange } from "semver";
 import { z } from "zod";
 import { hoist, type Locked, type Target } from "./hoist";
 import type { Read } from "./index";
@@ -23,6 +24,19 @@ const lock = importer.extend({
 function parts(id: string) {
   const bare = id.split("(")[0], end = bare.indexOf("@", 1);
   return { bare, name: bare.slice(0, end), version: bare.slice(end + 1) };
+}
+
+/** An override is written down in place of the request it changes. Its rule is `ms`, `ms@2` or, for one package's request, `debug@4>ms@2`. */
+function overrides(rules: Record<string, unknown>): Read["forced"] {
+  const split = (it: string) => { const end = it.indexOf("@", 1); return end < 0 ? [it] : [it.slice(0, end), it.slice(end + 1)]; };
+  const all = Object.entries(rules).map(([rule, to]) => {
+    // In `ms@>1` the sign belongs to the range.
+    const end = rule.search(/[^ |@]>/), [name, range] = split(end < 0 ? rule : rule.slice(end + 2));
+    return { by: end < 0 ? undefined : split(rule.slice(0, end + 1))[0], name, range, to: String(to) };
+  });
+  const meets = (one: string, other: string) => one === other || validRange(one) !== null && validRange(other) !== null && intersects(one, other);
+  return (by, name, range, written) => all.some(it => it.name === name && (!it.by || it.by === by) && (!it.range || meets(it.range, range))
+    && (it.to === written || /^(?:file|link):/.test(it.to)));
 }
 
 export function pnpmTree(bytes: Uint8Array, home: string): Read {
@@ -54,9 +68,7 @@ export function pnpmTree(bytes: Uint8Array, home: string): Read {
       needs: targets({ ...dependencies, ...optionalDependencies }),
     });
   }
-  // An override is written down in place of the request it changes, and a script of the repository can change any of them.
-  const rules = Object.keys(top.overrides ?? {});
-  const changed = (name: string) => rules.some(rule => rule === name || rule.startsWith(name + "@") || rule.endsWith(">" + name) || rule.includes(">" + name + "@"));
-  return { tree: hoist(graph, home), asked: top.pnpmfileChecksum ? undefined : new Map([...wants].map(([folder, it]) =>
-    [folder, new Map(it.map(([name, { specifier }]) => [name, changed(name) ? undefined : specifier]))])) };
+  return { tree: hoist(graph, home), forced: overrides(top.overrides ?? {}),
+    // A script of the repository can change any request.
+    asked: top.pnpmfileChecksum ? undefined : new Map([...wants].map(([folder, it]) => [folder, new Map(it.map(([name, { specifier }]) => [name, specifier]))])) };
 }

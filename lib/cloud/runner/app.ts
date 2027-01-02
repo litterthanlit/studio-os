@@ -64,8 +64,9 @@ export function readApp(files: Files, root: string, skipped: string[]) {
       return own && (path === home || name === undefined || own.name === name) ? named(path, own) : undefined;
     },
     changed: read.asked && ((path, name, range) => {
-      const then = read.asked!.get(path);
-      return !then?.has(name) ? "missing" : (then.get(name) ?? range) !== range ? "outdated" : undefined;
+      const then = read.asked!.get(path), written = then?.get(name);
+      if (!then?.has(name)) return "missing";
+      return written === undefined || written === range || read.forced?.(names.get(path), name, range, written) ? undefined : "outdated";
     }),
     mentions: declared ? path => mentions(files, path) : undefined,
   });
